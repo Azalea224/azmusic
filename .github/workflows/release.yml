@@ -13,10 +13,10 @@ jobs:
   release-linux-amd64:
     runs-on: ubuntu-22.04
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
-          node-version: "20"
+          node-version: "24"
           cache: "npm"
       - name: Install fpm and distro packaging tools (deb/rpm/pacman)
         run: |
@@ -28,7 +28,7 @@ jobs:
       - run: npm run electron:build -- --linux --publish never
         env:
           CI: true
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: linux-amd64
           path: |
@@ -41,10 +41,10 @@ jobs:
   release-linux-arm64:
     runs-on: ubuntu-24.04-arm
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
-          node-version: "20"
+          node-version: "24"
           cache: "npm"
       - name: Install fpm and distro packaging tools (deb/rpm/pacman)
         run: |
@@ -55,7 +55,7 @@ jobs:
       - run: npm run electron:build -- --linux AppImage pacman deb rpm --arm64 --publish never
         env:
           CI: true
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: linux-arm64
           path: |
@@ -68,16 +68,16 @@ jobs:
   release-windows:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
-          node-version: "20"
+          node-version: "24"
           cache: "npm"
       - run: npm ci
       - run: npm run electron:build -- --win --publish never
         env:
           CI: true
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: windows
           # Portable only (matches artifactName in package.json). Omit release/ — win-unpacked/ has many .exe.
@@ -87,8 +87,8 @@ jobs:
     needs: [release-linux-amd64, release-linux-arm64, release-windows]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
         with:
           path: artifacts
       - name: Display structure of downloaded artifacts
