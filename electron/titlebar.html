@@ -16,8 +16,6 @@
     }
     .titlebar-icon { width: 20px; height: 20px; margin-right: 8px; -webkit-app-region: no-drag; }
     .titlebar-title { font-size: 13px; font-weight: 500; opacity: 0.95; margin-right: 12px; }
-    .titlebar.titlebar-compact .titlebar-title { font-size: 12px; }
-    .titlebar.titlebar-compact .titlebar-icon { width: 16px; height: 16px; margin-right: 6px; }
     .titlebar-menus { display: flex; flex-shrink: 0; -webkit-app-region: no-drag; }
     .titlebar-menu {
       -webkit-app-region: no-drag;
@@ -33,7 +31,6 @@
       opacity: 0.95;
     }
     .titlebar-menu:hover { background: rgba(128,128,128,0.3); opacity: 1; }
-    .titlebar.titlebar-compact .titlebar-menu { padding: 2px 8px; font-size: 12px; }
   </style>
 </head>
 <body>
@@ -51,12 +48,9 @@
       var theme = (params.get("theme") || "system").toLowerCase();
       var accent = params.get("accent") || "#1a73e8";
       var font = params.get("font") || "medium";
-      var compact = params.get("compact") === "true";
       var darkParam = params.get("dark");
       var root = document.documentElement;
       var body = document.body;
-      var tb = document.getElementById("tb");
-      if (compact) tb.classList.add("titlebar-compact");
       var isDark =
         darkParam === "1" || darkParam === "0"
           ? darkParam === "1"

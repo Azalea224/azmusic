@@ -1,0 +1,7 @@
+{
+  "name": "Sleep Timer",
+  "version": "1.0.0",
+  "description": "Adds a sleep timer to the player bar (15/30/45/60 min). Pauses playback when the timer expires.",
+  "main": "index.js",
+  "permissions": []
+}

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import type { AppearanceSettings } from "../../types";
-import { SettingCheckbox, SettingSelect, SettingColor } from "../SettingRow";
+import { SettingSelect, SettingColor } from "../SettingRow";
 import { SettingsSection } from "./SettingsSection";
 
 interface AppearanceSettingsProps {
@@ -22,28 +22,26 @@ const FONT_SIZE_OPTIONS = [
 
 export function AppearanceSettings({ settings, onChange }: AppearanceSettingsProps) {
   const [kdeAvailable, setKdeAvailable] = useState(false);
-  const [effectiveAccent, setEffectiveAccent] = useState(settings.accentColor);
+  const [kdeAccent, setKdeAccent] = useState<string | null>(null);
 
   const accentSource = settings.accentSource || "custom";
+  const effectiveAccent = accentSource === "kde" ? (kdeAccent ?? settings.accentColor) : settings.accentColor;
 
   useEffect(() => {
     window.electronAPI?.getKdeAccentAvailable?.().then(setKdeAvailable).catch(() => setKdeAvailable(false));
   }, []);
 
   useEffect(() => {
-    if (accentSource !== "kde") {
-      setEffectiveAccent(settings.accentColor);
-      return;
-    }
-    window.electronAPI?.getEffectiveAccentColor?.().then(setEffectiveAccent).catch(() => {
-      setEffectiveAccent(settings.accentColor);
+    if (accentSource !== "kde") return;
+    window.electronAPI?.getEffectiveAccentColor?.().then(setKdeAccent).catch(() => {
+      setKdeAccent(null);
     });
-  }, [accentSource, settings.accentColor]);
+  }, [accentSource]);
 
   useEffect(() => {
     if (accentSource !== "kde") return;
     const unsub = window.electronAPI?.onKdeAccentChanged?.(() => {
-      window.electronAPI?.getEffectiveAccentColor?.().then(setEffectiveAccent).catch(() => {});
+      window.electronAPI?.getEffectiveAccentColor?.().then(setKdeAccent).catch(() => {});
     });
     return () => {
       unsub?.();
@@ -91,11 +89,6 @@ export function AppearanceSettings({ settings, onChange }: AppearanceSettingsPro
         value={settings.fontSize}
         options={FONT_SIZE_OPTIONS}
         onChange={(v) => onChange({ ...settings, fontSize: v })}
-      />
-      <SettingCheckbox
-        label="Compact mode"
-        checked={settings.compactMode}
-        onChange={(v) => onChange({ ...settings, compactMode: v })}
       />
     </SettingsSection>
   );

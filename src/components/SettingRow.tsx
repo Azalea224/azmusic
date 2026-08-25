@@ -48,50 +48,6 @@ export function SettingSelect({ label, value, options, onChange }: SettingSelect
   );
 }
 
-export interface SettingTextProps {
-  label: string;
-  value: string;
-  onChange: (value: string) => void;
-  placeholder?: string;
-}
-
-export function SettingText({ label, value, onChange, placeholder }: SettingTextProps) {
-  return (
-    <label className="setting-row">
-      <span>{label}</span>
-      <input
-        type="text"
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        placeholder={placeholder}
-      />
-    </label>
-  );
-}
-
-export interface SettingNumberProps {
-  label: string;
-  value: number;
-  min?: number;
-  max?: number;
-  onChange: (value: number) => void;
-}
-
-export function SettingNumber({ label, value, min, max, onChange }: SettingNumberProps) {
-  return (
-    <label className="setting-row">
-      <span>{label}</span>
-      <input
-        type="number"
-        min={min}
-        max={max}
-        value={value}
-        onChange={(e) => onChange(parseInt(e.target.value, 10) || 0)}
-      />
-    </label>
-  );
-}
-
 export interface SettingColorProps {
   label: string;
   value: string;

@@ -20,7 +20,6 @@ export interface AppearanceSettings {
   /** "custom" uses accentColor; "kde" reads ~/.config/kdeglobals (Plasma) on Linux. */
   accentSource: "custom" | "kde";
   fontSize: string;
-  compactMode: boolean;
 }
 
 export interface DiscordSettings {

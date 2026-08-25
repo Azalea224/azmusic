@@ -95,7 +95,6 @@ body {
 }
 
 .setting-row input[type="text"],
-.setting-row input[type="number"],
 .setting-row select {
   flex: 1;
   min-width: 120px;

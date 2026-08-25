@@ -13,7 +13,6 @@ export const defaultSettings: AppSettings = {
     accentColor: "#b0b0b0",
     accentSource: "custom",
     fontSize: "medium",
-    compactMode: false,
   },
   discord: {
     enabled: false,

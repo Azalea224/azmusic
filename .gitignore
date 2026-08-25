@@ -12,16 +12,24 @@ dist
 dist-ssr
 *.local
 
+# Test / tool output
+coverage/
+*.tsbuildinfo
+.eslintcache
+
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json
 .idea
 .DS_Store
+Thumbs.db
 *.suo
 *.ntvs*
 *.njsproj
 *.sln
 *.sw?
+*.orig
+*.bak
 
 # Tool caches (electron / electron-builder; can exceed GitHub’s 100MB file limit)
 .cache/
@@ -35,3 +43,6 @@ release/
 *.pkg.tar.xz
 aur/
 aur-git/
+
+# Local AI agent guidance (per-machine, not for the repo)
+AGENTS.md

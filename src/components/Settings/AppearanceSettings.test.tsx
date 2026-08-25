@@ -33,7 +33,6 @@ describe("AppearanceSettings", () => {
     expect(screen.getByLabelText("Theme")).toBeInTheDocument();
     expect(screen.getByLabelText("Accent text colour")).toBeInTheDocument();
     expect(screen.getByLabelText("Font size")).toBeInTheDocument();
-    expect(screen.getByLabelText("Compact mode")).toBeInTheDocument();
   });
 
   it("calls onChange with updated theme when select changes", async () => {
@@ -76,14 +75,4 @@ describe("AppearanceSettings", () => {
     });
   });
 
-  it("calls onChange with updated compactMode when checkbox is toggled", async () => {
-    const user = userEvent.setup();
-    const onChange = vi.fn();
-    render(<AppearanceSettings settings={defaultSettings.appearance} onChange={onChange} />);
-    await user.click(screen.getByLabelText("Compact mode"));
-    expect(onChange).toHaveBeenCalledWith({
-      ...defaultSettings.appearance,
-      compactMode: true,
-    });
-  });
 });

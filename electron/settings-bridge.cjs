@@ -20,7 +20,6 @@ function fromPersisted(raw) {
       accentColor: String(a.accent_color ?? "#b0b0b0").trim(),
       accentSource: a.accent_source === "kde" ? "kde" : "custom",
       fontSize: ["small", "medium", "large"].includes(a.font_size) ? a.font_size : "medium",
-      compactMode: !!a.compact_mode,
     },
     discord: {
       enabled: d.enabled !== false,
@@ -56,7 +55,6 @@ function toPersisted(ui) {
       accent_color: String(a.accentColor ?? "#b0b0b0").trim(),
       accent_source: a.accentSource === "kde" ? "kde" : "custom",
       font_size: ["small", "medium", "large"].includes(a.fontSize) ? a.fontSize : "medium",
-      compact_mode: !!a.compactMode,
     },
     discord: {
       enabled: d.enabled !== false,

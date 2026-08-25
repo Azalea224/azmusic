@@ -8,13 +8,8 @@ const fetch = require("cross-fetch");
 const kdeAccent = require("./kde-accent.cjs");
 const { createDiscordPresence } = require("./discord-presence.cjs");
 
-const TITLEBAR_HEIGHT_NORMAL = 40;
-const TITLEBAR_HEIGHT_COMPACT = 28;
-
-function getTitlebarHeight() {
-  const s = getSettings();
-  return s.appearance.compact_mode ? TITLEBAR_HEIGHT_COMPACT : TITLEBAR_HEIGHT_NORMAL;
-}
+/** Fixed titlebar height matching common Electron apps (VSCode, Discord, Cursor). */
+const TITLEBAR_HEIGHT = 35;
 
 const isDev = process.env.NODE_ENV === "development" || !app.isPackaged;
 /** Delay (ms) before quitting to allow Discord RPC to disconnect. */
@@ -197,7 +192,6 @@ function getSettings() {
       accent_color: "#b0b0b0",
       accent_source: "custom",
       font_size: "medium",
-      compact_mode: false,
     },
     discord: {
       enabled: true,
@@ -249,7 +243,13 @@ function ensureDefaultPlugins() {
     fs.rmSync(pluginsDest, { recursive: true });
   }
   fs.mkdirSync(pluginsDest, { recursive: true });
-  const defaultPlugins = ["fine-volume-control", "Multi-Source Lyrics CC"];
+  const defaultPlugins = [
+    "fine-volume-control",
+    "Multi-Source Lyrics CC",
+    "playback-speed",
+    "picture-in-picture",
+    "sleep-timer",
+  ];
   const toCopy = isDev
     ? fs.readdirSync(pluginsSource).filter((n) => {
         const p = path.join(pluginsSource, n);
@@ -404,7 +404,7 @@ function buildAppearanceCss() {
   const theme = (a.theme || "system").toLowerCase();
   const fontScale = { small: "13px", medium: "14px", large: "16px" }[a.font_size || "medium"] || "14px";
   const lines = [];
-  lines.push("/* YTM appearance (accent, font-size, compact) */");
+  lines.push("/* YTM appearance (accent, font-size) */");
   lines.push(":root { --ytm-accent: " + accent + "; --ytm-font-size: " + fontScale + "; }");
   lines.push("html { font-size: " + fontScale + " !important; }");
   lines.push(
@@ -415,10 +415,6 @@ function buildAppearanceCss() {
   lines.push(
     "ytmusic-nav-bar .nav-bar-content a[active] { border-bottom-color: " + accent + " !important; }"
   );
-  if (a.compact_mode) {
-    lines.push("ytmusic-app-layout, #content { padding: 4px !important; }");
-    lines.push("ytmusic-nav-bar { min-width: 48px !important; }");
-  }
   if (theme === "light" || theme === "dark") {
     lines.push(
       "html { color-scheme: " +
@@ -486,13 +482,33 @@ function resolveTitlebarDark() {
   return nativeTheme.shouldUseDarkColors;
 }
 
+/** Titlebar + window-controls-overlay colours; both must match or the button strip stands out. */
+function getTitlebarColors() {
+  const dark = resolveTitlebarDark();
+  return dark
+    ? { color: "#303030", symbolColor: "#ececec" }
+    : { color: "#ebebeb", symbolColor: "#242424" };
+}
+
+/** Push current titlebar colours to the window background and WCO button strip. */
+function applyTitlebarOverlay() {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  const colors = getTitlebarColors();
+  try {
+    mainWindow.setBackgroundColor(colors.color);
+  } catch {}
+  if (process.platform === "darwin") return;
+  try {
+    mainWindow.setTitleBarOverlay(colors);
+  } catch {}
+}
+
 function getTitlebarUrl() {
   const s = getSettings();
   const params = new URLSearchParams({
     theme: s.appearance.theme || "system",
     accent: getEffectiveAccentColor(),
     font: s.appearance.font_size || "medium",
-    compact: String(!!s.appearance.compact_mode),
     dark: resolveTitlebarDark() ? "1" : "0",
   });
   const titlebarPath = path.join(__dirname, "titlebar.html");
@@ -501,7 +517,7 @@ function getTitlebarUrl() {
 
 function layoutViews() {
   if (!mainWindow || mainWindow.isDestroyed() || !titlebarView || !contentView) return;
-  const h = getTitlebarHeight();
+  const h = TITLEBAR_HEIGHT;
   const [w, height] = mainWindow.getSize();
   titlebarView.setBounds({ x: 0, y: 0, width: w, height: h });
   contentView.setBounds({ x: 0, y: h, width: w, height: Math.max(0, height - h) });
@@ -515,9 +531,9 @@ function createMainWindow() {
     minWidth: 400,
     minHeight: 300,
     icon: getIconPath(),
-    backgroundColor: resolveTitlebarDark() ? "#303030" : "#ebebeb",
+    backgroundColor: getTitlebarColors().color,
     titleBarStyle: "hidden",
-    titleBarOverlay: true,
+    titleBarOverlay: { ...getTitlebarColors(), height: TITLEBAR_HEIGHT },
     webPreferences: {
       contextIsolation: true,
       nodeIntegration: false,
@@ -625,6 +641,9 @@ function createSettingsWindow() {
       preload: path.join(__dirname, "preload-settings.cjs"),
       contextIsolation: true,
       nodeIntegration: false,
+      // preload-settings.cjs requires ./settings-bridge.cjs; sandboxed preloads
+      // can't require local modules (resolved against app root, fails).
+      sandbox: false,
     },
   });
   settingsWindow.setMenuBarVisibility(false);
@@ -743,11 +762,7 @@ if (!gotTheLock) {
   nativeTheme.on("updated", () => {
     const t = getSettings().appearance?.theme || "system";
     if (t !== "system") return;
-    if (mainWindow && !mainWindow.isDestroyed()) {
-      try {
-        mainWindow.setBackgroundColor(resolveTitlebarDark() ? "#303030" : "#ebebeb");
-      } catch {}
-    }
+    applyTitlebarOverlay();
     if (titlebarView && titlebarView.webContents && !titlebarView.webContents.isDestroyed()) {
       titlebarView.webContents.loadURL(getTitlebarUrl());
     }
@@ -774,6 +789,7 @@ if (!gotTheLock) {
     if (settingsWindow && !settingsWindow.isDestroyed()) {
       settingsWindow.webContents.send("settings-changed");
     }
+    applyTitlebarOverlay();
     if (titlebarView && titlebarView.webContents && !titlebarView.webContents.isDestroyed()) {
       titlebarView.webContents.loadURL(getTitlebarUrl());
     }
@@ -816,7 +832,7 @@ if (!gotTheLock) {
     if (!item || !item.submenu) return;
     const bounds = mainWindow.getBounds();
     const screenX = bounds.x + (typeof x === "number" ? x : 0);
-    const screenY = bounds.y + (typeof y === "number" ? y : getTitlebarHeight());
+    const screenY = bounds.y + (typeof y === "number" ? y : TITLEBAR_HEIGHT);
     item.submenu.popup({ window: mainWindow, x: Math.round(screenX), y: Math.round(screenY) });
   });
   });

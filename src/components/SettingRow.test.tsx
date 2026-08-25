@@ -5,8 +5,6 @@ import userEvent from "@testing-library/user-event";
 import {
   SettingCheckbox,
   SettingSelect,
-  SettingText,
-  SettingNumber,
   SettingColor,
   SettingTextarea,
 } from "./SettingRow";
@@ -111,51 +109,6 @@ describe("SettingSelect", () => {
     );
     await user.selectOptions(screen.getByRole("combobox"), "dark");
     expect(onChange).toHaveBeenCalledWith("dark");
-  });
-});
-
-describe("SettingText", () => {
-  it("renders label and input", () => {
-    const onChange = vi.fn();
-    render(
-      <SettingText label="Client ID" value="" onChange={onChange} />
-    );
-    expect(screen.getByLabelText("Client ID")).toBeInTheDocument();
-    expect(screen.getByRole("textbox")).toHaveValue("");
-  });
-
-  it("calls onChange when text is typed", async () => {
-    const user = userEvent.setup();
-    const onChange = vi.fn();
-    render(
-      <SettingText label="Client ID" value="" onChange={onChange} />
-    );
-    await user.type(screen.getByRole("textbox"), "abc");
-    expect(onChange).toHaveBeenCalledTimes(3);
-    expect(onChange).toHaveBeenLastCalledWith("c");
-  });
-});
-
-describe("SettingNumber", () => {
-  it("renders label and number input", () => {
-    const onChange = vi.fn();
-    render(
-      <SettingNumber label="Cache size" value={500} onChange={onChange} />
-    );
-    expect(screen.getByLabelText("Cache size")).toBeInTheDocument();
-    expect(screen.getByRole("spinbutton")).toHaveValue(500);
-  });
-
-  it("calls onChange with parsed number when value changes", async () => {
-    const user = userEvent.setup();
-    const onChange = vi.fn();
-    render(
-      <SettingNumber label="Cache size" value={500} onChange={onChange} min={0} max={2000} />
-    );
-    const input = screen.getByRole("spinbutton");
-    await user.clear(input);
-    await user.type(input, "100");
-    expect(onChange).toHaveBeenCalled();
   });
 });
 

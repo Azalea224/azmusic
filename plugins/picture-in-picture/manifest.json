@@ -1,0 +1,7 @@
+{
+  "name": "Picture in Picture",
+  "version": "1.0.0",
+  "description": "Adds a PiP toggle button to the player bar, floating the album art / video in an always-on-top window.",
+  "main": "index.js",
+  "permissions": []
+}
