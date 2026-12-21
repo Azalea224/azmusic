@@ -1,7 +1,0 @@
-{
-  "name": "Multi-Source Synced Lyrics",
-  "version": "2.0.0",
-  "description": "NetEase Cloud (default), LRCLIB fallback, and YouTube lyrics with karaoke-style sync and source selector.",
-  "main": "index.js",
-  "permissions": []
-}

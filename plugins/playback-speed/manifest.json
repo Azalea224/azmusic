@@ -1,7 +1,0 @@
-{
-  "name": "Playback Speed",
-  "version": "1.0.0",
-  "description": "Adds a playback speed button to the player bar. Click to cycle 0.75x–2x; persists across tracks and restarts.",
-  "main": "index.js",
-  "permissions": []
-}

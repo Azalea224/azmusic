@@ -1,8 +1,0 @@
-# Auto detect text files and normalize line endings
-* text=auto
-
-# Explicitly declare binary files (precompiled builds, assets)
-*.png binary
-*.AppImage binary
-*.exe binary
-*.blockmap binary
