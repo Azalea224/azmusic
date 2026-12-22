@@ -8,16 +8,16 @@ documented manual check.
 Some features cannot be copied literally into an app with no web page.
 Those rows say what replaces them.
 
-**Legend:** ⬜ not started · 🟨 logic done and tested, not yet wired into the
-app · ✅ done
+**Legend:** ⬜ not started · 🟨 built and tested, but either not yet wired
+into the app or not yet checked against the live service · ✅ done
 
 ## Playback and browsing
 
 | | Feature in the Electron app | In azmusic | Milestone |
 |---|---|---|---|
-| ⬜ | Search | Native search with suggestions | 1, 3 |
-| ⬜ | Play a track | yt-dlp + libmpv | 1 |
-| 🟨 | Queue, next, previous, repeat | Core queue and player | 2 |
+| 🟨 | Search | Song search works in the app; **not yet checked against live YouTube Music**. Suggestions and other result kinds follow | 1, 3 |
+| 🟨 | Play a track | libmpv playback works in the app with a local file; the yt-dlp step is **not yet checked against live YouTube** | 1 |
+| 🟨 | Queue, next, previous, repeat | Core queue and player; next and previous are in the player bar | 2 |
 | ⬜ | Radio and autoplay | `Provider::radio` | 2 |
 | ⬜ | Home and explore pages | Native pages | 3 |
 | ⬜ | Library: playlists, songs, albums, artists, history, likes | Native pages | 3 |
@@ -40,7 +40,7 @@ app · ✅ done
 | ⬜ | MPRIS: play, pause, next, previous, stop, raise, quit, metadata, position | Same, and seeking | 2 |
 | ⬜ | Global shortcut for Settings (`Ctrl+Shift+S`, fallback `Ctrl+Alt+S`) | Global shortcuts portal | 6 |
 | ⬜ | Custom title bar with File and View menus | System title bar by default; custom one optional | 4 |
-| ⬜ | Native Wayland | Qt on Wayland | 1 |
+| 🟨 | Native Wayland | Qt on Wayland; the AppImage bundles the Wayland plugins. Not yet tried on a Wayland session | 1 |
 | ⬜ | Developer tools toggle | Log viewer and diagnostics page | 4 |
 
 ## Discord
@@ -86,7 +86,7 @@ app · ✅ done
 
 | | Feature in the Electron app | In azmusic | Milestone |
 |---|---|---|---|
-| ⬜ | AppImage, x86_64 and arm64 | Same | 7 |
+| 🟨 | AppImage, x86_64 and arm64 | The x86_64 build works and plays audio; arm64 is untested | 7 |
 | ⬜ | Arch package | `PKGBUILD`, then AUR | 7 |
 | ⬜ | `.deb` and `.rpm` | **Dropped for 1.0** by the owner's decision; AppImage covers those systems | n/a |
 | ⬜ | Windows portable build | **Deferred** to after 1.0 | after 1.0 |

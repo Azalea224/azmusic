@@ -7,8 +7,9 @@
 //! needs, so everything here depends on behaviour YouTube can change without
 //! notice. The crate is laid out to contain that:
 //!
-//! - Catalogue, search and library calls (arriving in milestones 1 and 3)
-//!   go through the `ytmapi-rs` crate.
+//! - Catalogue, search and library calls go through the `ytmapi-rs` crate,
+//!   in the `catalog` module. Song search is there now; the rest arrives in
+//!   milestone 3.
 //! - Finding the audio stream is behind [`StreamResolver`], because it is the
 //!   part that breaks most often. The resolver shipped today runs the
 //!   external `yt-dlp` program ([`YtDlpResolver`]), which its own maintainers
@@ -17,14 +18,16 @@
 //!
 //! azmusic is not affiliated with or endorsed by YouTube or Google.
 
+mod catalog;
 mod ytdlp;
 
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use azmusic_model::{ProviderId, TrackId};
+use azmusic_model::{Item, ProviderId, SearchFilter, SearchQuery, SearchResults, Shelf, TrackId};
 use azmusic_provider::{
-    Capabilities, Playback, Provider, ProviderError, ResolveOptions, Result, StreamResolver,
+    Capabilities, Capability, Playback, Provider, ProviderError, ResolveOptions, Result,
+    StreamResolver,
 };
 
 pub use ytdlp::YtDlpResolver;
@@ -48,12 +51,13 @@ pub fn is_video_id(raw: &str) -> bool {
 
 /// The YouTube Music provider.
 ///
-/// For now it can only make a known track playable. Search, browsing and the
-/// library are added in milestones 1 and 3, and each appears in
-/// [`Provider::capabilities`] as it lands.
+/// For now it can search for songs, signed out, and make a track playable.
+/// Browsing, the library and signing in are added in milestone 3, and each
+/// appears in [`Provider::capabilities`] as it lands.
 pub struct YtMusicProvider {
     id: ProviderId,
     resolver: Arc<dyn StreamResolver>,
+    catalog: Arc<dyn catalog::CatalogSource>,
 }
 
 impl std::fmt::Debug for YtMusicProvider {
@@ -67,9 +71,17 @@ impl std::fmt::Debug for YtMusicProvider {
 impl YtMusicProvider {
     /// A provider that finds streams with `resolver`.
     pub fn new(resolver: Arc<dyn StreamResolver>) -> Self {
+        Self::with_catalog(resolver, Arc::new(catalog::Catalog::default()))
+    }
+
+    fn with_catalog(
+        resolver: Arc<dyn StreamResolver>,
+        catalog: Arc<dyn catalog::CatalogSource>,
+    ) -> Self {
         Self {
             id: ProviderId::new(PROVIDER_ID).expect("static id is valid"),
             resolver,
+            catalog,
         }
     }
 }
@@ -85,7 +97,27 @@ impl Provider for YtMusicProvider {
     }
 
     fn capabilities(&self) -> Capabilities {
-        Capabilities::none()
+        Capabilities::none().with(Capability::Search)
+    }
+
+    async fn search(&self, query: &SearchQuery) -> Result<SearchResults> {
+        // Only songs for now; albums, artists and playlists need pages to
+        // open them on, which arrive in milestone 3.
+        if !matches!(query.filter, None | Some(SearchFilter::Tracks)) {
+            return Err(ProviderError::Unsupported(Capability::Search));
+        }
+        let text = query.text.trim();
+        if text.is_empty() {
+            return Ok(SearchResults::default());
+        }
+        let tracks = self.catalog.search_songs(&self.id, text).await?;
+        Ok(SearchResults {
+            top: None,
+            shelves: vec![Shelf {
+                title: "Songs".into(),
+                items: tracks.into_iter().map(Item::Track).collect(),
+            }],
+        })
     }
 
     async fn playback(&self, track: &TrackId) -> Result<Playback> {
@@ -124,16 +156,84 @@ mod tests {
         }
     }
 
+    /// A catalogue that answers from memory.
+    #[derive(Debug)]
+    struct StubCatalog;
+
+    #[async_trait]
+    impl catalog::CatalogSource for StubCatalog {
+        async fn search_songs(
+            &self,
+            provider: &ProviderId,
+            text: &str,
+        ) -> Result<Vec<azmusic_model::Track>> {
+            let known = [
+                ("dQw4w9WgXcQ", "Paper Lanterns"),
+                ("abcdefghijk", "Low Tide"),
+            ];
+            Ok(known
+                .into_iter()
+                .filter(|(_, title)| title.to_lowercase().contains(&text.to_lowercase()))
+                .map(|(raw, title)| azmusic_model::Track {
+                    id: TrackId::new(provider.clone(), raw).unwrap(),
+                    title: title.to_owned(),
+                    artists: Vec::new(),
+                    album: None,
+                    duration: None,
+                    artwork: azmusic_model::Artwork::default(),
+                    explicit: false,
+                    like: azmusic_model::LikeStatus::Indifferent,
+                })
+                .collect())
+        }
+    }
+
+    fn offline_provider() -> YtMusicProvider {
+        YtMusicProvider::with_catalog(Arc::new(StubResolver), Arc::new(StubCatalog))
+    }
+
     #[tokio::test]
     async fn conforms_to_the_provider_rules() {
-        let provider = YtMusicProvider::new(Arc::new(StubResolver));
+        let provider = offline_provider();
         let known: TrackId = "ytmusic:dQw4w9WgXcQ".parse().expect("valid id");
         check_conformance(&provider, &known).await;
     }
 
     #[tokio::test]
+    async fn search_returns_one_shelf_of_songs() {
+        let provider = offline_provider();
+        let results = provider
+            .search(&SearchQuery::new(" lantern "))
+            .await
+            .unwrap();
+        let titles: Vec<_> = results.tracks().map(|t| t.title.as_str()).collect();
+        assert_eq!(titles, ["Paper Lanterns"]);
+        assert_eq!(results.shelves.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn an_empty_search_asks_nothing_and_finds_nothing() {
+        let provider = offline_provider();
+        let results = provider.search(&SearchQuery::new("   ")).await.unwrap();
+        assert_eq!(results.tracks().count(), 0);
+    }
+
+    #[tokio::test]
+    async fn searching_for_other_kinds_is_not_supported_yet() {
+        let provider = offline_provider();
+        let query = SearchQuery {
+            text: "lantern".into(),
+            filter: Some(SearchFilter::Albums),
+        };
+        assert!(matches!(
+            provider.search(&query).await,
+            Err(ProviderError::Unsupported(Capability::Search))
+        ));
+    }
+
+    #[tokio::test]
     async fn refuses_ids_that_are_not_video_ids() {
-        let provider = YtMusicProvider::new(Arc::new(StubResolver));
+        let provider = offline_provider();
         for raw in ["--exec=rm", "a b", "x", "../../etc/passwd"] {
             let id = TrackId::new(provider.id().clone(), raw).expect("non-empty");
             assert!(

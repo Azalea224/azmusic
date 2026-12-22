@@ -3,7 +3,8 @@
 A native desktop music client for Linux. It plays YouTube Music, and is
 built so themes, plugins and other music services can be added.
 
-> **Status: early development.** Nothing is usable for listening yet. The
+> **Status: early development.** Search and playback are built but not yet
+> checked against live YouTube Music, so expect them not to work. The
 > [roadmap](https://github.com/Azalea224/azmusic/blob/main/ROADMAP.md) shows
 > what lands when.
 

@@ -7,14 +7,20 @@ Electron app could**, tracked row by row in the
 `0.x` alphas.
 
 There are no dates here on purpose. Milestones finish when their exit check
-passes.
+passes. ✅ is done, 🟨 is in progress, ⬜ is not started.
+
+**Where milestone 1 stands:** the interface, the core and libmpv playback
+work together, shown with a made-up catalogue (`azmusic --demo`). Search
+against YouTube Music and stream resolving with yt-dlp are written and
+unit-tested but have **not been run against the live service yet**. That
+check, and the interface toolkit review, are what remain.
 
 ## Milestones to 1.0
 
 | | Milestone | What you get | Done when |
 |---|---|---|---|
 | ✅ | **0. Foundation** | Workspace, licence, CI, docs, a first window | CI is green on a building workspace |
-| ⬜ | **1. Walking skeleton** | Search for a track and hear it: real YouTube Music search, yt-dlp, libmpv, a list in the window | The interface toolkit passes its [go/no-go review](docs/src/adr/0002-ui-toolkit.md); an AppImage builds in CI |
+| 🟨 | **1. Walking skeleton** | Search for a track and hear it: real YouTube Music search, yt-dlp, libmpv, a list in the window | The interface toolkit passes its [go/no-go review](docs/src/adr/0002-ui-toolkit.md); an AppImage builds in CI |
 | ⬜ | **2. Player core** | Queue, radio, MPRIS, tray, settings on disk, single instance, deep links | Media keys and lock-screen controls work |
 | ⬜ | **3. Account and library** | Sign in with browser cookies; home, explore, library, album, artist and playlist pages; likes; history; playlist editing | It is usable as a daily player when signed in |
 | ⬜ | **4. Theming and settings** | User themes with live reload, system and KDE accent, font size, the full settings window, import of Electron settings | A theme file edited on disk restyles the running app |

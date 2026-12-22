@@ -1,6 +1,7 @@
 # User guide
 
-> **Status:** azmusic cannot play music yet. This guide describes how it will
+> **Status:** searching for a song and playing it is built but not yet
+> checked against live YouTube Music. This guide describes how azmusic will
 > work at 1.0 and is filled in as each milestone lands.
 
 azmusic is a music player for YouTube Music that runs as a normal desktop

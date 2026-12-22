@@ -4,8 +4,9 @@ A native desktop music client for Linux, written in Rust with a Qt Quick
 interface. It plays YouTube Music today and is built so other services can be
 added as plugins.
 
-> **Status: early development.** The foundation is in place and nothing is
-> usable for listening yet. See the [roadmap](ROADMAP.md) for what lands when.
+> **Status: early development.** Searching for a song and playing it is
+> built, but has not been checked against live YouTube Music yet, so expect
+> it not to work. See the [roadmap](ROADMAP.md) for what lands when.
 > If you want something that works today, the Electron app this project
 > replaces lives at [Azalea224/youtubemusic](https://github.com/Azalea224/youtubemusic).
 
@@ -41,7 +42,8 @@ sudo apt install rustup qt6-base-dev qt6-declarative-dev qt6-declarative-dev-too
     qml6-module-qtquick-controls qml6-module-qtquick-layouts \
     qml6-module-qtquick-templates qml6-module-qtquick-window libmpv-dev yt-dlp clang
 
-cargo run
+cargo run             # against YouTube Music
+cargo run -- --demo   # against a made-up catalogue, no network needed
 ```
 
 If Qt's `qmake` is not on your `PATH` under that name, point the build at it:

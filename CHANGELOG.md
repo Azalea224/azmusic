@@ -12,7 +12,10 @@ From the first tagged release this file is generated from commit messages by
 ### Added
 
 - The native rewrite: a Cargo workspace with the core, provider, audio,
-  theme, plugin and interface crates, and a first window.
+  theme, plugin and interface crates.
+- Search for songs, a results list and a player bar.
+- Playback through libmpv.
+- `--demo`, which runs the interface against a made-up catalogue.
 
 ### Changed
 

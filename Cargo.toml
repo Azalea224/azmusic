@@ -40,6 +40,8 @@ url = "2"
 # The Qt seam. Pinned exactly: CXX-Qt is pre-1.0 and changes between minors.
 # See docs/src/adr/0002-ui-toolkit.md before touching these.
 libc = "0.2"
+# TLS through the system's OpenSSL, the same library Qt and mpv already use.
+ytmapi-rs = { version = "0.4.0", default-features = false, features = ["native-tls", "simplified-queries"] }
 libmpv2 = { version = "7.0.1", default-features = false }
 cxx = "1.0.176"
 cxx-qt = "=0.10.0"

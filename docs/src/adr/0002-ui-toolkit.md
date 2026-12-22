@@ -65,3 +65,18 @@ client of the App API, switching costs the interface crate and nothing else.
 - Milestone 0 confirmed the basic arrangement works: a library crate
   exports the QML module, and the executable links it with
   `cxx_qt::init_crate!`.
+
+## Interim review, milestone 1
+
+Written when the first real screen existed: search, a results list and a
+player bar. It is interim because one criterion needs real hardware.
+
+| Criterion | Finding |
+|---|---|
+| 1. A 10,000-track list scrolls smoothly | **Open.** A 10,000-row model loads at once and scrolls correctly (`azmusic --demo`, search "track"), with rows created only for what is visible. Smoothness has only been seen with software rendering in a virtual machine and must be judged on a real laptop. |
+| 2. Async results reach QML without blocking, by documented API | **Met.** `qt_thread().queue(...)` from a Tokio task, in `search.rs` and `player.rs`. |
+| 3. CI builds from clean in under 15 minutes; an AppImage starts elsewhere | **Partly met.** CI takes about 10 minutes cold and 4 cached. The AppImage builds, bundles Qt and libmpv, starts and plays; it has not been started on a second distribution. |
+| 4. No workaround that must be redone at each update | **Met so far.** Three things to know, none of them recurring work: sizes are exposed as `f64` and bridge objects as QML singletons, because `qmllint` cannot check `i32` properties or CXX-Qt types used as plain child objects; and a property declared read-only gets no Rust setter. |
+
+Nothing so far argues for switching. The decision stands unless criterion
+1 fails on real hardware.
