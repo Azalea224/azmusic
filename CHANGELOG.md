@@ -17,6 +17,7 @@ From the first tagged release this file is generated from commit messages by
 - Playback through libmpv.
 - `--demo`, which runs the interface against a made-up catalogue.
 - `install.fish`, which builds and installs azmusic on Arch Linux.
+- An `azmusic-git` `PKGBUILD` that builds the latest commit.
 - An application icon: an azalea blossom.
 
 ### Changed

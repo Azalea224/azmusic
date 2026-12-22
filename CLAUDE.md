@@ -133,7 +133,9 @@ Things that cost time once and are not obvious from the code:
   them). Contributors sign off with `git commit -s` (DCO).
 - **GitHub Actions are pinned by commit SHA.** Publishing workflows are gated
   behind repository variables (`docs/src/maintainers/ci.md`).
-- **Platforms:** Linux only, shipped as an AppImage and an Arch `PKGBUILD`.
-  The `PKGBUILD` needs `-ffat-lto-objects` to link under makepkg's LTO flags.
+- **Platforms:** Linux only, shipped as an AppImage and Arch `PKGBUILD`s
+  (`packaging/arch/azmusic` for tags, `azmusic-git` for the latest commit;
+  keep the two in step). They need `-ffat-lto-objects` to link under
+  makepkg's LTO flags.
 - The application icon must stay original artwork (no service's logo), and
   azmusic must not present itself as affiliated with YouTube or Google.

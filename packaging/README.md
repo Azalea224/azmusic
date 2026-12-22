@@ -4,7 +4,8 @@
 |---|---|
 | `linux/` | The desktop entry, AppStream metadata and icon every package installs |
 | `appimage/` | `build.sh`, which turns a release build into an AppImage |
-| `arch/` | The `PKGBUILD` for Arch Linux |
+| `arch/azmusic/` | The Arch `PKGBUILD` for tagged releases |
+| `arch/azmusic-git/` | The Arch `PKGBUILD` that builds the latest commit. Its twin: keep the two in step |
 
 The icon is an azalea blossom, drawn for azmusic. It must stay an original
 design: the Electron app's icon was the YouTube Music logo, which azmusic

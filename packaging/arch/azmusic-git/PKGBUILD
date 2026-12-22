@@ -1,18 +1,18 @@
 # Maintainer: Azalea224 <https://github.com/Azalea224>
 #
-# Builds azmusic from a tagged release against the system's Qt, mpv and
-# OpenSSL, following the Arch Rust package guidelines.
+# Builds azmusic from the latest commit on the main branch, against the
+# system's Qt, mpv and OpenSSL, following the Arch Rust and VCS package
+# guidelines. Keep it in step with ../azmusic/PKGBUILD.
 #
-# Status: a skeleton. It has not been built with makepkg yet, and no tag
-# exists for it to download. It is completed and tested in milestone 7; see
-# docs/src/maintainers/releasing.md. Publication to the AUR follows 1.0.
+# While the repository is private, makepkg needs your git credentials to
+# clone it. To use SSH, or a checkout you already have, change `source`:
+#   source=("$pkgname::git+ssh://git@github.com/Azalea224/azmusic.git")
+#   source=("$pkgname::git+file:///path/to/your/azmusic")
 
-pkgname=azmusic
-_pkgver=0.1.0-alpha.0
-# pkgver may not contain a hyphen.
-pkgver=${_pkgver//-/_}
+pkgname=azmusic-git
+pkgver=0.1.0.alpha.0.r50.gade5803
 pkgrel=1
-pkgdesc='Native desktop music client with themes and sandboxed plugins'
+pkgdesc='Native desktop music client with themes and sandboxed plugins (development version)'
 arch=('x86_64' 'aarch64')
 url='https://github.com/Azalea224/azmusic'
 license=('GPL-3.0-or-later')
@@ -26,23 +26,40 @@ depends=(
   'qt6-declarative'
   'yt-dlp'
 )
-makedepends=('cargo')
+makedepends=('cargo' 'git')
 optdepends=(
   'deno: the JavaScript runtime yt-dlp needs for YouTube'
   'qt6-wayland: run natively on Wayland'
 )
-source=("$pkgname-$_pkgver.tar.gz::$url/archive/refs/tags/v$_pkgver.tar.gz")
-# Replaced with the real checksum at each release.
+provides=('azmusic')
+conflicts=('azmusic')
+source=("$pkgname::git+$url.git")
 sha256sums=('SKIP')
 
+pkgver() {
+  cd "$pkgname"
+  local described
+  if described=$(git describe --long --tags --abbrev=7 --match 'v*' 2>/dev/null); then
+    # v1.2.3-14-gabc1234 becomes 1.2.3.r14.gabc1234
+    printf '%s' "$described" | sed 's/^v//;s/\([^-]*-g\)/r\1/;s/-/./g'
+  else
+    # Nothing is tagged yet: the version in Cargo.toml, then the number of
+    # commits and the commit id.
+    printf '%s.r%s.g%s' \
+      "$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1 | tr - .)" \
+      "$(git rev-list --count HEAD)" \
+      "$(git rev-parse --short=7 HEAD)"
+  fi
+}
+
 prepare() {
-  cd "$pkgname-$_pkgver"
+  cd "$pkgname"
   export RUSTUP_TOOLCHAIN=stable
   cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
 }
 
 build() {
-  cd "$pkgname-$_pkgver"
+  cd "$pkgname"
   export RUSTUP_TOOLCHAIN=stable
   export CARGO_TARGET_DIR=target
   export QMAKE=/usr/bin/qmake6
@@ -55,7 +72,7 @@ build() {
 }
 
 check() {
-  cd "$pkgname-$_pkgver"
+  cd "$pkgname"
   export RUSTUP_TOOLCHAIN=stable
   export CARGO_TARGET_DIR=target
   # The interface crates need a display; everything else is tested here.
@@ -63,7 +80,7 @@ check() {
 }
 
 package() {
-  cd "$pkgname-$_pkgver"
+  cd "$pkgname"
   local id=io.github.azalea224.azmusic
   install -Dm755 target/release/azmusic "$pkgdir/usr/bin/azmusic"
   install -Dm644 "packaging/linux/$id.desktop" \

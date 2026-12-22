@@ -32,8 +32,9 @@ request and check the result.
 5. **Test the draft.** Download each AppImage and run through the manual
    checks below.
 6. **Publish the draft.**
-7. **Update `packaging/arch/PKGBUILD`**: set `pkgver` and the checksum, and
-   build it once with `makepkg`.
+7. **Update `packaging/arch/azmusic/PKGBUILD`**: set `pkgver` and the
+   checksum, and build it once with `makepkg`. Carry any change to how it
+   builds over to `packaging/arch/azmusic-git/PKGBUILD`, its twin.
 
 ## Manual checks before publishing
 

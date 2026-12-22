@@ -18,7 +18,8 @@ Qt must be rebuilt for each distribution release.
 
 - **AppImage** for x86_64 and aarch64, bundling Qt and libmpv, built with
   linuxdeploy and its Qt plugin on the oldest supported Ubuntu LTS runner.
-- **Arch `PKGBUILD`** in `packaging/arch/`, using system Qt and mpv.
+- **Arch `PKGBUILD`s** in `packaging/arch/`, one for tagged releases and
+  one (`azmusic-git`) for the latest commit, using system Qt and mpv.
   Publication to the AUR follows 1.0.
 - **No `.deb`, `.rpm`, Flatpak, Windows or macOS builds before 1.0.**
 - **yt-dlp is not bundled.** It is a dependency in the `PKGBUILD`, and the

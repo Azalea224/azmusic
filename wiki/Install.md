@@ -41,6 +41,7 @@ If the build cannot find Qt, tell it where `qmake` is:
 
 - **AppImage** for x86_64 and aarch64, from the
   [releases page](https://github.com/Azalea224/azmusic/releases)
-- **Arch**: `makepkg -si` in `packaging/arch/`; an AUR package after 1.0
+- **Arch**: `makepkg -si` in `packaging/arch/azmusic/` (or `azmusic-git/` for
+  the latest commit, which works today); an AUR package after 1.0
 
 Flatpak and Windows are planned after 1.0.

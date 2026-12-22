@@ -87,6 +87,6 @@ into the app or not yet checked against the live service · ✅ done
 | | Feature in the Electron app | In azmusic | Milestone |
 |---|---|---|---|
 | 🟨 | AppImage, x86_64 and arm64 | The x86_64 build works and plays audio; arm64 is untested | 7 |
-| ⬜ | Arch package | `PKGBUILD`, then AUR | 7 |
+| 🟨 | Arch package | The `azmusic-git` `PKGBUILD` builds, tests and packages with makepkg. The release `PKGBUILD` waits for a tag; then AUR | 7 |
 | ⬜ | `.deb` and `.rpm` | **Dropped for 1.0** by the owner's decision; AppImage covers those systems | n/a |
 | ⬜ | Windows portable build | **Deferred** to after 1.0 | after 1.0 |

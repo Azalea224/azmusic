@@ -34,12 +34,18 @@ first), builds it, and installs it for your user under `~/.local`, with a
 launcher entry. `./install.fish --uninstall` removes it again, and
 `./install.fish --help` lists the options.
 
-A `PKGBUILD` is kept under `packaging/arch/` for releases:
+To have pacman manage it instead, build the development package. It tracks
+the latest commit and replaces itself with `azmusic` once releases exist:
 
 ```bash
-cd azmusic/packaging/arch
+cd azmusic/packaging/arch/azmusic-git
 makepkg -si
 ```
+
+While the repository is private, makepkg needs your git credentials to
+clone it; the top of that `PKGBUILD` shows how to point it at SSH or at a
+checkout you already have. `packaging/arch/azmusic/` holds the `PKGBUILD`
+for tagged releases.
 
 An AUR package is planned after 1.0.
 
