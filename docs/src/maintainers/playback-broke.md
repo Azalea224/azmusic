@@ -77,5 +77,6 @@ it checks search only.
 | "sign in to use this" | YouTube wants proof it is not talking to a bot, or the track is age-restricted; signing in resolves both. The log line "yt-dlp could not find the stream" carries yt-dlp's own message, which says which |
 | "the service is rate limiting requests" | Too many requests from one address; wait |
 | "this track cannot be played" | Region lock, age gate, removed, or needs Premium |
+| "could not play the stream: the stream could not be opened", on every track | mpv asked for the stream and was refused (HTTP 403). YouTube refuses a new stream address for a few seconds, until the time yt-dlp reports as `available_at`; the resolver waits for it (`ytdlp.rs`). Check that yt-dlp still reports that field and that the wait still happens (`AZMUSIC_LOG=debug` shows "waiting for the stream to become available") |
 | "could not run yt-dlp" | yt-dlp is not installed or not where Settings says |
 | Search works but nothing plays, on a fresh install | yt-dlp has no JavaScript runtime. Current versions need one for YouTube: install Deno, or put `--js-runtimes node` in yt-dlp's own configuration file. See yt-dlp's [EJS page](https://github.com/yt-dlp/yt-dlp/wiki/EJS) |

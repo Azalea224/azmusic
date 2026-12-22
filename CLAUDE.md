@@ -94,6 +94,9 @@ without notice, and none of it can be exercised from CI.
 - Streams come from the external `yt-dlp` program (`ytdlp.rs`). It is not
   bundled on purpose, so users can update it without an azmusic release. Ids are
   validated (`is_video_id`) before reaching its command line.
+- A stream address is refused (HTTP 403, shown as "the stream could not be
+  opened") until the time yt-dlp reports as `available_at`, a few seconds
+  after resolving. `YtDlpResolver::resolve` waits for it; keep that wait.
 - YouTube refuses stream requests from hosting-provider addresses ("confirm
   you're not a bot", shown as "sign in to use this"), so resolving cannot be
   verified from a cloud machine. Say so rather than claiming it works.

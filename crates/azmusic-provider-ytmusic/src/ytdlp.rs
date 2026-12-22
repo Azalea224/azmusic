@@ -3,9 +3,16 @@
 
 //! Resolving streams by running `yt-dlp`.
 //!
-//! STATUS: the command line and the output parsing are covered by tests
-//! against a recorded sample, but this has not yet been run against live
-//! YouTube from this codebase. That check is the first task of milestone 1.
+//! The command line and the output parsing are covered by tests against a
+//! recorded sample. Whether it works against live YouTube can only be checked
+//! from a home connection: `just probe "a song"`.
+//!
+//! A stream address is not usable the moment YouTube issues it. For a
+//! listener who is not signed in to a paid account, YouTube answers "403
+//! Forbidden" until the advert that would have played first could have been
+//! skipped, typically five seconds. yt-dlp reports that moment as
+//! `available_at` and its own downloader sleeps until then; so does
+//! [`YtDlpResolver::resolve`], so the stream it returns can be opened at once.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -22,6 +29,10 @@ use tokio::process::Command;
 use url::Url;
 
 use crate::{is_video_id, watch_url};
+
+/// The longest `resolve` waits for a stream to become available. Far above
+/// the few seconds YouTube asks for, so only a nonsensical time is cut short.
+const MAX_AVAILABILITY_WAIT: Duration = Duration::from_secs(120);
 
 /// Finds audio streams by running the `yt-dlp` program.
 #[derive(Debug, Clone)]
@@ -131,8 +142,24 @@ impl StreamResolver for YtDlpResolver {
             );
             return Err(error);
         }
-        parse_output(&output.stdout)
+        let resolved = parse_output(&output.stdout)?;
+        if let Some(wait) = time_until(resolved.available_at, SystemTime::now()) {
+            tracing::debug!(
+                %track,
+                seconds = wait.as_secs_f32(),
+                "waiting for the stream to become available"
+            );
+            tokio::time::sleep(wait).await;
+        }
+        Ok(resolved.stream)
     }
+}
+
+/// How long to wait before a stream that becomes usable at `available_at`
+/// can be opened, if at all.
+fn time_until(available_at: Option<SystemTime>, now: SystemTime) -> Option<Duration> {
+    let wait = available_at?.duration_since(now).ok()?;
+    (!wait.is_zero()).then(|| wait.min(MAX_AVAILABILITY_WAIT))
 }
 
 fn not_runnable(program: &std::path::Path, error: &std::io::Error) -> ProviderError {
@@ -206,6 +233,7 @@ struct Dump {
     http_headers: BTreeMap<String, String>,
     acodec: Option<String>,
     abr: Option<f64>,
+    available_at: Option<f64>,
     duration: Option<f64>,
     /// Present instead of the top-level fields in some yt-dlp versions.
     #[serde(default)]
@@ -219,14 +247,30 @@ struct Download {
     http_headers: BTreeMap<String, String>,
     acodec: Option<String>,
     abr: Option<f64>,
+    available_at: Option<f64>,
 }
 
-fn parse_output(stdout: &[u8]) -> Result<StreamDescriptor> {
+/// What one yt-dlp run found.
+#[derive(Debug)]
+struct Resolved {
+    stream: StreamDescriptor,
+    /// When the service starts serving the stream; before that it refuses
+    /// requests for it. `None` when yt-dlp did not say, which means now.
+    available_at: Option<SystemTime>,
+}
+
+fn parse_output(stdout: &[u8]) -> Result<Resolved> {
     let dump: Dump = serde_json::from_slice(stdout)
         .map_err(|e| ProviderError::Incompatible(format!("unreadable yt-dlp output: {e}")))?;
     let fallback = dump.requested_downloads.into_iter().next();
-    let (url, headers, codec, abr) = match (dump.url, fallback) {
-        (Some(url), _) => (url, dump.http_headers, dump.acodec, dump.abr),
+    let (url, headers, codec, abr, available_at) = match (dump.url, fallback) {
+        (Some(url), _) => (
+            url,
+            dump.http_headers,
+            dump.acodec,
+            dump.abr,
+            dump.available_at,
+        ),
         (
             None,
             Some(Download {
@@ -234,8 +278,9 @@ fn parse_output(stdout: &[u8]) -> Result<StreamDescriptor> {
                 http_headers,
                 acodec,
                 abr,
+                available_at,
             }),
-        ) => (url, http_headers, acodec, abr),
+        ) => (url, http_headers, acodec, abr, available_at),
         _ => {
             return Err(ProviderError::Incompatible(
                 "yt-dlp output has no stream URL".into(),
@@ -243,7 +288,10 @@ fn parse_output(stdout: &[u8]) -> Result<StreamDescriptor> {
         }
     };
     let expires_at = expiry_of(&url);
-    Ok(StreamDescriptor {
+    let available_at = available_at
+        .and_then(|seconds| Duration::try_from_secs_f64(seconds).ok())
+        .map(|since_epoch| UNIX_EPOCH + since_epoch);
+    let stream = StreamDescriptor {
         url,
         headers,
         codec: codec.filter(|c| c != "none"),
@@ -255,6 +303,10 @@ fn parse_output(stdout: &[u8]) -> Result<StreamDescriptor> {
             .filter(|d| d.is_finite() && *d > 0.0)
             .map(Duration::from_secs_f64),
         expires_at,
+    };
+    Ok(Resolved {
+        stream,
+        available_at,
     })
 }
 
@@ -311,7 +363,11 @@ mod tests {
             "abr": 129.6,
             "ext": "webm"
         }"#;
-        let stream = parse_output(json).expect("parses");
+        let Resolved {
+            stream,
+            available_at,
+        } = parse_output(json).expect("parses");
+        assert_eq!(available_at, None);
         assert!(stream.url.contains("itag=251"));
         assert_eq!(
             stream.headers.get("User-Agent").map(String::as_str),
@@ -330,12 +386,50 @@ mod tests {
     #[test]
     fn falls_back_to_requested_downloads() {
         let json = br#"{ "duration": 60, "requested_downloads": [
-            { "url": "https://example.googlevideo.com/a", "acodec": "mp4a.40.2", "abr": 128 }
+            { "url": "https://example.googlevideo.com/a", "acodec": "mp4a.40.2", "abr": 128,
+              "available_at": 1797936159 }
         ] }"#;
-        let stream = parse_output(json).expect("parses");
+        let Resolved {
+            stream,
+            available_at,
+        } = parse_output(json).expect("parses");
         assert_eq!(stream.url, "https://example.googlevideo.com/a");
         assert_eq!(stream.codec.as_deref(), Some("mp4a.40.2"));
         assert_eq!(stream.expires_at, None);
+        assert_eq!(
+            available_at,
+            Some(UNIX_EPOCH + Duration::from_secs(1_797_936_159))
+        );
+    }
+
+    #[test]
+    fn reads_when_the_stream_becomes_available() {
+        let at = |json: &[u8]| parse_output(json).expect("parses").available_at;
+        assert_eq!(
+            at(br#"{ "url": "https://example.googlevideo.com/a", "available_at": 1797936159 }"#),
+            Some(UNIX_EPOCH + Duration::from_secs(1_797_936_159))
+        );
+        // A time that makes no sense is the same as none.
+        assert_eq!(
+            at(br#"{ "url": "https://example.googlevideo.com/a", "available_at": -5 }"#),
+            None
+        );
+        assert_eq!(
+            at(br#"{ "url": "https://example.googlevideo.com/a", "available_at": null }"#),
+            None
+        );
+    }
+
+    #[test]
+    fn waits_only_for_a_time_still_to_come() {
+        let now = UNIX_EPOCH + Duration::from_secs(1_000);
+        let after = |seconds| Some(now + Duration::from_secs(seconds));
+        assert_eq!(time_until(after(5), now), Some(Duration::from_secs(5)));
+        assert_eq!(time_until(after(0), now), None);
+        assert_eq!(time_until(Some(now - Duration::from_secs(3)), now), None);
+        assert_eq!(time_until(None, now), None);
+        // A time absurdly far off is not waited out in full.
+        assert_eq!(time_until(after(86_400), now), Some(MAX_AVAILABILITY_WAIT));
     }
 
     #[test]

@@ -10,29 +10,31 @@ There are no dates here on purpose. Milestones finish when their exit check
 passes. ✅ is done, 🟨 is in progress, ⬜ is not started.
 
 **Where milestone 1 stands** (22 December 2026): the interface, the core
-and libmpv playback work together, shown with a made-up catalogue
-(`azmusic --demo`), and song search works against live YouTube Music, in
-the app, on a real desktop.
+and libmpv playback work together, and a YouTube Music track can be
+searched for, picked and **heard**, in the app, on a real desktop and a
+home connection.
 
-What remains is **hearing a YouTube Music track**. Finding the stream with
-yt-dlp is written and unit-tested but has not succeeded yet:
+Two things stood in the way of hearing a track, and both still shape how
+playback behaves:
 
 - From a hosted machine YouTube refuses it outright ("confirm you're not a
   bot"), so it cannot be settled from CI or a cloud session.
-- The first try on a home machine was refused too, shown as "sign in to use
-  this". Which of yt-dlp's reasons it was is not known yet. Since then the
-  app logs yt-dlp's own words (`yt-dlp could not find the stream`), and
-  `just probe "a song"` prints them.
+- YouTube refuses a stream address for the first seconds after issuing it,
+  which the app showed as "the stream could not be opened". yt-dlp reports
+  when the address becomes usable (`available_at`) and the resolver now
+  waits for it. Without sign-in, starting a track therefore takes about ten
+  seconds: four or so for yt-dlp and five for that wait.
 
-Next steps, in order:
+What remains is to look at the interface on real hardware for the toolkit
+review in decision record 2, and close the milestone.
 
-1. Run `just probe "a song"` on a home connection and read what yt-dlp said.
-2. If it is the bot check: confirm yt-dlp has a JavaScript runtime (deno),
-   try without a VPN, then try `--cookies-from-browser <browser>` in
-   yt-dlp's own configuration file, which azmusic honours. If cookies are
-   what it takes, sign-in (milestone 3) moves ahead of milestone 2.
-3. Once a track plays, look at the interface on real hardware for the
-   toolkit review in decision record 2, and close the milestone.
+If YouTube starts answering with the bot check on a home connection ("sign
+in to use this"; the log line `yt-dlp could not find the stream` and
+`just probe "a song"` carry yt-dlp's own words): confirm yt-dlp has a
+JavaScript runtime (deno), try without a VPN, then try
+`--cookies-from-browser <browser>` in yt-dlp's own configuration file,
+which azmusic honours. If cookies become what it takes, sign-in
+(milestone 3) moves ahead of milestone 2.
 
 ## Milestones to 1.0
 
