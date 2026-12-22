@@ -1,0 +1,92 @@
+# Parity checklist
+
+Version 1.0 is the release where azmusic does everything the Electron app
+(0.4.0-beta) did. This table is the definition of "everything". A row is
+ticked when the feature works in a release build and has a test or a
+documented manual check.
+
+Some features cannot be copied literally into an app with no web page.
+Those rows say what replaces them.
+
+**Legend:** ⬜ not started · 🟨 logic done and tested, not yet wired into the
+app · ✅ done
+
+## Playback and browsing
+
+| | Feature in the Electron app | In azmusic | Milestone |
+|---|---|---|---|
+| ⬜ | Search | Native search with suggestions | 1, 3 |
+| ⬜ | Play a track | yt-dlp + libmpv | 1 |
+| 🟨 | Queue, next, previous, repeat | Core queue and player | 2 |
+| ⬜ | Radio and autoplay | `Provider::radio` | 2 |
+| ⬜ | Home and explore pages | Native pages | 3 |
+| ⬜ | Library: playlists, songs, albums, artists, history, likes | Native pages | 3 |
+| ⬜ | Album, artist and playlist pages | Native pages | 3 |
+| ⬜ | Like and dislike | `Provider::rate` | 3 |
+| ⬜ | Create and edit playlists | `Provider::playlist_add` and friends | 3 |
+| ⬜ | Sign in on Google's page | **Replaced:** import cookies from a browser or a cookies file | 3 |
+| ⬜ | Music videos | **Deferred:** audio only at 1.0, video afterwards | after 1.0 |
+| ✅ | Network and in-page ad blocking | **Not needed:** the audio azmusic plays has no ads | n/a |
+
+## Window and system
+
+| | Feature in the Electron app | In azmusic | Milestone |
+|---|---|---|---|
+| ⬜ | Tray icon with Show, Settings, Quit | StatusNotifierItem tray | 2 |
+| ⬜ | Close to tray; start minimised | Same | 2, 6 |
+| ⬜ | Launch at login | Autostart through the desktop portal | 6 |
+| ⬜ | Single instance; second launch focuses the window | D-Bus name | 2 |
+| 🟨 | `youtubemusic://open?url=` links | Kept, plus `azmusic://`. Parsing is done | 2 |
+| ⬜ | MPRIS: play, pause, next, previous, stop, raise, quit, metadata, position | Same, and seeking | 2 |
+| ⬜ | Global shortcut for Settings (`Ctrl+Shift+S`, fallback `Ctrl+Alt+S`) | Global shortcuts portal | 6 |
+| ⬜ | Custom title bar with File and View menus | System title bar by default; custom one optional | 4 |
+| ⬜ | Native Wayland | Qt on Wayland | 1 |
+| ⬜ | Developer tools toggle | Log viewer and diagnostics page | 4 |
+
+## Discord
+
+| | Feature in the Electron app | In azmusic | Milestone |
+|---|---|---|---|
+| 🟨 | Presence shows title, artists, progress | Activity builder is done | 6 |
+| 🟨 | Link buttons, switchable | Done in the builder | 6 |
+| 🟨 | "Hide what I'm listening to" | Done in the builder | 6 |
+| ⬜ | Discord desktop client transport | Local socket | 6 |
+| ⬜ | arRPC over its socket, then WebSocket ports 6463 to 6472 | Same order | 6 |
+| ⬜ | Re-send every 25 s for arRPC; clean disconnect on quit | Same | 6 |
+
+## Settings and appearance
+
+| | Feature in the Electron app | In azmusic | Milestone |
+|---|---|---|---|
+| 🟨 | Settings saved to disk | TOML; schema and defaults are done | 2 |
+| 🟨 | Import of existing settings | New: reads the Electron `settings.json` | 4 |
+| ⬜ | Settings window: General, Appearance, Discord, Plugins, Advanced | Native window; Advanced becomes Playback and Diagnostics | 4 |
+| 🟨 | Theme: system, light, dark | Built-in themes are done | 4 |
+| 🟨 | Accent colour: custom | `Theme::with_accent` is done | 4 |
+| 🟨 | Accent colour: KDE Plasma, followed live | `kdeglobals` reading is done; watching the file is not | 4 |
+| 🟨 | Font size: small, medium, large | Sizes are defined | 4 |
+| ⬜ | Custom CSS | **Replaced:** user theme files with live reload | 4 |
+| ⬜ | Custom JavaScript | **Replaced:** plugins | 5 |
+
+## Plugins
+
+| | Feature in the Electron app | In azmusic | Milestone |
+|---|---|---|---|
+| 🟨 | Plugins in a folder with a manifest | `plugin.toml`; manifest parsing is done | 5 |
+| ⬜ | Enable and disable in Settings | Same, with a permission prompt | 5 |
+| ⬜ | `window.ytm` API for page scripts | **Replaced:** the sandboxed plugin API | 5 |
+| ⬜ | Multi-Source Lyrics (closed captions overlay) | First-party plugin `lyrics-overlay` | 5 |
+| ⬜ | Sleep Timer | First-party plugin `sleep-timer` | 5 |
+| ⬜ | Fine Volume Control | Built in: volume as a percentage | 5 |
+| ⬜ | Playback Speed | Built in; core support is done | 5 |
+| ⬜ | Picture in Picture | Built in: always-on-top mini player | 5 |
+| ⬜ | Example plugin | Example in the plugin guide | 5 |
+
+## Packaging
+
+| | Feature in the Electron app | In azmusic | Milestone |
+|---|---|---|---|
+| ⬜ | AppImage, x86_64 and arm64 | Same | 7 |
+| ⬜ | Arch package | `PKGBUILD`, then AUR | 7 |
+| ⬜ | `.deb` and `.rpm` | **Dropped for 1.0** by the owner's decision; AppImage covers those systems | n/a |
+| ⬜ | Windows portable build | **Deferred** to after 1.0 | after 1.0 |

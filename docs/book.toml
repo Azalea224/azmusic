@@ -1,0 +1,12 @@
+[book]
+title = "azmusic"
+description = "User, plugin, theme, contributor and maintainer documentation for azmusic"
+language = "en"
+src = "src"
+
+[build]
+build-dir = "book"
+
+[output.html]
+git-repository-url = "https://github.com/Azalea224/azmusic"
+edit-url-template = "https://github.com/Azalea224/azmusic/edit/main/docs/{path}"

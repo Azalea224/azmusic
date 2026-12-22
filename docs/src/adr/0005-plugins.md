@@ -1,0 +1,54 @@
+# 5. Sandboxed WebAssembly plugins with a declarative interface
+
+**Status:** Accepted, December 2026. The API is a draft until milestone 5.
+
+## Context
+
+The Electron app's plugins were scripts injected into the YouTube Music
+page. They could do anything the page could, broke whenever the page's
+markup changed, and had no permission model. azmusic needs plugins that
+third parties can write, that add both behaviour and interface, that can
+eventually add whole music services, and that a user can install without
+trusting the author with their files.
+
+Options considered:
+
+| Option | Assessment |
+|---|---|
+| **WebAssembly components** (wasmtime, API in WIT) | Real sandbox with capabilities. Typed, versioned interface. Any language. The model Zed uses. Costs: a large runtime that releases monthly. |
+| Lua or JavaScript embedded | Familiar, light. Sandbox is only as good as the bindings we write; one language. |
+| Native shared libraries | No sandbox; Rust has no stable ABI; a crash takes the app down. |
+| Separate processes over IPC | Strong isolation, but heavy to package per platform. |
+| Plugins shipping QML | Qt states that running untrusted QML is not supported: QML can run arbitrary JavaScript and import any module. |
+
+## Decision
+
+- A plugin is a **WebAssembly component** plus a `plugin.toml` manifest.
+- The API is defined in **WIT** in `azmusic-plugin-api`. Each released API
+  version is kept as a snapshot so older plugins keep loading.
+- **Permissions are declared in the manifest** and shown to the user:
+  network hosts, reading the player, controlling the player. There is no
+  filesystem and no raw socket access.
+- **Plugins do not draw.** They describe widgets for fixed slots (player
+  bar, sidebar, overlay, settings), and the host renders them in the user's
+  theme.
+- The built-in YouTube Music provider is compiled Rust behind the
+  `Provider` trait. The plugin `provider` world will mirror that trait, so
+  third-party providers answer the same contract.
+- **Discord presence is first-party**, not a plugin: it needs a local socket
+  a sandboxed plugin cannot open.
+
+## Consequences
+
+- A plugin cannot read a user's files or reach a host it did not declare.
+- The declarative interface is a ceiling. Authors used to editing the page
+  freely will find it restrictive. New widget kinds are added to the API as
+  real plugins need them.
+- wasmtime is a heavy, fast-moving dependency. It is pinned to a long-term
+  support line and tracked by Dependabot.
+- The API is unstable (`0.x`) at 1.0 of the app, and is frozen only once
+  third-party plugins exist to learn from.
+- After 1.0: a git-based index of plugins, with signed artefacts and
+  automatic updates.
+- The `provider` world is drafted only after the YouTube Music provider has
+  proven the Rust trait it must mirror.

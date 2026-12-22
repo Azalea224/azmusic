@@ -1,0 +1,53 @@
+# Roadmap
+
+azmusic replaces an Electron wrapper around the YouTube Music website with a
+native application. **Version 1.0 is the release that can do everything the
+Electron app could**, tracked row by row in the
+[parity checklist](docs/src/contributing/parity.md). Versions before that are
+`0.x` alphas.
+
+There are no dates here on purpose. Milestones finish when their exit check
+passes.
+
+## Milestones to 1.0
+
+| | Milestone | What you get | Done when |
+|---|---|---|---|
+| ✅ | **0. Foundation** | Workspace, licence, CI, docs, a first window | CI is green on a building workspace |
+| ⬜ | **1. Walking skeleton** | Search for a track and hear it: real YouTube Music search, yt-dlp, libmpv, a list in the window | The interface toolkit passes its [go/no-go review](docs/src/adr/0002-ui-toolkit.md); an AppImage builds in CI |
+| ⬜ | **2. Player core** | Queue, radio, MPRIS, tray, settings on disk, single instance, deep links | Media keys and lock-screen controls work |
+| ⬜ | **3. Account and library** | Sign in with browser cookies; home, explore, library, album, artist and playlist pages; likes; history; playlist editing | It is usable as a daily player when signed in |
+| ⬜ | **4. Theming and settings** | User themes with live reload, system and KDE accent, font size, the full settings window, import of Electron settings | A theme file edited on disk restyles the running app |
+| ⬜ | **5. Plugins** | The plugin host and permissions, interface contributions, first-party lyrics overlay and sleep timer; built-in playback speed, fine volume and mini player | The example plugin can be built from the plugin guide alone |
+| ⬜ | **6. Integrations** | Discord Rich Presence (desktop client and arRPC), global shortcut, autostart, start minimised | Every row of the parity checklist passes |
+| ⬜ | **7. Release** | AppImage for x86_64 and aarch64, Arch `PKGBUILD`, release automation, complete docs | **1.0.0** is tagged |
+
+## After 1.0
+
+Roughly in this order. Each will get its own milestone when it starts.
+
+1. A plugin index with signed plugins and automatic updates
+2. Freeze the plugin API at 1.0
+3. Provider plugins: Subsonic and Jellyfin first, then local files
+4. Music videos
+5. A built-in stream resolver alongside yt-dlp
+6. Scrobbling, equaliser, offline cache
+7. Translations
+8. AUR package, Flatpak, then Windows
+
+## Not planned
+
+- An embedded web browser. Being native is the point of the rewrite.
+- macOS. Linux comes first, then Windows.
+
+## Known limits of the approach
+
+These follow from having no embedded browser, and are accepted trade-offs:
+
+- **Signing in** means importing cookies from your browser or pasting a
+  cookies file. There is no login page inside the app.
+- **Playback depends on yt-dlp**, which occasionally breaks when YouTube
+  changes and is usually fixed within days. azmusic can update yt-dlp
+  without a new release of its own.
+- **Custom CSS and JavaScript from the Electron app do not carry over.**
+  Theme files and plugins replace them.

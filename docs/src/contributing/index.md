@@ -1,0 +1,62 @@
+# Getting started
+
+The short version lives in
+[CONTRIBUTING.md](https://github.com/Azalea224/azmusic/blob/main/CONTRIBUTING.md)
+at the top of the repository. This chapter adds detail.
+
+## Requirements
+
+| Tool | Version | For |
+|---|---|---|
+| Rust | The one in `rust-toolchain.toml`; `rustup` installs it for you | Everything |
+| Qt | 6.8 or newer, with Qt Quick and Qt Quick Controls | The interface crate and the executable |
+| A C++ compiler | Any recent GCC or Clang | Compiling the generated Qt glue |
+| `just` | Any | Optional task shortcuts |
+
+Packages for common distributions are listed in the
+[README](https://github.com/Azalea224/azmusic#build-and-run).
+
+Older distributions ship Qt older than 6.8. The code currently builds
+against them, but that is not checked in CI and can stop at any time.
+
+## The five-minute tour
+
+```bash
+cargo test --workspace     # the whole test suite
+cargo run                  # open the window
+just check                 # what CI runs
+```
+
+Then read
+[ARCHITECTURE.md](https://github.com/Azalea224/azmusic/blob/main/ARCHITECTURE.md).
+It explains what each crate is for and the rules that keep them apart.
+
+## Working without Qt
+
+Only `azmusic-ui-qt` and the `azmusic` executable need Qt. Everything else
+builds and tests on a machine with nothing but Rust:
+
+```bash
+just test-core
+```
+
+Most logic lives in those crates on purpose.
+
+## Working on the interface
+
+The QML files are in `crates/azmusic-ui-qt/qml/`. The Rust types QML can see
+are in `crates/azmusic-ui-qt/src/bridge.rs`.
+
+- Take colours and sizes from the `Theme` singleton (`Theme.accent`,
+  `Theme.spacing`). Never write a colour or a pixel size directly in QML.
+- Wrap user-visible text in `qsTr()` so it can be translated later.
+- Keep logic out of QML. If a QML function is more than a few lines, it
+  belongs in Rust where it can be tested.
+- Run `just qml-lint` before pushing; CI does. It must report nothing.
+
+## Conventions
+
+- Commits follow [Conventional Commits](https://www.conventionalcommits.org).
+- Every source file starts with the two SPDX header lines.
+- Public items have doc comments. Comments explain why.
+- No `unwrap()` outside tests.

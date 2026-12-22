@@ -1,0 +1,63 @@
+# Adding a music service
+
+A music service is a *provider*: a type that implements the `Provider` trait
+from `azmusic-provider`. The core, the interface and every integration work
+with any provider, so adding a service means writing one crate and touching
+nothing else.
+
+> Third-party providers as plugins are planned after 1.0. Until then a
+> provider is a crate in this repository.
+
+## Steps
+
+1. **Create the crate** `crates/azmusic-provider-<name>` and pick a provider
+   id: a short lowercase slug such as `subsonic`. It prefixes every id your
+   provider produces.
+
+2. **Implement `Provider`.** Four methods are required: `id`,
+   `display_name`, `capabilities`, and `playback`, which turns a track id
+   into something playable. Everything else has a default that reports
+   "unsupported".
+
+3. **Advertise only what works.** Return a capability from `capabilities()`
+   once the matching methods are implemented. The interface hides what a
+   provider does not advertise.
+
+4. **Translate into the shared types.** Convert the service's responses into
+   the types in `azmusic-model`. Build every id with your provider id.
+
+5. **Return the right errors.** `ProviderError` has a variant for each thing
+   the interface reacts to differently: `AuthRequired` prompts for sign-in,
+   `Network` offers a retry, `Incompatible` means the service changed.
+
+6. **Run the conformance suite** in your crate's tests:
+
+   ```rust
+   #[tokio::test]
+   async fn conforms() {
+       let provider = MyProvider::new(/* test configuration */);
+       let known: TrackId = "myservice:some-id".parse().unwrap();
+       azmusic_provider::testkit::check_conformance(&provider, &known).await;
+   }
+   ```
+
+7. **Test parsing against recorded responses**, not the live service.
+
+8. **Register the provider** where the executable builds the `App`.
+
+## Streams or sessions
+
+`playback` returns one of two things:
+
+- **A stream**: a URL and headers. azmusic's own audio engine plays it. Use
+  this whenever the service can hand out an audio URL.
+- **A session**: a player the provider drives itself, for services whose
+  audio must go through their own SDK or device. azmusic sends it transport
+  commands. Support for sessions in the core is not built yet.
+
+## If finding the stream is the fragile part
+
+For services where locating the audio is what breaks when the service
+changes, put that behind `StreamResolver` and have your provider delegate to
+it, as the YouTube Music provider does. The resolver can then be replaced or
+updated alone.

@@ -1,0 +1,27 @@
+# Decision records
+
+Each record captures one decision that shapes azmusic: what the situation
+was, what was chosen, and what follows from it. They are short on purpose.
+
+Records are not edited after they are accepted, except to fix typos. To
+change a decision, write a new record that supersedes the old one, so the
+history of *why* stays readable.
+
+| # | Decision | Status |
+|---|---|---|
+| [1](0001-rust-core.md) | A Rust core | Accepted |
+| [2](0002-ui-toolkit.md) | Qt Quick for the interface, through CXX-Qt | Accepted, with a review at milestone 1 |
+| [3](0003-no-web-view.md) | No embedded browser; yt-dlp finds streams; sign-in by cookies | Accepted |
+| [4](0004-audio-engine.md) | libmpv for audio | Accepted |
+| [5](0005-plugins.md) | Sandboxed WebAssembly plugins with a declarative interface | Accepted |
+| [6](0006-themes.md) | Themes are token files with no code | Accepted |
+| [7](0007-licence.md) | GPL-3.0-or-later, DCO; plugin permission | Accepted; one part proposed |
+| [8](0008-packaging.md) | Linux only for now; one pinned toolchain | Accepted |
+| [9](0009-app-api.md) | One App API for every client | Accepted |
+
+## Writing a new record
+
+Copy the structure of an existing one: **Status**, **Context**,
+**Decision**, **Consequences**. Number it next in sequence, add it to this
+table and to `SUMMARY.md`, and open a pull request. The discussion on that
+pull request is the decision process.

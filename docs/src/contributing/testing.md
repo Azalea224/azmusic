@@ -1,0 +1,55 @@
+# Testing
+
+Tests are how this project stays changeable. Most of them need no network,
+no display and no audio device, so they run anywhere in seconds.
+
+## What is tested where
+
+| Layer | How | Where |
+|---|---|---|
+| Data types, queue, settings, themes, manifests | Plain unit tests | Next to the code, in `mod tests` |
+| The core's behaviour | Against the fake provider and the silent audio engine | `azmusic-core/src/app.rs` |
+| Every provider | The shared conformance suite | `azmusic_provider::testkit::check_conformance` |
+| Parsing a service's responses | Recorded samples checked in as fixtures | In the provider crate |
+| The interface loads at all | `just smoke`: starts the app with no display and closes it | `azmusic-ui-qt` |
+| The interface's behaviour | Qt Quick Test, run headless | From milestone 1 |
+| The plugin host | Small fixture components | From milestone 5 |
+
+## The fake provider and the silent engine
+
+`azmusic_provider::testkit::FakeProvider` serves a small made-up catalogue
+from memory. `azmusic_audio::NullEngine` accepts every command, tracks state
+like a real engine, and makes no sound. Together they let a test drive the
+whole core:
+
+```rust
+let provider = FakeProvider::new();
+let engine = Arc::new(NullEngine::new());
+let app = App::new([Arc::new(provider) as Arc<dyn Provider>], engine.clone());
+
+app.dispatch(Command::PlayTracks { tracks, start: 0 }).await?;
+engine.finish();   // pretend the track played to the end
+```
+
+Enable the fake provider in your crate's dev-dependencies with the `testkit`
+feature of `azmusic-provider`.
+
+## Tests never touch the network
+
+A test that calls a real service fails when the service is slow, changes,
+or blocks the CI machine's address, and none of those is a bug in the
+change under review. Record a response once, check it in as a fixture, and
+test the parsing against that.
+
+Whether the live service still works is a separate question, answered by a
+scheduled job. See [When playback breaks](../maintainers/playback-broke.md).
+
+## Running
+
+```bash
+cargo test --workspace            # everything
+cargo test -p azmusic-core        # one crate
+cargo test -p azmusic-core queue  # tests whose name contains "queue"
+```
+
+Interface tests need no display server: set `QT_QPA_PLATFORM=offscreen`.

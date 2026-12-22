@@ -1,0 +1,70 @@
+# azmusic
+
+A native desktop music client for Linux, written in Rust with a Qt Quick
+interface. It plays YouTube Music today and is built so other services can be
+added as plugins.
+
+> **Status: early development.** The foundation is in place and nothing is
+> usable for listening yet. See the [roadmap](ROADMAP.md) for what lands when.
+> If you want something that works today, the Electron app this project
+> replaces lives at [Azalea224/youtubemusic](https://github.com/Azalea224/youtubemusic).
+
+azmusic is not affiliated with or endorsed by YouTube or Google.
+
+## What it will be at 1.0
+
+- Search, home, library, playlists, queue and radio for YouTube Music, in a
+  native interface with no embedded browser
+- Themes you can write yourself: one TOML file, reloaded as you save
+- Sandboxed plugins (WebAssembly) that can add lyrics sources, timers,
+  scrobblers and, later, whole music services
+- Desktop integration: MPRIS media keys, tray icon, Discord Rich Presence,
+  KDE accent colour, deep links
+- Packages: AppImage for x86_64 and aarch64, and an Arch `PKGBUILD`
+
+The full list, and how each feature of the old app maps to the new one, is in
+the [parity checklist](docs/src/contributing/parity.md).
+
+## Build and run
+
+You need Rust (the version in `rust-toolchain.toml`, installed automatically
+by `rustup`), Qt 6.8 or newer with Qt Quick, and a C++ compiler.
+
+```bash
+# Arch
+sudo pacman -S --needed rustup qt6-base qt6-declarative clang
+
+# Debian 13 / Ubuntu 26.04
+sudo apt install rustup qt6-base-dev qt6-declarative-dev qt6-declarative-dev-tools \
+    qml6-module-qtqml qml6-module-qtqml-workerscript qml6-module-qtquick \
+    qml6-module-qtquick-controls qml6-module-qtquick-layouts \
+    qml6-module-qtquick-templates qml6-module-qtquick-window clang
+
+cargo run
+```
+
+If Qt's `qmake` is not on your `PATH` under that name, point the build at it:
+`QMAKE=/usr/bin/qmake6 cargo run`.
+
+Common tasks are in the [`justfile`](justfile): `just check` runs everything
+CI runs.
+
+## Documentation
+
+| For | Read |
+|---|---|
+| Using azmusic | [User guide](docs/src/user/index.md) |
+| Writing a theme | [Theme guide](docs/src/themes/index.md) |
+| Writing a plugin | [Plugin guide](docs/src/plugins/index.md) |
+| Contributing code | [CONTRIBUTING.md](CONTRIBUTING.md), then [ARCHITECTURE.md](ARCHITECTURE.md) |
+| Maintaining and releasing | [Maintainer handbook](docs/src/maintainers/index.md) |
+| Why things are the way they are | [Decision records](docs/src/adr/index.md) |
+
+## Licence
+
+azmusic is free software under the
+[GNU General Public License, version 3 or later](LICENSE).
+
+The Electron app this project grew out of was released under the MIT licence
+up to version 0.4.0-beta. Those releases stay MIT. Everything from the native
+rewrite on is GPL-3.0-or-later.

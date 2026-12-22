@@ -1,0 +1,120 @@
+# Architecture
+
+This is the map of the codebase. It says what each part is for, which way
+dependencies point, and the few rules that keep it changeable. For why each
+choice was made, see the [decision records](docs/src/adr/index.md).
+
+## The idea in one picture
+
+```
+ QML interface ─┐                                    ┌─ Provider ── YouTube Music (built in)
+ Plugins ───────┤                                    │             └ later: Subsonic, Jellyfin, local files
+ MPRIS ─────────┼── App API ── core ─────────────────┼─ AudioEngine ── libmpv
+ Discord ───────┤   (ask, tell, listen)              │
+ Tray ──────────┘   queue · player · settings        └─ StreamResolver ── yt-dlp
+```
+
+Everything on the left is a **client**. Everything on the right is a
+**backend**. The core sits between them and is the only thing either side
+talks to.
+
+- A client asks the core for data, tells it to do something with a
+  `Command`, and listens for `Event`s. It never touches a provider or the
+  audio engine.
+- A backend implements a trait. It knows nothing about who is calling.
+
+That is what makes the project extensible: a new music service is a new
+`Provider`; a new front end or integration is a new client; neither needs
+changes in the other.
+
+## Crates
+
+All crates live in `crates/`. Arrows mean "depends on".
+
+```
+azmusic (binary)
+ ├─► azmusic-ui-qt ──────► azmusic-theme
+ ├─► azmusic-integrations ─► azmusic-core
+ └─► ...                      ├─► azmusic-audio ────► azmusic-provider
+                              └─► azmusic-provider ─► azmusic-model
+azmusic-provider-ytmusic ─► azmusic-provider
+azmusic-plugin-host ─► azmusic-plugin-api
+azmusic-plugin-sdk ──► azmusic-plugin-api
+```
+
+| Crate | What it is for | Knows about |
+|---|---|---|
+| `azmusic-model` | Tracks, albums, artists, playlists, lyrics, namespaced ids | Nothing else |
+| `azmusic-provider` | The `Provider` and `StreamResolver` traits, capabilities, errors, a fake provider and the conformance suite | model |
+| `azmusic-provider-ytmusic` | The YouTube Music provider and the yt-dlp resolver | provider, model |
+| `azmusic-audio` | The `AudioEngine` trait; a silent engine for tests; libmpv from milestone 1 | provider (for the stream type) |
+| `azmusic-core` | The `App` API, the queue, player state, settings | model, provider, audio |
+| `azmusic-theme` | Design tokens, theme files, KDE accent detection | Nothing else |
+| `azmusic-plugin-api` | The plugin API as a WIT file | Nothing else |
+| `azmusic-plugin-host` | Plugin manifests and permissions; the WebAssembly runtime from milestone 5 | plugin-api |
+| `azmusic-plugin-sdk` | Helpers for plugin authors | plugin-api |
+| `azmusic-integrations` | Deep links, Discord, MPRIS, tray, shortcuts | core |
+| `azmusic-ui-qt` | The interface. QML files and the Rust types QML can see | theme; core from milestone 1 |
+| `azmusic` | The executable: command line, logging, wiring | everything |
+
+## Rules
+
+These are checked in review. Each exists to keep a specific kind of change
+cheap.
+
+1. **Only `azmusic-ui-qt` depends on Qt.** The interface toolkit can then be
+   replaced, and everything else builds and tests without Qt installed.
+2. **Only provider crates know a service's name.** The core, the interface
+   and the integrations work with any provider. If you find yourself writing
+   `if provider == "ytmusic"` outside a provider crate, the `Provider` trait
+   is missing something; extend it.
+3. **Clients go through the `App` API.** No client holds a provider or the
+   audio engine.
+4. **Ids carry their provider.** A `TrackId` is `provider:opaque-id`. Never
+   strip the prefix and pass a bare id across a crate boundary.
+5. **Finding the audio stream is separate from the provider.** It is the
+   part that breaks when a service changes, so it sits behind
+   `StreamResolver` where it can be swapped or updated alone.
+6. **Themes are data, plugins are sandboxed.** A theme file has no code.
+   A plugin runs in WebAssembly with only the permissions its manifest
+   declares. Neither can read the user's files.
+
+## How a click becomes sound
+
+1. The user picks a track in the QML interface.
+2. The bridge object in `azmusic-ui-qt` sends
+   `Command::PlayTracks { tracks, start }` to `App::dispatch`.
+3. The core replaces the queue, marks the player as loading, and emits
+   `Event::QueueChanged` and `Event::Player`.
+4. The core looks up the track's provider by the prefix of its id and calls
+   `Provider::playback`.
+5. The YouTube Music provider asks its `StreamResolver` for a stream. The
+   resolver runs `yt-dlp` and returns a URL with headers.
+6. The core passes the stream to `AudioEngine::load`.
+7. The engine reports `Playing`; the core emits `Event::Player` with the new
+   state. The interface, MPRIS and Discord each update from that one event.
+8. When the engine reports `Finished`, the core advances the queue and goes
+   back to step 4.
+
+## Threads
+
+- The Qt event loop owns the main thread. QML and the bridge objects live
+  there and must never block.
+- The core runs on a Tokio runtime. Provider calls and the stream resolver
+  are async and run there.
+- The audio engine has its own threads and reports through a channel.
+- Results come back to the interface by queuing a closure onto the Qt
+  thread. Nothing else crosses the boundary.
+
+## Where to add things
+
+| I want to... | Go to |
+|---|---|
+| Add something the user can do | A `Command` in `azmusic-core`, then the interface |
+| Show something new in the player | `PlayerSnapshot` in `azmusic-core` |
+| Support a feature of a service | The `Provider` trait and its `Capability`, then the provider |
+| Add a music service | A new crate implementing `Provider`; run the conformance suite |
+| Add a colour or size the interface can use | A token in `azmusic-theme`, then `ThemeTokens` in the bridge (QML sees it as `Theme`) |
+| Let plugins do something new | The WIT file in `azmusic-plugin-api`, then the host |
+| Add a setting | `azmusic-core::settings`; give it a default |
+| Add a desktop integration | A module in `azmusic-integrations` that listens to `App` events |

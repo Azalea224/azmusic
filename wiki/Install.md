@@ -1,0 +1,41 @@
+# Install
+
+> No release exists yet. For now, build from source.
+
+## Build from source
+
+You need Rust, Qt 6.8 or newer and a C++ compiler.
+
+**Arch**
+
+```bash
+sudo pacman -S --needed rustup qt6-base qt6-declarative clang
+```
+
+**Debian 13 / Ubuntu 26.04**
+
+```bash
+sudo apt install rustup qt6-base-dev qt6-declarative-dev qt6-declarative-dev-tools \
+    qml6-module-qtqml qml6-module-qtqml-workerscript qml6-module-qtquick \
+    qml6-module-qtquick-controls qml6-module-qtquick-layouts \
+    qml6-module-qtquick-templates qml6-module-qtquick-window clang
+```
+
+Then:
+
+```bash
+git clone https://github.com/Azalea224/azmusic
+cd azmusic
+cargo run --release
+```
+
+If the build cannot find Qt, tell it where `qmake` is:
+`QMAKE=/usr/bin/qmake6 cargo run --release`.
+
+## Once releases exist
+
+- **AppImage** for x86_64 and aarch64, from the
+  [releases page](https://github.com/Azalea224/azmusic/releases)
+- **Arch**: `makepkg -si` in `packaging/arch/`; an AUR package after 1.0
+
+Flatpak and Windows are planned after 1.0.
