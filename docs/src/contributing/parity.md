@@ -15,8 +15,8 @@ into the app or not yet checked against the live service · ✅ done
 
 | | Feature in the Electron app | In azmusic | Milestone |
 |---|---|---|---|
-| 🟨 | Search | Song search works in the app; **not yet checked against live YouTube Music**. Suggestions and other result kinds follow | 1, 3 |
-| 🟨 | Play a track | libmpv playback works in the app with a local file; the yt-dlp step is **not yet checked against live YouTube** | 1 |
+| 🟨 | Search | Song search works in the app and against live YouTube Music (checked 2026-12-22). Suggestions and other result kinds follow | 1, 3 |
+| 🟨 | Play a track | libmpv playback works in the app with a local file. Finding the stream with yt-dlp is **not yet proven**: the only machine it has been tried from was a hosted one, which YouTube refused | 1 |
 | 🟨 | Queue, next, previous, repeat | Core queue and player; next and previous are in the player bar | 2 |
 | ⬜ | Radio and autoplay | `Provider::radio` | 2 |
 | ⬜ | Home and explore pages | Native pages | 3 |

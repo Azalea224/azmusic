@@ -12,6 +12,8 @@ no display and no audio device, so they run anywhere in seconds.
 | Every provider | The shared conformance suite | `azmusic_provider::testkit::check_conformance` |
 | Parsing a service's responses | Recorded samples checked in as fixtures | In the provider crate |
 | The audio engine | Plays a generated tone through libmpv with a null output, and over HTTP from a local server | `azmusic-audio/src/mpv.rs` |
+| Replies from YouTube Music are read correctly | A trimmed recording of a real reply, plus hand-made odd ones | `azmusic-provider-ytmusic/src/catalog.rs`, `src/fixtures/` |
+| The live service still answers the way we expect | `just probe "a song"` searches YouTube Music and resolves the first result. Not part of `just check`: it needs the network | `azmusic-provider-ytmusic/examples/probe.rs` |
 | The interface loads at all | `just smoke`: starts the app with no display and closes it | `azmusic-ui-qt` |
 | The interface's behaviour | Qt Quick Test, run headless | From milestone 1 |
 | The plugin host | Small fixture components | From milestone 5 |

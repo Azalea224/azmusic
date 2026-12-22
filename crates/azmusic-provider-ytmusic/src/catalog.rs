@@ -3,23 +3,30 @@
 
 //! Catalogue calls to YouTube Music, through the `ytmapi-rs` crate.
 //!
-//! The network calls live in [`Catalog`]. Turning `ytmapi-rs` values into
-//! azmusic's own types is done by the plain functions below it, which are
-//! what the tests cover: nothing in this module can be tested against the
-//! real service from CI.
+//! `ytmapi-rs` makes the requests: it knows the headers, the client version
+//! and the visitor id the service expects. The replies are read here, by
+//! [`parse_song_search`], rather than by that crate's own parsers. Those
+//! reject a whole reply when one result is unusual, and YouTube Music mixes
+//! unusual results in often (a music video among songs has no album, for
+//! one). Here a result that cannot be read is skipped and the rest are kept.
+//!
+//! The parsing functions are plain functions over JSON, tested against a
+//! trimmed recording of a real reply in `fixtures/`.
 
 use std::time::Duration;
 
 use async_trait::async_trait;
 use azmusic_model::{
-    AlbumId, AlbumRef, ArtistRef, Artwork, LikeStatus, ProviderId, Thumbnail, Track, TrackId,
+    AlbumId, AlbumRef, ArtistId, ArtistRef, Artwork, LikeStatus, ProviderId, Thumbnail, Track,
+    TrackId,
 };
 use azmusic_provider::{ProviderError, Result};
+use serde_json::Value;
 use tokio::sync::OnceCell;
 use ytmapi_rs::auth::noauth::NoAuthToken;
-use ytmapi_rs::common::{Explicit, YoutubeID};
 use ytmapi_rs::error::ErrorKind;
-use ytmapi_rs::parse::SearchResultSong;
+use ytmapi_rs::query::SearchQuery;
+use ytmapi_rs::query::search::{FilteredSearch, SongsFilter};
 
 use crate::is_video_id;
 
@@ -64,58 +71,230 @@ impl Catalog {
 #[async_trait]
 impl CatalogSource for Catalog {
     async fn search_songs(&self, provider: &ProviderId, text: &str) -> Result<Vec<Track>> {
-        let songs = self
+        let query: SearchQuery<'_, FilteredSearch<SongsFilter>> = text.into();
+        let reply = self
             .client()
             .await?
-            .search_songs(text)
+            .raw_json_query(query)
             .await
             .map_err(provider_error)?;
-        Ok(songs
-            .into_iter()
-            .filter_map(|song| track_from_song(provider, song))
-            .collect())
+        parse_song_search(provider, &reply)
     }
 }
 
-/// A search result as a track. `None` if the id is not one azmusic would be
-/// willing to hand to the stream resolver.
-pub(crate) fn track_from_song(provider: &ProviderId, song: SearchResultSong) -> Option<Track> {
-    let raw_id = song.video_id.get_raw();
+/// Reads the reply to a song search.
+///
+/// Fails only if the reply as a whole is not what a search reply looks
+/// like. Single results that cannot be read are skipped.
+pub(crate) fn parse_song_search(provider: &ProviderId, reply: &str) -> Result<Vec<Track>> {
+    let reply: Value = serde_json::from_str(reply)
+        .map_err(|_| ProviderError::Incompatible("the search reply was not JSON".into()))?;
+    if let Some(error) = reply.get("error") {
+        return Err(reply_error(error));
+    }
+    let sections = reply
+        .pointer(
+            "/contents/tabbedSearchResultsRenderer/tabs/0/tabRenderer/content\
+             /sectionListRenderer/contents",
+        )
+        .and_then(Value::as_array)
+        .ok_or_else(|| {
+            ProviderError::Incompatible("the search reply had no list of results".into())
+        })?;
+
+    let mut tracks = Vec::new();
+    let mut skipped = 0_usize;
+    // A search with no matches has a message here instead of a shelf.
+    let items = sections
+        .iter()
+        .filter_map(|section| section.pointer("/musicShelfRenderer/contents"))
+        .filter_map(Value::as_array)
+        .flatten();
+    for item in items {
+        match item
+            .get("musicResponsiveListItemRenderer")
+            .and_then(|item| track_from_item(provider, item))
+        {
+            Some(track) => tracks.push(track),
+            None => skipped += 1,
+        }
+    }
+    if skipped > 0 {
+        tracing::debug!(skipped, kept = tracks.len(), "skipped unreadable results");
+    }
+    // Every result being unreadable means the layout changed.
+    if tracks.is_empty() && skipped > 0 {
+        return Err(ProviderError::Incompatible(
+            "none of the search results could be read".into(),
+        ));
+    }
+    Ok(tracks)
+}
+
+/// An error the service put in its reply instead of results.
+fn reply_error(error: &Value) -> ProviderError {
+    let message = error
+        .get("message")
+        .and_then(Value::as_str)
+        .unwrap_or("the service reported an error");
+    match error.get("code").and_then(Value::as_u64) {
+        Some(429) => ProviderError::RateLimited,
+        Some(401) => ProviderError::AuthRequired,
+        _ => ProviderError::Other(first_line(message)),
+    }
+}
+
+/// One row of a results shelf as a track. `None` if it has no title or no
+/// id azmusic would be willing to hand to the stream resolver.
+fn track_from_item(provider: &ProviderId, item: &Value) -> Option<Track> {
+    let columns = item.get("flexColumns")?.as_array()?;
+    let runs = |column: &Value| -> Vec<Value> {
+        column
+            .pointer("/musicResponsiveListItemFlexColumnRenderer/text/runs")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default()
+    };
+    let title_runs = runs(columns.first()?);
+    let title: String = title_runs.iter().filter_map(run_text).collect();
+    if title.trim().is_empty() {
+        return None;
+    }
+
+    let raw_id = item
+        .pointer("/playlistItemData/videoId")
+        .or_else(|| {
+            title_runs
+                .first()?
+                .pointer("/navigationEndpoint/watchEndpoint/videoId")
+        })
+        .and_then(Value::as_str)?;
     if !is_video_id(raw_id) {
         return None;
     }
     let id = TrackId::new(provider.clone(), raw_id).ok()?;
-    let album = song.album.map(|album| AlbumRef {
-        id: AlbumId::new(provider.clone(), album.id.get_raw()).ok(),
-        title: album.name,
-    });
-    let artwork = Artwork(
-        song.thumbnails
-            .into_iter()
-            .map(|thumbnail| Thumbnail {
-                url: thumbnail.url,
-                width: u32::try_from(thumbnail.width).ok(),
-                height: u32::try_from(thumbnail.height).ok(),
+
+    let byline = columns.get(1).map(runs).unwrap_or_default();
+    let (artists, album, duration) = read_byline(provider, &byline);
+
+    let explicit = item
+        .get("badges")
+        .and_then(Value::as_array)
+        .is_some_and(|badges| {
+            badges.iter().any(|badge| {
+                badge
+                    .pointer("/musicInlineBadgeRenderer/icon/iconType")
+                    .and_then(Value::as_str)
+                    == Some("MUSIC_EXPLICIT_BADGE")
             })
-            .collect(),
+        });
+
+    let artwork = Artwork(
+        item.pointer("/thumbnail/musicThumbnailRenderer/thumbnail/thumbnails")
+            .and_then(Value::as_array)
+            .map(|thumbnails| thumbnails.iter().filter_map(thumbnail).collect())
+            .unwrap_or_default(),
     );
+
     Some(Track {
         id,
-        title: song.title,
-        // Search gives the artists as one line of text, without ids.
-        artists: vec![ArtistRef {
-            id: None,
-            name: song.artist,
-        }],
+        title,
+        artists,
         album,
-        duration: parse_clock(&song.duration),
+        duration,
         artwork,
-        explicit: matches!(song.explicit, Explicit::IsExplicit),
+        explicit,
         like: LikeStatus::Indifferent,
     })
 }
 
-/// Reads a length written as a clock: `3:07`, `1:02:03`, or `45`.
+fn run_text(run: &Value) -> Option<&str> {
+    run.get("text").and_then(Value::as_str)
+}
+
+fn thumbnail(value: &Value) -> Option<Thumbnail> {
+    let size = |key| {
+        value
+            .get(key)
+            .and_then(Value::as_u64)
+            .and_then(|n| u32::try_from(n).ok())
+    };
+    Some(Thumbnail {
+        url: value.get("url")?.as_str()?.to_owned(),
+        width: size("width"),
+        height: size("height"),
+    })
+}
+
+/// Reads the line under a title: `Artist & Artist • Album • 3:07`.
+///
+/// The line is a list of text runs. Artists and the album link to their
+/// pages, which is how they are told apart; the parts are separated by a
+/// run holding a bullet. Parts that are neither (a view count, say) are
+/// ignored.
+fn read_byline(
+    provider: &ProviderId,
+    runs: &[Value],
+) -> (Vec<ArtistRef>, Option<AlbumRef>, Option<Duration>) {
+    let mut artists = Vec::new();
+    let mut album = None;
+    let mut duration = None;
+
+    for (index, part) in runs
+        .split(|run| run_text(run).is_some_and(|text| text.trim() == "\u{2022}"))
+        .enumerate()
+    {
+        let whole: String = part.iter().filter_map(run_text).collect();
+        if let Some(length) = parse_clock(&whole) {
+            duration = Some(length);
+            continue;
+        }
+        for run in part {
+            let Some(text) = run_text(run) else { continue };
+            let page = run.pointer("/navigationEndpoint/browseEndpoint");
+            let page_id = page
+                .and_then(|page| page.get("browseId"))
+                .and_then(Value::as_str);
+            let page_type = page
+                .and_then(|page| {
+                    page.pointer(
+                        "/browseEndpointContextSupportedConfigs\
+                         /browseEndpointContextMusicConfig/pageType",
+                    )
+                })
+                .and_then(Value::as_str);
+            match page_type {
+                Some("MUSIC_PAGE_TYPE_ALBUM") => {
+                    album = Some(AlbumRef {
+                        id: page_id.and_then(|raw| AlbumId::new(provider.clone(), raw).ok()),
+                        title: text.to_owned(),
+                    });
+                }
+                Some("MUSIC_PAGE_TYPE_ARTIST" | "MUSIC_PAGE_TYPE_USER_CHANNEL") => {
+                    artists.push(ArtistRef {
+                        id: page_id.and_then(|raw| ArtistId::new(provider.clone(), raw).ok()),
+                        name: text.to_owned(),
+                    });
+                }
+                // Text with no page: in the first part it is an artist who
+                // has none, unless it only joins two names.
+                None if index == 0 && !is_joiner(text) => artists.push(ArtistRef {
+                    id: None,
+                    name: text.trim().to_owned(),
+                }),
+                _ => {}
+            }
+        }
+    }
+    (artists, album, duration)
+}
+
+/// Whether `text` only joins two artist names: `" & "`, `", "`.
+fn is_joiner(text: &str) -> bool {
+    matches!(text.trim(), "" | "&" | ",")
+}
+
+/// Reads a length written as a clock: `3:07` or `1:02:03`.
 pub(crate) fn parse_clock(text: &str) -> Option<Duration> {
     let mut seconds: u64 = 0;
     let mut parts = 0;
@@ -129,7 +308,7 @@ pub(crate) fn parse_clock(text: &str) -> Option<Duration> {
         seconds = seconds.checked_mul(60)?.checked_add(value)?;
         parts += 1;
     }
-    (1..=3)
+    (2..=3)
         .contains(&parts)
         .then(|| Duration::from_secs(seconds))
 }
@@ -172,80 +351,166 @@ fn first_line(message: &str) -> String {
 #[cfg(test)]
 mod tests {
     use serde_json::json;
-    use ytmapi_rs::query::SearchQuery;
-    use ytmapi_rs::query::search::{FilteredSearch, SongsFilter};
 
     use super::*;
+
+    /// A trimmed recording of a real reply to a song search: an ordinary
+    /// song, a song whose artist is named like the search, a music video
+    /// (no album, a view count instead) and an explicit song.
+    const RECORDED: &str = include_str!("fixtures/search_songs.json");
 
     fn provider() -> ProviderId {
         ProviderId::new(crate::PROVIDER_ID).unwrap()
     }
 
-    /// `SearchResultSong` cannot be built directly from outside its crate,
-    /// so tests make one the way the crate itself would read it back.
-    fn song(value: serde_json::Value) -> SearchResultSong {
-        serde_json::from_value(value).unwrap()
+    /// A reply holding the given rows.
+    fn reply_with(rows: serde_json::Value) -> String {
+        json!({ "contents": { "tabbedSearchResultsRenderer": { "tabs": [ { "tabRenderer": {
+            "content": { "sectionListRenderer": { "contents": [
+                { "musicShelfRenderer": { "contents": rows } }
+            ] } }
+        } } ] } } })
+        .to_string()
     }
 
-    /// The query `Catalog::search_songs` sends, for parsing canned replies.
-    fn songs_query() -> SearchQuery<'static, FilteredSearch<SongsFilter>> {
-        "x".into()
-    }
-
-    fn full_song() -> serde_json::Value {
-        json!({
-            "title": "Paper Lanterns",
-            "artist": "Nadia Rowe & Koji Arai",
-            "album": { "name": "Low Tide", "id": "MPREb_abcdefghijk" },
-            "duration": "3:34",
-            "plays": "1.2M plays",
-            "explicit": "IsExplicit",
-            "video_id": "dQw4w9WgXcQ",
-            "thumbnails": [
-                { "height": 60, "width": 60, "url": "https://img.example/60.jpg" },
-                { "height": 120, "width": 120, "url": "https://img.example/120.jpg" }
-            ]
-        })
+    /// A row with a title, a video id and byline runs.
+    fn row(title: &str, video_id: &str, byline: serde_json::Value) -> serde_json::Value {
+        let column = |runs: serde_json::Value| json!({ "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": runs } } });
+        json!({ "musicResponsiveListItemRenderer": {
+            "flexColumns": [ column(json!([{ "text": title }])), column(byline) ],
+            "playlistItemData": { "videoId": video_id }
+        } })
     }
 
     #[test]
-    fn maps_every_field_of_a_song() {
-        let track = track_from_song(&provider(), song(full_song())).unwrap();
-        assert_eq!(track.id.to_string(), "ytmusic:dQw4w9WgXcQ");
-        assert_eq!(track.title, "Paper Lanterns");
-        assert_eq!(track.artist_line(), "Nadia Rowe & Koji Arai");
-        let album = track.album.unwrap();
-        assert_eq!(album.title, "Low Tide");
-        assert_eq!(album.id.unwrap().to_string(), "ytmusic:MPREb_abcdefghijk");
-        assert_eq!(track.duration, Some(Duration::from_secs(214)));
-        assert!(track.explicit);
-        assert_eq!(track.artwork.0.len(), 2);
-        assert_eq!(track.artwork.0[1].url, "https://img.example/120.jpg");
-        assert_eq!(track.artwork.0[1].width, Some(120));
+    fn reads_a_recorded_reply() {
+        let tracks = parse_song_search(&provider(), RECORDED).unwrap();
+        assert_eq!(tracks.len(), 4);
+
+        let song = &tracks[0];
+        assert_eq!(song.id.to_string(), "ytmusic:pzH_HcUfuiI");
+        assert_eq!(song.title, "Paper Lanterns");
+        assert_eq!(song.artist_line(), "Green Day");
+        assert_eq!(
+            song.artists[0].id.as_ref().unwrap().to_string(),
+            "ytmusic:UC4JNeITH4P7G51C1hJoG6vQ"
+        );
+        let album = song.album.as_ref().unwrap();
+        assert_eq!(album.title, "1,039 / Smoothed out Slappy Hours");
+        assert_eq!(
+            album.id.as_ref().unwrap().to_string(),
+            "ytmusic:MPREb_bSAQXEE4uF4"
+        );
+        assert_eq!(song.duration, Some(Duration::from_secs(144)));
+        assert!(!song.explicit);
+        assert_eq!(song.artwork.0.len(), 2);
+        assert_eq!(song.artwork.0[1].width, Some(120));
     }
 
     #[test]
-    fn a_song_without_an_album_or_a_readable_length_still_maps() {
-        let mut value = full_song();
-        value["album"] = serde_json::Value::Null;
-        value["duration"] = json!("");
-        value["explicit"] = json!("NotExplicit");
-        let track = track_from_song(&provider(), song(value)).unwrap();
-        assert!(track.album.is_none());
-        assert_eq!(track.duration, None);
-        assert!(!track.explicit);
+    fn a_music_video_among_the_songs_is_kept_without_an_album() {
+        // This is the row that made the whole search fail before replies
+        // were read here.
+        let tracks = parse_song_search(&provider(), RECORDED).unwrap();
+        let video = &tracks[2];
+        assert_eq!(video.title, "Magnetic");
+        assert_eq!(video.artist_line(), "ILLIT");
+        assert!(video.album.is_none(), "a view count is not an album");
+        assert_eq!(video.duration, Some(Duration::from_secs(189)));
     }
 
     #[test]
-    fn drops_songs_whose_id_is_not_a_video_id() {
-        for bad in ["", "--exec=rm -rf", "a b c d e f"] {
-            let mut value = full_song();
-            value["video_id"] = json!(bad);
+    fn reads_the_explicit_badge() {
+        let tracks = parse_song_search(&provider(), RECORDED).unwrap();
+        assert!(tracks[3].explicit);
+        assert!(!tracks[1].explicit);
+    }
+
+    #[test]
+    fn reads_several_artists_and_artists_without_a_page() {
+        let artist = |name: &str, id: &str| {
+            json!({ "text": name, "navigationEndpoint": { "browseEndpoint": {
+                "browseId": id,
+                "browseEndpointContextSupportedConfigs": { "browseEndpointContextMusicConfig": {
+                    "pageType": "MUSIC_PAGE_TYPE_ARTIST" } } } } })
+        };
+        let byline = json!([
+            artist("Nadia Rowe", "UCaaaaaaaaaaaaaaaaaaaaaa"),
+            { "text": ", " },
+            { "text": "Someone Without A Page" },
+            { "text": " & " },
+            artist("Koji Arai", "UCbbbbbbbbbbbbbbbbbbbbbb"),
+            { "text": " \u{2022} " },
+            { "text": "1:02:03" }
+        ]);
+        let reply = reply_with(json!([row("Low Tide", "abcdefghijk", byline)]));
+        let tracks = parse_song_search(&provider(), &reply).unwrap();
+        let names: Vec<_> = tracks[0].artists.iter().map(|a| a.name.as_str()).collect();
+        assert_eq!(names, ["Nadia Rowe", "Someone Without A Page", "Koji Arai"]);
+        assert!(tracks[0].artists[1].id.is_none());
+        assert_eq!(tracks[0].duration, Some(Duration::from_secs(3723)));
+    }
+
+    #[test]
+    fn skips_rows_it_cannot_read_and_keeps_the_rest() {
+        let reply = reply_with(json!([
+            row("Good", "abcdefghijk", json!([{ "text": "Someone" }])),
+            row("Bad id", "--exec=rm -rf", json!([])),
+            row("", "abcdefghijk", json!([])),
+            { "somethingElseEntirely": {} },
+            row("No byline at all", "ABCDEFGHIJK", json!([])),
+        ]));
+        let tracks = parse_song_search(&provider(), &reply).unwrap();
+        let titles: Vec<_> = tracks.iter().map(|t| t.title.as_str()).collect();
+        assert_eq!(titles, ["Good", "No byline at all"]);
+        assert!(tracks[1].artists.is_empty());
+        assert_eq!(tracks[1].duration, None);
+    }
+
+    #[test]
+    fn a_search_with_no_matches_is_empty_not_an_error() {
+        let reply = json!({ "contents": { "tabbedSearchResultsRenderer": { "tabs": [ {
+            "tabRenderer": { "content": { "sectionListRenderer": { "contents": [
+                { "messageRenderer": { "text": { "runs": [{ "text": "No results" }] } } }
+            ] } } } } ] } } })
+        .to_string();
+        assert!(parse_song_search(&provider(), &reply).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_reply_in_another_shape_is_an_incompatibility() {
+        for reply in ["<html>", "{}", r#"{"contents":{"somethingNew":{}}}"#] {
             assert!(
-                track_from_song(&provider(), song(value)).is_none(),
-                "{bad:?} was accepted"
+                matches!(
+                    parse_song_search(&provider(), reply),
+                    Err(ProviderError::Incompatible(_))
+                ),
+                "{reply:?}"
             );
         }
+        // Rows are there, but none of them can be read.
+        let reply = reply_with(json!([{ "newKindOfRow": {} }, { "newKindOfRow": {} }]));
+        assert!(matches!(
+            parse_song_search(&provider(), &reply),
+            Err(ProviderError::Incompatible(_))
+        ));
+    }
+
+    #[test]
+    fn an_error_in_the_reply_is_sorted_by_its_code() {
+        let reply = |code: u64| json!({ "error": { "code": code, "message": "no" } }).to_string();
+        assert!(matches!(
+            parse_song_search(&provider(), &reply(429)),
+            Err(ProviderError::RateLimited)
+        ));
+        assert!(matches!(
+            parse_song_search(&provider(), &reply(401)),
+            Err(ProviderError::AuthRequired)
+        ));
+        assert!(matches!(
+            parse_song_search(&provider(), &reply(500)),
+            Err(ProviderError::Other(_))
+        ));
     }
 
     #[test]
@@ -253,48 +518,16 @@ mod tests {
         assert_eq!(parse_clock("3:07"), Some(Duration::from_secs(187)));
         assert_eq!(parse_clock("0:45"), Some(Duration::from_secs(45)));
         assert_eq!(parse_clock("1:02:03"), Some(Duration::from_secs(3723)));
-        assert_eq!(parse_clock("45"), Some(Duration::from_secs(45)));
         assert_eq!(parse_clock(" 10:00 "), Some(Duration::from_secs(600)));
     }
 
     #[test]
     fn rejects_text_that_is_not_a_clock() {
-        for bad in ["", "abc", "3:", ":07", "3:75", "1:2:3:4", "-1:00", "3.5"] {
+        // A bare number is not a length: it could be an artist's name.
+        for bad in [
+            "", "abc", "45", "3:", ":07", "3:75", "1:2:3:4", "-1:00", "3.5",
+        ] {
             assert_eq!(parse_clock(bad), None, "{bad:?} was accepted");
-        }
-    }
-
-    #[test]
-    fn sorts_errors_by_what_the_user_can_do() {
-        // A reply that is not JSON at all is what a changed service or a
-        // captive portal looks like.
-        let query = songs_query();
-        let error = ytmapi_rs::process_json::<_, NoAuthToken>("<html>".to_owned(), query)
-            .expect_err("not JSON");
-        assert!(matches!(
-            provider_error(error),
-            ProviderError::Incompatible(_)
-        ));
-
-        // An error object in the reply.
-        let query = songs_query();
-        let reply = json!({ "error": { "code": 429, "message": "slow down" } }).to_string();
-        let error =
-            ytmapi_rs::process_json::<_, NoAuthToken>(reply, query).expect_err("an error reply");
-        assert!(matches!(provider_error(error), ProviderError::RateLimited));
-    }
-
-    #[test]
-    fn an_empty_reply_is_an_incompatibility_not_a_crash() {
-        let query = songs_query();
-        let result = ytmapi_rs::process_json::<_, NoAuthToken>("{}".to_owned(), query);
-        match result {
-            // Either reading is acceptable; what matters is that it maps.
-            Ok(songs) => assert!(songs.is_empty()),
-            Err(error) => assert!(matches!(
-                provider_error(error),
-                ProviderError::Incompatible(_)
-            )),
         }
     }
 

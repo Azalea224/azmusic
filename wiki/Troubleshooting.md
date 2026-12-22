@@ -11,8 +11,11 @@ again.
 
 1. Update yt-dlp: with your package manager, or `yt-dlp -U` if you installed
    it by hand.
-2. Try again.
-3. If it still fails, check the
+2. Make sure yt-dlp has a JavaScript runtime. Current versions need one for
+   YouTube: install [Deno](https://deno.com), or see yt-dlp's
+   [EJS page](https://github.com/yt-dlp/yt-dlp/wiki/EJS) for other choices.
+3. Try again.
+4. If it still fails, check the
    [open issues](https://github.com/Azalea224/azmusic/issues?q=is%3Aissue+label%3Aplayback-broken)
    for a pinned notice. The cause is usually upstream and fixed within days.
 

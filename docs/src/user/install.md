@@ -15,7 +15,9 @@ chmod +x azmusic-*.AppImage
 ```
 
 The AppImage contains Qt and the audio player. It needs `yt-dlp` installed
-on your system, or it will offer to download it on first start.
+on your system, or it will offer to download it on first start. yt-dlp in
+turn needs a JavaScript runtime for YouTube; [Deno](https://deno.com) is
+the one it looks for by default.
 
 ## Arch Linux
 

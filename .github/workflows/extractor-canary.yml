@@ -1,10 +1,15 @@
-# Checks once a day that yt-dlp can still find the audio for a track, so
-# that breakage caused by YouTube is noticed before users report it.
+# Checks once a day that azmusic can still search YouTube Music and find
+# the audio for a track, so that breakage caused by YouTube is noticed
+# before users report it.
 # Off until the repository variable RUN_CANARY is `true`.
 # See docs/src/maintainers/playback-broke.md.
 #
-# From milestone 1 this should call azmusic's own resolver instead of
-# yt-dlp directly, so the command line azmusic uses is what gets tested.
+# It runs azmusic's own provider (the `probe` example), so the requests and
+# the yt-dlp command line being tested are the ones the app uses.
+#
+# YouTube often refuses stream requests from hosted CI machines ("sign in
+# to confirm you're not a bot"). If that makes this too noisy, drop
+# `--resolve` below and keep the search half.
 name: Extractor canary
 
 on:
@@ -17,29 +22,48 @@ permissions:
 
 jobs:
   resolve:
-    name: Resolve one track
+    name: Search and resolve one track
     if: github.event_name == 'workflow_dispatch' || vars.RUN_CANARY == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 20
     permissions:
+      contents: read
       issues: write # open the playback-broken issue
     env:
-      # A long-lived, widely available music video.
-      TRACK_URL: https://music.youtube.com/watch?v=dQw4w9WgXcQ
+      # A long-lived, widely available song.
+      SEARCH_TEXT: Never Gonna Give You Up Rick Astley
     steps:
-      - name: Install the latest yt-dlp
-        run: pipx install yt-dlp
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
-      - name: Resolve
-        id: resolve
+      - name: Install the pinned Rust toolchain
+        run: rustup toolchain install
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: canary
+
+      - name: Install the latest yt-dlp
+        run: |
+          pipx install "yt-dlp[default]"
+          # yt-dlp needs a JavaScript runtime for YouTube. The runner has Node.
+          mkdir -p ~/.config/yt-dlp
+          echo "--js-runtimes node" > ~/.config/yt-dlp/config
+          yt-dlp --version
+
+      - name: Build the probe
+        run: cargo build --locked -p azmusic-provider-ytmusic --example probe
+
+      - name: Search and resolve
+        id: probe
         continue-on-error: true
         run: |
-          yt-dlp --version
-          yt-dlp --no-playlist --format bestaudio --print "%(format_id)s %(acodec)s %(abr)s" \
-            -- "${TRACK_URL}" 2> >(tee yt-dlp.log >&2)
+          set -o pipefail
+          ./target/debug/examples/probe --resolve "${SEARCH_TEXT}" 2>&1 | tee probe.log
 
       - name: Open an issue unless one is already open
-        if: steps.resolve.outcome == 'failure'
+        if: steps.probe.outcome == 'failure'
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -52,22 +76,22 @@ jobs:
             echo "an issue is already open"
           else
             {
-              echo "The daily check could not resolve a track with the latest yt-dlp."
+              echo "The daily check could not search for a song and find its audio."
               echo
-              echo "This may be a real break, or the CI machine's address being blocked."
+              echo "This may be a real break, or the CI machine's address being refused."
               echo "Follow docs/src/maintainers/playback-broke.md to tell which."
               echo
               echo "Run: ${RUN_URL}"
               echo
               echo '```text'
-              tail -n 20 yt-dlp.log
+              tail -n 20 probe.log
               echo '```'
             } > body.md
             gh issue create --label playback-broken \
-              --title "Playback check failed: yt-dlp could not resolve a track" \
+              --title "Playback check failed" \
               --body-file body.md
           fi
 
       - name: Report the failure
-        if: steps.resolve.outcome == 'failure'
+        if: steps.probe.outcome == 'failure'
         run: exit 1

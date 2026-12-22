@@ -8,24 +8,38 @@ cost of not embedding a browser, and this page is how to handle it calmly.
 
 ## How you find out
 
-- The **extractor canary** workflow runs daily. It asks yt-dlp to resolve
-  one well-known track, and opens an issue labelled `playback-broken` when
-  that fails and no such issue is already open.
+- The **extractor canary** workflow runs daily. It searches for one
+  well-known song and resolves its audio, using azmusic's own provider, and
+  opens an issue labelled `playback-broken` when that fails and no such
+  issue is already open.
 - Users report that nothing plays, usually with the message "unexpected
   response from the service".
 
-The canary can also fail because the CI machine's address was blocked. If
-playback works on your own machine, it is a false alarm: close the issue and
-say so.
+The canary can also fail because the CI machine's address was refused.
+YouTube answers many requests from hosting providers with "Sign in to
+confirm you're not a bot", which azmusic reports as "sign in to use this".
+If playback works on your own machine, it is a false alarm: close the issue
+and say so. If it happens most days, drop `--resolve` from the workflow so
+it checks search only.
 
 ## What to do
 
-1. **Reproduce it** outside azmusic:
+1. **Reproduce it.** First with azmusic's own provider, which tells you
+   whether search or finding the audio is the part that fails:
+
+   ```bash
+   just probe "a song you know"
+   ```
+
+   Then outside azmusic:
 
    ```bash
    yt-dlp --dump-single-json --format bestaudio -- \
        'https://music.youtube.com/watch?v=<a video id>' | head -c 300
    ```
+
+   If yt-dlp warns that "No supported JavaScript runtime could be found",
+   that is the problem: see the table below.
 
 2. **Check whether yt-dlp already knows.** Look at its
    [open issues](https://github.com/yt-dlp/yt-dlp/issues) and
@@ -64,3 +78,4 @@ say so.
 | "the service is rate limiting requests" | Too many requests from one address; wait |
 | "this track cannot be played" | Region lock, age gate, removed, or needs Premium |
 | "could not run yt-dlp" | yt-dlp is not installed or not where Settings says |
+| Search works but nothing plays, on a fresh install | yt-dlp has no JavaScript runtime. Current versions need one for YouTube: install Deno, or put `--js-runtimes node` in yt-dlp's own configuration file. See yt-dlp's [EJS page](https://github.com/yt-dlp/yt-dlp/wiki/EJS) |

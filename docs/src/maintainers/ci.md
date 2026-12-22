@@ -12,7 +12,7 @@ commit, and Dependabot keeps the pins current.
 | `release-plz.yml` | Pushes to `main` | Keeps the release pull request up to date; tags when it is merged |
 | `release.yml` | Tags `v*` | Builds the AppImages; creates a draft release with checksums, a bill of materials and, on a public repository, build provenance |
 | `nightly.yml` | Every night | Builds `main` if it changed and replaces the `nightly` pre-release |
-| `extractor-canary.yml` | Every day | Checks that yt-dlp can still resolve a track; see [When playback breaks](playback-broke.md) |
+| `extractor-canary.yml` | Every day | Checks that azmusic can still search and resolve a track; see [When playback breaks](playback-broke.md) |
 | `docs.yml` | Pushes to `main` that touch `docs/` | Publishes this book to GitHub Pages |
 | `wiki-sync.yml` | Pushes to `main` that touch `wiki/` | Copies `wiki/` to the GitHub Wiki |
 

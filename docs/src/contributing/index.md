@@ -12,7 +12,7 @@ at the top of the repository. This chapter adds detail.
 | Qt | 6.8 or newer, with Qt Quick and Qt Quick Controls | The interface crate and the executable |
 | libmpv | 0.35 or newer (client API 2) | The audio engine, and so the executable |
 | A C++ compiler | Any recent GCC or Clang | Compiling the generated Qt glue |
-| yt-dlp | Recent | Finding streams when you run the app against YouTube Music |
+| yt-dlp, with a JavaScript runtime such as Deno | Recent | Finding streams when you run the app against YouTube Music |
 | `just` | Any | Optional task shortcuts |
 
 Packages for common distributions are listed in the

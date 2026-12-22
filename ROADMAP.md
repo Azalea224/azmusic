@@ -10,10 +10,12 @@ There are no dates here on purpose. Milestones finish when their exit check
 passes. ✅ is done, 🟨 is in progress, ⬜ is not started.
 
 **Where milestone 1 stands:** the interface, the core and libmpv playback
-work together, shown with a made-up catalogue (`azmusic --demo`). Search
-against YouTube Music and stream resolving with yt-dlp are written and
-unit-tested but have **not been run against the live service yet**. That
-check, and the interface toolkit review, are what remain.
+work together, shown with a made-up catalogue (`azmusic --demo`), and song
+search works against live YouTube Music. What remains is **hearing a
+YouTube Music track on a real desktop**: stream resolving with yt-dlp is
+written and unit-tested, but has only been tried from a hosted machine,
+which YouTube refuses. `just probe "a song"` on a home connection settles
+it. The interface toolkit review also needs a look on real hardware.
 
 ## Milestones to 1.0
 

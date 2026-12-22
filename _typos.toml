@@ -1,7 +1,14 @@
 # Spell-check configuration for `typos`.
 
 [files]
-extend-exclude = ["LICENSE", "LICENSES/", "Cargo.lock", "CODE_OF_CONDUCT.md"]
+extend-exclude = [
+    "LICENSE",
+    "LICENSES/",
+    "Cargo.lock",
+    "CODE_OF_CONDUCT.md",
+    # Recorded replies from services hold other people's song titles.
+    "crates/*/src/fixtures/",
+]
 
 [default.extend-words]
 # A deliberate misspelling of "accent", used to show and test the error a

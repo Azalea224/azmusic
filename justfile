@@ -44,6 +44,10 @@ test:
 test-core:
     cargo test --workspace --exclude azmusic-ui-qt --exclude azmusic
 
+# Search live YouTube Music and resolve the first result's audio.
+probe text:
+    cargo run -p azmusic-provider-ytmusic --example probe -- --resolve "{{ text }}"
+
 # Licence, advisory and source checks on dependencies. Needs cargo-deny.
 deny:
     cargo deny check
