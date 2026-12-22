@@ -153,6 +153,15 @@ choice was made. The shape to keep in mind:
   heading. Home, explore and the parts of the library are pages of
   `PageModel` too (`home`, `explore`, `library`), read through
   `App::home`, `App::explore` and `App::library`.
+- **A page fetched in the last five minutes is shown again without
+  asking** (`PageCache` in `pages.rs`): going back and switching library
+  tabs would otherwise repeat requests the service answered seconds ago,
+  some thirty of them for a long playlist. The cache follows what the
+  user changes: a rating is marked on the kept rows, a changed playlist
+  is dropped, a like drops the lists it adds the song to, and a change of
+  account drops everything. `PageModel.reload` (the Try again button, F5)
+  always asks. When adding a command that changes what a page lists,
+  drop or mend the kept page too.
 - **Who is signed in is the core's to know.** `App::account` answers from
   what the core last heard; `Command::SignIn` and `SignOut`, a provider
   answering `AuthExpired`, and `App::refresh_accounts` (spawned once at

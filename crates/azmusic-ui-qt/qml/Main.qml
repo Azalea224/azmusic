@@ -114,6 +114,14 @@ ApplicationWindow {
     }
 
     // Alt+Left, as in a browser.
+    // A page fetched a few minutes ago is shown again without asking the
+    // service; this asks.
+    Shortcut {
+        sequences: [StandardKey.Refresh]
+        enabled: window.page === "browse"
+        onActivated: PageModel.reload()
+    }
+
     Shortcut {
         sequences: [StandardKey.Back]
         enabled: window.page === "browse" && window.canGoBack

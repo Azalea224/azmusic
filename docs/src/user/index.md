@@ -30,7 +30,9 @@ choosing anything else opens its page.
 An album's or a playlist's page lists its songs, with **Play**, **Shuffle**
 and **Add to queue** at the top. An artist's page lists their top songs,
 albums and singles, each of which opens in turn. The arrow at the top left,
-Alt+Left or a mouse's back button goes back.
+Alt+Left or a mouse's back button goes back. A page you opened in the last
+five minutes is shown as it was then, without asking YouTube Music again;
+press F5 to fetch it afresh.
 
 A song's menu has *Go to artist* and *Go to album*, and so do the title and
 the artist's name in the player bar.

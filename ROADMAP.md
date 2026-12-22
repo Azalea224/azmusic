@@ -99,7 +99,9 @@ tab.
   and its songs, with Play, Shuffle and Add to queue; an artist's page lists
   top songs, albums, singles and the rest of what the service shows, and
   each of those opens in turn. Back (the arrow, Alt+Left or a mouse's back
-  button) returns through the pages opened. A song's menu has Go to artist
+  button) returns through the pages opened, and a page opened in the last
+  five minutes is shown again without asking the service (F5 asks). A
+  song's menu has Go to artist
   and Go to album, and so do the title and artist in the player bar. A
   long playlist is read to its end, up to about three thousand songs
   (checked against a live playlist of 182).

@@ -13,6 +13,7 @@
 #![allow(missing_debug_implementations)]
 
 use std::pin::Pin;
+use std::time::{Duration, Instant};
 
 use azmusic_core::{Command, CoreError, Event, LibrarySection, PageRef, ProviderError};
 use azmusic_model::{Item, LikeStatus, Track, TrackId};
@@ -228,10 +229,12 @@ pub struct PageModelRust {
     /// Counts requests, so a slow answer for a page the user has left
     /// cannot replace the one they went to.
     generation: u64,
+    /// Pages fetched a short while ago, shown again without asking.
+    cache: PageCache,
 }
 
 /// A page as the interface shows it.
-#[derive(Debug, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 struct Shown {
     title: String,
     subtitle: String,
@@ -239,6 +242,100 @@ struct Shown {
     rows: Vec<Row>,
     /// Whether it is a playlist the user may edit.
     editable: bool,
+}
+
+/// How long a page is shown again without the service being asked.
+const KEPT_FOR: Duration = Duration::from_secs(5 * 60);
+
+/// How many pages are kept.
+const KEPT_PAGES: usize = 24;
+
+/// A page and when the service gave it.
+#[derive(Debug)]
+struct KeptPage {
+    page: Open,
+    shown: Shown,
+    fetched: Instant,
+}
+
+/// The pages fetched a short while ago.
+///
+/// Going back, and going from one part of the library to another and
+/// back, would otherwise ask the service for a page it gave seconds ago;
+/// a long playlist is some thirty requests each time. A service takes
+/// requests made that freely for a program at work, not a listener.
+///
+/// What the user changes is kept in step here, since the service's own
+/// lists lag behind a change: a rating is marked on the kept rows, and a
+/// page that can only be right if fetched again is dropped.
+#[derive(Debug, Default)]
+struct PageCache {
+    /// Least recently fetched first.
+    pages: Vec<KeptPage>,
+    /// Counts the times something kept was dropped because it no longer
+    /// held. An answer asked for before the count moved is not kept.
+    epoch: u64,
+}
+
+impl PageCache {
+    fn epoch(&self) -> u64 {
+        self.epoch
+    }
+
+    /// Keeps a page the service has just given.
+    fn keep(&mut self, page: Open, shown: Shown, now: Instant) {
+        self.pages.retain(|kept| kept.page != page);
+        self.pages.push(KeptPage {
+            page,
+            shown,
+            fetched: now,
+        });
+        if self.pages.len() > KEPT_PAGES {
+            self.pages.remove(0);
+        }
+    }
+
+    /// A page, if it was fetched recently enough to show again.
+    fn get(&mut self, page: &Open, now: Instant) -> Option<Shown> {
+        self.pages
+            .retain(|kept| now.saturating_duration_since(kept.fetched) < KEPT_FOR);
+        self.pages
+            .iter()
+            .find(|kept| &kept.page == page)
+            .map(|kept| kept.shown.clone())
+    }
+
+    /// Drops a page, so it is asked for the next time it is opened.
+    fn forget(&mut self, page: &Open) {
+        self.epoch += 1;
+        self.pages.retain(|kept| &kept.page != page);
+    }
+
+    /// Drops everything, as when another account signs in.
+    fn clear(&mut self) {
+        self.epoch += 1;
+        self.pages.clear();
+    }
+
+    /// Follows a rating on every page kept.
+    fn rated(&mut self, track: &TrackId, status: LikeStatus) {
+        let liked = Open::Library(LibrarySection::Liked);
+        if status == LikeStatus::Liked {
+            // The song belongs on these lists now, and only the service
+            // can say where.
+            self.forget(&liked);
+            self.forget(&Open::Library(LibrarySection::Tracks));
+        }
+        for kept in &mut self.pages {
+            if kept.page == liked {
+                for at in items::rows_showing(&kept.shown.rows, track) {
+                    kept.shown.rows.remove(at);
+                }
+            } else {
+                items::mark_rated(&mut kept.shown.rows, track, status);
+            }
+        }
+    }
 }
 
 /// The parts of the library and the names QML uses for them.
@@ -426,6 +523,7 @@ impl qobject::PageModel {
     /// Asks for the page again. See the bridge declaration.
     pub fn reload(mut self: Pin<&mut Self>) {
         if let Some(page) = self.as_mut().rust_mut().current.take() {
+            self.as_mut().rust_mut().cache.forget(&page);
             self.show(page);
         }
     }
@@ -449,7 +547,8 @@ impl qobject::PageModel {
         self.as_mut().put(Shown::default());
     }
 
-    /// Makes `page` the open one and fetches it.
+    /// Makes `page` the open one: shows it as it was fetched a short while
+    /// ago, or fetches it.
     fn show(mut self: Pin<&mut Self>, page: Open) {
         let generation = self.generation + 1;
         let can_go_back = !self.history.is_empty();
@@ -462,6 +561,19 @@ impl qobject::PageModel {
         self.as_mut().set_can_go_back(can_go_back);
         self.as_mut().set_error(QString::default());
         self.as_mut().set_needs_sign_in(false);
+        let kept = self.as_mut().rust_mut().cache.get(&page, Instant::now());
+        if let Some(shown) = kept {
+            // An answer still on its way for the page before is dropped by
+            // the generation; nothing is asked for this one.
+            tracing::debug!(
+                ?page,
+                "showing the page as it was fetched a short while ago"
+            );
+            self.as_mut().set_busy(false);
+            self.as_mut().put(shown);
+            return;
+        }
+        tracing::debug!(?page, "asking the service for the page");
         // Nothing of the page before stays up under the new page's name.
         self.as_mut().put(Shown::default());
 
@@ -469,12 +581,24 @@ impl qobject::PageModel {
             return;
         };
         self.as_mut().set_busy(true);
+        let epoch = self.cache.epoch();
         let qt_thread = self.qt_thread();
         context.runtime.spawn(async move {
             let result = load(context, &page).await;
             // The closure runs on the Qt thread. Queuing fails only if the
             // model is gone, in which case there is nobody to tell.
             let _ = qt_thread.queue(move |mut model| {
+                // Kept even if the user has gone elsewhere meanwhile: the
+                // service was asked, and they may come back. Not if
+                // something was dropped since, such as on a sign-out: the
+                // answer is from before that.
+                if let Ok(shown) = &result
+                    && model.cache.epoch() == epoch
+                {
+                    let (page, shown) = (page.clone(), shown.clone());
+                    let mut state = model.as_mut().rust_mut();
+                    state.cache.keep(page, shown, Instant::now());
+                }
                 if model.generation != generation {
                     return;
                 }
@@ -520,6 +644,7 @@ impl qobject::PageModel {
     fn heard(mut self: Pin<&mut Self>, event: Event) {
         match event {
             Event::Rated { track, status } => {
+                self.as_mut().rust_mut().cache.rated(&track, status);
                 let unliked_here = status != LikeStatus::Liked
                     && self.current == Some(Open::Library(LibrarySection::Liked));
                 if unliked_here {
@@ -535,11 +660,14 @@ impl qobject::PageModel {
                 }
             }
             Event::PlaylistChanged(changed) => {
-                if self.current == Some(Open::Catalogue(PageRef::Playlist(changed))) {
+                let page = Open::Catalogue(PageRef::Playlist(changed));
+                self.as_mut().rust_mut().cache.forget(&page);
+                if self.current == Some(page) {
                     self.reload();
                 }
             }
             Event::AccountChanged(_) => {
+                self.as_mut().rust_mut().cache.clear();
                 // What these pages hold depends on who is asking.
                 let personal = matches!(
                     self.current,
@@ -703,6 +831,160 @@ impl cxx_qt::Initialize for qobject::PageModel {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn song(raw: &str, like: LikeStatus) -> Row {
+        let provider = azmusic_model::ProviderId::new("fake").expect("a provider id");
+        Row {
+            item: Item::Track(Track {
+                id: TrackId::new(provider, raw).expect("a track id"),
+                title: raw.to_owned(),
+                artists: Vec::new(),
+                album: None,
+                duration: None,
+                artwork: azmusic_model::Artwork::default(),
+                explicit: false,
+                like,
+            }),
+            section: String::new(),
+        }
+    }
+
+    fn page(title: &str, rows: Vec<Row>) -> Shown {
+        Shown {
+            title: title.to_owned(),
+            rows,
+            ..Shown::default()
+        }
+    }
+
+    fn likes(shown: &Shown) -> Vec<(String, LikeStatus)> {
+        shown
+            .rows
+            .iter()
+            .filter_map(|row| match &row.item {
+                Item::Track(track) => Some((track.id.raw().to_owned(), track.like)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    const LIKED: Open = Open::Library(LibrarySection::Liked);
+    const SONGS: Open = Open::Library(LibrarySection::Tracks);
+
+    #[test]
+    fn a_page_fetched_a_short_while_ago_is_shown_again_without_asking() {
+        let start = Instant::now();
+        let mut cache = PageCache::default();
+        assert_eq!(cache.get(&Open::Home, start), None);
+
+        cache.keep(Open::Home, page("Home", Vec::new()), start);
+        cache.keep(Open::Explore, page("Explore", Vec::new()), start);
+        let soon = start + KEPT_FOR - Duration::from_secs(1);
+        assert_eq!(
+            cache.get(&Open::Home, soon).map(|shown| shown.title),
+            Some("Home".into())
+        );
+        assert_eq!(cache.get(&LIKED, soon), None, "never fetched");
+
+        // Fetched again, it is the newer one that is kept, for as long
+        // again.
+        cache.keep(Open::Home, page("Home, later", Vec::new()), soon);
+        let later = start + KEPT_FOR + Duration::from_secs(1);
+        assert_eq!(cache.get(&Open::Explore, later), None, "too long ago");
+        assert_eq!(
+            cache.get(&Open::Home, later).map(|shown| shown.title),
+            Some("Home, later".into())
+        );
+    }
+
+    #[test]
+    fn only_so_many_pages_are_kept() {
+        let start = Instant::now();
+        let mut cache = PageCache::default();
+        let album = |n: usize| page_named("album", &format!("fake:al{n}")).expect("an album");
+        for n in 0..=KEPT_PAGES {
+            cache.keep(album(n), page("An album", Vec::new()), start);
+        }
+        assert_eq!(cache.get(&album(0), start), None, "the oldest made room");
+        assert!(cache.get(&album(1), start).is_some());
+        assert!(cache.get(&album(KEPT_PAGES), start).is_some());
+    }
+
+    #[test]
+    fn a_dropped_page_is_asked_for_again_and_an_answer_from_before_is_not_kept() {
+        let start = Instant::now();
+        let mut cache = PageCache::default();
+        cache.keep(Open::Home, page("Home", Vec::new()), start);
+        cache.keep(Open::Explore, page("Explore", Vec::new()), start);
+
+        let asked_at = cache.epoch();
+        cache.forget(&Open::Home);
+        assert_eq!(cache.get(&Open::Home, start), None);
+        assert!(cache.get(&Open::Explore, start).is_some());
+        assert_ne!(cache.epoch(), asked_at);
+
+        let asked_at = cache.epoch();
+        cache.clear();
+        assert_eq!(cache.get(&Open::Explore, start), None);
+        assert_ne!(cache.epoch(), asked_at);
+    }
+
+    #[test]
+    fn a_rating_is_followed_on_the_pages_kept() {
+        let start = Instant::now();
+        let album = page_named("album", "fake:al1").expect("an album");
+        let fill = |cache: &mut PageCache| {
+            let liked = || vec![song("a", LikeStatus::Liked), song("b", LikeStatus::Liked)];
+            cache.keep(LIKED, page("Liked", liked()), start);
+            cache.keep(SONGS, page("Songs", liked()), start);
+            cache.keep(album.clone(), page("An album", liked()), start);
+        };
+        let track = |raw: &str| {
+            TrackId::new(
+                azmusic_model::ProviderId::new("fake").expect("a provider id"),
+                raw,
+            )
+            .expect("a track id")
+        };
+
+        // A like taken back: the song leaves the liked songs, and its
+        // heart empties everywhere else. Nothing needs fetching.
+        let mut cache = PageCache::default();
+        fill(&mut cache);
+        let asked_at = cache.epoch();
+        cache.rated(&track("a"), LikeStatus::Indifferent);
+        assert_eq!(cache.epoch(), asked_at);
+        let liked = cache.get(&LIKED, start).expect("kept");
+        assert_eq!(likes(&liked), [("b".to_owned(), LikeStatus::Liked)]);
+        for other in [&SONGS, &album] {
+            let shown = cache.get(other, start).expect("kept");
+            assert_eq!(
+                likes(&shown),
+                [
+                    ("a".to_owned(), LikeStatus::Indifferent),
+                    ("b".to_owned(), LikeStatus::Liked)
+                ]
+            );
+        }
+
+        // A like: the lists it puts the song on are asked for afresh, and
+        // the heart fills where the song is already shown.
+        let mut cache = PageCache::default();
+        cache.keep(LIKED, page("Liked", Vec::new()), start);
+        cache.keep(SONGS, page("Songs", Vec::new()), start);
+        cache.keep(
+            album.clone(),
+            page("An album", vec![song("c", LikeStatus::Indifferent)]),
+            start,
+        );
+        let asked_at = cache.epoch();
+        cache.rated(&track("c"), LikeStatus::Liked);
+        assert_ne!(cache.epoch(), asked_at);
+        assert_eq!(cache.get(&LIKED, start), None);
+        assert_eq!(cache.get(&SONGS, start), None);
+        let shown = cache.get(&album, start).expect("kept");
+        assert_eq!(likes(&shown), [("c".to_owned(), LikeStatus::Liked)]);
+    }
 
     #[test]
     fn the_library_and_the_landing_pages_are_named_too() {
