@@ -22,6 +22,12 @@ use azmusic_provider_ytmusic::{YtDlpResolver, YtMusicProvider};
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> ExitCode {
+    // Show what the provider logs, which includes yt-dlp's own error text.
+    tracing_subscriber::fmt()
+        .with_env_filter(tracing_subscriber::EnvFilter::new("warn"))
+        .with_writer(std::io::stderr)
+        .init();
+
     let mut resolve = false;
     let mut words = Vec::new();
     for arg in std::env::args().skip(1) {

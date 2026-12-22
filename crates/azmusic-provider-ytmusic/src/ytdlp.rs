@@ -119,7 +119,17 @@ impl StreamResolver for YtDlpResolver {
             .await
             .map_err(|e| not_runnable(&self.program, &e))?;
         if !output.status.success() {
-            return Err(classify_failure(&String::from_utf8_lossy(&output.stderr)));
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            let error = classify_failure(&stderr);
+            // The interface shows the short, sorted error. yt-dlp's own
+            // words go to the log, because they say what to do about it.
+            tracing::warn!(
+                %track,
+                shown_as = %error,
+                yt_dlp_said = %error_lines(&stderr),
+                "yt-dlp could not find the stream"
+            );
+            return Err(error);
         }
         parse_output(&output.stdout)
     }
@@ -130,6 +140,31 @@ fn not_runnable(program: &std::path::Path, error: &std::io::Error) -> ProviderEr
         "could not run {}: {error}. Install yt-dlp, or set its location in Settings.",
         program.display()
     ))
+}
+
+/// What yt-dlp reported, for the log: its `ERROR:` lines, or failing that
+/// its last line, on one line and cut to a sensible length.
+fn error_lines(stderr: &str) -> String {
+    const LIMIT: usize = 600;
+    let lines: Vec<&str> = stderr
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect();
+    let errors: Vec<&str> = lines
+        .iter()
+        .copied()
+        .filter(|l| l.starts_with("ERROR"))
+        .collect();
+    let text = if errors.is_empty() {
+        lines.last().copied().unwrap_or("(nothing)").to_owned()
+    } else {
+        errors.join(" | ")
+    };
+    match text.char_indices().nth(LIMIT) {
+        Some((end, _)) => format!("{}...", &text[..end]),
+        None => text,
+    }
 }
 
 /// Turns yt-dlp's error text into the error the interface should show.
@@ -338,6 +373,20 @@ mod tests {
             check("ERROR: [youtube] x: nsig extraction failed"),
             ProviderError::Incompatible(_)
         ));
+    }
+
+    #[test]
+    fn keeps_what_yt_dlp_said_for_the_log() {
+        let stderr = "WARNING: something minor\n\
+                      ERROR: [youtube] x: Sign in to confirm you\u{2019}re not a bot.\n\n";
+        assert_eq!(
+            error_lines(stderr),
+            "ERROR: [youtube] x: Sign in to confirm you\u{2019}re not a bot."
+        );
+        // Without an ERROR line, the last thing it printed.
+        assert_eq!(error_lines("first\nTraceback: boom\n"), "Traceback: boom");
+        assert_eq!(error_lines(""), "(nothing)");
+        assert!(error_lines(&format!("ERROR: {}", "x".repeat(2000))).len() < 700);
     }
 
     #[tokio::test]

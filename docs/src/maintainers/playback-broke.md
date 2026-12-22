@@ -74,7 +74,7 @@ it checks search only.
 | What the user sees | Usual cause |
 |---|---|
 | "unexpected response from the service" | The situation on this page |
-| "sign in to use this" | YouTube wants proof it is not talking to a bot; signing in resolves it |
+| "sign in to use this" | YouTube wants proof it is not talking to a bot, or the track is age-restricted; signing in resolves both. The log line "yt-dlp could not find the stream" carries yt-dlp's own message, which says which |
 | "the service is rate limiting requests" | Too many requests from one address; wait |
 | "this track cannot be played" | Region lock, age gate, removed, or needs Premium |
 | "could not run yt-dlp" | yt-dlp is not installed or not where Settings says |
