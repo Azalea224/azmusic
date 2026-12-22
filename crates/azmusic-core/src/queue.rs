@@ -136,16 +136,25 @@ impl Queue {
     /// Moves to the next track because the user asked. Unlike
     /// [`Queue::advance`], repeat-one does not hold the cursor in place.
     pub fn skip_next(&mut self) -> Option<&Track> {
-        let cur = self.current?;
-        let next = if cur + 1 < self.tracks.len() {
-            cur + 1
-        } else if self.repeat == RepeatMode::All {
-            0
-        } else {
-            return None;
-        };
+        let next = self.next_index()?;
         self.current = Some(next);
         self.tracks.get(next)
+    }
+
+    /// The track [`Queue::skip_next`] would move to, without moving.
+    pub fn upcoming(&self) -> Option<&Track> {
+        self.tracks.get(self.next_index()?)
+    }
+
+    fn next_index(&self) -> Option<usize> {
+        let cur = self.current?;
+        if cur + 1 < self.tracks.len() {
+            Some(cur + 1)
+        } else if self.repeat == RepeatMode::All {
+            Some(0)
+        } else {
+            None
+        }
     }
 
     /// Moves to the previous track. At the first track it wraps only when

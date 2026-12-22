@@ -8,7 +8,8 @@
 //! notice. The crate is laid out to contain that:
 //!
 //! - Catalogue, search and library calls go through the `ytmapi-rs` crate,
-//!   in the `catalog` module. Song search is there now; the rest arrives in
+//!   in the `catalog` module. Song search, the radio that follows a track
+//!   and looking one track up are there now; the rest arrives in
 //!   milestone 3.
 //! - Finding the audio stream is behind [`StreamResolver`], because it is the
 //!   part that breaks most often. The resolver shipped today runs the
@@ -24,10 +25,13 @@ mod ytdlp;
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use azmusic_model::{Item, ProviderId, SearchFilter, SearchQuery, SearchResults, Shelf, TrackId};
+use azmusic_model::{
+    AlbumId, ArtistId, Item, PlaylistId, ProviderId, SearchFilter, SearchQuery, SearchResults,
+    Shelf, Track, TrackId,
+};
 use azmusic_provider::{
-    Capabilities, Capability, Playback, Provider, ProviderError, ResolveOptions, Result,
-    StreamResolver,
+    Capabilities, Capability, LinkTarget, Playback, Provider, ProviderError, ResolveOptions,
+    Result, StreamResolver,
 };
 
 pub use ytdlp::YtDlpResolver;
@@ -49,11 +53,65 @@ pub fn is_video_id(raw: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
+/// The host of the service's web addresses.
+const WEB_HOST: &str = "music.youtube.com";
+
+/// Whether `raw` could be the id of an album, artist or playlist: the same
+/// characters as a video id, and no longer than the service makes them.
+fn is_page_id(raw: &str) -> bool {
+    (2..=128).contains(&raw.len())
+        && raw
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+/// What a `https://music.youtube.com/...` address points at.
+///
+/// A track's address can also name the playlist it was playing from
+/// (`watch?v=...&list=...`); the track is what the link is to.
+fn link_target(provider: &ProviderId, url: &str) -> Option<LinkTarget> {
+    let url = url::Url::parse(url).ok()?;
+    if url.scheme() != "https" || url.host_str() != Some(WEB_HOST) {
+        return None;
+    }
+    let parameter = |name: &str| {
+        url.query_pairs()
+            .find(|(key, _)| key == name)
+            .map(|(_, value)| value.into_owned())
+    };
+    let mut path = url.path_segments()?;
+    match (path.next()?, path.next()) {
+        ("watch", None) => {
+            let raw = parameter("v").filter(|raw| is_video_id(raw))?;
+            TrackId::new(provider.clone(), raw)
+                .ok()
+                .map(LinkTarget::Track)
+        }
+        ("playlist", None) => {
+            let raw = parameter("list").filter(|raw| is_page_id(raw))?;
+            PlaylistId::new(provider.clone(), raw)
+                .ok()
+                .map(LinkTarget::Playlist)
+        }
+        ("channel", Some(raw)) if is_page_id(raw) => ArtistId::new(provider.clone(), raw)
+            .ok()
+            .map(LinkTarget::Artist),
+        // Albums are browse pages whose ids start this way.
+        ("browse", Some(raw)) if raw.starts_with("MPREb_") && is_page_id(raw) => {
+            AlbumId::new(provider.clone(), raw)
+                .ok()
+                .map(LinkTarget::Album)
+        }
+        _ => None,
+    }
+}
+
 /// The YouTube Music provider.
 ///
-/// For now it can search for songs, signed out, and make a track playable.
-/// Browsing, the library and signing in are added in milestone 3, and each
-/// appears in [`Provider::capabilities`] as it lands.
+/// For now it can search for songs, look one track up, find the radio that
+/// follows a track and make a track playable, all signed out. Browsing, the
+/// library and signing in are added in milestone 3, and each appears in
+/// [`Provider::capabilities`] as it lands.
 pub struct YtMusicProvider {
     id: ProviderId,
     resolver: Arc<dyn StreamResolver>,
@@ -69,6 +127,14 @@ impl std::fmt::Debug for YtMusicProvider {
 }
 
 impl YtMusicProvider {
+    /// The queue the service plays from `track`, the track itself first.
+    async fn watch_queue(&self, track: &TrackId) -> Result<Vec<Track>> {
+        if track.provider() != &self.id || !is_video_id(track.raw()) {
+            return Err(ProviderError::NotFound(track.to_string()));
+        }
+        self.catalog.watch_queue(&self.id, track.raw()).await
+    }
+
     /// A provider that finds streams with `resolver`.
     pub fn new(resolver: Arc<dyn StreamResolver>) -> Self {
         Self::with_catalog(resolver, Arc::new(catalog::Catalog::default()))
@@ -97,7 +163,14 @@ impl Provider for YtMusicProvider {
     }
 
     fn capabilities(&self) -> Capabilities {
-        Capabilities::none().with(Capability::Search)
+        Capabilities::none()
+            .with(Capability::Search)
+            .with(Capability::TrackInfo)
+            .with(Capability::Radio)
+    }
+
+    fn link_target(&self, url: &str) -> Option<LinkTarget> {
+        link_target(&self.id, url)
     }
 
     async fn search(&self, query: &SearchQuery) -> Result<SearchResults> {
@@ -118,6 +191,27 @@ impl Provider for YtMusicProvider {
                 items: tracks.into_iter().map(Item::Track).collect(),
             }],
         })
+    }
+
+    async fn track(&self, id: &TrackId) -> Result<Track> {
+        // The queue that follows a track starts with the track itself.
+        self.watch_queue(id)
+            .await?
+            .into_iter()
+            .find(|track| &track.id == id)
+            .ok_or_else(|| ProviderError::NotFound(id.to_string()))
+    }
+
+    async fn radio(&self, seed: &TrackId) -> Result<Vec<Track>> {
+        let mut seen = std::collections::HashSet::from([seed.clone()]);
+        Ok(self
+            .watch_queue(seed)
+            .await?
+            .into_iter()
+            // The seed comes first in the reply, and a track can turn up
+            // twice in a long queue.
+            .filter(|track| seen.insert(track.id.clone()))
+            .collect())
     }
 
     async fn playback(&self, track: &TrackId) -> Result<Playback> {
@@ -162,11 +256,7 @@ mod tests {
 
     #[async_trait]
     impl catalog::CatalogSource for StubCatalog {
-        async fn search_songs(
-            &self,
-            provider: &ProviderId,
-            text: &str,
-        ) -> Result<Vec<azmusic_model::Track>> {
+        async fn search_songs(&self, provider: &ProviderId, text: &str) -> Result<Vec<Track>> {
             let known = [
                 ("dQw4w9WgXcQ", "Paper Lanterns"),
                 ("abcdefghijk", "Low Tide"),
@@ -174,17 +264,35 @@ mod tests {
             Ok(known
                 .into_iter()
                 .filter(|(_, title)| title.to_lowercase().contains(&text.to_lowercase()))
-                .map(|(raw, title)| azmusic_model::Track {
-                    id: TrackId::new(provider.clone(), raw).unwrap(),
-                    title: title.to_owned(),
-                    artists: Vec::new(),
-                    album: None,
-                    duration: None,
-                    artwork: azmusic_model::Artwork::default(),
-                    explicit: false,
-                    like: azmusic_model::LikeStatus::Indifferent,
-                })
+                .map(|(raw, title)| stub_track(provider, raw, title))
                 .collect())
+        }
+
+        /// The track asked about, two that follow it, and the first of
+        /// those again, as a long queue from the service can repeat itself.
+        async fn watch_queue(&self, provider: &ProviderId, video_id: &str) -> Result<Vec<Track>> {
+            if video_id == "unknownVideo" {
+                return Ok(vec![stub_track(provider, "abcdefghijk", "Low Tide")]);
+            }
+            Ok(vec![
+                stub_track(provider, video_id, "The seed"),
+                stub_track(provider, "abcdefghijk", "Low Tide"),
+                stub_track(provider, "zyxwvutsrqp", "High Tide"),
+                stub_track(provider, "abcdefghijk", "Low Tide"),
+            ])
+        }
+    }
+
+    fn stub_track(provider: &ProviderId, raw: &str, title: &str) -> Track {
+        Track {
+            id: TrackId::new(provider.clone(), raw).unwrap(),
+            title: title.to_owned(),
+            artists: Vec::new(),
+            album: None,
+            duration: None,
+            artwork: azmusic_model::Artwork::default(),
+            explicit: false,
+            like: azmusic_model::LikeStatus::Indifferent,
         }
     }
 
@@ -232,6 +340,34 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn radio_follows_the_seed_without_repeating_anything() {
+        let provider = offline_provider();
+        let seed: TrackId = "ytmusic:dQw4w9WgXcQ".parse().expect("valid id");
+        let titles: Vec<_> = provider
+            .radio(&seed)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|track| track.title)
+            .collect();
+        assert_eq!(titles, ["Low Tide", "High Tide"]);
+    }
+
+    #[tokio::test]
+    async fn looks_one_track_up() {
+        let provider = offline_provider();
+        let id: TrackId = "ytmusic:dQw4w9WgXcQ".parse().expect("valid id");
+        assert_eq!(provider.track(&id).await.unwrap().title, "The seed");
+
+        // The service answered, but not about this track.
+        let unknown: TrackId = "ytmusic:unknownVideo".parse().expect("valid id");
+        assert!(matches!(
+            provider.track(&unknown).await,
+            Err(ProviderError::NotFound(_))
+        ));
+    }
+
+    #[tokio::test]
     async fn refuses_ids_that_are_not_video_ids() {
         let provider = offline_provider();
         for raw in ["--exec=rm", "a b", "x", "../../etc/passwd"] {
@@ -243,6 +379,63 @@ mod tests {
                 ),
                 "{raw} must be refused"
             );
+            assert!(
+                matches!(provider.radio(&id).await, Err(ProviderError::NotFound(_))),
+                "{raw} must be refused as a radio seed"
+            );
+            assert!(
+                matches!(provider.track(&id).await, Err(ProviderError::NotFound(_))),
+                "{raw} must be refused as a track to look up"
+            );
+        }
+    }
+
+    #[test]
+    fn works_out_what_a_web_address_points_at() {
+        let provider = offline_provider();
+        let target = |url: &str| provider.link_target(url);
+        let shown = |target: Option<LinkTarget>| match target {
+            Some(LinkTarget::Track(id)) => format!("track {id}"),
+            Some(LinkTarget::Album(id)) => format!("album {id}"),
+            Some(LinkTarget::Artist(id)) => format!("artist {id}"),
+            Some(LinkTarget::Playlist(id)) => format!("playlist {id}"),
+            None => "nothing".to_owned(),
+        };
+        for (url, expected) in [
+            (
+                "https://music.youtube.com/watch?v=dQw4w9WgXcQ",
+                "track ytmusic:dQw4w9WgXcQ",
+            ),
+            // A track that was playing from a playlist is still a track.
+            (
+                "https://music.youtube.com/watch?v=dQw4w9WgXcQ&list=RDAMVMdQw4w9WgXcQ",
+                "track ytmusic:dQw4w9WgXcQ",
+            ),
+            (
+                "https://music.youtube.com/playlist?list=PL0123456789abcdef",
+                "playlist ytmusic:PL0123456789abcdef",
+            ),
+            (
+                "https://music.youtube.com/channel/UC4JNeITH4P7G51C1hJoG6vQ",
+                "artist ytmusic:UC4JNeITH4P7G51C1hJoG6vQ",
+            ),
+            (
+                "https://music.youtube.com/browse/MPREb_bSAQXEE4uF4",
+                "album ytmusic:MPREb_bSAQXEE4uF4",
+            ),
+            ("https://music.youtube.com/watch?v=--exec=rm", "nothing"),
+            ("https://music.youtube.com/watch", "nothing"),
+            ("https://music.youtube.com/explore", "nothing"),
+            ("https://music.youtube.com/browse/FEmusic_home", "nothing"),
+            ("http://music.youtube.com/watch?v=dQw4w9WgXcQ", "nothing"),
+            ("https://www.youtube.com/watch?v=dQw4w9WgXcQ", "nothing"),
+            (
+                "https://music.youtube.com.example.net/watch?v=dQw4w9WgXcQ",
+                "nothing",
+            ),
+            ("not an address", "nothing"),
+        ] {
+            assert_eq!(shown(target(url)), expected, "{url}");
         }
     }
 

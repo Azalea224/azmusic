@@ -3,7 +3,6 @@
 
 // One track in a list. The properties marked `required` are filled in from
 // the model's roles of the same names.
-
 import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
@@ -18,29 +17,60 @@ ItemDelegate {
     required property string duration
     required property bool explicit
 
+    // Whether this is the track that is playing.
+    property bool current: false
+
     // Sent when the user picks this track, by mouse or keyboard.
     signal activated
+    // Sent when the user asks what else can be done with this track: the
+    // button at the end of the row, a right click or the Menu key.
+    signal menuRequested
 
     implicitHeight: Theme.baseSize * 4
     leftPadding: Theme.spacing * 3
-    rightPadding: Theme.spacing * 3
-    Accessible.name: qsTr("%1 by %2").arg(row.title).arg(row.artists)
+    rightPadding: Theme.spacing * 2
+    Accessible.name: row.current ? qsTr("%1 by %2, playing").arg(row.title).arg(row.artists) : qsTr("%1 by %2").arg(row.title).arg(row.artists)
 
     onClicked: row.activated()
+    Keys.onMenuPressed: row.menuRequested()
+
+    TapHandler {
+        acceptedButtons: Qt.RightButton
+        onTapped: row.menuRequested()
+    }
 
     background: Rectangle {
-        color: row.down || row.hovered || row.visualFocus ? Theme.surfaceRaised : "transparent"
+        color: row.down || row.hovered || row.visualFocus ? Theme.surfaceRaised : row.current ? Theme.surface : "transparent"
     }
 
     contentItem: RowLayout {
         spacing: Theme.spacing * 2
 
-        Label {
+        // The position in the list, or a play mark on the track that is
+        // playing.
+        Item {
             Layout.preferredWidth: Theme.baseSize * 3.5
-            text: row.index + 1
-            color: Theme.textMuted
-            horizontalAlignment: Text.AlignRight
-            font.pixelSize: Theme.baseSize * 0.9
+            Layout.fillHeight: true
+
+            Label {
+                anchors.fill: parent
+                visible: !row.current
+                text: row.index + 1
+                color: Theme.textMuted
+                horizontalAlignment: Text.AlignRight
+                verticalAlignment: Text.AlignVCenter
+                font.pixelSize: Theme.baseSize * 0.9
+            }
+
+            TransportIcon {
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                visible: row.current
+                width: Theme.baseSize * 1.6
+                height: width
+                glyph: "play"
+                ink: Theme.accent
+            }
         }
 
         ColumnLayout {
@@ -51,6 +81,7 @@ ItemDelegate {
                 Layout.fillWidth: true
                 text: row.title
                 color: Theme.text
+                font.weight: row.current ? Font.DemiBold : Font.Normal
                 elide: Text.ElideRight
             }
 
@@ -88,6 +119,14 @@ ItemDelegate {
             text: row.duration
             color: Theme.textMuted
             font.pixelSize: Theme.baseSize * 0.9
+        }
+
+        TransportButton {
+            glyph: "more"
+            subtle: true
+            implicitWidth: Theme.baseSize * 2.2
+            onClicked: row.menuRequested()
+            Accessible.name: qsTr("More actions for %1").arg(row.title)
         }
     }
 }

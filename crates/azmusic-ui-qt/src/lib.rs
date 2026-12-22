@@ -9,7 +9,7 @@
 //! core. See `docs/src/adr/0002-ui-toolkit.md` for why.
 //!
 //! The QML files in `qml/` are the interface. The Rust types in
-//! [`bridge`], [`search`] and [`player`] are what QML can see of the
+//! [`bridge`], [`search`], [`queue`] and [`player`] are what QML can see of the
 //! application. They hold no logic: they pass requests to the core and copy
 //! its answers into Qt properties.
 
@@ -17,6 +17,7 @@ pub mod bridge;
 mod context;
 mod format;
 pub mod player;
+pub mod queue;
 pub mod search;
 
 pub use context::Context;

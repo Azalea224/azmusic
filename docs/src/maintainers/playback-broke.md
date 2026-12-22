@@ -25,7 +25,8 @@ it checks search only.
 ## What to do
 
 1. **Reproduce it.** First with azmusic's own provider, which tells you
-   whether search or finding the audio is the part that fails:
+   whether search, looking a track up, its radio or finding the audio is
+   the part that fails:
 
    ```bash
    just probe "a song you know"

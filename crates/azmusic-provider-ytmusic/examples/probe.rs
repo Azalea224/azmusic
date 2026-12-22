@@ -8,8 +8,10 @@
 //! cargo run -p azmusic-provider-ytmusic --example probe -- --resolve "some song"
 //! ```
 //!
-//! It searches for songs and prints what came back. With `--resolve` it also
-//! asks the stream resolver for the first result's audio stream. It exits
+//! It searches for songs and prints what came back, then looks the first
+//! result up by its id and asks for the radio that follows it. With
+//! `--resolve` it also asks the stream resolver for the first result's audio
+//! stream. It exits
 //! with a failure if any step fails or the search finds nothing, so the
 //! "playback broke" runbook and the daily canary can use it.
 
@@ -72,6 +74,35 @@ async fn main() -> ExitCode {
         eprintln!("the search found nothing");
         return ExitCode::FAILURE;
     };
+
+    match provider.track(&first.id).await {
+        Ok(track) => println!(
+            "looked up {}: {} / {}",
+            track.id,
+            track.title,
+            track.artist_line()
+        ),
+        Err(error) => {
+            eprintln!("looking up {} failed: {error}", first.id);
+            return ExitCode::FAILURE;
+        }
+    }
+    match provider.radio(&first.id).await {
+        Ok(radio) if radio.is_empty() => {
+            eprintln!("the radio for {} is empty", first.id);
+            return ExitCode::FAILURE;
+        }
+        Ok(radio) => {
+            println!("radio for {}: {} songs", first.id, radio.len());
+            for track in radio.iter().take(3) {
+                println!("  {}  {} / {}", track.id, track.title, track.artist_line());
+            }
+        }
+        Err(error) => {
+            eprintln!("the radio for {} failed: {error}", first.id);
+            return ExitCode::FAILURE;
+        }
+    }
 
     if resolve {
         match provider.playback(&first.id).await {

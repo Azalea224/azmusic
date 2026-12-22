@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Azalea224 and azmusic contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// The bar along the bottom: what is playing, the transport buttons and the
-// position slider.
+// The bar along the bottom: what is playing, the transport buttons, the
+// position slider, the volume and the way to the queue.
 
 import QtQuick
 import QtQuick.Controls.Basic
@@ -11,6 +11,12 @@ import io.github.azalea224.azmusic
 
 Rectangle {
     id: bar
+
+    // Whether the queue page is on show, which the queue button reflects.
+    property bool queueOpen: false
+
+    // Sent when the user presses the queue button.
+    signal queueToggled
 
     implicitHeight: content.implicitHeight + Theme.spacing * 3
     color: Theme.surface
@@ -114,6 +120,20 @@ Rectangle {
                     onClicked: Player.next()
                     Accessible.name: qsTr("Next")
                 }
+
+                TransportButton {
+                    glyph: Player.repeat === "one" ? "repeat-one" : "repeat"
+                    toggle: true
+                    active: Player.repeat !== "off"
+                    onClicked: Player.cycleRepeat()
+                    Accessible.name: {
+                        if (Player.repeat === "all")
+                            return qsTr("Repeat: the whole queue");
+                        if (Player.repeat === "one")
+                            return qsTr("Repeat: this song");
+                        return qsTr("Repeat: off");
+                    }
+                }
             }
 
             // Position.
@@ -128,7 +148,7 @@ Rectangle {
                     font.pixelSize: Theme.baseSize * 0.85
                 }
 
-                Slider {
+                ThemedSlider {
                     id: seek
 
                     Layout.fillWidth: true
@@ -147,38 +167,78 @@ Rectangle {
                         if (!pressed)
                             Player.seek(value);
                     }
-
-                    background: Rectangle {
-                        x: seek.leftPadding
-                        y: seek.topPadding + seek.availableHeight / 2 - height / 2
-                        width: seek.availableWidth
-                        height: Theme.spacing / 2
-                        radius: height / 2
-                        color: Theme.border
-
-                        Rectangle {
-                            width: seek.visualPosition * parent.width
-                            height: parent.height
-                            radius: parent.radius
-                            color: Theme.accent
-                        }
-                    }
-
-                    handle: Rectangle {
-                        x: seek.leftPadding + seek.visualPosition * (seek.availableWidth - width)
-                        y: seek.topPadding + seek.availableHeight / 2 - height / 2
-                        width: Theme.spacing * 1.5
-                        height: width
-                        radius: width / 2
-                        color: Theme.text
-                        visible: seek.enabled && (seek.hovered || seek.pressed || seek.visualFocus)
-                    }
                 }
 
                 Label {
                     text: Player.durationText
                     color: Theme.textMuted
                     font.pixelSize: Theme.baseSize * 0.85
+                }
+            }
+
+            // Speed, shown only when it is not normal; volume; the queue.
+            RowLayout {
+                spacing: Theme.spacing
+
+                Button {
+                    id: speed
+
+                    visible: Math.abs(Player.speed - 1) > 0.001
+                    implicitHeight: Theme.baseSize * 2
+                    leftPadding: Theme.spacing
+                    rightPadding: Theme.spacing
+                    // The multiplication sign, as in "1.25 times".
+                    text: qsTr("%L1\u00d7").arg(Player.speed)
+                    Accessible.name: qsTr("Playback speed %L1. Press to go back to normal speed").arg(Player.speed)
+                    onClicked: Player.resetSpeed()
+
+                    contentItem: Label {
+                        text: speed.text
+                        color: Theme.accent
+                        font.pixelSize: Theme.baseSize * 0.85
+                        horizontalAlignment: Text.AlignHCenter
+                        verticalAlignment: Text.AlignVCenter
+                    }
+
+                    background: Rectangle {
+                        radius: Theme.radius
+                        color: speed.down || speed.hovered ? Theme.surfaceRaised : "transparent"
+                        border.width: speed.visualFocus ? 2 : 1
+                        border.color: speed.visualFocus ? Theme.text : Theme.border
+                    }
+                }
+
+                TransportIcon {
+                    Layout.preferredWidth: Theme.baseSize * 2
+                    Layout.preferredHeight: Theme.baseSize * 2
+                    glyph: "volume"
+                    ink: Theme.textMuted
+                }
+
+                ThemedSlider {
+                    id: volume
+
+                    Layout.preferredWidth: Theme.baseSize * 6.5
+                    from: 0
+                    to: 1
+                    stepSize: 0.05
+                    wheelEnabled: true
+                    Accessible.name: qsTr("Volume")
+                    onMoved: Player.changeVolume(value)
+
+                    // Follow the player, except while the user is dragging.
+                    Binding {
+                        volume.value: Player.volume
+                        when: !volume.pressed
+                    }
+                }
+
+                TransportButton {
+                    glyph: "queue"
+                    toggle: true
+                    active: bar.queueOpen
+                    onClicked: bar.queueToggled()
+                    Accessible.name: bar.queueOpen ? qsTr("Hide the queue") : qsTr("Show the queue")
                 }
             }
         }

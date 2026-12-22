@@ -12,7 +12,43 @@ import io.github.azalea224.azmusic
 Rectangle {
     id: sidebar
 
+    // The page on show: "search" or "queue".
+    property string page: "search"
+
+    // Sent when the user picks a page.
+    signal pageRequested(string name)
+
     color: Theme.surface
+
+    // One entry of the page list.
+    component PageEntry: ItemDelegate {
+        id: entry
+
+        // The page this entry opens.
+        required property string name
+
+        Layout.fillWidth: true
+        implicitHeight: Theme.baseSize * 2.6
+        leftPadding: Theme.spacing * 1.5
+        rightPadding: Theme.spacing * 1.5
+        highlighted: sidebar.page === entry.name
+        Accessible.role: Accessible.PageTab
+        onClicked: sidebar.pageRequested(entry.name)
+
+        contentItem: Label {
+            text: entry.text
+            color: entry.highlighted ? Theme.text : Theme.textMuted
+            verticalAlignment: Text.AlignVCenter
+            elide: Text.ElideRight
+        }
+
+        background: Rectangle {
+            radius: Theme.radius
+            color: entry.highlighted || entry.hovered || entry.down ? Theme.surfaceRaised : "transparent"
+            border.width: entry.visualFocus ? 2 : 0
+            border.color: Theme.text
+        }
+    }
 
     ColumnLayout {
         anchors.fill: parent
@@ -36,19 +72,14 @@ Rectangle {
             Layout.preferredHeight: Theme.spacing * 2
         }
 
-        Rectangle {
-            Layout.fillWidth: true
-            implicitHeight: Theme.baseSize * 2.6
-            radius: Theme.radius
-            color: Theme.surfaceRaised
+        PageEntry {
+            name: "search"
+            text: qsTr("Search")
+        }
 
-            Label {
-                anchors.fill: parent
-                anchors.leftMargin: Theme.spacing * 1.5
-                text: qsTr("Search")
-                color: Theme.text
-                verticalAlignment: Text.AlignVCenter
-            }
+        PageEntry {
+            name: "queue"
+            text: qsTr("Queue")
         }
 
         Item {

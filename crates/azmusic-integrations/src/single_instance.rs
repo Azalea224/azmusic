@@ -12,7 +12,8 @@
 //! a launcher that speaks it reaches the running application directly.
 //!
 //! Like every integration this is a client of the App API: a request to
-//! show the window becomes [`Command::ShowWindow`].
+//! show the window becomes [`Command::ShowWindow`], and a link becomes
+//! [`Command::OpenLink`].
 //!
 //! Known limit: on Wayland the compositor decides whether a window asking
 //! for attention gets focus. The activation token a launcher hands the
@@ -200,18 +201,32 @@ impl Primary {
     pub async fn run(mut self, app: App) {
         while let Some(activation) = self.requests.recv().await {
             tracing::debug!(?activation, "another launch handed over to this one");
-            if let Activation::Open(uris) = &activation {
-                for link in uris.iter().filter_map(|uri| deep_link::parse(uri)) {
-                    // Acting on a link needs navigation, which is not built
-                    // yet. Until then a link only brings the window up.
-                    tracing::info!(%link, "asked to open a link; navigation is not implemented yet");
-                }
-            }
             if let Err(error) = app.dispatch(Command::ShowWindow).await {
                 tracing::warn!(%error, "could not show the window");
             }
+            if let Activation::Open(uris) = &activation {
+                // One launch opens one thing: the first link that is ours.
+                if let Some(link) = uris.iter().find_map(|uri| deep_link::parse(uri)) {
+                    open_link(&app, link);
+                }
+            }
         }
     }
+}
+
+/// Asks the core to open a link that [`deep_link::parse`] accepted.
+///
+/// Opening can take seconds (the track is looked up and its stream found),
+/// so it runs in its own task and the next request is not kept waiting. A
+/// failure reaches the window as an error from the core.
+pub fn open_link(app: &App, link: url::Url) {
+    let app = app.clone();
+    tokio::spawn(async move {
+        tracing::info!(%link, "opening a link");
+        if let Err(error) = app.dispatch(Command::OpenLink(link.into())).await {
+            tracing::warn!(%error, "could not open the link");
+        }
+    });
 }
 
 /// The D-Bus object later launches talk to.

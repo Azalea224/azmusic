@@ -5,13 +5,14 @@
 //!
 //! `ytmapi-rs` makes the requests: it knows the headers, the client version
 //! and the visitor id the service expects. The replies are read here, by
-//! [`parse_song_search`], rather than by that crate's own parsers. Those
+//! [`parse_song_search`] and [`parse_watch_queue`], rather than by that
+//! crate's own parsers. Those
 //! reject a whole reply when one result is unusual, and YouTube Music mixes
 //! unusual results in often (a music video among songs has no album, for
 //! one). Here a result that cannot be read is skipped and the rest are kept.
 //!
-//! The parsing functions are plain functions over JSON, tested against a
-//! trimmed recording of a real reply in `fixtures/`.
+//! The parsing functions are plain functions over JSON, each tested against
+//! a trimmed recording of a real reply in `fixtures/`.
 
 use std::time::Duration;
 
@@ -24,9 +25,10 @@ use azmusic_provider::{ProviderError, Result};
 use serde_json::Value;
 use tokio::sync::OnceCell;
 use ytmapi_rs::auth::noauth::NoAuthToken;
+use ytmapi_rs::common::{VideoID, YoutubeID};
 use ytmapi_rs::error::ErrorKind;
-use ytmapi_rs::query::SearchQuery;
 use ytmapi_rs::query::search::{FilteredSearch, SongsFilter};
+use ytmapi_rs::query::{GetWatchPlaylistQuery, SearchQuery};
 
 use crate::is_video_id;
 
@@ -36,6 +38,10 @@ use crate::is_video_id;
 pub(crate) trait CatalogSource: Send + Sync + std::fmt::Debug {
     /// Searches for songs.
     async fn search_songs(&self, provider: &ProviderId, text: &str) -> Result<Vec<Track>>;
+
+    /// The queue the service plays from a track: the track itself first,
+    /// then tracks like it. `video_id` has been checked by the caller.
+    async fn watch_queue(&self, provider: &ProviderId, video_id: &str) -> Result<Vec<Track>>;
 }
 
 /// The signed-out connection to YouTube Music.
@@ -79,6 +85,17 @@ impl CatalogSource for Catalog {
             .await
             .map_err(provider_error)?;
         parse_song_search(provider, &reply)
+    }
+
+    async fn watch_queue(&self, provider: &ProviderId, video_id: &str) -> Result<Vec<Track>> {
+        let query = GetWatchPlaylistQuery::new_from_video_id(VideoID::from_raw(video_id));
+        let reply = self
+            .client()
+            .await?
+            .raw_json_query(query)
+            .await
+            .map_err(provider_error)?;
+        parse_watch_queue(provider, &reply)
     }
 }
 
@@ -177,8 +194,107 @@ fn track_from_item(provider: &ProviderId, item: &Value) -> Option<Track> {
     let byline = columns.get(1).map(runs).unwrap_or_default();
     let (artists, album, duration) = read_byline(provider, &byline);
 
-    let explicit = item
-        .get("badges")
+    Some(Track {
+        id,
+        title,
+        artists,
+        album,
+        duration,
+        artwork: artwork(item.pointer("/thumbnail/musicThumbnailRenderer/thumbnail/thumbnails")),
+        explicit: is_explicit(item),
+        like: LikeStatus::Indifferent,
+    })
+}
+
+/// Reads the reply to a request for the queue that follows a track.
+///
+/// The rows come back in playing order, the track that was asked about
+/// first. Fails only if the reply as a whole is not a queue; single rows
+/// that cannot be read are skipped.
+pub(crate) fn parse_watch_queue(provider: &ProviderId, reply: &str) -> Result<Vec<Track>> {
+    let reply: Value = serde_json::from_str(reply)
+        .map_err(|_| ProviderError::Incompatible("the queue reply was not JSON".into()))?;
+    if let Some(error) = reply.get("error") {
+        return Err(reply_error(error));
+    }
+    let rows = reply
+        .pointer(
+            "/contents/singleColumnMusicWatchNextResultsRenderer/tabbedRenderer\
+             /watchNextTabbedResultsRenderer/tabs/0/tabRenderer/content\
+             /musicQueueRenderer/content/playlistPanelRenderer/contents",
+        )
+        .and_then(Value::as_array)
+        .ok_or_else(|| {
+            ProviderError::Incompatible("the queue reply had no list of tracks".into())
+        })?;
+
+    let mut tracks = Vec::new();
+    let mut skipped = 0_usize;
+    for row in rows {
+        // A track with both a song and a video version is wrapped; the
+        // version the service would play is the primary one.
+        let item = row.get("playlistPanelVideoRenderer").or_else(|| {
+            row.pointer(
+                "/playlistPanelVideoWrapperRenderer/primaryRenderer/playlistPanelVideoRenderer",
+            )
+        });
+        match item.and_then(|item| track_from_queue_row(provider, item)) {
+            Some(track) => tracks.push(track),
+            None => skipped += 1,
+        }
+    }
+    if skipped > 0 {
+        tracing::debug!(
+            skipped,
+            kept = tracks.len(),
+            "skipped unreadable queue rows"
+        );
+    }
+    if tracks.is_empty() && skipped > 0 {
+        return Err(ProviderError::Incompatible(
+            "none of the tracks in the queue could be read".into(),
+        ));
+    }
+    Ok(tracks)
+}
+
+fn track_from_queue_row(provider: &ProviderId, item: &Value) -> Option<Track> {
+    let runs = |key: &str| -> Vec<Value> {
+        item.pointer(&format!("/{key}/runs"))
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default()
+    };
+    let title: String = runs("title").iter().filter_map(run_text).collect();
+    if title.trim().is_empty() {
+        return None;
+    }
+    let raw_id = item.get("videoId").and_then(Value::as_str)?;
+    if !is_video_id(raw_id) {
+        return None;
+    }
+    let id = TrackId::new(provider.clone(), raw_id).ok()?;
+
+    // `Artist • Album • 1991`: the year is neither artist nor album, so it
+    // is ignored, and the length has a field of its own.
+    let (artists, album, _) = read_byline(provider, &runs("longBylineText"));
+    let length: String = runs("lengthText").iter().filter_map(run_text).collect();
+
+    Some(Track {
+        id,
+        title,
+        artists,
+        album,
+        duration: parse_clock(&length),
+        artwork: artwork(item.pointer("/thumbnail/thumbnails")),
+        explicit: is_explicit(item),
+        like: LikeStatus::Indifferent,
+    })
+}
+
+/// Whether a row carries the badge for explicit lyrics.
+fn is_explicit(item: &Value) -> bool {
+    item.get("badges")
         .and_then(Value::as_array)
         .is_some_and(|badges| {
             badges.iter().any(|badge| {
@@ -187,25 +303,17 @@ fn track_from_item(provider: &ProviderId, item: &Value) -> Option<Track> {
                     .and_then(Value::as_str)
                     == Some("MUSIC_EXPLICIT_BADGE")
             })
-        });
+        })
+}
 
-    let artwork = Artwork(
-        item.pointer("/thumbnail/musicThumbnailRenderer/thumbnail/thumbnails")
+/// The cover images in a list of thumbnails, when there is one.
+fn artwork(thumbnails: Option<&Value>) -> Artwork {
+    Artwork(
+        thumbnails
             .and_then(Value::as_array)
             .map(|thumbnails| thumbnails.iter().filter_map(thumbnail).collect())
             .unwrap_or_default(),
-    );
-
-    Some(Track {
-        id,
-        title,
-        artists,
-        album,
-        duration,
-        artwork,
-        explicit,
-        like: LikeStatus::Indifferent,
-    })
+    )
 }
 
 fn run_text(run: &Value) -> Option<&str> {
@@ -538,5 +646,104 @@ mod tests {
         assert!(cut.ends_with("..."));
         assert_eq!(cut.chars().count(), 203);
         assert_eq!(first_line("short"), "short");
+    }
+
+    /// A trimmed recording of a real reply to a request for the queue that
+    /// follows a track: the track itself, an explicit song from the same
+    /// album, and two songs by other artists.
+    const RECORDED_QUEUE: &str = include_str!("fixtures/watch_queue.json");
+
+    #[test]
+    fn reads_a_recorded_queue() {
+        let tracks = parse_watch_queue(&provider(), RECORDED_QUEUE).unwrap();
+        let titles: Vec<_> = tracks.iter().map(|t| t.title.as_str()).collect();
+        assert_eq!(
+            titles,
+            [
+                "Paper Lanterns",
+                "Going to Pasalacqua",
+                "Shallow",
+                "Nothing from Something (2008 Remaster)"
+            ]
+        );
+
+        let seed = &tracks[0];
+        assert_eq!(seed.id.to_string(), "ytmusic:pzH_HcUfuiI");
+        assert_eq!(seed.artist_line(), "Green Day");
+        // The year at the end of the line is not taken for an artist.
+        assert_eq!(seed.artists.len(), 1);
+        let album = seed.album.as_ref().unwrap();
+        assert_eq!(album.title, "1,039 / Smoothed out Slappy Hours");
+        assert_eq!(
+            album.id.as_ref().unwrap().to_string(),
+            "ytmusic:MPREb_bSAQXEE4uF4"
+        );
+        assert_eq!(seed.duration, Some(Duration::from_secs(144)));
+        assert!(!seed.explicit);
+        assert_eq!(seed.artwork.0.len(), 2);
+
+        assert!(tracks[1].explicit);
+        assert_eq!(tracks[2].artist_line(), "Unwritten Law");
+        assert_eq!(tracks[2].duration, Some(Duration::from_secs(193)));
+    }
+
+    /// A queue reply holding the given rows.
+    fn queue_with(rows: serde_json::Value) -> String {
+        json!({ "contents": { "singleColumnMusicWatchNextResultsRenderer": { "tabbedRenderer": {
+            "watchNextTabbedResultsRenderer": { "tabs": [ { "tabRenderer": { "content": {
+                "musicQueueRenderer": { "content": { "playlistPanelRenderer": { "contents": rows } } }
+            } } } ] }
+        } } } })
+        .to_string()
+    }
+
+    fn queue_row(title: &str, video_id: &str) -> serde_json::Value {
+        json!({
+            "title": { "runs": [{ "text": title }] },
+            "longBylineText": { "runs": [{ "text": "Someone" }, { "text": " \u{2022} " }, { "text": "2001" }] },
+            "lengthText": { "runs": [{ "text": "1:05" }] },
+            "videoId": video_id
+        })
+    }
+
+    #[test]
+    fn a_queue_keeps_what_it_can_read() {
+        let reply = queue_with(json!([
+            { "playlistPanelVideoRenderer": queue_row("Plain", "aaaaaaaaaaa") },
+            // A song that also has a video is wrapped.
+            { "playlistPanelVideoWrapperRenderer": { "primaryRenderer": {
+                "playlistPanelVideoRenderer": queue_row("Wrapped", "bbbbbbbbbbb")
+            } } },
+            { "playlistPanelVideoRenderer": queue_row("Bad id", "not an id") },
+            { "automixPreviewVideoRenderer": {} },
+        ]));
+        let tracks = parse_watch_queue(&provider(), &reply).unwrap();
+        let titles: Vec<_> = tracks.iter().map(|t| t.title.as_str()).collect();
+        assert_eq!(titles, ["Plain", "Wrapped"]);
+        assert_eq!(tracks[0].artist_line(), "Someone");
+        assert_eq!(tracks[0].duration, Some(Duration::from_secs(65)));
+    }
+
+    #[test]
+    fn a_queue_that_cannot_be_read_at_all_is_an_error() {
+        for reply in [
+            "not json".to_owned(),
+            json!({ "contents": {} }).to_string(),
+            queue_with(json!([{ "somethingNew": {} }])),
+        ] {
+            assert!(
+                matches!(
+                    parse_watch_queue(&provider(), &reply),
+                    Err(ProviderError::Incompatible(_))
+                ),
+                "{reply}"
+            );
+        }
+        // No rows at all is an empty queue, not a changed layout.
+        assert!(
+            parse_watch_queue(&provider(), &queue_with(json!([])))
+                .unwrap()
+                .is_empty()
+        );
     }
 }

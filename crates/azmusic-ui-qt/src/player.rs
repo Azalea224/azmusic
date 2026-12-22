@@ -9,8 +9,8 @@
 use std::pin::Pin;
 use std::time::Duration;
 
-use azmusic_core::{Command, Event, PlayerSnapshot, PlayerStatus};
-use cxx_qt::Threading;
+use azmusic_core::{Command, Event, PlayerSnapshot, PlayerStatus, RepeatMode};
+use cxx_qt::{CxxQtType, Threading};
 use cxx_qt_lib::QString;
 use tokio::sync::broadcast::error::RecvError;
 
@@ -30,8 +30,9 @@ pub mod qobject {
         ///
         /// `status` is one of `stopped`, `loading`, `playing` or `paused`.
         /// `position` and `duration` are in seconds; `duration` is 0 when
-        /// unknown. QML reads these properties and changes them only
-        /// through the functions below.
+        /// unknown. `repeat` is one of `off`, `all` or `one`. `speed` is 1
+        /// at normal speed. QML reads these properties and changes them
+        /// only through the functions below.
         #[qobject]
         #[qml_element = "Player"]
         #[qml_singleton]
@@ -44,6 +45,8 @@ pub mod qobject {
         #[qproperty(QString, position_text, cxx_name = "positionText")]
         #[qproperty(QString, duration_text, cxx_name = "durationText")]
         #[qproperty(f64, volume)]
+        #[qproperty(f64, speed)]
+        #[qproperty(QString, repeat)]
         #[qproperty(QString, error)]
         type Player = super::PlayerRust;
 
@@ -68,6 +71,16 @@ pub mod qobject {
         #[cxx_name = "changeVolume"]
         fn change_volume(self: Pin<&mut Player>, volume: f64);
 
+        /// Moves to the next repeat mode: off, the whole queue, one track.
+        #[qinvokable]
+        #[cxx_name = "cycleRepeat"]
+        fn cycle_repeat(self: Pin<&mut Player>);
+
+        /// Puts the playback speed back to normal.
+        #[qinvokable]
+        #[cxx_name = "resetSpeed"]
+        fn reset_speed(self: Pin<&mut Player>);
+
         /// Clears the last error message.
         #[qinvokable]
         #[cxx_name = "dismissError"]
@@ -90,6 +103,10 @@ pub struct PlayerRust {
     position_text: QString,
     duration_text: QString,
     volume: f64,
+    speed: f64,
+    repeat: QString,
+    /// The mode behind `repeat`, for working out the next one.
+    repeat_mode: RepeatMode,
     error: QString,
 }
 
@@ -105,8 +122,29 @@ impl Default for PlayerRust {
             position_text: QString::from(format::clock(Duration::ZERO)),
             duration_text: QString::default(),
             volume: 1.0,
+            speed: 1.0,
+            repeat: QString::from(repeat_name(RepeatMode::Off)),
+            repeat_mode: RepeatMode::Off,
             error: QString::default(),
         }
+    }
+}
+
+/// The name QML sees for each repeat mode.
+fn repeat_name(repeat: RepeatMode) -> &'static str {
+    match repeat {
+        RepeatMode::Off => "off",
+        RepeatMode::All => "all",
+        RepeatMode::One => "one",
+    }
+}
+
+/// The mode the repeat button moves to from `repeat`.
+fn next_repeat(repeat: RepeatMode) -> RepeatMode {
+    match repeat {
+        RepeatMode::Off => RepeatMode::All,
+        RepeatMode::All => RepeatMode::One,
+        RepeatMode::One => RepeatMode::Off,
     }
 }
 
@@ -142,9 +180,8 @@ impl cxx_qt::Initialize for qobject::Player {
                     }
                     Ok(Event::Error(message)) => qt_thread
                         .queue(move |player| player.set_error(QString::from(message.as_str()))),
-                    Ok(Event::QueueChanged | Event::ShowWindowRequested | Event::QuitRequested) => {
-                        Ok(())
-                    }
+                    // Not the player bar's business.
+                    Ok(_) => Ok(()),
                     // Some events were missed, so start again from the truth.
                     Err(RecvError::Lagged(_)) => {
                         let snapshot = context.app.snapshot();
@@ -185,6 +222,10 @@ impl qobject::Player {
             duration.map(format::clock).unwrap_or_default(),
         ));
         self.as_mut().set_volume(f64::from(snapshot.volume));
+        self.as_mut().set_speed(f64::from(snapshot.speed));
+        self.as_mut()
+            .set_repeat(QString::from(repeat_name(snapshot.repeat)));
+        self.as_mut().rust_mut().repeat_mode = snapshot.repeat;
         self.show_position(snapshot.position);
     }
 
@@ -238,6 +279,16 @@ impl qobject::Player {
             let volume = volume.clamp(0.0, 1.0) as f32;
             self.send(Command::SetVolume(volume));
         }
+    }
+
+    /// Moves to the next repeat mode.
+    pub fn cycle_repeat(self: Pin<&mut Self>) {
+        self.send(Command::SetRepeat(next_repeat(self.repeat_mode)));
+    }
+
+    /// Puts the playback speed back to normal.
+    pub fn reset_speed(self: Pin<&mut Self>) {
+        self.send(Command::SetSpeed(1.0));
     }
 
     /// Clears the last error message.

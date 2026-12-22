@@ -308,6 +308,10 @@ fn event_loop(
             Ok(Event::PlaybackRestart) => tracker.started = true,
             Ok(Event::EndFile(reason)) => {
                 tracker.started = false;
+                // Nothing is loaded from here until the next `StartFile`.
+                // mpv only says it is idle a moment later, and reporting
+                // "buffering" in between would look like a track loading.
+                tracker.idle = true;
                 // Stopping, or replacing one stream with another, is not
                 // the stream finishing.
                 if reason == mpv_end_file_reason::Eof {
@@ -663,5 +667,31 @@ mod tests {
         let seen = collect_until(&mut events, |e| *e == AudioEvent::State(EngineState::Idle));
         assert!(!seen.contains(&AudioEvent::Finished), "stop is not finish");
         assert_eq!(engine.play(), Err(AudioError::NothingLoaded));
+    }
+
+    #[test]
+    fn stopping_goes_straight_to_idle() {
+        let tone = Tone::new("stopped");
+        let engine = silent_engine();
+        let mut events = engine.subscribe();
+
+        engine.load(&tone.stream(), true).unwrap();
+        collect_until(&mut events, |e| {
+            *e == AudioEvent::State(EngineState::Playing)
+        });
+
+        engine.stop().unwrap();
+        let seen = collect_until(&mut events, |e| *e == AudioEvent::State(EngineState::Idle));
+        // Between the end of a stream and mpv saying it is idle nothing is
+        // loading, so nothing may claim to be.
+        assert!(
+            !seen.contains(&AudioEvent::State(EngineState::Buffering)),
+            "{seen:?}"
+        );
+        assert!(!seen.contains(&AudioEvent::Finished), "{seen:?}");
+
+        // And the engine still plays afterwards.
+        engine.load(&tone.stream(), true).unwrap();
+        collect_until(&mut events, |e| *e == AudioEvent::Finished);
     }
 }

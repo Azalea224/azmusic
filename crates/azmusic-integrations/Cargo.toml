@@ -14,10 +14,11 @@ workspace = true
 [dependencies]
 azmusic-core.workspace = true
 azmusic-model.workspace = true
+ksni.workspace = true
 mpris-server.workspace = true
 serde.workspace = true
 thiserror.workspace = true
-tokio = { workspace = true, features = ["rt", "sync", "time"] }
+tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
 tracing.workspace = true
 url.workspace = true
 zbus.workspace = true

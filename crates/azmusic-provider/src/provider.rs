@@ -88,6 +88,19 @@ pub enum LibrarySection {
     History,
 }
 
+/// What one of a service's web addresses points at.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LinkTarget {
+    /// One track.
+    Track(TrackId),
+    /// An album.
+    Album(AlbumId),
+    /// An artist.
+    Artist(ArtistId),
+    /// A playlist.
+    Playlist(PlaylistId),
+}
+
 /// One music service.
 ///
 /// Implementations must be cheap to share: the core holds each provider in an
@@ -102,6 +115,16 @@ pub trait Provider: Send + Sync {
 
     /// The optional features this provider supports.
     fn capabilities(&self) -> Capabilities;
+
+    /// What one of the service's own web addresses points at, worked out
+    /// from the address alone. `None` for an address that is not this
+    /// service's or that names nothing the provider knows how to open.
+    ///
+    /// Addresses come from links other programs hand over, so treat `url`
+    /// as untrusted.
+    fn link_target(&self, _url: &str) -> Option<LinkTarget> {
+        None
+    }
 
     /// Makes a track playable. This is the one thing every provider must do.
     async fn playback(&self, track: &TrackId) -> Result<Playback>;
@@ -138,7 +161,7 @@ pub trait Provider: Send + Sync {
 
     /// One track's metadata.
     async fn track(&self, _id: &TrackId) -> Result<Track> {
-        Err(ProviderError::Unsupported(Capability::Catalog))
+        Err(ProviderError::Unsupported(Capability::TrackInfo))
     }
 
     /// An album and its tracks.

@@ -67,6 +67,21 @@ pub mod qobject {
         #[qinvokable]
         fn play(self: Pin<&mut SearchModel>, row: i32);
 
+        /// Puts the track on `row` in the queue, right after the one that
+        /// is playing.
+        #[qinvokable]
+        #[cxx_name = "playNext"]
+        fn play_next(self: Pin<&mut SearchModel>, row: i32);
+
+        /// Adds the track on `row` to the end of the queue.
+        #[qinvokable]
+        fn enqueue(self: Pin<&mut SearchModel>, row: i32);
+
+        /// Plays the track on `row`, followed by tracks like it.
+        #[qinvokable]
+        #[cxx_name = "startRadio"]
+        fn start_radio(self: Pin<&mut SearchModel>, row: i32);
+
         #[qinvokable]
         #[cxx_override]
         fn data(self: &SearchModel, index: &QModelIndex, role: i32) -> QVariant;
@@ -180,6 +195,39 @@ impl qobject::SearchModel {
                 tracing::warn!(%error, "could not start playback");
             }
         });
+    }
+
+    /// Sends the core a command about the track on `row`, if there is one.
+    fn send_for_row(&self, row: i32, command: fn(Track) -> Command) {
+        let track = usize::try_from(row)
+            .ok()
+            .and_then(|row| self.tracks.get(row));
+        let (Some(track), Some(context)) = (track, context::get()) else {
+            return;
+        };
+        let command = command(track.clone());
+        context.runtime.spawn(async move {
+            // Failures reach the interface as an `Event::Error` from the
+            // core, so they are only logged here.
+            if let Err(error) = context.app.dispatch(command).await {
+                tracing::warn!(%error, "command failed");
+            }
+        });
+    }
+
+    /// Queues a row to play next. See the bridge declaration.
+    pub fn play_next(self: Pin<&mut Self>, row: i32) {
+        self.send_for_row(row, Command::PlayNext);
+    }
+
+    /// Adds a row to the end of the queue. See the bridge declaration.
+    pub fn enqueue(self: Pin<&mut Self>, row: i32) {
+        self.send_for_row(row, |track| Command::Enqueue(vec![track]));
+    }
+
+    /// Starts a radio from a row. See the bridge declaration.
+    pub fn start_radio(self: Pin<&mut Self>, row: i32) {
+        self.send_for_row(row, Command::StartRadio);
     }
 
     /// Swaps the whole list, telling attached views to rebuild.

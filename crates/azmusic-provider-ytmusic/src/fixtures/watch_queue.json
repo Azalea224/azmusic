@@ -1,0 +1,338 @@
+{
+ "contents": {
+  "singleColumnMusicWatchNextResultsRenderer": {
+   "tabbedRenderer": {
+    "watchNextTabbedResultsRenderer": {
+     "tabs": [
+      {
+       "tabRenderer": {
+        "content": {
+         "musicQueueRenderer": {
+          "content": {
+           "playlistPanelRenderer": {
+            "contents": [
+             {
+              "playlistPanelVideoRenderer": {
+               "title": {
+                "runs": [
+                 {
+                  "text": "Paper Lanterns"
+                 }
+                ]
+               },
+               "longBylineText": {
+                "runs": [
+                 {
+                  "text": "Green Day",
+                  "navigationEndpoint": {
+                   "browseEndpoint": {
+                    "browseId": "UC4JNeITH4P7G51C1hJoG6vQ",
+                    "browseEndpointContextSupportedConfigs": {
+                     "browseEndpointContextMusicConfig": {
+                      "pageType": "MUSIC_PAGE_TYPE_ARTIST"
+                     }
+                    }
+                   }
+                  }
+                 },
+                 {
+                  "text": " • "
+                 },
+                 {
+                  "text": "1,039 / Smoothed out Slappy Hours",
+                  "navigationEndpoint": {
+                   "browseEndpoint": {
+                    "browseId": "MPREb_bSAQXEE4uF4",
+                    "browseEndpointContextSupportedConfigs": {
+                     "browseEndpointContextMusicConfig": {
+                      "pageType": "MUSIC_PAGE_TYPE_ALBUM"
+                     }
+                    }
+                   }
+                  }
+                 },
+                 {
+                  "text": " • "
+                 },
+                 {
+                  "text": "1991"
+                 }
+                ]
+               },
+               "thumbnail": {
+                "thumbnails": [
+                 {
+                  "url": "https://yt3.googleusercontent.com/-21Dle1qCB11iSnKjxzgoeC7nDWrAvbyd9-LJtSAkHSvBxkFYTQOqW3rWzlqY_5vRXqzy7_aXDWZFQmEyg=w60-h60-l90-rj",
+                  "width": 60,
+                  "height": 60
+                 },
+                 {
+                  "url": "https://yt3.googleusercontent.com/-21Dle1qCB11iSnKjxzgoeC7nDWrAvbyd9-LJtSAkHSvBxkFYTQOqW3rWzlqY_5vRXqzy7_aXDWZFQmEyg=w120-h120-l90-rj",
+                  "width": 120,
+                  "height": 120
+                 }
+                ]
+               },
+               "lengthText": {
+                "runs": [
+                 {
+                  "text": "2:24"
+                 }
+                ]
+               },
+               "selected": true,
+               "videoId": "pzH_HcUfuiI"
+              }
+             },
+             {
+              "playlistPanelVideoRenderer": {
+               "title": {
+                "runs": [
+                 {
+                  "text": "Going to Pasalacqua"
+                 }
+                ]
+               },
+               "longBylineText": {
+                "runs": [
+                 {
+                  "text": "Green Day",
+                  "navigationEndpoint": {
+                   "browseEndpoint": {
+                    "browseId": "UC4JNeITH4P7G51C1hJoG6vQ",
+                    "browseEndpointContextSupportedConfigs": {
+                     "browseEndpointContextMusicConfig": {
+                      "pageType": "MUSIC_PAGE_TYPE_ARTIST"
+                     }
+                    }
+                   }
+                  }
+                 },
+                 {
+                  "text": " • "
+                 },
+                 {
+                  "text": "1,039 / Smoothed out Slappy Hours",
+                  "navigationEndpoint": {
+                   "browseEndpoint": {
+                    "browseId": "MPREb_bSAQXEE4uF4",
+                    "browseEndpointContextSupportedConfigs": {
+                     "browseEndpointContextMusicConfig": {
+                      "pageType": "MUSIC_PAGE_TYPE_ALBUM"
+                     }
+                    }
+                   }
+                  }
+                 },
+                 {
+                  "text": " • "
+                 },
+                 {
+                  "text": "1991"
+                 }
+                ]
+               },
+               "thumbnail": {
+                "thumbnails": [
+                 {
+                  "url": "https://yt3.googleusercontent.com/-21Dle1qCB11iSnKjxzgoeC7nDWrAvbyd9-LJtSAkHSvBxkFYTQOqW3rWzlqY_5vRXqzy7_aXDWZFQmEyg=w60-h60-l90-rj",
+                  "width": 60,
+                  "height": 60
+                 },
+                 {
+                  "url": "https://yt3.googleusercontent.com/-21Dle1qCB11iSnKjxzgoeC7nDWrAvbyd9-LJtSAkHSvBxkFYTQOqW3rWzlqY_5vRXqzy7_aXDWZFQmEyg=w120-h120-l90-rj",
+                  "width": 120,
+                  "height": 120
+                 }
+                ]
+               },
+               "lengthText": {
+                "runs": [
+                 {
+                  "text": "3:29"
+                 }
+                ]
+               },
+               "selected": false,
+               "videoId": "d8V1_u6eC5o",
+               "badges": [
+                {
+                 "musicInlineBadgeRenderer": {
+                  "icon": {
+                   "iconType": "MUSIC_EXPLICIT_BADGE"
+                  }
+                 }
+                }
+               ]
+              }
+             },
+             {
+              "playlistPanelVideoRenderer": {
+               "title": {
+                "runs": [
+                 {
+                  "text": "Shallow"
+                 }
+                ]
+               },
+               "longBylineText": {
+                "runs": [
+                 {
+                  "text": "Unwritten Law",
+                  "navigationEndpoint": {
+                   "browseEndpoint": {
+                    "browseId": "UC0rV2pvP8tPomsKdNdjOsng",
+                    "browseEndpointContextSupportedConfigs": {
+                     "browseEndpointContextMusicConfig": {
+                      "pageType": "MUSIC_PAGE_TYPE_ARTIST"
+                     }
+                    }
+                   }
+                  }
+                 },
+                 {
+                  "text": " • "
+                 },
+                 {
+                  "text": "Blue Room",
+                  "navigationEndpoint": {
+                   "browseEndpoint": {
+                    "browseId": "MPREb_Eyq4oXteO2H",
+                    "browseEndpointContextSupportedConfigs": {
+                     "browseEndpointContextMusicConfig": {
+                      "pageType": "MUSIC_PAGE_TYPE_ALBUM"
+                     }
+                    }
+                   }
+                  }
+                 },
+                 {
+                  "text": " • "
+                 },
+                 {
+                  "text": "1994"
+                 }
+                ]
+               },
+               "thumbnail": {
+                "thumbnails": [
+                 {
+                  "url": "https://yt3.googleusercontent.com/Z5_IMq2yR3blMLV4uxv_Z468pOMs5Tjbb575_5mJJO3jyZthp4nAK_ewNENO8BvSm73dB1qMM5dkH3f9=w60-h60-s-l90-rj",
+                  "width": 60,
+                  "height": 60
+                 },
+                 {
+                  "url": "https://yt3.googleusercontent.com/Z5_IMq2yR3blMLV4uxv_Z468pOMs5Tjbb575_5mJJO3jyZthp4nAK_ewNENO8BvSm73dB1qMM5dkH3f9=w120-h120-s-l90-rj",
+                  "width": 120,
+                  "height": 120
+                 }
+                ]
+               },
+               "lengthText": {
+                "runs": [
+                 {
+                  "text": "3:13"
+                 }
+                ]
+               },
+               "selected": false,
+               "videoId": "w4K7F2mqQRc"
+              }
+             },
+             {
+              "playlistPanelVideoRenderer": {
+               "title": {
+                "runs": [
+                 {
+                  "text": "Nothing from Something (2008 Remaster)"
+                 }
+                ]
+               },
+               "longBylineText": {
+                "runs": [
+                 {
+                  "text": "The Offspring",
+                  "navigationEndpoint": {
+                   "browseEndpoint": {
+                    "browseId": "UCQVUXQu8RpxhihAMla6ke5A",
+                    "browseEndpointContextSupportedConfigs": {
+                     "browseEndpointContextMusicConfig": {
+                      "pageType": "MUSIC_PAGE_TYPE_ARTIST"
+                     }
+                    }
+                   }
+                  }
+                 },
+                 {
+                  "text": " • "
+                 },
+                 {
+                  "text": "Ignition (2008 Remaster)",
+                  "navigationEndpoint": {
+                   "browseEndpoint": {
+                    "browseId": "MPREb_VIXDmSqWxns",
+                    "browseEndpointContextSupportedConfigs": {
+                     "browseEndpointContextMusicConfig": {
+                      "pageType": "MUSIC_PAGE_TYPE_ALBUM"
+                     }
+                    }
+                   }
+                  }
+                 },
+                 {
+                  "text": " • "
+                 },
+                 {
+                  "text": "1992"
+                 }
+                ]
+               },
+               "thumbnail": {
+                "thumbnails": [
+                 {
+                  "url": "https://yt3.googleusercontent.com/fXwb1l6v_O74HDXfxPoCbZftMshkTCn_1nxKYnO1-gB_fIi7BgXRN2dX20U1hDYbuoKYhFlquhq3nZM=w60-h60-l90-rj",
+                  "width": 60,
+                  "height": 60
+                 },
+                 {
+                  "url": "https://yt3.googleusercontent.com/fXwb1l6v_O74HDXfxPoCbZftMshkTCn_1nxKYnO1-gB_fIi7BgXRN2dX20U1hDYbuoKYhFlquhq3nZM=w120-h120-l90-rj",
+                  "width": 120,
+                  "height": 120
+                 }
+                ]
+               },
+               "lengthText": {
+                "runs": [
+                 {
+                  "text": "3:01"
+                 }
+                ]
+               },
+               "selected": false,
+               "videoId": "whiOt1z35kU",
+               "badges": [
+                {
+                 "musicInlineBadgeRenderer": {
+                  "icon": {
+                   "iconType": "MUSIC_EXPLICIT_BADGE"
+                  }
+                 }
+                }
+               ]
+              }
+             }
+            ],
+            "playlistId": "RDAMVMpzH_HcUfuiI",
+            "isInfinite": true
+           }
+          }
+         }
+        }
+       }
+      }
+     ]
+    }
+   }
+  }
+ }
+}

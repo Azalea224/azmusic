@@ -21,7 +21,12 @@ nothing else.
 
 3. **Advertise only what works.** Return a capability from `capabilities()`
    once the matching methods are implemented. The interface hides what a
-   provider does not advertise.
+   provider does not advertise. Two small ones are worth doing early:
+   `TrackInfo` (`track`, which looks one track up by id) and `Radio`
+   (`radio`, the tracks to play after a seed, never the seed itself).
+   Together with `link_target`, which says what kind of page one of your
+   service's web addresses points at, they are all it takes for links and
+   autoplay to work with your provider.
 
 4. **Translate into the shared types.** Convert the service's responses into
    the types in `azmusic-model`. Build every id with your provider id.

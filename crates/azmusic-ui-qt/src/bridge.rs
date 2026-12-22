@@ -31,14 +31,21 @@ pub mod qobject {
     }
 
     extern "RustQt" {
-        /// Facts about this build, for the About page and the window title.
-        /// QML reaches it as the singleton `App`.
+        /// Facts about this build and how the window should behave. QML
+        /// reaches it as the singleton `App`.
+        ///
+        /// `trayPresent` says whether a tray icon is on show, which is what
+        /// makes hiding the window safe. `closeToTray` and `startMinimized`
+        /// are the user's settings of those names.
         #[qobject]
         #[qml_element = "App"]
         #[qml_singleton]
         #[qproperty(QString, name)]
         #[qproperty(QString, version)]
         #[qproperty(bool, quit_after_start, cxx_name = "quitAfterStart")]
+        #[qproperty(bool, tray_present, cxx_name = "trayPresent")]
+        #[qproperty(bool, close_to_tray, cxx_name = "closeToTray")]
+        #[qproperty(bool, start_minimized, cxx_name = "startMinimized")]
         type AppInfo = super::AppInfoRust;
 
         /// Another part of the application, such as MPRIS, asked for the
@@ -46,6 +53,13 @@ pub mod qobject {
         #[qsignal]
         #[cxx_name = "showRequested"]
         fn show_requested(self: Pin<&mut AppInfo>);
+
+        /// Another part of the application, such as the tray icon, asked
+        /// for the window to be hidden if it is in front and brought to
+        /// the front if it is not.
+        #[qsignal]
+        #[cxx_name = "toggleRequested"]
+        fn toggle_requested(self: Pin<&mut AppInfo>);
 
         /// Another part of the application asked for it to close.
         #[qsignal]
@@ -95,34 +109,64 @@ pub struct AppInfoRust {
     /// window closes itself once it has shown, which lets CI check that the
     /// interface loads without anyone there to close it.
     quit_after_start: bool,
+    tray_present: bool,
+    close_to_tray: bool,
+    start_minimized: bool,
 }
 
 impl Default for AppInfoRust {
     fn default() -> Self {
+        // The settings are read here, not in `initialize`, so that the
+        // window's first frame already knows whether to stay hidden.
+        let app = context::get().map(|context| &context.app);
+        let general = app.map(|app| app.settings().general).unwrap_or_default();
+        let quit_after_start = std::env::var_os(crate::QUIT_AFTER_START_ENV).is_some();
         Self {
             name: QString::from("azmusic"),
             version: QString::from(env!("CARGO_PKG_VERSION")),
-            quit_after_start: std::env::var_os(crate::QUIT_AFTER_START_ENV).is_some(),
+            quit_after_start,
+            tray_present: app.is_some_and(azmusic_core::App::tray_present),
+            close_to_tray: general.minimize_to_tray,
+            // A start-up check has to see the window.
+            start_minimized: general.start_minimized && !quit_after_start,
         }
     }
 }
 
 impl cxx_qt::Initialize for qobject::AppInfo {
     /// Passes on requests for the window from clients that have none of
-    /// their own, for as long as the object lives.
-    fn initialize(self: Pin<&mut Self>) {
+    /// their own, and follows the tray, for as long as the object lives.
+    fn initialize(mut self: Pin<&mut Self>) {
         let Some(context) = context::get() else {
             return;
         };
         let qt_thread = self.qt_thread();
         let mut events = context.app.subscribe();
+        // The tray may have appeared between the object being made and the
+        // subscription.
+        self.as_mut().set_tray_present(context.app.tray_present());
         context.runtime.spawn(async move {
             loop {
                 let queued = match events.recv().await {
                     Ok(Event::ShowWindowRequested) => qt_thread.queue(|app| app.show_requested()),
+                    Ok(Event::ToggleWindowRequested) => {
+                        qt_thread.queue(|app| app.toggle_requested())
+                    }
                     Ok(Event::QuitRequested) => qt_thread.queue(|app| app.quit_requested()),
-                    // A missed request cannot be recovered; carry on.
-                    Ok(_) | Err(RecvError::Lagged(_)) => Ok(()),
+                    Ok(Event::TrayChanged(present)) => {
+                        qt_thread.queue(move |app| app.set_tray_present(present))
+                    }
+                    Ok(Event::SettingsChanged) => {
+                        let general = context.app.settings().general;
+                        qt_thread.queue(move |app| app.set_close_to_tray(general.minimize_to_tray))
+                    }
+                    Ok(_) => Ok(()),
+                    // A missed request cannot be recovered, but the tray's
+                    // state can be read again.
+                    Err(RecvError::Lagged(_)) => {
+                        let present = context.app.tray_present();
+                        qt_thread.queue(move |app| app.set_tray_present(present))
+                    }
                     Err(RecvError::Closed) => break,
                 };
                 // Queuing fails once the object is destroyed.

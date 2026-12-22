@@ -21,6 +21,9 @@ pub enum Capability {
     SearchSuggestions,
     /// Album, artist and playlist pages.
     Catalog,
+    /// Looking up one track by its id, which is what a link to a track
+    /// needs.
+    TrackInfo,
     /// The signed-in user's saved music.
     Library,
     /// Liking and disliking tracks.

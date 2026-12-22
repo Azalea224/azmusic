@@ -8,13 +8,13 @@
 //!
 //! The logic of each integration needs no system services, so it is tested
 //! anywhere: deep-link parsing, building the Discord activity, and working
-//! out what MPRIS shows. Two integrations also talk to the session bus:
-//! MPRIS, through `mpris-server`, and single instance, through `zbus`. The
-//! other parts that talk to the desktop arrive with their milestones:
+//! out what MPRIS and the tray show. Three integrations also talk to the
+//! session bus: MPRIS, through `mpris-server`; single instance, through
+//! `zbus`; and the tray icon, through `ksni`. The other parts that talk to
+//! the desktop arrive with their milestones:
 //!
 //! | Integration | Milestone | Planned crate |
 //! |---|---|---|
-//! | Tray icon | 2 | `ksni` |
 //! | Discord transports | 6 | `discord-rich-presence`, a WebSocket client |
 //! | Global shortcut, autostart | 6 | `ashpd` |
 
@@ -22,3 +22,4 @@ pub mod deep_link;
 pub mod discord;
 pub mod mpris;
 pub mod single_instance;
+pub mod tray;

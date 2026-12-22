@@ -25,6 +25,9 @@ azmusic-ui-qt = { path = "crates/azmusic-ui-qt" }
 # Third-party. Add a crate here only when a workspace member first uses it,
 # and record anything unusual about its licence in deny.toml.
 async-trait = "0.1"
+# The tray icon (StatusNotifierItem). It builds on an older zbus than the
+# rest of the workspace, so two versions are compiled until it catches up.
+ksni = "0.3"
 # MPRIS over D-Bus, on the application's own Tokio runtime.
 mpris-server = { version = "0.11", features = ["tokio"] }
 serde = { version = "1", features = ["derive"] }

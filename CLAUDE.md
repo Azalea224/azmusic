@@ -47,11 +47,12 @@ Environment notes:
   before building and use `/usr/lib/qt6/bin/qmllint`.
 - **A second launch hands over to a running azmusic and exits 0.** To start
   a build while another azmusic is open, pass `--new-instance`; it runs
-  without MPRIS so it does not take the media keys. `AZMUSIC_QUIT_AFTER_START`
+  without MPRIS or a tray icon so it does not take the media keys. `AZMUSIC_QUIT_AFTER_START`
   implies it, so the start-up check always tests the build it was given.
 - Run-time switches: `AZMUSIC_LOG` (tracing filter, default `info`),
   `AZMUSIC_AUDIO_OUTPUT` (mpv `ao`; `null` for no sound device),
-  `AZMUSIC_DEMO_AUDIO` (with `--demo`: a file every track plays).
+  `AZMUSIC_DEMO_AUDIO` (with `--demo`: a file every track plays; a short
+  one makes tracks end, which is how to watch the queue advance).
 - To drive the window without a display: `xvfb-run` with
   `QT_QPA_PLATFORM=xcb QT_QUICK_BACKEND=software`, and `xdotool` for input
   (click a field before typing; Xvfb gives nothing focus).
@@ -83,14 +84,34 @@ choice was made. The shape to keep in mind:
   advertises must work. `FakeProvider` and `NullEngine` back the core's tests
   and `--demo`.
 - Several crates are still mostly groundwork for later milestones
-  (`azmusic-plugin-*`, parts of `azmusic-theme` and the core's settings).
-  In `azmusic-integrations` MPRIS and single instance are live, started
-  by the binary; the rest is logic waiting for its transport.
+  (`azmusic-plugin-*`, parts of `azmusic-theme`). In `azmusic-integrations`
+  MPRIS, the tray and single instance are live, started by the binary; the
+  rest is logic waiting for its transport.
 - **Integrations reach the window through the App API too.** MPRIS and a
   second launch ask for `Command::ShowWindow` and `Command::Quit`; the interface hears
   `Event::ShowWindowRequested` and `Event::QuitRequested`. A track that
   cannot be loaded is sent as `Event::Error` whoever asked, so a failed
   media-key press still shows in the window. The WIT file in `azmusic-plugin-api/wit/` is a draft.
+- **The tray decides what closing the window means.** The tray task tells
+  the core whether a tray host is there (`Command::SetTrayPresent`); the
+  window only hides on close, or starts hidden, while one is. `Qt.quit()`
+  closes windows first, so `Main.qml` sets `quitting` before calling it or
+  a hidden-on-close window would cancel the quit.
+- **Loads and queue extensions are numbered.** Finding a stream and asking
+  for radio both take seconds, and the user can move on meanwhile. Each
+  load bumps `load_generation` and each queue replacement `queue_epoch`;
+  an answer for an older number is dropped. Keep that when adding a command
+  that changes what is playing.
+- **Streams are found once and ahead of time.** `streams.rs` keeps the last
+  few stream addresses while they are valid; `stream_for` is the only way
+  the core asks a provider for one, and `prepare_next` finds the next
+  track's while the current one plays. Call `prepare_next` wherever a
+  command changes which track follows. A kept stream that fails to open is
+  looked for afresh once (`reused_stream`).
+- **Settings** live in `$XDG_CONFIG_HOME/azmusic/settings.toml`. The binary
+  loads them into the core (`App::restore`) and `keep_settings_saved`
+  writes them after `Event::SettingsChanged`. Tests and the headless checks
+  must point `XDG_CONFIG_HOME` at a scratch directory.
 
 ### Talking to YouTube Music
 

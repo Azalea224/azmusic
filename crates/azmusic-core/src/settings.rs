@@ -5,9 +5,16 @@
 //!
 //! Stored as TOML in the user's config directory. Every field has a default,
 //! so a missing or partial file loads cleanly and new settings can be added
-//! without a migration.
+//! without a migration. [`SettingsFile`] reads and writes the file; the core
+//! holds the settings while the application runs (`App::settings`).
+
+use std::io;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
+
+/// The slowest and fastest playback speed.
+pub const SPEED_RANGE: std::ops::RangeInclusive<f32> = 0.25..=4.0;
 
 /// All user settings.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -117,6 +124,9 @@ pub struct PlaybackSettings {
     pub volume: f32,
     /// Speed, 1.0 is normal.
     pub speed: f32,
+    /// When the queue runs out, carry on with similar tracks from the
+    /// service, where it offers them.
+    pub autoplay: bool,
 }
 
 impl Default for PlaybackSettings {
@@ -124,6 +134,7 @@ impl Default for PlaybackSettings {
         Self {
             volume: 1.0,
             speed: 1.0,
+            autoplay: true,
         }
     }
 }
@@ -172,6 +183,106 @@ impl Settings {
     /// Serialises the settings as TOML.
     pub fn to_toml(&self) -> Result<String, toml::ser::Error> {
         toml::to_string_pretty(self)
+    }
+
+    /// The same settings with any value the application cannot use put back
+    /// to its default. A file edited by hand can hold anything.
+    #[must_use]
+    pub fn sanitised(mut self) -> Self {
+        let defaults = PlaybackSettings::default();
+        let playback = &mut self.playback;
+        playback.volume = if playback.volume.is_finite() {
+            playback.volume.clamp(0.0, 1.0)
+        } else {
+            defaults.volume
+        };
+        if !SPEED_RANGE.contains(&playback.speed) {
+            playback.speed = defaults.speed;
+        }
+        self
+    }
+}
+
+/// The settings file on disk.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SettingsFile {
+    path: PathBuf,
+}
+
+impl SettingsFile {
+    /// A settings file at `path`.
+    pub fn at(path: impl Into<PathBuf>) -> Self {
+        Self { path: path.into() }
+    }
+
+    /// `azmusic/settings.toml` in the user's config directory: under
+    /// `$XDG_CONFIG_HOME` when that is set to an absolute path, as the XDG
+    /// specification asks, and otherwise under `~/.config`. `None` when
+    /// neither can be worked out.
+    pub fn in_user_config() -> Option<Self> {
+        Self::in_config_dir(
+            std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from),
+            std::env::var_os("HOME").map(PathBuf::from),
+        )
+    }
+
+    fn in_config_dir(xdg_config_home: Option<PathBuf>, home: Option<PathBuf>) -> Option<Self> {
+        let base = xdg_config_home
+            .filter(|dir| dir.is_absolute())
+            .or_else(|| {
+                home.filter(|dir| dir.is_absolute())
+                    .map(|dir| dir.join(".config"))
+            })?;
+        Some(Self::at(base.join("azmusic").join("settings.toml")))
+    }
+
+    /// Where the file is.
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// Reads the settings. A file that does not exist gives the defaults.
+    ///
+    /// So does one that cannot be read or understood, with a warning in the
+    /// log; such a file is first copied to `settings.toml.unreadable`, so
+    /// the next save does not destroy what the user wrote.
+    pub fn load(&self) -> Settings {
+        let text = match std::fs::read_to_string(&self.path) {
+            Ok(text) => text,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Settings::default(),
+            Err(error) => {
+                tracing::warn!(path = %self.path.display(), %error, "could not read the settings; using the defaults");
+                return Settings::default();
+            }
+        };
+        match Settings::from_toml(&text) {
+            Ok(settings) => settings.sanitised(),
+            Err(error) => {
+                let kept = self.path.with_extension("toml.unreadable");
+                tracing::warn!(
+                    path = %self.path.display(),
+                    kept_as = %kept.display(),
+                    %error,
+                    "the settings file could not be understood; using the defaults"
+                );
+                if let Err(error) = std::fs::copy(&self.path, &kept) {
+                    tracing::warn!(%error, "could not keep a copy of the settings file");
+                }
+                Settings::default()
+            }
+        }
+    }
+
+    /// Writes the settings, creating the directory if needed. The file is
+    /// replaced in one step, so a crash part-way cannot leave half a file.
+    pub fn save(&self, settings: &Settings) -> io::Result<()> {
+        let text = settings.to_toml().map_err(io::Error::other)?;
+        if let Some(directory) = self.path.parent() {
+            std::fs::create_dir_all(directory)?;
+        }
+        let partial = self.path.with_extension("toml.partial");
+        std::fs::write(&partial, text)?;
+        std::fs::rename(&partial, &self.path)
     }
 }
 
@@ -365,6 +476,93 @@ mod tests {
         s.playback.speed = 1.25;
         let text = s.to_toml().expect("serialises");
         assert_eq!(Settings::from_toml(&text).expect("parses"), s);
+    }
+
+    /// A directory under the system's temporary one, removed on drop.
+    struct Scratch(PathBuf);
+
+    impl Scratch {
+        fn new(name: &str) -> Self {
+            let path = std::env::temp_dir()
+                .join(format!("azmusic-settings-{}-{name}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&path);
+            Self(path)
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn a_missing_file_gives_the_defaults_and_saving_creates_it() {
+        let scratch = Scratch::new("missing");
+        let file = SettingsFile::at(scratch.0.join("azmusic").join("settings.toml"));
+        assert_eq!(file.load(), Settings::default());
+
+        let mut settings = Settings::default();
+        settings.playback.volume = 0.4;
+        settings.playback.autoplay = false;
+        settings.general.start_minimized = true;
+        file.save(&settings).expect("saves");
+        assert_eq!(file.load(), settings);
+        // Nothing is left behind from writing it in one step.
+        let names: Vec<_> = std::fs::read_dir(file.path().parent().expect("has a parent"))
+            .expect("lists")
+            .map(|entry| entry.expect("entry").file_name())
+            .collect();
+        assert_eq!(names, ["settings.toml"]);
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_understood_is_kept_aside() {
+        let scratch = Scratch::new("broken");
+        std::fs::create_dir_all(&scratch.0).expect("creates");
+        let file = SettingsFile::at(scratch.0.join("settings.toml"));
+        std::fs::write(file.path(), "[playback\nvolume = loud").expect("writes");
+
+        assert_eq!(file.load(), Settings::default());
+        let kept = std::fs::read_to_string(scratch.0.join("settings.toml.unreadable"));
+        assert_eq!(kept.expect("kept a copy"), "[playback\nvolume = loud");
+    }
+
+    #[test]
+    fn values_the_app_cannot_use_go_back_to_defaults() {
+        let text = "[playback]\nvolume = 7.5\nspeed = 0.0\n";
+        let settings = Settings::from_toml(text).expect("parses").sanitised();
+        assert_eq!(settings.playback.volume, 1.0);
+        assert_eq!(settings.playback.speed, 1.0);
+
+        let mut odd = Settings::default();
+        odd.playback.volume = f32::NAN;
+        odd.playback.speed = 2.0;
+        let odd = odd.sanitised();
+        assert_eq!(odd.playback.volume, 1.0);
+        assert_eq!(odd.playback.speed, 2.0);
+    }
+
+    #[test]
+    fn the_file_lives_in_the_xdg_config_directory() {
+        let path = |xdg: Option<&str>, home: Option<&str>| {
+            SettingsFile::in_config_dir(xdg.map(PathBuf::from), home.map(PathBuf::from))
+                .map(|file| file.path().to_owned())
+        };
+        assert_eq!(
+            path(Some("/custom"), Some("/home/someone")),
+            Some(PathBuf::from("/custom/azmusic/settings.toml"))
+        );
+        assert_eq!(
+            path(None, Some("/home/someone")),
+            Some(PathBuf::from("/home/someone/.config/azmusic/settings.toml"))
+        );
+        // A relative XDG_CONFIG_HOME is to be ignored, says the specification.
+        assert_eq!(
+            path(Some("relative"), Some("/home/someone")),
+            Some(PathBuf::from("/home/someone/.config/azmusic/settings.toml"))
+        );
+        assert_eq!(path(None, None), None);
     }
 
     #[test]

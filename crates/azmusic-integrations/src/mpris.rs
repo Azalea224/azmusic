@@ -95,7 +95,8 @@ pub async fn run(app: App, options: MprisOptions) -> Result<(), MprisError> {
                 }
                 None
             }
-            Ok(Event::Error(_) | Event::ShowWindowRequested | Event::QuitRequested) => None,
+            // Not for the desktop's player controls.
+            Ok(_) => None,
             Err(RecvError::Closed) => return Ok(()),
         };
         let Some(snapshot) = snapshot else {

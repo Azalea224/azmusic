@@ -40,7 +40,12 @@ request and check the result.
 
 - The app starts on a Wayland session and on an X11 session.
 - Search for a track and play it to the end; the next one starts.
-- Media keys work. The tray icon appears and its menu works.
+- Media keys work. The tray icon appears and its menu works; closing the
+  window leaves azmusic in the tray and a click on the icon brings it back.
+- Start radio from a song; let the last song of a short queue end with
+  autoplay on, and the music carries on.
+- A second launch with a `https://music.youtube.com/watch?v=` link plays
+  that song in the running window.
 - Sign-in still works with fresh cookies.
 - A theme file edited on disk restyles the running app.
 - The lyrics plugin shows synced lyrics.

@@ -6,11 +6,13 @@
 
 use std::process::ExitCode;
 use std::sync::Arc;
+use std::time::Duration;
 
 use azmusic_audio::{AudioEngine, MpvEngine, MpvOptions, NullEngine};
-use azmusic_core::App;
+use azmusic_core::{App, SettingsFile};
 use azmusic_integrations::mpris::{self, MprisOptions};
 use azmusic_integrations::single_instance::{self, Activation, Claim};
+use azmusic_integrations::tray::{self, TrayOptions};
 use azmusic_provider::Provider;
 use azmusic_provider::testkit::FakeProvider;
 use azmusic_provider_ytmusic::{YtDlpResolver, YtMusicProvider};
@@ -30,7 +32,7 @@ Options:
       --new-instance
                  Start even when azmusic is already running, instead of
                  bringing the running one to the front. The extra one does
-                 not answer media keys
+                 not answer media keys and has no tray icon
   -h, --help     Print this help
   -V, --version  Print the version
 
@@ -43,7 +45,14 @@ Environment:
                             track plays
   AZMUSIC_QUIT_AFTER_START  Close the window once it has shown. For testing
                             that the interface starts
+
+Settings are kept in $XDG_CONFIG_HOME/azmusic/settings.toml (usually
+~/.config/azmusic/settings.toml).
 ";
+
+/// How long the settings must stay unchanged before they are written, so a
+/// dragged volume slider is one write.
+const SETTINGS_QUIET: Duration = Duration::from_millis(500);
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -66,11 +75,6 @@ fn main() -> ExitCode {
         demo,
         "starting azmusic"
     );
-
-    if let Some(link) = azmusic_integrations::deep_link::from_args(&args) {
-        // Acting on the link needs navigation, which arrives in milestone 2.
-        tracing::info!(%link, "started with a link; navigation is not implemented yet");
-    }
 
     // Provider calls and stream resolving run here, off the Qt thread.
     let runtime = match tokio::runtime::Builder::new_multi_thread()
@@ -109,14 +113,32 @@ fn main() -> ExitCode {
     let (provider, engine) = if demo { demo_backends() } else { backends() };
     let provider_id = provider.id().clone();
     let app = App::new([provider], engine);
+    let settings_file = SettingsFile::in_user_config();
+    match &settings_file {
+        Some(file) => app.restore(file.load()),
+        None => tracing::warn!("no home directory is set, so settings will not be kept"),
+    }
     {
         let _inside_runtime = runtime.enter();
         app.spawn_engine_listener();
+        if let Some(link) = azmusic_integrations::deep_link::from_args(&args) {
+            single_instance::open_link(&app, link);
+        }
     }
+    if let Some(file) = settings_file.clone() {
+        runtime.spawn(azmusic_core::keep_settings_saved(
+            app.clone(),
+            file,
+            SETTINGS_QUIET,
+        ));
+    }
+
     // An extra instance stays off the bus: offering MPRIS would take the
-    // media keys away from the one already running.
+    // media keys away from the one already running, and a second tray icon
+    // would be one too many.
     if !new_instance {
         runtime.spawn(offer_mpris(app.clone()));
+        runtime.spawn(offer_tray(app.clone()));
     }
     if let Some(primary) = primary {
         runtime.spawn(primary.run(app.clone()));
@@ -127,10 +149,20 @@ fn main() -> ExitCode {
     cxx_qt::init_crate!(azmusic_ui_qt);
 
     let code = azmusic_ui_qt::run(azmusic_ui_qt::Context {
-        app,
+        app: app.clone(),
         runtime: runtime.handle().clone(),
         provider: provider_id,
     });
+
+    // A change made in the last moments may still be waiting to be written.
+    if let Some(file) = &settings_file {
+        let settings = app.settings();
+        if file.load() != settings
+            && let Err(error) = file.save(&settings)
+        {
+            tracing::warn!(%error, "could not save the settings");
+        }
+    }
     // Do not wait for requests still in flight when the window has closed.
     runtime.shutdown_background();
     ExitCode::from(u8::try_from(code).unwrap_or(1))
@@ -145,6 +177,20 @@ async fn offer_mpris(app: App) {
     };
     if let Err(error) = mpris::run(app, options).await {
         tracing::warn!(%error, "media keys and desktop player controls are unavailable");
+    }
+}
+
+/// The tray icon, for as long as the application runs. Without a session
+/// bus, or on a desktop with no tray, the application still works; the
+/// window then closes instead of hiding.
+async fn offer_tray(app: App) {
+    let options = TrayOptions {
+        id: azmusic_ui_qt::APP_ID.into(),
+        title: "azmusic".into(),
+        icon: tray::icon_name(azmusic_ui_qt::APP_ID),
+    };
+    if let Err(error) = tray::run(app, options).await {
+        tracing::warn!(%error, "there will be no tray icon");
     }
 }
 

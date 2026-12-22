@@ -36,32 +36,59 @@ JavaScript runtime (deno), try without a VPN, then try
 which azmusic honours. If cookies become what it takes, sign-in
 (milestone 3) moves ahead of milestone 2.
 
-**Where milestone 2 stands**: started while milestone 1 waits for its
-review.
+**Where milestone 2 stands**: done. Every part is built and in the app, and
+was tried by hand in a development build on a Hyprland desktop on
+2026-12-22: media keys, the lock screen's controls, the tray icon and its
+menu, closing to the tray and starting in it, radio and autoplay by ear,
+settings surviving a restart, and a link given to a second launch, which
+brought the window to the front.
 
-- MPRIS is in the app: the desktop sees what is playing and can play,
-  pause, skip, seek, set the volume, speed and repeat mode, raise the
-  window and quit. It was checked over D-Bus with a silent player; pressing
-  real media keys and the lock screen are still to be tried.
-- Single instance is in the app: a second launch hands over to the running
-  one, with the link it was started with, and exits. Checked on the session
-  bus without a display; whether the window then comes to the front on a
-  Wayland desktop is still to be tried, and no activation token is passed
+- **Queue.** A queue page lists what is playing next; a row jumps to that
+  song or removes it, and the queue can be cleared. A song's menu in the
+  search results has Play next and Add to queue. The player bar has repeat
+  (off, all, one). Reordering by dragging is not built.
+- **Radio and autoplay.** Start radio in a song's menu plays that song and
+  then songs like it. With autoplay on (the default, switched on the queue
+  page) the queue is extended the same way when its last song starts, so
+  music carries on. Checked against live YouTube Music: 49 songs came back
+  for a seed, and the next one played.
+- **Streams found ahead.** Finding where a song's audio is takes yt-dlp
+  about ten seconds, so the core keeps the last few answers while they are
+  valid and finds the next song's while the current one plays. Measured
+  against live YouTube Music: the first song still takes about ten seconds,
+  the next starts in about one, and a repeated song restarts at once.
+  Skipping twice in a row waits for the second song to be found. Only the
+  address is kept; opening the next song's audio before the current one
+  ends (gapless playback) is milestone 5.
+- **MPRIS.** The desktop sees what is playing and can play, pause, skip,
+  seek, set the volume, speed and repeat mode, raise the window and quit.
+- **Tray.** A StatusNotifierItem icon with Show, Play or Pause, Next,
+  Previous and Quit; a click shows or hides the window. With a tray
+  present, closing the window keeps azmusic playing in it
+  (`minimize_to_tray`); `start_minimized` starts it there. Without a tray both
+  are ignored, so the window can never be lost.
+- **Settings on disk.** `~/.config/azmusic/settings.toml` (or under
+  `XDG_CONFIG_HOME`), read at start-up and written a moment after a change.
+  Volume, speed and autoplay are changed in the app; the rest by editing the
+  file until the settings window of milestone 4. A file that cannot be read
+  is kept as `settings.toml.unreadable` and defaults are used.
+- **Single instance.** A second launch hands over to the running one, with
+  the link it was started with, and exits. No activation token is passed
   on yet.
-- A link reaches the running app but is only logged: acting on it needs
-  navigation.
-- Radio, the tray and settings on disk have not been started.
-
-## Milestones to 1.0
+- **Links.** `azmusic://`, `youtubemusic://open?url=` and
+  `https://music.youtube.com/watch?v=` links to a song play it and start
+  its radio, at start-up or handed over from a second launch. Links to an
+  album, artist or playlist say they cannot be opened yet: those pages are
+  milestone 3.
 
 | | Milestone | What you get | Done when |
 |---|---|---|---|
 | ✅ | **0. Foundation** | Workspace, licence, CI, docs, a first window | CI is green on a building workspace |
 | 🟨 | **1. Walking skeleton** | Search for a track and hear it: real YouTube Music search, yt-dlp, libmpv, a list in the window | The interface toolkit passes its [go/no-go review](docs/src/adr/0002-ui-toolkit.md); an AppImage builds in CI |
-| 🟨 | **2. Player core** | Queue, radio, MPRIS, tray, settings on disk, single instance, deep links | Media keys and lock-screen controls work |
+| ✅ | **2. Player core** | Queue, radio, MPRIS, tray, settings on disk, single instance, deep links | Media keys and lock-screen controls work |
 | ⬜ | **3. Account and library** | Sign in with browser cookies; home, explore, library, album, artist and playlist pages; likes; history; playlist editing | It is usable as a daily player when signed in |
 | ⬜ | **4. Theming and settings** | User themes with live reload; a *System* theme that follows the desktop's Qt colours as they change; a *Portal* theme; a set of built-in themes; KDE accent; font size; the full settings window; import of Electron settings. See [theming in milestone 4](#theming-in-milestone-4) | A theme file edited on disk restyles the running app, and so does a change to the desktop's colours |
-| ⬜ | **5. Plugins** | The plugin host and permissions, interface contributions, first-party lyrics overlay and sleep timer; built-in playback speed, fine volume and mini player | The example plugin can be built from the plugin guide alone |
+| ⬜ | **5. Plugins** | The plugin host and permissions, interface contributions, first-party lyrics overlay and sleep timer; built-in playback speed, fine volume, gapless playback and mini player | The example plugin can be built from the plugin guide alone |
 | ⬜ | **6. Integrations** | Discord Rich Presence (desktop client and arRPC), global shortcut, autostart, start minimised | Every row of the parity checklist passes |
 | ⬜ | **7. Release** | AppImage for x86_64 and aarch64, Arch `PKGBUILD`, release automation, complete docs | **1.0.0** is tagged |
 

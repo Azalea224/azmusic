@@ -96,6 +96,10 @@ Item {
             delegate: TrackRow {
                 width: ListView.view.width
                 onActivated: SearchModel.play(index)
+                onMenuRequested: {
+                    rowMenu.row = index;
+                    rowMenu.popup();
+                }
             }
 
             ScrollBar.vertical: ScrollBar {
@@ -111,6 +115,28 @@ Item {
                 color: Theme.textMuted
                 text: qsTr("Type the name of a song or an artist, then press Enter.")
             }
+        }
+    }
+
+    ThemedMenu {
+        id: rowMenu
+
+        // The row the menu was opened for.
+        property int row: -1
+
+        Action {
+            text: qsTr("Play next")
+            onTriggered: SearchModel.playNext(rowMenu.row)
+        }
+
+        Action {
+            text: qsTr("Add to queue")
+            onTriggered: SearchModel.enqueue(rowMenu.row)
+        }
+
+        Action {
+            text: qsTr("Start radio")
+            onTriggered: SearchModel.startRadio(rowMenu.row)
         }
     }
 }

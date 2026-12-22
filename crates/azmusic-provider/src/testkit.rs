@@ -17,7 +17,8 @@ use azmusic_model::{
 };
 
 use crate::{
-    Capabilities, Capability, Playback, Provider, ProviderError, Result, StreamDescriptor,
+    Capabilities, Capability, LinkTarget, Playback, Provider, ProviderError, Result,
+    StreamDescriptor,
 };
 
 /// An in-memory provider with a handful of made-up tracks.
@@ -124,7 +125,16 @@ impl Provider for FakeProvider {
         Capabilities::none()
             .with(Capability::Search)
             .with(Capability::Catalog)
+            .with(Capability::TrackInfo)
             .with(Capability::Radio)
+    }
+
+    /// `https://fake.example/track/<id>` points at a track.
+    fn link_target(&self, url: &str) -> Option<LinkTarget> {
+        let raw = url.strip_prefix("https://fake.example/track/")?;
+        TrackId::new(self.id.clone(), raw)
+            .ok()
+            .map(LinkTarget::Track)
     }
 
     async fn playback(&self, track: &TrackId) -> Result<Playback> {
@@ -186,6 +196,8 @@ impl Provider for FakeProvider {
 /// 2. A capability that is not advertised returns `Unsupported` for that
 ///    capability, rather than some other error or a silent empty result.
 /// 3. Asking to play a track from a different provider is `NotFound`.
+/// 4. Radio does not hand back the track it was seeded with, and looking a
+///    track up returns that track.
 pub async fn check_conformance(provider: &dyn Provider, known_track: &TrackId) {
     let id = provider.id().clone();
     let caps = provider.capabilities();
@@ -227,9 +239,23 @@ pub async fn check_conformance(provider: &dyn Provider, known_track: &TrackId) {
                 "radio returned a foreign id: {}",
                 track.id
             );
+            assert_ne!(&track.id, known_track, "radio returned its own seed");
         }
     } else {
         assert_unsupported(provider.radio(known_track).await, Capability::Radio);
+    }
+
+    if caps.has(Capability::TrackInfo) {
+        let track = provider
+            .track(known_track)
+            .await
+            .expect("track lookup is advertised");
+        assert_eq!(
+            &track.id, known_track,
+            "looking a track up returned a different one"
+        );
+    } else {
+        assert_unsupported(provider.track(known_track).await, Capability::TrackInfo);
     }
 
     if !caps.has(Capability::Home) {
