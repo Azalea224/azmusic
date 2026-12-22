@@ -1,0 +1,27 @@
+name: Feature request
+description: Suggest something azmusic should do
+labels: [feature]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Check the [roadmap](https://github.com/Azalea224/azmusic/blob/main/ROADMAP.md)
+        first: it may already be planned.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do?
+      description: Describe the situation, not only the solution you have in mind.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would you like azmusic to do?
+    validations:
+      required: true
+  - type: dropdown
+    id: kind
+    attributes:
+      label: Could this be a plugin or a theme?
+      options: ["Not sure", "It needs to be in azmusic itself", "A plugin could do it", "A theme could do it"]

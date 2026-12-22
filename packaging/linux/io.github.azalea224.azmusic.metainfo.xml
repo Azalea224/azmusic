@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.azalea224.azmusic</id>
+  <name>azmusic</name>
+  <summary>Native desktop client for streaming music</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <developer id="io.github.azalea224">
+    <name>Azalea224 and azmusic contributors</name>
+  </developer>
+  <description>
+    <p>
+      azmusic is a native music client written in Rust with a Qt Quick
+      interface. It plays YouTube Music and is designed so that themes,
+      plugins and further music services can be added.
+    </p>
+    <p>
+      azmusic is in early development and is not yet usable for listening.
+      It is not affiliated with or endorsed by YouTube or Google.
+    </p>
+  </description>
+  <launchable type="desktop-id">io.github.azalea224.azmusic.desktop</launchable>
+  <url type="homepage">https://github.com/Azalea224/azmusic</url>
+  <url type="bugtracker">https://github.com/Azalea224/azmusic/issues</url>
+  <url type="vcs-browser">https://github.com/Azalea224/azmusic</url>
+  <categories>
+    <category>AudioVideo</category>
+    <category>Audio</category>
+    <category>Player</category>
+  </categories>
+  <provides>
+    <binary>azmusic</binary>
+  </provides>
+  <content_rating type="oars-1.1"/>
+</component>

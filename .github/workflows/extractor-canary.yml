@@ -1,0 +1,73 @@
+# Checks once a day that yt-dlp can still find the audio for a track, so
+# that breakage caused by YouTube is noticed before users report it.
+# Off until the repository variable RUN_CANARY is `true`.
+# See docs/src/maintainers/playback-broke.md.
+#
+# From milestone 1 this should call azmusic's own resolver instead of
+# yt-dlp directly, so the command line azmusic uses is what gets tested.
+name: Extractor canary
+
+on:
+  schedule:
+    - cron: "41 5 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  resolve:
+    name: Resolve one track
+    if: github.event_name == 'workflow_dispatch' || vars.RUN_CANARY == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      issues: write # open the playback-broken issue
+    env:
+      # A long-lived, widely available music video.
+      TRACK_URL: https://music.youtube.com/watch?v=dQw4w9WgXcQ
+    steps:
+      - name: Install the latest yt-dlp
+        run: pipx install yt-dlp
+
+      - name: Resolve
+        id: resolve
+        continue-on-error: true
+        run: |
+          yt-dlp --version
+          yt-dlp --no-playlist --format bestaudio --print "%(format_id)s %(acodec)s %(abr)s" \
+            -- "${TRACK_URL}" 2> >(tee yt-dlp.log >&2)
+
+      - name: Open an issue unless one is already open
+        if: steps.resolve.outcome == 'failure'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          gh label create playback-broken --color B60205 \
+            --description "YouTube changed something and playback fails" 2>/dev/null || true
+          open=$(gh issue list --label playback-broken --state open --json number --jq length)
+          if [ "${open}" -gt 0 ]; then
+            echo "an issue is already open"
+          else
+            {
+              echo "The daily check could not resolve a track with the latest yt-dlp."
+              echo
+              echo "This may be a real break, or the CI machine's address being blocked."
+              echo "Follow docs/src/maintainers/playback-broke.md to tell which."
+              echo
+              echo "Run: ${RUN_URL}"
+              echo
+              echo '```text'
+              tail -n 20 yt-dlp.log
+              echo '```'
+            } > body.md
+            gh issue create --label playback-broken \
+              --title "Playback check failed: yt-dlp could not resolve a track" \
+              --body-file body.md
+          fi
+
+      - name: Report the failure
+        if: steps.resolve.outcome == 'failure'
+        run: exit 1

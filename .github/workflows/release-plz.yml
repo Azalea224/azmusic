@@ -1,0 +1,60 @@
+# Keeps a release pull request open, and tags the release when it is merged.
+# Off until the repository variable RUN_RELEASE_PLZ is `true`.
+# See docs/src/maintainers/releasing.md and docs/src/maintainers/ci.md.
+name: Release-plz
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    name: Tag a merged release
+    if: vars.RUN_RELEASE_PLZ == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write # push the tag
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          # release-plz pushes the tag with these credentials.
+          persist-credentials: true
+          token: ${{ secrets.RELEASE_PLZ_TOKEN || github.token }}
+      - name: Install the pinned Rust toolchain
+        run: rustup toolchain install
+      - uses: release-plz/action@9e6a522cd311cdbedafbbb111a9aa82d2f97f90b # v0.5.149
+        with:
+          command: release
+        env:
+          GITHUB_TOKEN: ${{ secrets.RELEASE_PLZ_TOKEN || github.token }}
+
+  release-pr:
+    name: Update the release pull request
+    if: vars.RUN_RELEASE_PLZ == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write # push the release branch
+      pull-requests: write # open and update the pull request
+    concurrency:
+      group: release-plz-${{ github.ref }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          # release-plz pushes the release branch with these credentials.
+          persist-credentials: true
+          token: ${{ secrets.RELEASE_PLZ_TOKEN || github.token }}
+      - name: Install the pinned Rust toolchain
+        run: rustup toolchain install
+      - uses: release-plz/action@9e6a522cd311cdbedafbbb111a9aa82d2f97f90b # v0.5.149
+        with:
+          command: release-pr
+        env:
+          GITHUB_TOKEN: ${{ secrets.RELEASE_PLZ_TOKEN || github.token }}

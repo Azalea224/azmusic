@@ -1,0 +1,34 @@
+# release-plz configuration. See docs/src/maintainers/releasing.md.
+#
+# The workspace is released as one application with one version and one tag
+# (`vX.Y.Z`). Nothing is published to crates.io.
+
+[workspace]
+# Only the `azmusic` package below is released; the library crates follow its
+# version through `version.workspace = true`.
+release = false
+git_only = true
+release_always = false
+dependencies_update = false
+pr_labels = ["release"]
+
+[[package]]
+name = "azmusic"
+release = true
+git_tag_name = "v{{ version }}"
+changelog_path = "CHANGELOG.md"
+# The release workflow creates the GitHub release once the AppImages exist.
+git_release_enable = false
+changelog_include = [
+    "azmusic-audio",
+    "azmusic-core",
+    "azmusic-integrations",
+    "azmusic-model",
+    "azmusic-plugin-api",
+    "azmusic-plugin-host",
+    "azmusic-plugin-sdk",
+    "azmusic-provider",
+    "azmusic-provider-ytmusic",
+    "azmusic-theme",
+    "azmusic-ui-qt",
+]

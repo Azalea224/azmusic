@@ -1,0 +1,66 @@
+# Maintainer: Azalea224 <https://github.com/Azalea224>
+#
+# Builds azmusic from a tagged release against the system's Qt.
+#
+# Status: a skeleton. It has not been built with makepkg yet, and no tag
+# exists for it to download. It is completed and tested in milestone 7; see
+# docs/src/maintainers/releasing.md. Publication to the AUR follows 1.0.
+
+pkgname=azmusic
+_pkgver=0.1.0-alpha.0
+# pkgver may not contain a hyphen.
+pkgver=${_pkgver//-/_}
+pkgrel=1
+pkgdesc='Native desktop music client with themes and sandboxed plugins'
+arch=('x86_64' 'aarch64')
+url='https://github.com/Azalea224/azmusic'
+license=('GPL-3.0-or-later')
+depends=(
+  'gcc-libs'
+  'glibc'
+  'hicolor-icon-theme'
+  'qt6-base'
+  'qt6-declarative'
+  # Added with playback in milestone 1:
+  # 'mpv'
+  # 'yt-dlp'
+)
+makedepends=('cargo' 'clang')
+optdepends=('qt6-wayland: run natively on Wayland')
+source=("$pkgname-$_pkgver.tar.gz::$url/archive/refs/tags/v$_pkgver.tar.gz")
+# Replaced with the real checksum at each release.
+sha256sums=('SKIP')
+
+prepare() {
+  cd "$pkgname-$_pkgver"
+  export RUSTUP_TOOLCHAIN=stable
+  cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
+}
+
+build() {
+  cd "$pkgname-$_pkgver"
+  export RUSTUP_TOOLCHAIN=stable
+  export CARGO_TARGET_DIR=target
+  export QMAKE=/usr/bin/qmake6
+  cargo build --frozen --release --package azmusic
+}
+
+check() {
+  cd "$pkgname-$_pkgver"
+  export RUSTUP_TOOLCHAIN=stable
+  export CARGO_TARGET_DIR=target
+  # The interface crates need a display; everything else is tested here.
+  cargo test --frozen --workspace --exclude azmusic --exclude azmusic-ui-qt
+}
+
+package() {
+  cd "$pkgname-$_pkgver"
+  local id=io.github.azalea224.azmusic
+  install -Dm755 target/release/azmusic "$pkgdir/usr/bin/azmusic"
+  install -Dm644 "packaging/linux/$id.desktop" \
+    "$pkgdir/usr/share/applications/$id.desktop"
+  install -Dm644 "packaging/linux/$id.metainfo.xml" \
+    "$pkgdir/usr/share/metainfo/$id.metainfo.xml"
+  install -Dm644 "packaging/linux/$id.svg" \
+    "$pkgdir/usr/share/icons/hicolor/scalable/apps/$id.svg"
+}

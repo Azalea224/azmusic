@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=azmusic
+GenericName=Music Player
+Comment=Native desktop client for streaming music
+Exec=azmusic %u
+Icon=io.github.azalea224.azmusic
+Terminal=false
+Categories=AudioVideo;Audio;Player;Qt;
+Keywords=music;player;streaming;playlist;
+MimeType=x-scheme-handler/azmusic;x-scheme-handler/youtubemusic;
+StartupNotify=true
+StartupWMClass=azmusic

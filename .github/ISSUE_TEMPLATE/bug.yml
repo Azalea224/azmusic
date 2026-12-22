@@ -1,0 +1,58 @@
+name: Bug report
+description: Something does not work as it should
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. If nothing plays at all, check the
+        [troubleshooting page](https://github.com/Azalea224/azmusic/blob/main/wiki/Troubleshooting.md)
+        first: it is usually yt-dlp needing an update.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open ...
+        2. Click ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: azmusic version
+      description: From `azmusic --version`.
+    validations:
+      required: true
+  - type: dropdown
+    id: package
+    attributes:
+      label: How did you install it?
+      options: [AppImage, Arch package, Built from source]
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: Distribution and desktop
+      placeholder: Arch, KDE Plasma 6 on Wayland
+    validations:
+      required: true
+  - type: input
+    id: ytdlp
+    attributes:
+      label: yt-dlp version
+      description: From `yt-dlp --version`. Only needed for playback problems.
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: Run `AZMUSIC_LOG=debug azmusic` and paste the output. Remove anything private.
+      render: text
