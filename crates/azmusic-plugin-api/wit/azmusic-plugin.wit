@@ -1,0 +1,209 @@
+// SPDX-FileCopyrightText: 2026 Azalea224 and azmusic contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+/// The azmusic plugin API.
+///
+/// STATUS: draft 0.1. Nothing here is stable yet. The host that loads
+/// plugins arrives in milestone 5, and this file will change before then.
+/// Once third-party plugins exist, every released version of this package is
+/// kept as a snapshot so older plugins keep loading.
+///
+/// A plugin is a WebAssembly component that targets one of the worlds at the
+/// bottom of this file. It can only do what the imported interfaces allow:
+/// there is no filesystem and no raw network access. What a plugin may use
+/// is declared in its plugin.toml and shown to the user before it is enabled.
+package azmusic:plugin@0.1.0;
+
+/// Shared data types. These mirror the Rust types in `azmusic-model`.
+interface types {
+    /// A provider-namespaced id in text form, such as `ytmusic:dQw4w9WgXcQ`.
+    type item-id = string;
+
+    record thumbnail {
+        url: string,
+        width: option<u32>,
+        height: option<u32>,
+    }
+
+    record artist-ref {
+        id: option<item-id>,
+        name: string,
+    }
+
+    record track {
+        id: item-id,
+        title: string,
+        artists: list<artist-ref>,
+        album: option<string>,
+        duration-ms: option<u64>,
+        artwork: list<thumbnail>,
+        explicit: bool,
+    }
+
+    enum player-status {
+        stopped,
+        loading,
+        playing,
+        paused,
+    }
+
+    record player-state {
+        status: player-status,
+        track: option<track>,
+        position-ms: u64,
+        duration-ms: option<u64>,
+        volume: f32,
+        speed: f32,
+    }
+
+    record lyric-line {
+        start-ms: u64,
+        text: string,
+    }
+
+    variant lyrics-body {
+        plain(string),
+        synced(list<lyric-line>),
+    }
+
+    record lyrics {
+        body: lyrics-body,
+        /// Shown to the user as attribution.
+        source: string,
+    }
+}
+
+/// Reading and controlling playback. Needs the `player` permission; the
+/// control functions also need `player-control`.
+interface player {
+    use types.{player-state};
+
+    state: func() -> player-state;
+    play: func();
+    pause: func();
+    next: func();
+    previous: func();
+    seek: func(position-ms: u64);
+    set-volume: func(volume: f32);
+    set-speed: func(speed: f32);
+}
+
+/// HTTPS requests to the hosts listed under `network` in plugin.toml.
+/// Requests to any other host fail with `not-allowed`.
+interface http {
+    record request {
+        method: string,
+        url: string,
+        headers: list<tuple<string, string>>,
+        body: option<list<u8>>,
+    }
+
+    record response {
+        status: u16,
+        headers: list<tuple<string, string>>,
+        body: list<u8>,
+    }
+
+    variant http-error {
+        not-allowed(string),
+        timeout,
+        failed(string),
+    }
+
+    fetch: func(req: request) -> result<response, http-error>;
+}
+
+/// A small key-value store private to the plugin. Needs no permission.
+interface storage {
+    get: func(key: string) -> option<string>;
+    set: func(key: string, value: string);
+    remove: func(key: string);
+}
+
+/// Writing to the app log, tagged with the plugin's id.
+interface log {
+    enum level { debug, info, warn, error }
+    write: func(level: level, message: string);
+}
+
+/// Interface elements the host draws on the plugin's behalf.
+///
+/// A plugin never draws by itself. It describes what it wants in one of the
+/// fixed slots, the host renders it with the user's theme, and user actions
+/// come back through `events.on-ui-action`.
+interface ui {
+    enum slot {
+        /// A button in the player bar.
+        player-bar,
+        /// A panel in the sidebar.
+        sidebar,
+        /// A layer over the main view, such as a lyrics overlay.
+        overlay,
+        /// A page in Settings.
+        settings,
+    }
+
+    /// One element. `id` is echoed back in `on-ui-action`.
+    variant widget {
+        text(string),
+        button(button),
+        toggle(toggle),
+        slider(slider),
+        /// A vertical list of lines, with one optionally highlighted.
+        lines(lines),
+    }
+
+    record button { id: string, label: string, icon: option<string> }
+    record toggle { id: string, label: string, on: bool }
+    record slider { id: string, label: string, min: f32, max: f32, value: f32 }
+    record lines { items: list<string>, highlighted: option<u32> }
+
+    /// Replaces everything the plugin shows in `slot`. An empty list removes
+    /// it.
+    render: func(slot: slot, widgets: list<widget>);
+}
+
+/// Functions the host calls on the plugin.
+interface events {
+    use types.{player-state};
+
+    /// Called once when the plugin is enabled.
+    start: func();
+    /// Called when the track, status, volume or speed changes.
+    on-player-changed: func(state: player-state);
+    /// Called about once a second while playing, and after every seek.
+    on-position: func(position-ms: u64);
+    /// Called when the user uses a widget the plugin rendered.
+    on-ui-action: func(widget-id: string, value: option<string>);
+    /// Called before the plugin is disabled or the app quits.
+    stop: func();
+}
+
+/// Lyrics lookup, for plugins that declare `provides = ["lyrics"]`.
+interface lyrics-source {
+    use types.{track, lyrics};
+
+    /// Returns lyrics for the track, or none when this source has nothing.
+    find: func(track: track) -> option<lyrics>;
+}
+
+/// A plugin that runs in the background and may contribute interface
+/// elements: lyrics overlays, sleep timers, scrobblers.
+world background {
+    import player;
+    import http;
+    import storage;
+    import log;
+    import ui;
+    export events;
+}
+
+/// A background plugin that can also be asked for lyrics.
+world lyrics {
+    include background;
+    export lyrics-source;
+}
+
+// The `provider` world, which lets a plugin add a whole music service, is
+// drafted after the first-party YouTube Music provider has proven the Rust
+// `Provider` trait it must mirror. See docs/src/adr/0005-plugins.md.

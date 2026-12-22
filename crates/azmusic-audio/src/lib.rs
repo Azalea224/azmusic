@@ -1,0 +1,96 @@
+// SPDX-FileCopyrightText: 2026 Azalea224 and azmusic contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! Audio output.
+//!
+//! [`AudioEngine`] is the one interface the core uses to make sound. The real
+//! implementation wraps libmpv (added in milestone 1); [`NullEngine`] makes no
+//! sound and exists so the core, the UI and CI can run without an audio
+//! device.
+
+mod null;
+
+use std::time::Duration;
+
+use azmusic_provider::StreamDescriptor;
+use tokio::sync::broadcast;
+
+pub use null::NullEngine;
+
+/// Why the engine could not do what was asked.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum AudioError {
+    /// The stream could not be opened or decoded.
+    #[error("could not play the stream: {0}")]
+    Stream(String),
+    /// No output device is available.
+    #[error("no audio output device: {0}")]
+    Device(String),
+    /// A command needs a loaded stream and there is none.
+    #[error("nothing is loaded")]
+    NothingLoaded,
+    /// A value was out of range, such as a negative speed.
+    #[error("invalid value: {0}")]
+    InvalidValue(String),
+}
+
+/// What the engine is doing right now.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum EngineState {
+    /// Nothing loaded.
+    #[default]
+    Idle,
+    /// A stream is loading or rebuffering.
+    Buffering,
+    /// Audio is playing.
+    Playing,
+    /// Loaded and paused.
+    Paused,
+}
+
+/// Something the engine reports while it runs.
+#[derive(Debug, Clone, PartialEq)]
+pub enum AudioEvent {
+    /// The engine moved to a new state.
+    State(EngineState),
+    /// Playback position. Sent about once a second while playing, and after
+    /// every seek.
+    Position(Duration),
+    /// The length of the loaded stream became known.
+    Duration(Duration),
+    /// The stream played to its end.
+    Finished,
+    /// Playback stopped because of an error.
+    Failed(AudioError),
+}
+
+/// Plays audio streams.
+///
+/// Commands return as soon as they are accepted; results arrive as
+/// [`AudioEvent`]s. Implementations are shared between threads.
+pub trait AudioEngine: Send + Sync {
+    /// Replaces whatever is loaded with `stream`. Playback starts when
+    /// `autoplay` is true, otherwise the engine waits in `Paused`.
+    fn load(&self, stream: &StreamDescriptor, autoplay: bool) -> Result<(), AudioError>;
+
+    /// Resumes playback.
+    fn play(&self) -> Result<(), AudioError>;
+
+    /// Pauses playback.
+    fn pause(&self) -> Result<(), AudioError>;
+
+    /// Stops and unloads the stream.
+    fn stop(&self) -> Result<(), AudioError>;
+
+    /// Jumps to `position`.
+    fn seek(&self, position: Duration) -> Result<(), AudioError>;
+
+    /// Sets volume from 0.0 (silent) to 1.0 (full). Values are clamped.
+    fn set_volume(&self, volume: f32) -> Result<(), AudioError>;
+
+    /// Sets playback speed, where 1.0 is normal. Must be between 0.25 and 4.0.
+    fn set_speed(&self, speed: f32) -> Result<(), AudioError>;
+
+    /// A new receiver of engine events.
+    fn subscribe(&self) -> broadcast::Receiver<AudioEvent>;
+}

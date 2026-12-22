@@ -1,0 +1,23 @@
+// SPDX-FileCopyrightText: 2026 Azalea224 and azmusic contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! The application core.
+//!
+//! [`App`] is the single entry point for everything that wants to drive or
+//! observe azmusic: the QML interface, plugins, MPRIS, Discord presence, the
+//! tray. They all do three things and nothing else:
+//!
+//! - **ask** for data with the async query methods (`search`, `snapshot`),
+//! - **tell** the app to do something with [`App::dispatch`] and a
+//!   [`Command`],
+//! - **listen** for [`Event`]s from [`App::subscribe`].
+//!
+//! No client reaches past this API into a provider or the audio engine, which
+//! is what lets services, front ends and integrations change independently.
+
+mod app;
+mod queue;
+pub mod settings;
+
+pub use app::{App, Command, CoreError, Event, PlayerSnapshot, PlayerStatus};
+pub use queue::{Queue, RepeatMode};

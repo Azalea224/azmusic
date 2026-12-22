@@ -1,0 +1,29 @@
+// SPDX-FileCopyrightText: 2026 Azalea224 and azmusic contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! The contract between azmusic and a music service.
+//!
+//! A [`Provider`] is one service: YouTube Music today, others later. The core
+//! never calls a service directly; it calls this trait. The WebAssembly
+//! `provider` world in `azmusic-plugin-api` mirrors it, so a third-party
+//! provider plugin and the built-in one answer the same questions.
+//!
+//! Most methods are optional. A provider advertises what it can do through
+//! [`Provider::capabilities`], and every optional method has a default that
+//! returns [`ProviderError::Unsupported`]. Callers check capabilities first
+//! and hide what is not available.
+
+mod capability;
+mod error;
+mod playback;
+mod provider;
+mod resolver;
+
+#[cfg(any(test, feature = "testkit"))]
+pub mod testkit;
+
+pub use capability::{Capabilities, Capability};
+pub use error::{ProviderError, Result};
+pub use playback::{Playback, PlayerSession, SessionCommand, StreamDescriptor};
+pub use provider::{Account, AuthState, Credentials, LibrarySection, Provider};
+pub use resolver::{AudioQuality, ResolveOptions, StreamResolver};

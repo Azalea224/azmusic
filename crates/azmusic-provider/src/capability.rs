@@ -1,0 +1,70 @@
+// SPDX-FileCopyrightText: 2026 Azalea224 and azmusic contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! What a provider can do.
+
+use std::collections::BTreeSet;
+
+use serde::{Deserialize, Serialize};
+
+/// One optional feature of a provider.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Capability {
+    /// Users can sign in to an account.
+    Auth,
+    /// A home page of recommendations.
+    Home,
+    /// Free-text search.
+    Search,
+    /// Search-as-you-type suggestions.
+    SearchSuggestions,
+    /// Album, artist and playlist pages.
+    Catalog,
+    /// The signed-in user's saved music.
+    Library,
+    /// Liking and disliking tracks.
+    Rating,
+    /// Creating, renaming, and editing playlists.
+    PlaylistEditing,
+    /// Lyrics from the service itself.
+    Lyrics,
+    /// An endless queue seeded from a track.
+    Radio,
+    /// Listening history.
+    History,
+}
+
+/// The set of optional features a provider supports.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Capabilities(BTreeSet<Capability>);
+
+impl Capabilities {
+    /// No optional features: the provider can only resolve tracks to audio.
+    pub fn none() -> Self {
+        Self::default()
+    }
+
+    /// Adds a capability. Chainable.
+    #[must_use]
+    pub fn with(mut self, capability: Capability) -> Self {
+        self.0.insert(capability);
+        self
+    }
+
+    /// Whether the provider supports `capability`.
+    pub fn has(&self, capability: Capability) -> bool {
+        self.0.contains(&capability)
+    }
+
+    /// Iterates the supported capabilities in a stable order.
+    pub fn iter(&self) -> impl Iterator<Item = Capability> + '_ {
+        self.0.iter().copied()
+    }
+}
+
+impl FromIterator<Capability> for Capabilities {
+    fn from_iter<T: IntoIterator<Item = Capability>>(iter: T) -> Self {
+        Self(iter.into_iter().collect())
+    }
+}

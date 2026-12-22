@@ -1,0 +1,7 @@
+# The toolchain every contributor and CI job builds with. This is also the
+# project's minimum supported Rust version: azmusic is an application, so we
+# pin one toolchain instead of promising a range. Bump it deliberately, in its
+# own commit, together with `rust-version` in Cargo.toml.
+[toolchain]
+channel = "1.97.0"
+components = ["rustfmt", "clippy"]

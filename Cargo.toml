@@ -1,0 +1,61 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0-alpha.0"
+edition = "2024"
+rust-version = "1.97"
+license = "GPL-3.0-or-later"
+repository = "https://github.com/Azalea224/azmusic"
+homepage = "https://github.com/Azalea224/azmusic"
+authors = ["Azalea224 and azmusic contributors"]
+publish = false
+
+[workspace.dependencies]
+# Internal crates
+azmusic-model = { path = "crates/azmusic-model" }
+azmusic-provider = { path = "crates/azmusic-provider" }
+azmusic-provider-ytmusic = { path = "crates/azmusic-provider-ytmusic" }
+azmusic-audio = { path = "crates/azmusic-audio" }
+azmusic-core = { path = "crates/azmusic-core" }
+azmusic-theme = { path = "crates/azmusic-theme" }
+azmusic-plugin-api = { path = "crates/azmusic-plugin-api" }
+azmusic-plugin-host = { path = "crates/azmusic-plugin-host" }
+azmusic-integrations = { path = "crates/azmusic-integrations" }
+azmusic-ui-qt = { path = "crates/azmusic-ui-qt" }
+
+# Third-party. Add a crate here only when a workspace member first uses it,
+# and record anything unusual about its licence in deny.toml.
+async-trait = "0.1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+tokio = { version = "1", default-features = false }
+toml = "1"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "env-filter"] }
+url = "2"
+
+# The Qt seam. Pinned exactly: CXX-Qt is pre-1.0 and changes between minors.
+# See docs/src/adr/0002-ui-toolkit.md before touching these.
+cxx = "1.0.176"
+cxx-qt = "=0.10.0"
+cxx-qt-lib = "=0.10.0"
+cxx-qt-build = "=0.10.0"
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+missing_debug_implementations = "warn"
+unreachable_pub = "warn"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+dbg_macro = "warn"
+todo = "warn"
+unwrap_used = "warn"
+
+[profile.release]
+lto = "thin"
+codegen-units = 4
+strip = "debuginfo"

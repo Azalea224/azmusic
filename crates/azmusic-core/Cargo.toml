@@ -1,0 +1,28 @@
+[package]
+name = "azmusic-core"
+description = "The azmusic application core: queue, player, settings, and the App API"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+azmusic-audio.workspace = true
+azmusic-model.workspace = true
+azmusic-provider.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["sync", "rt"] }
+toml.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+azmusic-provider = { workspace = true, features = ["testkit"] }
+tokio = { workspace = true, features = ["macros", "rt"] }

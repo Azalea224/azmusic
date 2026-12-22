@@ -1,0 +1,25 @@
+# The built-in dark theme. Copy this file to
+# ~/.config/azmusic/themes/<name>.toml to start your own; see the theme guide
+# in the docs for what each token does.
+name = "Dark"
+scheme = "dark"
+
+[palette]
+background = "#0f0f0f"
+surface = "#1a1a1a"
+surface_raised = "#262626"
+border = "#333333"
+text = "#f1f1f1"
+text_muted = "#a8a8a8"
+accent = "#b0b0b0"
+on_accent = "#101010"
+danger = "#ff5c5c"
+
+[typography]
+# Empty means "use the system font".
+family = ""
+base_size = 14
+
+[shape]
+radius = 8
+spacing = 8

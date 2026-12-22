@@ -1,0 +1,15 @@
+/target
+/docs/book
+/dist
+*.AppImage
+*.pkg.tar.*
+/packaging/arch/src
+/packaging/arch/pkg
+/packaging/appimage/AppDir
+.qmlls.ini
+.idea
+.vscode/*
+!.vscode/extensions.json
+.DS_Store
+*.swp
+*.orig

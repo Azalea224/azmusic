@@ -1,0 +1,189 @@
+// SPDX-FileCopyrightText: 2026 Azalea224 and azmusic contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! The [`Provider`] trait.
+
+use async_trait::async_trait;
+use azmusic_model::{
+    Album, AlbumId, Artist, ArtistId, Item, LikeStatus, Lyrics, Page, Playlist, PlaylistId,
+    ProviderId, SearchQuery, SearchResults, Track, TrackId,
+};
+use serde::{Deserialize, Serialize};
+
+use crate::{Capabilities, Capability, Playback, ProviderError, Result};
+
+/// The signed-in user, as far as the service tells us.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Account {
+    /// Display name.
+    pub name: String,
+    /// Avatar image URL.
+    pub avatar_url: Option<String>,
+    /// Whether the account has a paid plan. `None` when unknown.
+    pub premium: Option<bool>,
+}
+
+/// Whether anyone is signed in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AuthState {
+    /// Nobody is signed in. Public browsing and playback may still work.
+    SignedOut,
+    /// Signed in as this account.
+    SignedIn(Account),
+    /// Credentials are stored but the service rejected them.
+    Expired,
+}
+
+/// What the user gives a provider to sign in.
+///
+/// azmusic has no embedded browser, so sign-in is by material the user brings
+/// from one: a cookie header copied or imported from their browser, or a
+/// token for services that issue them.
+#[derive(Clone, PartialEq, Eq)]
+pub enum Credentials {
+    /// The value of a browser's `Cookie` request header for the service.
+    CookieHeader(String),
+    /// A user name and password or app password.
+    Password {
+        /// Login name.
+        username: String,
+        /// Password or app password.
+        password: String,
+    },
+    /// An API token.
+    Token(String),
+}
+
+impl std::fmt::Debug for Credentials {
+    /// Never prints the secret.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::CookieHeader(_) => f.write_str("Credentials::CookieHeader(<redacted>)"),
+            Self::Password { username, .. } => {
+                write!(
+                    f,
+                    "Credentials::Password {{ username: {username:?}, password: <redacted> }}"
+                )
+            }
+            Self::Token(_) => f.write_str("Credentials::Token(<redacted>)"),
+        }
+    }
+}
+
+/// A part of the user's library.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LibrarySection {
+    /// Saved and created playlists.
+    Playlists,
+    /// Saved tracks.
+    Tracks,
+    /// Saved albums.
+    Albums,
+    /// Followed artists.
+    Artists,
+    /// Liked tracks.
+    Liked,
+    /// Recently played.
+    History,
+}
+
+/// One music service.
+///
+/// Implementations must be cheap to share: the core holds each provider in an
+/// `Arc` and calls it from several tasks at once.
+#[async_trait]
+pub trait Provider: Send + Sync {
+    /// The provider's stable id. It prefixes every item id it produces.
+    fn id(&self) -> &ProviderId;
+
+    /// Name shown to users, such as `YouTube Music`.
+    fn display_name(&self) -> &str;
+
+    /// The optional features this provider supports.
+    fn capabilities(&self) -> Capabilities;
+
+    /// Makes a track playable. This is the one thing every provider must do.
+    async fn playback(&self, track: &TrackId) -> Result<Playback>;
+
+    /// Who is signed in.
+    async fn auth_state(&self) -> AuthState {
+        AuthState::SignedOut
+    }
+
+    /// Signs in and stores the credentials for later sessions.
+    async fn sign_in(&self, _credentials: Credentials) -> Result<Account> {
+        Err(ProviderError::Unsupported(Capability::Auth))
+    }
+
+    /// Forgets the stored credentials.
+    async fn sign_out(&self) -> Result<()> {
+        Err(ProviderError::Unsupported(Capability::Auth))
+    }
+
+    /// The home page.
+    async fn home(&self) -> Result<Page> {
+        Err(ProviderError::Unsupported(Capability::Home))
+    }
+
+    /// Searches the catalogue.
+    async fn search(&self, _query: &SearchQuery) -> Result<SearchResults> {
+        Err(ProviderError::Unsupported(Capability::Search))
+    }
+
+    /// Completions for a partly typed search.
+    async fn search_suggestions(&self, _prefix: &str) -> Result<Vec<String>> {
+        Err(ProviderError::Unsupported(Capability::SearchSuggestions))
+    }
+
+    /// One track's metadata.
+    async fn track(&self, _id: &TrackId) -> Result<Track> {
+        Err(ProviderError::Unsupported(Capability::Catalog))
+    }
+
+    /// An album and its tracks.
+    async fn album(&self, _id: &AlbumId) -> Result<(Album, Vec<Track>)> {
+        Err(ProviderError::Unsupported(Capability::Catalog))
+    }
+
+    /// An artist and the shelves on their page.
+    async fn artist(&self, _id: &ArtistId) -> Result<(Artist, Page)> {
+        Err(ProviderError::Unsupported(Capability::Catalog))
+    }
+
+    /// A playlist and its tracks.
+    async fn playlist(&self, _id: &PlaylistId) -> Result<(Playlist, Vec<Track>)> {
+        Err(ProviderError::Unsupported(Capability::Catalog))
+    }
+
+    /// One section of the signed-in user's library.
+    async fn library(&self, _section: LibrarySection) -> Result<Vec<Item>> {
+        Err(ProviderError::Unsupported(Capability::Library))
+    }
+
+    /// Likes, dislikes, or clears the rating of a track.
+    async fn rate(&self, _track: &TrackId, _status: LikeStatus) -> Result<()> {
+        Err(ProviderError::Unsupported(Capability::Rating))
+    }
+
+    /// Adds tracks to the end of a playlist.
+    async fn playlist_add(&self, _playlist: &PlaylistId, _tracks: &[TrackId]) -> Result<()> {
+        Err(ProviderError::Unsupported(Capability::PlaylistEditing))
+    }
+
+    /// Removes tracks from a playlist.
+    async fn playlist_remove(&self, _playlist: &PlaylistId, _tracks: &[TrackId]) -> Result<()> {
+        Err(ProviderError::Unsupported(Capability::PlaylistEditing))
+    }
+
+    /// Lyrics the service itself has for a track. `Ok(None)` means it has
+    /// none; lyrics plugins may still find some elsewhere.
+    async fn lyrics(&self, _track: &TrackId) -> Result<Option<Lyrics>> {
+        Err(ProviderError::Unsupported(Capability::Lyrics))
+    }
+
+    /// Tracks to keep playing after `seed`, most relevant first.
+    async fn radio(&self, _seed: &TrackId) -> Result<Vec<Track>> {
+        Err(ProviderError::Unsupported(Capability::Radio))
+    }
+}
