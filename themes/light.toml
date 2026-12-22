@@ -3,10 +3,12 @@ name = "Light"
 scheme = "light"
 
 [palette]
-background = "#fafafa"
-surface = "#ffffff"
-surface_raised = "#f0f0f0"
-border = "#d9d9d9"
+# The page is white and the panels around it (the sidebar, the player bar)
+# a grey that is plainly not, so the two read as separate.
+background = "#ffffff"
+surface = "#eeeef0"
+surface_raised = "#e0e0e4"
+border = "#cdcdd2"
 text = "#1a1a1a"
 text_muted = "#5f5f5f"
 accent = "#5a5a5a"
