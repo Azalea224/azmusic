@@ -9,7 +9,9 @@
 The icon is an azalea blossom, drawn for azmusic. It must stay an original
 design: the Electron app's icon was the YouTube Music logo, which azmusic
 may not ship. Check any change to it at 16, 24 and 32 pixels as well as
-large; that is where launchers and task bars show it.
+large; that is where launchers and task bars show it. It is modelled on a
+pale lilac azalea: five pointed petals, magenta freckles on the upper three,
+and long stamens that droop and curl up.
 
 How releases are built and published is described in the
 [maintainer handbook](../docs/src/maintainers/releasing.md).
