@@ -32,9 +32,12 @@ You need Rust (the version in `rust-toolchain.toml`, installed automatically
 by `rustup`), Qt 6.8 or newer with Qt Quick, libmpv, a C++ compiler, and
 yt-dlp to run it.
 
+On Arch with the fish shell, `./install.fish` does all of it: packages,
+build, and an install under `~/.local`. By hand:
+
 ```bash
 # Arch
-sudo pacman -S --needed rustup qt6-base qt6-declarative mpv yt-dlp clang
+sudo pacman -S --needed rustup qt6-base qt6-declarative mpv yt-dlp deno clang
 
 # Debian 13 / Ubuntu 26.04
 sudo apt install rustup qt6-base-dev qt6-declarative-dev qt6-declarative-dev-tools \

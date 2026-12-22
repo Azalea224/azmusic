@@ -1,12 +1,106 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-label="azmusic">
-  <!-- Placeholder application icon: an original mark, to be replaced by final
-       artwork before 1.0. Deliberately unlike any music service's logo. -->
-  <rect width="256" height="256" rx="56" fill="#1f1b2e"/>
-  <g fill="none" stroke="#b9a7ff" stroke-width="18" stroke-linecap="round">
-    <line x1="64" y1="112" x2="64" y2="144"/>
-    <line x1="96" y1="84" x2="96" y2="172"/>
-    <line x1="128" y1="56" x2="128" y2="200"/>
-    <line x1="160" y1="92" x2="160" y2="164"/>
-    <line x1="192" y1="116" x2="192" y2="140"/>
+  <!-- The azmusic application icon: an azalea blossom. Original artwork. -->
+  <defs>
+    <linearGradient id="ground" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2b1836"/>
+      <stop offset="1" stop-color="#150b1d"/>
+    </linearGradient>
+    <radialGradient id="petal" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="96">
+      <stop offset="0" stop-color="#d63c8b"/>
+      <stop offset="0.45" stop-color="#f26aa9"/>
+      <stop offset="1" stop-color="#ffb3d3"/>
+    </radialGradient>
+    <radialGradient id="petal-top" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="96">
+      <stop offset="0" stop-color="#c92f7f"/>
+      <stop offset="0.5" stop-color="#f57ab3"/>
+      <stop offset="1" stop-color="#ffc4dd"/>
+    </radialGradient>
+    <linearGradient id="leaf" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#4f9a5b"/>
+      <stop offset="1" stop-color="#22603a"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="256" height="256" rx="56" fill="url(#ground)"/>
+
+  <!-- Leaves, tucked behind the blossom. -->
+  <g transform="translate(0 -6)">
+  <g fill="url(#leaf)" stroke="#184a2c" stroke-width="1.5" stroke-linejoin="round">
+    <path d="M128,134 C92,150 58,176 30,222 C74,220 112,196 128,134 Z" transform="rotate(8 128 134)"/>
+    <path d="M128,134 C164,150 198,176 226,222 C182,220 144,196 128,134 Z" transform="rotate(-8 128 134)"/>
+  </g>
+  <g fill="none" stroke="#184a2c" stroke-width="1.6" stroke-linecap="round" opacity="0.7">
+    <path d="M124,140 C96,160 66,188 40,216" transform="rotate(8 128 134)"/>
+    <path d="M132,140 C160,160 190,188 216,216" transform="rotate(-8 128 134)"/>
+  </g>
+  </g>
+
+  <!-- Five petals. The upper one is drawn last and carries the blotch. -->
+  <g transform="translate(128 128)">
+    <g transform="rotate(144)">
+      <path d="M0,4 C-10,-6 -34,-22 -37,-52 C-39,-70 -28,-88 -12,-93 C-7,-94.5 -3,-92 0,-87 C3,-92 7,-94.5 12,-93 C28,-88 39,-70 37,-52 C34,-22 10,-6 0,4 Z" fill="url(#petal)" stroke="#9c1f63" stroke-width="1.5" stroke-linejoin="round"/>
+      <path d="M0,-6 C-1,-30 1,-58 0,-80" fill="none" stroke="#c2327f" stroke-width="2" stroke-linecap="round" opacity="0.55"/>
+      <path d="M-2,-22 C-10,-40 -17,-56 -22,-70" fill="none" stroke="#c2327f" stroke-width="1.4" stroke-linecap="round" opacity="0.35"/>
+      <path d="M2,-22 C10,-40 17,-56 22,-70" fill="none" stroke="#c2327f" stroke-width="1.4" stroke-linecap="round" opacity="0.35"/>
+    </g>
+    <g transform="rotate(216)">
+      <path d="M0,4 C-10,-6 -34,-22 -37,-52 C-39,-70 -28,-88 -12,-93 C-7,-94.5 -3,-92 0,-87 C3,-92 7,-94.5 12,-93 C28,-88 39,-70 37,-52 C34,-22 10,-6 0,4 Z" fill="url(#petal)" stroke="#9c1f63" stroke-width="1.5" stroke-linejoin="round"/>
+      <path d="M0,-6 C-1,-30 1,-58 0,-80" fill="none" stroke="#c2327f" stroke-width="2" stroke-linecap="round" opacity="0.55"/>
+      <path d="M-2,-22 C-10,-40 -17,-56 -22,-70" fill="none" stroke="#c2327f" stroke-width="1.4" stroke-linecap="round" opacity="0.35"/>
+      <path d="M2,-22 C10,-40 17,-56 22,-70" fill="none" stroke="#c2327f" stroke-width="1.4" stroke-linecap="round" opacity="0.35"/>
+    </g>
+    <g transform="rotate(72)">
+      <path d="M0,4 C-10,-6 -34,-22 -37,-52 C-39,-70 -28,-88 -12,-93 C-7,-94.5 -3,-92 0,-87 C3,-92 7,-94.5 12,-93 C28,-88 39,-70 37,-52 C34,-22 10,-6 0,4 Z" fill="url(#petal)" stroke="#9c1f63" stroke-width="1.5" stroke-linejoin="round"/>
+      <path d="M0,-6 C-1,-30 1,-58 0,-80" fill="none" stroke="#c2327f" stroke-width="2" stroke-linecap="round" opacity="0.55"/>
+      <path d="M-2,-22 C-10,-40 -17,-56 -22,-70" fill="none" stroke="#c2327f" stroke-width="1.4" stroke-linecap="round" opacity="0.35"/>
+      <path d="M2,-22 C10,-40 17,-56 22,-70" fill="none" stroke="#c2327f" stroke-width="1.4" stroke-linecap="round" opacity="0.35"/>
+    </g>
+    <g transform="rotate(288)">
+      <path d="M0,4 C-10,-6 -34,-22 -37,-52 C-39,-70 -28,-88 -12,-93 C-7,-94.5 -3,-92 0,-87 C3,-92 7,-94.5 12,-93 C28,-88 39,-70 37,-52 C34,-22 10,-6 0,4 Z" fill="url(#petal)" stroke="#9c1f63" stroke-width="1.5" stroke-linejoin="round"/>
+      <path d="M0,-6 C-1,-30 1,-58 0,-80" fill="none" stroke="#c2327f" stroke-width="2" stroke-linecap="round" opacity="0.55"/>
+      <path d="M-2,-22 C-10,-40 -17,-56 -22,-70" fill="none" stroke="#c2327f" stroke-width="1.4" stroke-linecap="round" opacity="0.35"/>
+      <path d="M2,-22 C10,-40 17,-56 22,-70" fill="none" stroke="#c2327f" stroke-width="1.4" stroke-linecap="round" opacity="0.35"/>
+    </g>
+    <g transform="rotate(0)">
+      <path d="M0,4 C-10,-6 -34,-22 -37,-52 C-39,-70 -28,-88 -12,-93 C-7,-94.5 -3,-92 0,-87 C3,-92 7,-94.5 12,-93 C28,-88 39,-70 37,-52 C34,-22 10,-6 0,4 Z" fill="url(#petal-top)" stroke="#9c1f63" stroke-width="1.5" stroke-linejoin="round"/>
+      <path d="M0,-6 C-1,-30 1,-58 0,-80" fill="none" stroke="#c2327f" stroke-width="2" stroke-linecap="round" opacity="0.55"/>
+      <path d="M-2,-22 C-10,-40 -17,-56 -22,-70" fill="none" stroke="#c2327f" stroke-width="1.4" stroke-linecap="round" opacity="0.35"/>
+      <path d="M2,-22 C10,-40 17,-56 22,-70" fill="none" stroke="#c2327f" stroke-width="1.4" stroke-linecap="round" opacity="0.35"/>
+    </g>
+    <g fill="#8e1557" opacity="0.85">
+      <circle cx="0" cy="-34" r="3.4"/>
+      <circle cx="-8" cy="-40" r="3.0"/>
+      <circle cx="8" cy="-40" r="3.0"/>
+      <circle cx="-4" cy="-48" r="2.8"/>
+      <circle cx="5" cy="-49" r="2.8"/>
+      <circle cx="-12" cy="-51" r="2.4"/>
+      <circle cx="13" cy="-52" r="2.4"/>
+      <circle cx="0" cy="-57" r="2.5"/>
+      <circle cx="-8" cy="-60" r="2.1"/>
+      <circle cx="8" cy="-61" r="2.1"/>
+      <circle cx="-15" cy="-62" r="1.8"/>
+      <circle cx="16" cy="-63" r="1.8"/>
+      <circle cx="-2" cy="-67" r="1.9"/>
+      <circle cx="6" cy="-70" r="1.6"/>
+      <circle cx="-9" cy="-71" r="1.6"/>
+    </g>
+    <!-- The throat. -->
+    <circle r="13" fill="#a81e68"/>
+    <circle r="7" fill="#7d124c"/>
+    <!-- Stamens and their anthers. -->
+    <g fill="none" stroke="#ffe3ef" stroke-width="2.6" stroke-linecap="round">
+      <path d="M0,0 Q-6,-30 -30,-64"/>
+      <path d="M0,0 Q-2,-36 -14,-74"/>
+      <path d="M0,0 Q4,-38 4,-78"/>
+      <path d="M0,0 Q10,-34 22,-72"/>
+      <path d="M0,0 Q14,-28 36,-60"/>
+    </g>
+    <g fill="#6b2a12" stroke="#ffe3ef" stroke-width="0.8">
+      <ellipse cx="-30" cy="-64" rx="4.2" ry="2.6" transform="rotate(-35 -30 -64)"/>
+      <ellipse cx="-14" cy="-74" rx="4.2" ry="2.6" transform="rotate(-15 -14 -74)"/>
+      <ellipse cx="4" cy="-78" rx="4.2" ry="2.6" transform="rotate(5 4 -78)"/>
+      <ellipse cx="22" cy="-72" rx="4.2" ry="2.6" transform="rotate(25 22 -72)"/>
+      <ellipse cx="36" cy="-60" rx="4.2" ry="2.6" transform="rotate(40 36 -60)"/>
+    </g>
   </g>
 </svg>

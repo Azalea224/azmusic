@@ -8,8 +8,11 @@ You need Rust, Qt 6.8 or newer, libmpv, a C++ compiler, and yt-dlp to run it.
 
 **Arch**
 
+On Arch with the fish shell, `./install.fish` in the repository does all of
+it: packages, build, and an install under `~/.local`. By hand:
+
 ```bash
-sudo pacman -S --needed rustup qt6-base qt6-declarative mpv yt-dlp clang
+sudo pacman -S --needed rustup qt6-base qt6-declarative mpv yt-dlp deno clang
 ```
 
 **Debian 13 / Ubuntu 26.04**
