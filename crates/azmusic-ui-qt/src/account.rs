@@ -12,6 +12,7 @@
 use std::pin::Pin;
 
 use azmusic_core::{AuthState, Capability, Command, Credentials, Event, LibrarySection};
+use azmusic_integrations::file_chooser::{self, Filter};
 use azmusic_model::{Item, LikeStatus, PlaylistId, TrackId};
 use cxx_qt::Threading;
 use cxx_qt_lib::{QList, QString, QStringList};
@@ -38,6 +39,7 @@ pub mod qobject {
         /// saved sign-in the service no longer takes); `name` is the
         /// account's name when `in`. `busy` is set while a sign-in is
         /// being tried and `error` says why the last one failed.
+        /// `choosing` is set while the desktop's file chooser is open.
         ///
         /// `playlistNames` and `playlistIds` are the playlists in the
         /// library that a track could be added to, in the same order.
@@ -50,6 +52,7 @@ pub mod qobject {
         #[qproperty(QString, name)]
         #[qproperty(bool, busy)]
         #[qproperty(QString, error)]
+        #[qproperty(bool, choosing)]
         #[qproperty(QStringList, playlist_names, cxx_name = "playlistNames")]
         #[qproperty(QStringList, playlist_ids, cxx_name = "playlistIds")]
         type Account = super::AccountRust;
@@ -60,6 +63,21 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "signIn"]
         fn sign_in(self: Pin<&mut Account>, given: &QString);
+
+        /// Asks the desktop for a cookies file, with its own file
+        /// chooser. `fileChosen` follows with the path if the user picks
+        /// one, and `chooserUnavailable` if this desktop has no chooser to
+        /// ask, in which case QML shows Qt's. The three arguments are what
+        /// the chooser shows: its title, and what it calls cookies files
+        /// and all files.
+        #[qinvokable]
+        #[cxx_name = "chooseFile"]
+        fn choose_file(
+            self: Pin<&mut Account>,
+            title: &QString,
+            cookies_files: &QString,
+            all_files: &QString,
+        );
 
         /// Signs out and forgets the saved sign-in.
         #[qinvokable]
@@ -89,6 +107,16 @@ pub mod qobject {
         #[qsignal]
         #[cxx_name = "signedIn"]
         fn signed_in(self: Pin<&mut Account>);
+
+        /// The user picked a file in the desktop's file chooser.
+        #[qsignal]
+        #[cxx_name = "fileChosen"]
+        fn file_chosen(self: Pin<&mut Account>, path: QString);
+
+        /// The desktop has no file chooser to ask.
+        #[qsignal]
+        #[cxx_name = "chooserUnavailable"]
+        fn chooser_unavailable(self: Pin<&mut Account>);
     }
 
     impl cxx_qt::Threading for Account {}
@@ -104,6 +132,7 @@ pub struct AccountRust {
     name: QString,
     busy: bool,
     error: QString,
+    choosing: bool,
     playlist_names: QStringList,
     playlist_ids: QStringList,
 }
@@ -293,6 +322,47 @@ impl qobject::Account {
                 match outcome {
                     Ok(()) => account.as_mut().signed_in(),
                     Err(error) => account.as_mut().set_error(QString::from(error)),
+                }
+            });
+        });
+    }
+
+    /// Asks for a cookies file. See the bridge declaration.
+    pub fn choose_file(
+        mut self: Pin<&mut Self>,
+        title: &QString,
+        cookies_files: &QString,
+        all_files: &QString,
+    ) {
+        let Some(context) = context::get() else {
+            self.chooser_unavailable();
+            return;
+        };
+        if self.choosing {
+            return;
+        }
+        self.as_mut().set_choosing(true);
+        let title = title.to_string();
+        let filters = [
+            Filter::new(&cookies_files.to_string(), &["*.txt"]),
+            Filter::new(&all_files.to_string(), &["*"]),
+        ];
+        let qt_thread = self.qt_thread();
+        context.runtime.spawn(async move {
+            let chosen = file_chooser::choose_file(&title, &filters).await;
+            let _ = qt_thread.queue(move |mut account| {
+                account.as_mut().set_choosing(false);
+                match chosen {
+                    Ok(Some(file)) => {
+                        let path = file.to_string_lossy().into_owned();
+                        account.as_mut().file_chosen(QString::from(path));
+                    }
+                    // Closed without a choice.
+                    Ok(None) => {}
+                    Err(error) => {
+                        tracing::info!(%error, "falling back to Qt's file chooser");
+                        account.as_mut().chooser_unavailable();
+                    }
                 }
             });
         });

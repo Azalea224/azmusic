@@ -250,6 +250,7 @@ name = "azmusic-ui-qt"
 version = "0.1.0-alpha.0"
 dependencies = [
  "azmusic-core",
+ "azmusic-integrations",
  "azmusic-model",
  "azmusic-theme",
  "cxx",

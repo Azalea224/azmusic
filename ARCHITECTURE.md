@@ -53,8 +53,8 @@ azmusic-plugin-sdk ──► azmusic-plugin-api
 | `azmusic-plugin-api` | The plugin API as a WIT file | Nothing else |
 | `azmusic-plugin-host` | Plugin manifests and permissions; the WebAssembly runtime from milestone 5 | plugin-api |
 | `azmusic-plugin-sdk` | Helpers for plugin authors | plugin-api |
-| `azmusic-integrations` | Deep links, Discord, MPRIS, tray, shortcuts, the desktop keyring | core, provider (for `SecretStore`) |
-| `azmusic-ui-qt` | The interface. QML files and the Rust types QML can see | theme, core, model |
+| `azmusic-integrations` | Deep links, Discord, MPRIS, tray, shortcuts, the desktop keyring and file chooser | core, provider (for `SecretStore`) |
+| `azmusic-ui-qt` | The interface. QML files and the Rust types QML can see | theme, core, model, integrations (for the desktop's file chooser) |
 | `azmusic` | The executable: command line, logging, wiring | everything |
 
 ## Rules

@@ -1,7 +1,6 @@
 # Signing in
 
-> Built in milestone 3 and not yet proven: nobody has signed in to YouTube
-> Music with it. If it fails for you, please open an issue.
+> Built in milestone 3. If it fails for you, please open an issue.
 
 You do not need to sign in to search and play. Signing in adds your library,
 playlists, likes and history.

@@ -70,6 +70,13 @@ Environment notes:
   keeps a test to itself; single instance, MPRIS and second-launch links
   all still work inside it. It leaves `xdg-desktop-portal` helpers behind:
   stop the ones the run started, and no others.
+- **A service the private bus starts on demand gets the bus's
+  environment, not the test's.** With `dbus-run-session -- xvfb-run ...`
+  the bus is older than the virtual display, so a portal's file chooser
+  would open on the developer's real screen. For anything that makes the
+  desktop show a window, put the display first and clear the real one:
+  `env -u WAYLAND_DISPLAY xvfb-run -a dbus-run-session -- ...`, with the
+  `XDG_*_HOME` directories pointed at scratch before the bus starts.
 
 ## Architecture
 
@@ -149,6 +156,15 @@ choice was made. The shape to keep in mind:
   in settings. The keyring code speaks the `plain` session algorithm on
   purpose (no crypto crate); the secret still only crosses the user's own
   session bus.
+- **A file is asked for through the desktop portal**
+  (`azmusic_integrations::file_chooser`, reached from `Account.chooseFile`),
+  not through QtQuick.Dialogs. Qt only shows a native file dialog when the
+  platform theme offers one to an application without widgets, and
+  several themes (qtengine among them) do not; it then shows its own,
+  which has no way to show hidden files. QtQuick's `FileDialog` stays as
+  the fallback for a desktop with no portal. The portal's chooser is not
+  tied to the window, since nothing outside the interface knows the
+  window.
 - **Cover art is fetched by QML** (`CoverArt.qml`, an `Image`) straight
   from the address the provider gives; the core never downloads pictures.
   It needs Qt's TLS and JPEG plugins at run time.
@@ -199,9 +215,17 @@ without notice, and none of it can be exercised from CI.
   file or a pasted header into the header to send; its errors never
   repeat a value). The signed-in side (the account menu, the library and
   history pages, ratings and playlist edits) was written without an
-  account to test with: it passes the fake's conformance run and nothing
-  else. Say so rather than claiming it works, until someone has tried it.
+  account to test with and then tried by hand against a real one
+  (2026-12-22). There is still no recording of a signed-in reply among
+  the fixtures, so the tests do not cover how those pages are read: a
+  change to that code can only be proved by someone signing in. Say so.
   The cookies are not passed to yt-dlp.
+- **The service's lists lag behind a change.** Asked for the liked songs
+  straight after a like is taken back, it still lists the song. So the
+  Liked tab takes the row out itself on `Event::Rated` instead of
+  fetching again, and every song read from that list is marked liked
+  whatever its row says (`liked_tracks`). Expect the same of any list
+  re-read right after an edit.
 - Streams come from the external `yt-dlp` program (`ytdlp.rs`). It is not
   bundled on purpose, so users can update it without an azmusic release. Ids are
   validated (`is_video_id`) before reaching its command line.

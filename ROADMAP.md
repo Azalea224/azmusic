@@ -83,17 +83,14 @@ brought the window to the front.
   its radio, at start-up or handed over from a second launch. Links to an
   album, artist or playlist open its page.
 
-**Where milestone 3 stands**: built, and half of it proven. The part that
-needs no account was checked in headless runs and against live YouTube
-Music, and most of it tried by hand in a development build on a Hyprland
-desktop, on 2026-12-22. Not yet tried by hand: Play, Shuffle and Add to
-queue at the top of a page, and links to an album, artist or playlist.
-
-**The part that needs an account has never met the real service.** Signing
-in, the library, likes, history and playlist editing were built from what
-is known of YouTube Music's replies and checked against a made-up account
-in `--demo` and in the tests. Nobody has signed in to YouTube Music with it
-yet, so expect some of it to need fixing the first time someone does.
+**Where milestone 3 stands**: built and tried by hand. Everything below was
+checked in headless runs and against live YouTube Music, and tried by hand
+in a development build on a Hyprland desktop on 2026-12-22, signed out and
+signed in to a real account. The tests cover less than that: the signed-in
+pages are read without a recorded reply to test against, so a change on
+the service's side would show up in use, not in CI. One thing was fixed
+after it was tried and not tried again: taking a like back on the Liked
+tab.
 
 - **Album, artist and playlist pages.** A page shows the cover, what it is
   and its songs, with Play, Shuffle and Add to queue; an artist's page lists
@@ -120,16 +117,16 @@ yet, so expect some of it to need fixing the first time someone does.
   a `cookies.txt` file or pasted. They are kept in the desktop keyring, or
   in a file only the user can read where there is none, and used again at
   the next start. A sign-in the service stops accepting is reported as
-  such. *Never tried against the real service.*
+  such. The file is picked in the desktop's own file chooser, through the
+  portal. Signing in, staying signed in across a restart and signing out
+  were tried against the real service; an expired sign-in was not.
 - **Library.** Playlists, songs, albums, artists, liked songs and history,
-  each a list, with Play and Shuffle where there are songs. *Never tried
-  against the real service.*
+  each a list, with Play and Shuffle where there are songs.
 - **Likes.** A heart on every song row and in the player bar, and Like in a
-  song's menu; the change shows everywhere the song is listed. *Never tried
-  against the real service.*
+  song's menu; the change shows everywhere the song is listed, and a song
+  whose like is taken back leaves the Liked tab at once.
 - **Playlist editing.** Add to playlist in a song's menu, and Remove from
-  playlist on a playlist of the user's own. *Never tried against the real
-  service.*
+  playlist on a playlist of the user's own.
 - **Not built:** reading the cookies straight from a browser; creating,
   renaming and deleting playlists; disliking; telling the service what was
   played, so its history and suggestions follow; signed-in playback (the

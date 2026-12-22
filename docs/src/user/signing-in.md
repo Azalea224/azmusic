@@ -1,8 +1,7 @@
 # Signing in
 
-> **Status:** built in milestone 3, and not yet proven. It works against the
-> made-up account of `azmusic --demo` (the word to sign in with there is
-> `demo`). Nobody has signed in to YouTube Music with it yet; if it fails
+> **Status:** built in milestone 3 and tried against a real account. It
+> depends on parts of YouTube Music that change without notice; if it fails
 > for you, please say so in an issue, with the message azmusic showed.
 
 You can search and play without signing in. Signing in adds your library,
@@ -22,7 +21,8 @@ azmusic never sees your password.
    extension made for that. The file should hold YouTube's cookies only;
    azmusic ignores any others it finds.
 3. In azmusic, press **Sign in** at the bottom of the sidebar, press
-   **Choose file...** and pick the file. Typing the file's path works too.
+   **Choose file...** and pick the file in your desktop's file chooser.
+   Typing the file's path works too.
 4. Press **Sign in**. Your name appears in the sidebar when it worked.
 5. Delete the `cookies.txt` file. azmusic has what it needs, and the file
    is as good as a password to your account while it lies around.

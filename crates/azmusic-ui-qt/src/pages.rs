@@ -171,6 +171,19 @@ pub mod qobject {
         unsafe fn begin_reset_model(self: Pin<&mut PageModel>);
 
         #[inherit]
+        #[cxx_name = "beginRemoveRows"]
+        unsafe fn begin_remove_rows(
+            self: Pin<&mut PageModel>,
+            parent: &QModelIndex,
+            first: i32,
+            last: i32,
+        );
+
+        #[inherit]
+        #[cxx_name = "endRemoveRows"]
+        unsafe fn end_remove_rows(self: Pin<&mut PageModel>);
+
+        #[inherit]
         #[cxx_name = "endResetModel"]
         unsafe fn end_reset_model(self: Pin<&mut PageModel>);
     }
@@ -510,7 +523,10 @@ impl qobject::PageModel {
                 let unliked_here = status != LikeStatus::Liked
                     && self.current == Some(Open::Library(LibrarySection::Liked));
                 if unliked_here {
-                    self.reload();
+                    // Not fetched again: asked straight after the change,
+                    // the service still lists the song, and it would come
+                    // back looking liked.
+                    self.dropped(&track);
                 } else {
                     self.rated(&track, status);
                 }
@@ -532,6 +548,26 @@ impl qobject::PageModel {
             }
             _ => {}
         }
+    }
+
+    /// Takes a track's rows out of the list, where it is.
+    fn dropped(mut self: Pin<&mut Self>, track: &TrackId) {
+        let root = QModelIndex::default();
+        for at in items::rows_showing(&self.rows, track) {
+            let Ok(row) = i32::try_from(at) else {
+                continue;
+            };
+            // SAFETY: begin and end are called as a pair around the
+            // change, on the Qt thread, as QAbstractItemModel requires.
+            unsafe { self.as_mut().begin_remove_rows(&root, row, row) };
+            self.as_mut().rust_mut().rows.remove(at);
+            unsafe { self.as_mut().end_remove_rows() };
+        }
+        let playable = self
+            .rows
+            .iter()
+            .any(|row| matches!(row.item, Item::Track(_)));
+        self.as_mut().set_playable(playable);
     }
 
     /// Shows a track's new rating on its rows without rebuilding the list.

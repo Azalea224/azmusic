@@ -36,6 +36,19 @@ Popup {
         function onSignedIn() {
             dialog.close();
         }
+
+        // The answer of the desktop's file chooser, which can come after
+        // this window was closed.
+        function onFileChosen(path) {
+            if (dialog.opened)
+                given.text = path;
+        }
+
+        // A desktop with no portal to ask: Qt's own chooser will do.
+        function onChooserUnavailable() {
+            if (dialog.opened)
+                chooser.open();
+        }
     }
 
     Overlay.modal: Rectangle {
@@ -49,6 +62,8 @@ Popup {
         border.color: Theme.border
     }
 
+    // Only used where the desktop has no file chooser of its own to ask:
+    // see `Account.chooseFile`.
     FileDialog {
         id: chooser
 
@@ -131,8 +146,8 @@ Popup {
                 id: choose
 
                 text: qsTr("Choose file...")
-                enabled: !Account.busy
-                onClicked: chooser.open()
+                enabled: !Account.busy && !Account.choosing
+                onClicked: Account.chooseFile(qsTr("Choose a cookies file"), qsTr("Cookies files"), qsTr("All files"))
             }
 
             Item {

@@ -222,6 +222,17 @@ pub(crate) fn mark_rated(rows: &mut [Row], track: &TrackId, status: LikeStatus) 
         .collect()
 }
 
+/// The rows that show a track, last first, so they can be taken out one
+/// by one without the places of the rest changing.
+pub(crate) fn rows_showing(rows: &[Row], track: &TrackId) -> Vec<usize> {
+    rows.iter()
+        .enumerate()
+        .rev()
+        .filter(|(_, row)| matches!(&row.item, Item::Track(shown) if &shown.id == track))
+        .map(|(index, _)| index)
+        .collect()
+}
+
 /// The track on a row, if the row is a track.
 pub(crate) fn track_at(rows: &[Row], row: i32) -> Option<&Track> {
     match &rows.get(usize::try_from(row).ok()?)?.item {
@@ -346,6 +357,10 @@ mod tests {
         assert_eq!(data(&rows[2], LIKED_ROLE), QVariant::from(&false));
         // Nothing changes the second time, so no row is reported.
         assert!(mark_rated(&mut rows, &a, LikeStatus::Liked).is_empty());
+        // Taking the rows out starts from the end.
+        assert_eq!(rows_showing(&rows, &a), [3, 0]);
+        let other = TrackId::new(provider(), "zz").expect("valid");
+        assert!(rows_showing(&rows, &other).is_empty());
     }
 
     #[test]

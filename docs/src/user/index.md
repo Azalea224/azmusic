@@ -16,7 +16,7 @@ application, and audio is played by its own player.
 | Search and play a track | Milestone 1 |
 | Queue, radio, media keys, tray icon | Milestone 2 |
 | Album, artist and playlist pages; home and explore | Milestone 3 (built) |
-| Sign in; your library, likes and playlists | Milestone 3 (built, not yet tried against the real service) |
+| Sign in; your library, likes and playlists | Milestone 3 (built) |
 | Themes and the settings window | Milestone 4 |
 | Plugins: lyrics overlay, sleep timer | Milestone 5 |
 | Discord Rich Presence, global shortcut, start at login | Milestone 6 |

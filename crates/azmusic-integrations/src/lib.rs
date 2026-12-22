@@ -24,6 +24,7 @@
 
 pub mod deep_link;
 pub mod discord;
+pub mod file_chooser;
 pub mod mpris;
 pub mod secrets;
 pub mod single_instance;

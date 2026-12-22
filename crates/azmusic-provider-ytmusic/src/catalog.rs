@@ -423,7 +423,7 @@ impl CatalogSource for Catalog {
                 let id = PlaylistId::new(provider.clone(), "LM")
                     .map_err(|_| ProviderError::Other("the liked songs have no id".into()))?;
                 let (_, tracks) = self.playlist(&id).await?;
-                return Ok(tracks.into_iter().map(Item::Track).collect());
+                return Ok(liked_tracks(tracks));
             }
         };
         let shelves = self
@@ -632,6 +632,20 @@ pub(crate) fn track_from_item(provider: &ProviderId, item: &Value) -> Option<Tra
         explicit: is_explicit(item),
         like: like_status(item),
     })
+}
+
+/// The liked songs as library items. Being on that list is what makes a
+/// song liked, so each is marked so whatever its own row says; a row read
+/// as "not liked" would offer to like the song again and never to take
+/// the like back.
+fn liked_tracks(tracks: Vec<Track>) -> Vec<Item> {
+    tracks
+        .into_iter()
+        .map(|mut track| {
+            track.like = LikeStatus::Liked;
+            Item::Track(track)
+        })
+        .collect()
 }
 
 /// The signed-in user's rating of a row, which the row's menu carries.
@@ -912,6 +926,20 @@ mod tests {
 
     fn provider() -> ProviderId {
         ProviderId::new(crate::PROVIDER_ID).unwrap()
+    }
+
+    #[test]
+    fn every_song_among_the_liked_songs_is_liked() {
+        // Rows read without a rating, as a search's are.
+        let tracks = parse_song_search(&provider(), RECORDED).unwrap();
+        assert!(!tracks.is_empty());
+        assert!(tracks.iter().all(|track| track.like != LikeStatus::Liked));
+        let items = liked_tracks(tracks);
+        assert!(
+            items
+                .iter()
+                .all(|item| matches!(item, Item::Track(track) if track.like == LikeStatus::Liked))
+        );
     }
 
     /// A reply holding the given rows.
