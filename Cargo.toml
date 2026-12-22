@@ -25,6 +25,8 @@ azmusic-ui-qt = { path = "crates/azmusic-ui-qt" }
 # Third-party. Add a crate here only when a workspace member first uses it,
 # and record anything unusual about its licence in deny.toml.
 async-trait = "0.1"
+# MPRIS over D-Bus, on the application's own Tokio runtime.
+mpris-server = { version = "0.11", features = ["tokio"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
@@ -33,6 +35,8 @@ toml = "1"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "env-filter"] }
 url = "2"
+# D-Bus, for single instance. The same version mpris-server builds on.
+zbus = { version = "6", features = ["tokio"] }
 
 # The Qt seam. Pinned exactly: CXX-Qt is pre-1.0 and changes between minors.
 # See docs/src/adr/0002-ui-toolkit.md before touching these.

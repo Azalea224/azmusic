@@ -142,7 +142,9 @@ impl cxx_qt::Initialize for qobject::Player {
                     }
                     Ok(Event::Error(message)) => qt_thread
                         .queue(move |player| player.set_error(QString::from(message.as_str()))),
-                    Ok(Event::QueueChanged) => Ok(()),
+                    Ok(Event::QueueChanged | Event::ShowWindowRequested | Event::QuitRequested) => {
+                        Ok(())
+                    }
                     // Some events were missed, so start again from the truth.
                     Err(RecvError::Lagged(_)) => {
                         let snapshot = context.app.snapshot();

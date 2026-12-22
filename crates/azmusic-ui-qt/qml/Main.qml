@@ -30,6 +30,21 @@ ApplicationWindow {
         onTriggered: Qt.quit()
     }
 
+    // Requests from clients with no window of their own, such as MPRIS.
+    Connections {
+        target: App
+
+        function onShowRequested() {
+            window.show();
+            window.raise();
+            window.requestActivate();
+        }
+
+        function onQuitRequested() {
+            Qt.quit();
+        }
+    }
+
     font.pixelSize: Theme.baseSize
 
     // An empty family in the theme means "keep the system font".

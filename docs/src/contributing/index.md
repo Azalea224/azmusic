@@ -31,6 +31,10 @@ cargo run -- --demo        # the same, with a made-up catalogue and no network
 just check                 # what CI runs
 ```
 
+If azmusic is already open, a second launch brings that one to the front
+and exits; add `--new-instance` to start the build you are working on
+beside it.
+
 `--demo` swaps the real service for a fake one with 10,000 generated tracks
 (search for "track" to see them all) and plays nothing. Use it when working
 on the interface.

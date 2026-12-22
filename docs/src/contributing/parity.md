@@ -35,9 +35,9 @@ into the app or not yet checked against the live service · ✅ done
 | ⬜ | Tray icon with Show, Settings, Quit | StatusNotifierItem tray | 2 |
 | ⬜ | Close to tray; start minimised | Same | 2, 6 |
 | ⬜ | Launch at login | Autostart through the desktop portal | 6 |
-| ⬜ | Single instance; second launch focuses the window | D-Bus name | 2 |
-| 🟨 | `youtubemusic://open?url=` links | Kept, plus `azmusic://`. Parsing is done | 2 |
-| ⬜ | MPRIS: play, pause, next, previous, stop, raise, quit, metadata, position | Same, and seeking | 2 |
+| 🟨 | Single instance; second launch focuses the window | The bus name `io.github.azalea224.azmusic` and the freedesktop Application interface. In the app and checked on the session bus; focusing the window on Wayland not yet tried. `--new-instance` starts a second one anyway | 2 |
+| 🟨 | `youtubemusic://open?url=` links | Kept, plus `azmusic://`. Parsing is done, and a link given to a second launch reaches the running app. Acting on it waits for navigation | 2 |
+| 🟨 | MPRIS: play, pause, next, previous, stop, raise, quit, metadata, position | Same, and seeking, volume, speed and repeat. In the app and checked over D-Bus; not yet tried with real media keys. No shuffle or `OpenUri` yet | 2 |
 | ⬜ | Global shortcut for Settings (`Ctrl+Shift+S`, fallback `Ctrl+Alt+S`) | Global shortcuts portal | 6 |
 | ⬜ | Custom title bar with File and View menus | System title bar by default; custom one optional | 4 |
 | 🟨 | Native Wayland | Qt on Wayland; the AppImage bundles the Wayland plugins. Not yet tried on a Wayland session | 1 |

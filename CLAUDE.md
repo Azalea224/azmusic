@@ -45,6 +45,10 @@ Environment notes:
 
 - On Debian/Ubuntu the Qt tools are not on `PATH`: `export QMAKE=$(which qmake6)`
   before building and use `/usr/lib/qt6/bin/qmllint`.
+- **A second launch hands over to a running azmusic and exits 0.** To start
+  a build while another azmusic is open, pass `--new-instance`; it runs
+  without MPRIS so it does not take the media keys. `AZMUSIC_QUIT_AFTER_START`
+  implies it, so the start-up check always tests the build it was given.
 - Run-time switches: `AZMUSIC_LOG` (tracing filter, default `info`),
   `AZMUSIC_AUDIO_OUTPUT` (mpv `ao`; `null` for no sound device),
   `AZMUSIC_DEMO_AUDIO` (with `--demo`: a file every track plays).
@@ -79,8 +83,14 @@ choice was made. The shape to keep in mind:
   advertises must work. `FakeProvider` and `NullEngine` back the core's tests
   and `--demo`.
 - Several crates are still mostly groundwork for later milestones
-  (`azmusic-plugin-*`, `azmusic-integrations`, parts of `azmusic-theme` and
-  the core's settings). The WIT file in `azmusic-plugin-api/wit/` is a draft.
+  (`azmusic-plugin-*`, parts of `azmusic-theme` and the core's settings).
+  In `azmusic-integrations` MPRIS and single instance are live, started
+  by the binary; the rest is logic waiting for its transport.
+- **Integrations reach the window through the App API too.** MPRIS and a
+  second launch ask for `Command::ShowWindow` and `Command::Quit`; the interface hears
+  `Event::ShowWindowRequested` and `Event::QuitRequested`. A track that
+  cannot be loaded is sent as `Event::Error` whoever asked, so a failed
+  media-key press still shows in the window. The WIT file in `azmusic-plugin-api/wit/` is a draft.
 
 ### Talking to YouTube Music
 

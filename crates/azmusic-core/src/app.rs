@@ -104,9 +104,16 @@ pub enum Command {
     SetSpeed(f32),
     /// Set the repeat mode.
     SetRepeat(RepeatMode),
+    /// Bring the window to the front. Sent by clients with no window of
+    /// their own, such as MPRIS, the tray or a second launch; the interface
+    /// hears it as [`Event::ShowWindowRequested`].
+    ShowWindow,
+    /// Close the application. The interface hears it as
+    /// [`Event::QuitRequested`].
+    Quit,
 }
 
-/// Something that changed.
+/// Something that changed, or that one client asked of another.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Event {
     /// Status, track, volume, speed or repeat changed. Carries the new state.
@@ -116,9 +123,13 @@ pub enum Event {
     Position(Duration),
     /// The queue's contents or cursor changed.
     QueueChanged,
-    /// Something failed in the background, such as the next track being
-    /// unplayable. Shown to the user as a notification.
+    /// A track could not be loaded or played, whoever asked for it. Shown
+    /// to the user as a notification.
     Error(String),
+    /// A client asked for the window to be brought to the front.
+    ShowWindowRequested,
+    /// A client asked for the application to close.
+    QuitRequested,
 }
 
 #[derive(Debug)]
@@ -296,6 +307,14 @@ impl App {
                 self.emit_player();
                 Ok(())
             }
+            Command::ShowWindow => {
+                self.emit(Event::ShowWindowRequested);
+                Ok(())
+            }
+            Command::Quit => {
+                self.emit(Event::QuitRequested);
+                Ok(())
+            }
         }
     }
 
@@ -330,9 +349,8 @@ impl App {
             }
             AudioEvent::Finished => {
                 let moved = self.lock().queue.advance().is_some();
-                if let Err(error) = self.after_cursor_move(moved).await {
-                    self.emit(Event::Error(error.to_string()));
-                }
+                // A failure has already been reported by `load_current`.
+                let _ = self.after_cursor_move(moved).await;
             }
             AudioEvent::Failed(error) => {
                 self.lock().status = PlayerStatus::Stopped;
@@ -352,6 +370,10 @@ impl App {
     }
 
     /// Resolves the track under the cursor and hands it to the engine.
+    ///
+    /// A failure is returned to the caller and also sent as an
+    /// [`Event::Error`], so the window shows it whichever client asked: a
+    /// media key pressed through MPRIS has nowhere else to report it.
     async fn load_current(&self, autoplay: bool) -> Result<(), CoreError> {
         let Some(track) = self.lock().queue.current().cloned() else {
             return Ok(());
@@ -365,9 +387,10 @@ impl App {
         self.emit_player();
 
         let result = self.resolve_and_load(&track, autoplay).await;
-        if result.is_err() {
+        if let Err(error) = &result {
             self.lock().status = PlayerStatus::Stopped;
             self.emit_player();
+            self.emit(Event::Error(error.to_string()));
         }
         result
     }
@@ -567,6 +590,7 @@ mod tests {
     #[tokio::test]
     async fn an_unplayable_track_reports_an_error_and_stops() {
         let fx = Fixture::new();
+        let mut events = fx.app.subscribe();
         let mut ghost = fx.tracks[0].clone();
         ghost.id = "fake:does-not-exist".parse().expect("valid id");
         let result = fx
@@ -581,6 +605,25 @@ mod tests {
             Err(CoreError::Provider(ProviderError::NotFound(_)))
         ));
         assert_eq!(fx.app.snapshot().status, PlayerStatus::Stopped);
+
+        // Every client hears about it, not only the one that asked.
+        let mut errors = 0;
+        while let Ok(event) = events.try_recv() {
+            if matches!(event, Event::Error(_)) {
+                errors += 1;
+            }
+        }
+        assert_eq!(errors, 1);
+    }
+
+    #[tokio::test]
+    async fn window_requests_are_passed_on_to_listeners() {
+        let mut fx = Fixture::new();
+        let mut events = fx.app.subscribe();
+        fx.send(Command::ShowWindow).await;
+        fx.send(Command::Quit).await;
+        assert_eq!(events.try_recv(), Ok(Event::ShowWindowRequested));
+        assert_eq!(events.try_recv(), Ok(Event::QuitRequested));
     }
 
     #[tokio::test]

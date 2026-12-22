@@ -9,6 +9,8 @@ use std::sync::Arc;
 
 use azmusic_audio::{AudioEngine, MpvEngine, MpvOptions, NullEngine};
 use azmusic_core::App;
+use azmusic_integrations::mpris::{self, MprisOptions};
+use azmusic_integrations::single_instance::{self, Activation, Claim};
 use azmusic_provider::Provider;
 use azmusic_provider::testkit::FakeProvider;
 use azmusic_provider_ytmusic::{YtDlpResolver, YtMusicProvider};
@@ -25,6 +27,10 @@ Arguments:
 Options:
       --demo     Use a made-up catalogue and no sound, to try the interface
                  with no network
+      --new-instance
+                 Start even when azmusic is already running, instead of
+                 bringing the running one to the front. The extra one does
+                 not answer media keys
   -h, --help     Print this help
   -V, --version  Print the version
 
@@ -50,6 +56,9 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
     let demo = args.iter().any(|a| a == "--demo");
+    // A start-up check must test this build, not wake up a running one.
+    let new_instance = args.iter().any(|a| a == "--new-instance")
+        || std::env::var_os(azmusic_ui_qt::QUIT_AFTER_START_ENV).is_some();
 
     init_logging();
     tracing::info!(
@@ -77,6 +86,24 @@ fn main() -> ExitCode {
         }
     };
 
+    // Before anything slow, so that two quick launches do not both start.
+    let primary = if new_instance {
+        None
+    } else {
+        let activation = Activation::from_args(&args);
+        match runtime.block_on(single_instance::claim(azmusic_ui_qt::APP_ID, &activation)) {
+            Ok(Claim::HandedOver) => {
+                tracing::info!("azmusic is already running; handed over to it");
+                return ExitCode::SUCCESS;
+            }
+            Ok(Claim::Primary(primary)) => Some(primary),
+            Err(error) => {
+                tracing::warn!(%error, "could not look for a running azmusic; starting anyway");
+                None
+            }
+        }
+    };
+
     // The audio engine must be created before the interface: see
     // `MpvEngine::new`.
     let (provider, engine) = if demo { demo_backends() } else { backends() };
@@ -85,6 +112,14 @@ fn main() -> ExitCode {
     {
         let _inside_runtime = runtime.enter();
         app.spawn_engine_listener();
+    }
+    // An extra instance stays off the bus: offering MPRIS would take the
+    // media keys away from the one already running.
+    if !new_instance {
+        runtime.spawn(offer_mpris(app.clone()));
+    }
+    if let Some(primary) = primary {
+        runtime.spawn(primary.run(app.clone()));
     }
 
     // Keeps the Qt registration code generated in the UI crate from being
@@ -99,6 +134,18 @@ fn main() -> ExitCode {
     // Do not wait for requests still in flight when the window has closed.
     runtime.shutdown_background();
     ExitCode::from(u8::try_from(code).unwrap_or(1))
+}
+
+/// Media keys and the desktop's player controls, for as long as the
+/// application runs. Without a session bus the application still works.
+async fn offer_mpris(app: App) {
+    let options = MprisOptions {
+        identity: "azmusic".into(),
+        desktop_entry: azmusic_ui_qt::APP_ID.into(),
+    };
+    if let Err(error) = mpris::run(app, options).await {
+        tracing::warn!(%error, "media keys and desktop player controls are unavailable");
+    }
 }
 
 /// The real service and the real audio output.

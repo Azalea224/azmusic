@@ -9,11 +9,18 @@
 
 // The CXX bridge declares foreign C++ types, which needs `unsafe` blocks.
 #![allow(unsafe_code)]
+// CXX-Qt generates a handler type for each signal, without `Debug`.
+#![allow(missing_debug_implementations)]
 
 use std::pin::Pin;
 
+use azmusic_core::Event;
 use azmusic_theme::{Scheme, Theme};
+use cxx_qt::Threading;
 use cxx_qt_lib::QString;
+use tokio::sync::broadcast::error::RecvError;
+
+use crate::context;
 
 #[cxx_qt::bridge]
 pub mod qobject {
@@ -33,6 +40,17 @@ pub mod qobject {
         #[qproperty(QString, version)]
         #[qproperty(bool, quit_after_start, cxx_name = "quitAfterStart")]
         type AppInfo = super::AppInfoRust;
+
+        /// Another part of the application, such as MPRIS, asked for the
+        /// window to be brought to the front.
+        #[qsignal]
+        #[cxx_name = "showRequested"]
+        fn show_requested(self: Pin<&mut AppInfo>);
+
+        /// Another part of the application asked for it to close.
+        #[qsignal]
+        #[cxx_name = "quitRequested"]
+        fn quit_requested(self: Pin<&mut AppInfo>);
 
         /// The active theme's design tokens.
         ///
@@ -63,6 +81,9 @@ pub mod qobject {
         #[cxx_name = "useScheme"]
         fn use_scheme(self: Pin<&mut ThemeTokens>, dark: bool);
     }
+
+    impl cxx_qt::Threading for AppInfo {}
+    impl cxx_qt::Initialize for AppInfo {}
 }
 
 /// Backing data for [`qobject::AppInfo`].
@@ -83,6 +104,33 @@ impl Default for AppInfoRust {
             version: QString::from(env!("CARGO_PKG_VERSION")),
             quit_after_start: std::env::var_os(crate::QUIT_AFTER_START_ENV).is_some(),
         }
+    }
+}
+
+impl cxx_qt::Initialize for qobject::AppInfo {
+    /// Passes on requests for the window from clients that have none of
+    /// their own, for as long as the object lives.
+    fn initialize(self: Pin<&mut Self>) {
+        let Some(context) = context::get() else {
+            return;
+        };
+        let qt_thread = self.qt_thread();
+        let mut events = context.app.subscribe();
+        context.runtime.spawn(async move {
+            loop {
+                let queued = match events.recv().await {
+                    Ok(Event::ShowWindowRequested) => qt_thread.queue(|app| app.show_requested()),
+                    Ok(Event::QuitRequested) => qt_thread.queue(|app| app.quit_requested()),
+                    // A missed request cannot be recovered; carry on.
+                    Ok(_) | Err(RecvError::Lagged(_)) => Ok(()),
+                    Err(RecvError::Closed) => break,
+                };
+                // Queuing fails once the object is destroyed.
+                if queued.is_err() {
+                    break;
+                }
+            }
+        });
     }
 }
 

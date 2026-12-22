@@ -36,13 +36,29 @@ JavaScript runtime (deno), try without a VPN, then try
 which azmusic honours. If cookies become what it takes, sign-in
 (milestone 3) moves ahead of milestone 2.
 
+**Where milestone 2 stands**: started while milestone 1 waits for its
+review.
+
+- MPRIS is in the app: the desktop sees what is playing and can play,
+  pause, skip, seek, set the volume, speed and repeat mode, raise the
+  window and quit. It was checked over D-Bus with a silent player; pressing
+  real media keys and the lock screen are still to be tried.
+- Single instance is in the app: a second launch hands over to the running
+  one, with the link it was started with, and exits. Checked on the session
+  bus without a display; whether the window then comes to the front on a
+  Wayland desktop is still to be tried, and no activation token is passed
+  on yet.
+- A link reaches the running app but is only logged: acting on it needs
+  navigation.
+- Radio, the tray and settings on disk have not been started.
+
 ## Milestones to 1.0
 
 | | Milestone | What you get | Done when |
 |---|---|---|---|
 | ✅ | **0. Foundation** | Workspace, licence, CI, docs, a first window | CI is green on a building workspace |
 | 🟨 | **1. Walking skeleton** | Search for a track and hear it: real YouTube Music search, yt-dlp, libmpv, a list in the window | The interface toolkit passes its [go/no-go review](docs/src/adr/0002-ui-toolkit.md); an AppImage builds in CI |
-| ⬜ | **2. Player core** | Queue, radio, MPRIS, tray, settings on disk, single instance, deep links | Media keys and lock-screen controls work |
+| 🟨 | **2. Player core** | Queue, radio, MPRIS, tray, settings on disk, single instance, deep links | Media keys and lock-screen controls work |
 | ⬜ | **3. Account and library** | Sign in with browser cookies; home, explore, library, album, artist and playlist pages; likes; history; playlist editing | It is usable as a daily player when signed in |
 | ⬜ | **4. Theming and settings** | User themes with live reload; a *System* theme that follows the desktop's Qt colours as they change; a *Portal* theme; a set of built-in themes; KDE accent; font size; the full settings window; import of Electron settings. See [theming in milestone 4](#theming-in-milestone-4) | A theme file edited on disk restyles the running app, and so does a change to the desktop's colours |
 | ⬜ | **5. Plugins** | The plugin host and permissions, interface contributions, first-party lyrics overlay and sleep timer; built-in playback speed, fine volume and mini player | The example plugin can be built from the plugin guide alone |
