@@ -77,6 +77,10 @@ of opening another.
   nothing on a desktop that shows none.
 - **Carry on with similar music when the queue ends** (autoplay, which
   the queue page also has).
+- **Fetch audio with my sign-in**, off unless you switch it on: gives
+  your cookies to yt-dlp for each song. See
+  [signing in](signing-in.md#fetching-audio-with-your-sign-in) for when
+  you need it and what it involves.
 - **Import** of the old Electron app's settings, when they are on the
   computer: see [coming from the Electron app](migrating.md).
 

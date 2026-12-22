@@ -117,7 +117,10 @@ async fn main() -> ExitCode {
     }
 
     if resolve {
-        match provider.playback(&first.id).await {
+        match provider
+            .playback(&first.id, &azmusic_provider::ResolveOptions::default())
+            .await
+        {
             Ok(Playback::Stream(stream)) => {
                 // The address carries a signature, so only its host is shown.
                 let host = url::Url::parse(&stream.url)

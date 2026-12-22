@@ -40,13 +40,47 @@ Reading the cookies straight from a browser, without a file, is not built.
   with no keyring they are kept in a file only you can read,
   `~/.local/state/azmusic/secrets/`.
 - They are sent only to YouTube Music, when azmusic asks it for something.
-- They are **not** given to yt-dlp. Audio is fetched the same way signed in
-  or out, so signing in does not yet bring Premium's audio quality.
+- They are **not** given to yt-dlp, the program that finds each song's
+  audio, unless you switch that on: see
+  [fetching audio with your sign-in](#fetching-audio-with-your-sign-in).
 - **Sign out**, in the sidebar, deletes them.
 
 Cookies expire, and logging out in the browser ends them at once. azmusic
 then says your sign-in is no longer accepted; sign in again with a fresh
 export.
+
+## Fetching audio with your sign-in
+
+Out of the box, azmusic finds each song's audio as nobody in particular,
+signed in or not. Two things need more than that:
+
+- songs and versions that only YouTube Music Premium members may hear;
+- an address YouTube has stopped trusting. It then answers "Sign in to
+  confirm you're not a bot", which azmusic shows as "sign in to use
+  this". It happens on VPNs and hosting providers, and after many requests
+  in a short time.
+
+**Settings → Playback → Fetch audio with my sign-in** makes azmusic give
+your cookies to yt-dlp for each song. It is off until you switch it on,
+and does nothing while you are signed out.
+
+What that means:
+
+- For each song, the cookies are written to a file only you can read, in
+  `$XDG_RUNTIME_DIR/azmusic` (usually `/run/user/<your id>/azmusic`, which
+  is kept in memory and gone when you log out). The file is removed when
+  yt-dlp has answered. Were azmusic killed at that moment, it would stay
+  until you log out.
+- yt-dlp is a separate program that you install and update yourself. With
+  the switch on, it acts as your account.
+- yt-dlp's own documentation warns that an account used this way can be
+  rate-limited, and in rare cases suspended, if it makes very many
+  requests. azmusic asks about one song at a time, and only about the song
+  you stop at and the one after it.
+- It does not yet choose Premium's higher audio quality.
+
+> Built in December 2026 and tested against a stand-in for yt-dlp. It has
+> not yet been tried against the real service.
 
 ## If the sign-in stops working after a few hours
 

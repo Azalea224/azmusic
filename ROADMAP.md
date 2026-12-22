@@ -59,7 +59,11 @@ brought the window to the front.
   valid and finds the next song's while the current one plays. Measured
   against live YouTube Music: the first song still takes about ten seconds,
   the next starts in about one, and a repeated song restarts at once.
-  Skipping twice in a row waits for the second song to be found. Only the
+  Skipping twice in a row waits for the second song to be found. A song is
+  only asked about once it has been the one to play for half a second,
+  and the next one's once the queue has been left alone for two, so
+  skipping through a queue or reordering it does not send YouTube a
+  request per step; never more than the one song ahead. Only the
   address is kept; opening the next song's audio before the current one
   ends (gapless playback) is milestone 5.
 - **MPRIS.** The desktop sees what is playing and can play, pause, skip,
@@ -131,8 +135,13 @@ tab.
   playlist on a playlist of the user's own.
 - **Not built:** reading the cookies straight from a browser; creating,
   renaming and deleting playlists; disliking; telling the service what was
-  played, so its history and suggestions follow; signed-in playback (the
-  cookies are not given to yt-dlp, so audio is fetched as before).
+  played, so its history and suggestions follow; choosing Premium's
+  higher audio quality.
+- **Fetching audio as the account.** A switch in the settings, off by
+  default, gives the sign-in to yt-dlp for each song: for what only
+  Premium members may hear, and for when YouTube asks an address for
+  proof that it is not a bot. Built and tested against a stand-in for
+  yt-dlp; **not yet tried against the real service.**
 
 | | Milestone | What you get | Done when |
 |---|---|---|---|

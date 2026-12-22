@@ -102,6 +102,12 @@ impl Streams {
         })
     }
 
+    /// Drops everything kept, because streams are now to be asked for in
+    /// another way.
+    pub(crate) fn clear(&mut self) {
+        self.places.clear();
+    }
+
     /// Drops what is kept for a track, because it turned out not to work.
     pub(crate) fn forget(&mut self, id: &TrackId) {
         self.places.retain(|(known, _)| known != id);

@@ -10,7 +10,7 @@ use azmusic_model::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::{Capabilities, Capability, Playback, ProviderError, Result};
+use crate::{Capabilities, Capability, Playback, ProviderError, ResolveOptions, Result};
 
 /// The signed-in user, as far as the service tells us.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -129,7 +129,7 @@ pub trait Provider: Send + Sync {
     }
 
     /// Makes a track playable. This is the one thing every provider must do.
-    async fn playback(&self, track: &TrackId) -> Result<Playback>;
+    async fn playback(&self, track: &TrackId, options: &ResolveOptions) -> Result<Playback>;
 
     /// Who is signed in.
     async fn auth_state(&self) -> AuthState {

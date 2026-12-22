@@ -131,6 +131,9 @@ pub struct PlaybackSettings {
     /// When the queue runs out, carry on with similar tracks from the
     /// service, where it offers them.
     pub autoplay: bool,
+    /// Find streams as the signed-in account: the provider then hands the
+    /// sign-in to its stream resolver. Off unless the user chose it.
+    pub signed_in_streams: bool,
 }
 
 impl Default for PlaybackSettings {
@@ -139,6 +142,7 @@ impl Default for PlaybackSettings {
             volume: 1.0,
             speed: 1.0,
             autoplay: true,
+            signed_in_streams: false,
         }
     }
 }

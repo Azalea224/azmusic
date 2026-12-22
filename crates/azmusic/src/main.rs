@@ -204,9 +204,15 @@ async fn offer_tray(app: App) {
 /// The real service and the real audio output.
 fn backends() -> (Arc<dyn Provider>, Arc<dyn AudioEngine>) {
     let resolver = Arc::new(YtDlpResolver::new());
-    let provider =
-        Arc::new(YtMusicProvider::new(resolver).with_secrets(Arc::new(SignInStore::default())));
-    (provider, mpv_engine())
+    let mut provider =
+        YtMusicProvider::new(resolver).with_secrets(Arc::new(SignInStore::default()));
+    // Where the sign-in is put for yt-dlp, for a user who chose to fetch
+    // audio as their account: a directory that is theirs alone and gone
+    // at logout.
+    if let Some(runtime) = std::env::var_os("XDG_RUNTIME_DIR").filter(|dir| !dir.is_empty()) {
+        provider = provider.with_cookie_dir(std::path::Path::new(&runtime).join("azmusic"));
+    }
+    (Arc::new(provider), mpv_engine())
 }
 
 /// Where the sign-in is kept: the desktop keyring, or a private file on a

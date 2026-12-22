@@ -84,7 +84,9 @@ impl YtDlpResolver {
         ]
         .map(String::from)
         .into();
-        if let Some(cookies) = &self.cookies_file {
+        // The file a provider wrote for this call comes before one given
+        // for every call.
+        if let Some(cookies) = options.cookies_file.as_ref().or(self.cookies_file.as_ref()) {
             args.push("--cookies".into());
             args.push(cookies.to_string_lossy().into_owned());
         }
@@ -332,6 +334,7 @@ mod tests {
             &track(),
             &ResolveOptions {
                 quality: AudioQuality::High,
+                ..ResolveOptions::default()
             },
         );
         assert_eq!(
@@ -349,6 +352,31 @@ mod tests {
                 "https://music.youtube.com/watch?v=dQw4w9WgXcQ",
             ]
         );
+    }
+
+    #[test]
+    fn a_cookies_file_written_for_the_call_is_the_one_passed() {
+        let options = ResolveOptions {
+            cookies_file: Some("/run/user/1000/azmusic/yt-dlp-1-0.txt".into()),
+            ..ResolveOptions::default()
+        };
+        let cookies = |resolver: &YtDlpResolver| {
+            let args = resolver.args(&track(), &options);
+            let at = args.iter().position(|arg| arg == "--cookies");
+            (
+                args.iter().filter(|arg| *arg == "--cookies").count(),
+                at.map(|at| args[at + 1].clone()),
+            )
+        };
+        let expected = (1, Some("/run/user/1000/azmusic/yt-dlp-1-0.txt".to_owned()));
+        assert_eq!(cookies(&YtDlpResolver::new()), expected);
+        assert_eq!(
+            cookies(&YtDlpResolver::new().with_cookies_file("/tmp/cookies.txt")),
+            expected
+        );
+        // Asked for as nobody, nothing is passed.
+        let plain = YtDlpResolver::new().args(&track(), &ResolveOptions::default());
+        assert!(!plain.contains(&"--cookies".to_owned()));
     }
 
     #[test]

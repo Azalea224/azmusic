@@ -8,6 +8,8 @@
 //! service changes, so it sits behind its own trait where it can be swapped
 //! or updated without touching the rest of the provider.
 
+use std::path::PathBuf;
+
 use async_trait::async_trait;
 use azmusic_model::TrackId;
 use serde::{Deserialize, Serialize};
@@ -32,6 +34,15 @@ pub enum AudioQuality {
 pub struct ResolveOptions {
     /// Requested quality.
     pub quality: AudioQuality,
+    /// Ask as the signed-in account, where the provider can and someone
+    /// is signed in. It is what a service wants before it gives out what
+    /// only subscribers may hear, and sometimes before it gives out
+    /// anything. Off unless the user chose it: the account's sign-in is
+    /// then handed to the resolver.
+    pub as_account: bool,
+    /// A Netscape-format cookies file to ask with. A provider fills this
+    /// in for its own resolver when `as_account` is set; nobody else does.
+    pub cookies_file: Option<PathBuf>,
 }
 
 /// Finds the audio stream for a track.

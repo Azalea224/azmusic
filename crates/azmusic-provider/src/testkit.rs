@@ -21,7 +21,7 @@ use azmusic_model::{
 
 use crate::{
     Account, AuthState, Capabilities, Capability, Credentials, LibrarySection, LinkTarget,
-    Playback, Provider, ProviderError, Result, StreamDescriptor,
+    Playback, Provider, ProviderError, ResolveOptions, Result, StreamDescriptor,
 };
 
 /// What the fake service knows about its one listener.
@@ -457,7 +457,7 @@ impl Provider for FakeProvider {
         }
     }
 
-    async fn playback(&self, track: &TrackId) -> Result<Playback> {
+    async fn playback(&self, track: &TrackId, _: &ResolveOptions) -> Result<Playback> {
         self.track(track).await?;
         let url = match &self.stream_url {
             Some(url) => url.clone(),
@@ -760,7 +760,7 @@ pub async fn check_conformance(provider: &dyn Provider, known_track: &TrackId) {
     }
 
     provider
-        .playback(known_track)
+        .playback(known_track, &ResolveOptions::default())
         .await
         .expect("a known track must be playable");
 
@@ -769,7 +769,10 @@ pub async fn check_conformance(provider: &dyn Provider, known_track: &TrackId) {
         known_track.raw(),
     )
     .expect("static id is valid");
-    match provider.playback(&foreign).await {
+    match provider
+        .playback(&foreign, &ResolveOptions::default())
+        .await
+    {
         Err(ProviderError::NotFound(_)) => {}
         other => panic!("playing a foreign track must be NotFound, got {other:?}"),
     }

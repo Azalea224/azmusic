@@ -136,6 +136,9 @@ pub struct YtMusicProvider {
     /// The ratings made in this session, which outweigh the service's
     /// lists while those catch up.
     recent: std::sync::Mutex<ratings::RecentRatings>,
+    /// Where the cookies are written for a stream asked for as the
+    /// account. Without one, streams are always asked for as nobody.
+    cookie_dir: Option<std::path::PathBuf>,
 }
 
 /// What became of the sign-in kept from an earlier run.
@@ -200,6 +203,49 @@ impl YtMusicProvider {
         self
     }
 
+    /// Lets streams be asked for as the signed-in account, when the core
+    /// says to: the sign-in is then written to a file in `dir` for the
+    /// length of each call to the resolver, readable by the user alone.
+    /// Give a directory that is the user's own and not kept across
+    /// logins, such as one under `$XDG_RUNTIME_DIR`.
+    #[must_use]
+    pub fn with_cookie_dir(mut self, dir: impl Into<std::path::PathBuf>) -> Self {
+        self.cookie_dir = Some(dir.into());
+        self
+    }
+
+    /// The sign-in as a file for the resolver, if someone is signed in and
+    /// there is somewhere to put it. `None` means ask as nobody; why is
+    /// logged, since the user chose otherwise.
+    async fn cookie_file(&self) -> Option<cookies::CookieFile> {
+        self.catalog.account()?;
+        let Some(dir) = &self.cookie_dir else {
+            tracing::warn!("there is nowhere private to put the sign-in for the stream resolver");
+            return None;
+        };
+        let header = match self.secrets.load(PROVIDER_ID).await {
+            Ok(Some(header)) => header,
+            Ok(None) => {
+                tracing::warn!("the sign-in is not kept, so the stream is asked for without it");
+                return None;
+            }
+            Err(error) => {
+                tracing::warn!(%error, "could not read the kept sign-in for the stream resolver");
+                return None;
+            }
+        };
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |since| since.as_secs());
+        match cookies::CookieFile::write(dir, &header, now) {
+            Ok(file) => Some(file),
+            Err(error) => {
+                tracing::warn!(%error, "could not write the sign-in for the stream resolver");
+                None
+            }
+        }
+    }
+
     fn recent(&self) -> std::sync::MutexGuard<'_, ratings::RecentRatings> {
         self.recent
             .lock()
@@ -238,6 +284,7 @@ impl YtMusicProvider {
             secrets: Arc::new(MemorySecrets::new()),
             kept: tokio::sync::Mutex::new(Kept::Untried),
             recent: std::sync::Mutex::default(),
+            cookie_dir: None,
         }
     }
 }
@@ -480,14 +527,22 @@ impl Provider for YtMusicProvider {
             .collect())
     }
 
-    async fn playback(&self, track: &TrackId) -> Result<Playback> {
+    async fn playback(&self, track: &TrackId, options: &ResolveOptions) -> Result<Playback> {
         if track.provider() != &self.id || !is_video_id(track.raw()) {
             return Err(ProviderError::NotFound(track.to_string()));
         }
-        let stream = self
-            .resolver
-            .resolve(track, &ResolveOptions::default())
-            .await?;
+        // The file lasts as long as the call, and is removed however the
+        // call ends.
+        let cookies = if options.as_account {
+            self.cookie_file().await
+        } else {
+            None
+        };
+        let options = ResolveOptions {
+            cookies_file: cookies.as_ref().map(|file| file.path().to_owned()),
+            ..options.clone()
+        };
+        let stream = self.resolver.resolve(track, &options).await?;
         Ok(Playback::Stream(stream))
     }
 }
@@ -781,6 +836,96 @@ mod tests {
         check_account(&provider, good_cookies(), &known).await;
     }
 
+    /// A resolver that notes the cookies file it was given, as it was
+    /// during the call.
+    #[derive(Default)]
+    struct Watching {
+        seen: std::sync::Mutex<Vec<Option<(std::path::PathBuf, u32, String)>>>,
+    }
+
+    #[async_trait]
+    impl StreamResolver for Watching {
+        fn name(&self) -> &str {
+            "watching"
+        }
+
+        async fn resolve(
+            &self,
+            track: &TrackId,
+            options: &ResolveOptions,
+        ) -> Result<StreamDescriptor> {
+            use std::os::unix::fs::PermissionsExt;
+            let seen = options.cookies_file.as_ref().map(|path| {
+                let mode = std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+                (path.clone(), mode, std::fs::read_to_string(path).unwrap())
+            });
+            self.seen.lock().unwrap().push(seen);
+            if track.raw() == "refused0000" {
+                return Err(ProviderError::AuthRequired);
+            }
+            Ok(StreamDescriptor::from_url("https://stream.example/a"))
+        }
+    }
+
+    #[tokio::test]
+    async fn the_sign_in_reaches_the_resolver_only_when_asked_for_and_only_for_the_call() {
+        let dir = std::env::temp_dir().join(format!("azmusic-streams-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let resolver = Arc::new(Watching::default());
+        let provider =
+            YtMusicProvider::with_catalog(resolver.clone(), Arc::new(StubCatalog::default()))
+                .with_cookie_dir(&dir);
+        let track: TrackId = "ytmusic:dQw4w9WgXcQ".parse().unwrap();
+        let refused: TrackId = "ytmusic:refused0000".parse().unwrap();
+        let as_account = ResolveOptions {
+            as_account: true,
+            ..ResolveOptions::default()
+        };
+        let last = || resolver.seen.lock().unwrap().last().cloned().unwrap();
+        let left_behind = || std::fs::read_dir(&dir).map_or(0, Iterator::count);
+
+        // Nobody is signed in: there is nothing to hand over.
+        provider.playback(&track, &as_account).await.unwrap();
+        assert_eq!(last(), None);
+
+        provider.sign_in(good_cookies()).await.unwrap();
+
+        // Signed in, but not asked to: the resolver is told nothing.
+        provider
+            .playback(&track, &ResolveOptions::default())
+            .await
+            .unwrap();
+        assert_eq!(last(), None);
+
+        // Asked to: a private file, there for the call and gone after it.
+        provider.playback(&track, &as_account).await.unwrap();
+        let (path, mode, text) = last().expect("a cookies file");
+        assert!(path.starts_with(&dir));
+        assert_eq!(mode, 0o600);
+        assert!(text.contains("\tSAPISID\tgood\n") && text.contains("\tSID\tsession\n"));
+        assert!(!path.exists());
+        assert_eq!(left_behind(), 0);
+
+        // Gone after a call that failed, too.
+        assert!(provider.playback(&refused, &as_account).await.is_err());
+        let (path, ..) = last().expect("a cookies file");
+        assert!(!path.exists());
+        assert_eq!(left_behind(), 0);
+
+        // Signed out again: nothing to hand over.
+        provider.sign_out().await.unwrap();
+        provider.playback(&track, &as_account).await.unwrap();
+        assert_eq!(last(), None);
+
+        // With nowhere to put the file, the stream is asked for as nobody.
+        let nowhere =
+            YtMusicProvider::with_catalog(resolver.clone(), Arc::new(StubCatalog::default()));
+        nowhere.sign_in(good_cookies()).await.unwrap();
+        nowhere.playback(&track, &as_account).await.unwrap();
+        assert_eq!(last(), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[tokio::test]
     async fn a_sign_in_is_kept_and_used_by_the_next_run() {
         let secrets = Arc::new(MemorySecrets::new());
@@ -988,7 +1133,7 @@ mod tests {
             let id = TrackId::new(provider.id().clone(), raw).expect("non-empty");
             assert!(
                 matches!(
-                    provider.playback(&id).await,
+                    provider.playback(&id, &ResolveOptions::default()).await,
                     Err(ProviderError::NotFound(_))
                 ),
                 "{raw} must be refused"

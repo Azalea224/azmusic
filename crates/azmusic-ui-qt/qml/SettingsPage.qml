@@ -372,6 +372,23 @@ Item {
                 }
             }
 
+            ThemedSwitch {
+                id: signedInStreams
+
+                Layout.fillWidth: true
+                leftPadding: 0
+                text: qsTr("Fetch audio with my sign-in")
+                onToggled: Preferences.chooseSignedInStreams(checked)
+
+                Binding {
+                    signedInStreams.checked: Preferences.signedInStreams
+                }
+            }
+
+            Hint {
+                text: Account.state === "in" ? qsTr("Gives your YouTube Music cookies to yt-dlp for each song. Needed for what only Premium members may hear, and when YouTube asks for proof that you are not a bot.") : qsTr("Gives your YouTube Music cookies to yt-dlp for each song, once you are signed in. Needed for what only Premium members may hear, and when YouTube asks for proof that you are not a bot.")
+            }
+
             Heading {
                 visible: Preferences.oldSettingsFound
                 text: qsTr("Coming from the Electron app")

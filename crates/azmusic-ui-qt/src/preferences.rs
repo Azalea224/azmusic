@@ -50,6 +50,7 @@ pub mod qobject {
         #[qproperty(bool, start_minimized, cxx_name = "startMinimized")]
         #[qproperty(bool, close_to_tray, cxx_name = "closeToTray")]
         #[qproperty(bool, autoplay)]
+        #[qproperty(bool, signed_in_streams, cxx_name = "signedInStreams")]
         #[qproperty(QString, settings_file, cxx_name = "settingsFile")]
         #[qproperty(bool, old_settings_found, cxx_name = "oldSettingsFound")]
         #[qproperty(bool, imported)]
@@ -73,6 +74,12 @@ pub mod qobject {
         #[cxx_name = "chooseAutoplay"]
         fn choose_autoplay(self: Pin<&mut Preferences>, on: bool);
 
+        /// Whether audio is fetched as the signed-in account, which hands
+        /// the sign-in to the program that finds the streams.
+        #[qinvokable]
+        #[cxx_name = "chooseSignedInStreams"]
+        fn choose_signed_in_streams(self: Pin<&mut Preferences>, on: bool);
+
         /// Takes up the settings of the application this one replaces.
         #[qinvokable]
         #[cxx_name = "importOldSettings"]
@@ -89,6 +96,7 @@ pub struct PreferencesRust {
     start_minimized: bool,
     close_to_tray: bool,
     autoplay: bool,
+    signed_in_streams: bool,
     settings_file: QString,
     old_settings_found: bool,
     imported: bool,
@@ -156,6 +164,8 @@ impl qobject::Preferences {
         self.as_mut()
             .set_close_to_tray(settings.general.minimize_to_tray);
         self.as_mut().set_autoplay(settings.playback.autoplay);
+        self.as_mut()
+            .set_signed_in_streams(settings.playback.signed_in_streams);
     }
 
     fn send(context: &'static Context, command: Command) {
@@ -188,6 +198,13 @@ impl qobject::Preferences {
     pub fn choose_autoplay(self: Pin<&mut Self>, on: bool) {
         if let Some(context) = context::get() {
             Self::send(context, Command::SetAutoplay(on));
+        }
+    }
+
+    /// See the bridge declaration.
+    pub fn choose_signed_in_streams(self: Pin<&mut Self>, on: bool) {
+        if let Some(context) = context::get() {
+            Self::send(context, Command::SetSignedInStreams(on));
         }
     }
 

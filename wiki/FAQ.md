@@ -13,8 +13,9 @@ native application: it draws its own interface and plays audio itself. See
 
 ### Do I need YouTube Music Premium?
 
-No. With Premium and signed in, you get the audio quality your plan
-includes.
+No. Signed in with Premium, and with **Fetch audio with my sign-in**
+switched on in the settings, you can play what only members may hear.
+Premium's higher audio quality is not chosen yet.
 
 ### Why are there no ads?
 

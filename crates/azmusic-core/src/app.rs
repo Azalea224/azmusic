@@ -14,7 +14,7 @@ use azmusic_model::{
 };
 use azmusic_provider::{
     Account, AuthState, Capability, Credentials, LibrarySection, LinkTarget, Playback, Provider,
-    ProviderError, StreamDescriptor,
+    ProviderError, ResolveOptions, StreamDescriptor,
 };
 use tokio::sync::broadcast;
 
@@ -157,6 +157,10 @@ pub enum Command {
     /// Turn autoplay on or off: whether the queue carries on with similar
     /// tracks when it reaches its last one.
     SetAutoplay(bool),
+    /// Find streams as the signed-in account, or as nobody. Streams found
+    /// the other way are dropped, so the change holds from the next track
+    /// to be loaded.
+    SetSignedInStreams(bool),
     /// Change how the window and start-up behave. Listeners hear
     /// [`Event::SettingsChanged`], as for every setting.
     SetGeneral(General),
@@ -291,6 +295,17 @@ enum Then {
     AdvanceAndWait,
 }
 
+/// How long a track must stay the one to play before its stream is asked
+/// for. Each skip through a queue would otherwise ask the service about a
+/// track nobody stopped at, and a service takes many requests in a row
+/// for a program at work, not a listener.
+const LOAD_DELAY: Duration = Duration::from_millis(500);
+
+/// How long the queue must stay as it is before the stream of the track
+/// that follows is asked for. Reordering, shuffling and skipping each
+/// change which track that is, several times in a second.
+const AHEAD_DELAY: Duration = Duration::from_secs(2);
+
 #[derive(Debug)]
 struct State {
     queue: Queue,
@@ -315,6 +330,13 @@ struct State {
     /// Whether the engine was last handed a stream found earlier rather
     /// than just now. One of those may have stopped working since.
     reused_stream: bool,
+    /// Counts the times the track that follows may have changed. Its
+    /// stream is asked for only once the count has stopped moving.
+    ahead_generation: u64,
+    /// The waits before a stream is asked for: [`LOAD_DELAY`] and
+    /// [`AHEAD_DELAY`], apart from in tests.
+    load_delay: Duration,
+    ahead_delay: Duration,
 }
 
 /// The application core. Cheap to clone; all clones share one state.
@@ -357,6 +379,9 @@ impl App {
             extension: Extension::Idle,
             streams: Streams::default(),
             reused_stream: false,
+            ahead_generation: 0,
+            load_delay: LOAD_DELAY,
+            ahead_delay: AHEAD_DELAY,
         };
         Self {
             providers: Arc::new(providers),
@@ -364,6 +389,15 @@ impl App {
             state: Arc::new(Mutex::new(state)),
             events,
         }
+    }
+
+    /// Sets the waits before a stream is asked for. The tests that are not
+    /// about them do without.
+    #[cfg(test)]
+    fn set_delays(&self, load: Duration, ahead: Duration) {
+        let mut state = self.lock();
+        state.load_delay = load;
+        state.ahead_delay = ahead;
     }
 
     /// Takes up the settings from an earlier session: remembers them and
@@ -722,6 +756,22 @@ impl App {
                 self.request_extension(false, Then::Nothing);
                 Ok(())
             }
+            Command::SetSignedInStreams(on) => {
+                let changed = {
+                    let mut state = self.lock();
+                    let changed = state.settings.playback.signed_in_streams != on;
+                    state.settings.playback.signed_in_streams = on;
+                    if changed {
+                        state.streams.clear();
+                    }
+                    changed
+                };
+                if changed {
+                    self.emit(Event::SettingsChanged);
+                    self.prepare_next();
+                }
+                Ok(())
+            }
             Command::SetGeneral(general) => {
                 self.change_settings(|settings| settings.general = general);
                 Ok(())
@@ -941,6 +991,21 @@ impl App {
         // If this is the last track, find what follows while it loads.
         self.request_extension(false, Then::Nothing);
 
+        // A stream that is not at hand is asked for only once the track
+        // has stayed the one to play for a moment: someone skipping through
+        // the queue stops at one track, and that is the one to ask about.
+        let wait = {
+            let state = self.lock();
+            let at_hand = state.streams.has(&track.id, track.duration);
+            (!at_hand && !state.load_delay.is_zero()).then_some(state.load_delay)
+        };
+        if let Some(wait) = wait {
+            tokio::time::sleep(wait).await;
+            if self.lock().load_generation != generation {
+                return Ok(());
+            }
+        }
+
         let found = self.stream_for(&track).await;
         if self.lock().load_generation != generation {
             return Ok(());
@@ -982,19 +1047,32 @@ impl App {
     ///
     /// Nothing is reported if this fails: the track is looked for again
     /// when it is its turn, and that failure is the one worth showing.
+    ///
+    /// Only ever the one track that follows, and only once the queue has
+    /// been left alone for [`AHEAD_DELAY`]: each call puts off the ones
+    /// before it, so a burst of changes asks the service once, about the
+    /// track that follows when the burst is over.
     fn prepare_next(&self) {
-        let next = {
-            let state = self.lock();
-            if state.status == PlayerStatus::Stopped {
-                return;
-            }
-            match state.queue.upcoming() {
-                Some(track) if !state.streams.has(&track.id, track.duration) => track.clone(),
-                _ => return,
-            }
+        let (generation, wait) = {
+            let mut state = self.lock();
+            state.ahead_generation += 1;
+            (state.ahead_generation, state.ahead_delay)
         };
         let app = self.clone();
         tokio::spawn(async move {
+            if !wait.is_zero() {
+                tokio::time::sleep(wait).await;
+            }
+            let next = {
+                let state = app.lock();
+                if state.ahead_generation != generation || state.status == PlayerStatus::Stopped {
+                    return;
+                }
+                match state.queue.upcoming() {
+                    Some(track) if !state.streams.has(&track.id, track.duration) => track.clone(),
+                    _ => return,
+                }
+            };
             if let Err(error) = app.stream_for(&next).await {
                 tracing::debug!(track = %next.id, %error, "could not find the next stream ahead of time");
             }
@@ -1003,7 +1081,11 @@ impl App {
 
     async fn resolve(&self, track: &Track) -> Result<StreamDescriptor, CoreError> {
         let provider = self.provider(track.id.provider())?;
-        match provider.playback(&track.id).await? {
+        let options = ResolveOptions {
+            as_account: self.lock().settings.playback.signed_in_streams,
+            ..ResolveOptions::default()
+        };
+        match provider.playback(&track.id, &options).await? {
             Playback::Stream(stream) => Ok(stream),
             Playback::Session(_) => Err(CoreError::SessionPlaybackUnsupported(
                 track.id.provider().clone(),
@@ -1321,6 +1403,7 @@ mod tests {
             let engine = Arc::new(NullEngine::new());
             let audio = engine.subscribe();
             let app = App::new([Arc::new(provider) as Arc<dyn Provider>], engine.clone());
+            app.set_delays(Duration::ZERO, Duration::ZERO);
             // Most tests are about a queue that ends where it ends; the
             // ones about autoplay switch it on.
             let mut settings = Settings::default();
@@ -1398,15 +1481,20 @@ mod tests {
             self.inner.capabilities()
         }
 
-        async fn playback(&self, track: &TrackId) -> azmusic_provider::Result<Playback> {
+        async fn playback(
+            &self,
+            track: &TrackId,
+            options: &ResolveOptions,
+        ) -> azmusic_provider::Result<Playback> {
+            let how = if options.as_account { "+account" } else { "" };
             self.asked
                 .lock()
                 .expect("not poisoned")
-                .push(track.raw().to_owned());
+                .push(format!("{}{how}", track.raw()));
             if self.slow.as_ref() == Some(track) {
                 self.gate.notified().await;
             }
-            self.inner.playback(track).await
+            self.inner.playback(track, options).await
         }
 
         async fn radio(&self, seed: &TrackId) -> azmusic_provider::Result<Vec<Track>> {
@@ -1433,6 +1521,7 @@ mod tests {
             let engine = Arc::new(NullEngine::new());
             let audio = engine.subscribe();
             let app = App::new([Arc::new(provider) as Arc<dyn Provider>], engine.clone());
+            app.set_delays(Duration::ZERO, Duration::ZERO);
             let mut settings = Settings::default();
             settings.playback.autoplay = false;
             app.restore(settings);
@@ -2136,6 +2225,122 @@ mod tests {
         fx.pump().await;
         assert_eq!(fx.engine.loaded_url().as_deref(), Some("fake://t2"));
         assert_eq!(fx.asked(), ["t1", "t2"], "asked once, not twice");
+    }
+
+    #[tokio::test]
+    async fn streams_are_asked_for_as_the_account_only_when_the_user_chose_it() {
+        let (mut fx, _gate) = Fixture::awkward(None, false);
+        let tracks = fx.tracks[..2].to_vec();
+        let start = |tracks: &[Track]| Command::PlayTracks {
+            tracks: tracks.to_vec(),
+            start: 0,
+        };
+        assert!(!fx.app.settings().playback.signed_in_streams);
+        fx.send(start(&tracks)).await;
+        fx.settle().await;
+        assert_eq!(fx.asked(), ["t1", "t2"], "the next one is found ahead");
+
+        // Switching it on drops what was found as nobody, and the track
+        // that follows is found again at once.
+        let mut events = fx.app.subscribe();
+        fx.send(Command::SetSignedInStreams(true)).await;
+        fx.settle().await;
+        assert!(fx.app.settings().playback.signed_in_streams);
+        let heard: Vec<Event> = std::iter::from_fn(|| events.try_recv().ok()).collect();
+        assert!(heard.contains(&Event::SettingsChanged));
+        assert_eq!(fx.asked(), ["t1", "t2", "t2+account"]);
+        fx.send(start(&tracks)).await;
+        fx.settle().await;
+        assert_eq!(fx.asked(), ["t1", "t2", "t2+account", "t1+account"]);
+
+        // Choosing what is already chosen changes nothing.
+        let mut events = fx.app.subscribe();
+        fx.send(Command::SetSignedInStreams(true)).await;
+        fx.settle().await;
+        assert!(events.try_recv().is_err());
+        assert_eq!(fx.asked().len(), 4);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn skipping_through_a_queue_asks_only_about_the_track_stopped_at() {
+        let (mut fx, _gate) = Fixture::awkward(None, false);
+        fx.app.set_delays(LOAD_DELAY, AHEAD_DELAY);
+        let tracks = fx.tracks[..5].to_vec();
+        fx.send(Command::PlayTracks { tracks, start: 0 }).await;
+        assert_eq!(fx.asked(), ["t1"]);
+
+        // Three skips, each sooner after the last than the wait.
+        let mut skips = Vec::new();
+        for _ in 0..3 {
+            let app = fx.app.clone();
+            skips.push(tokio::spawn(
+                async move { app.dispatch(Command::Next).await },
+            ));
+            tokio::time::sleep(LOAD_DELAY / 5).await;
+        }
+        for skip in skips {
+            skip.await
+                .expect("not cancelled")
+                .expect("command succeeds");
+        }
+        fx.pump().await;
+        assert_eq!(fx.playing().as_deref(), Some("t4"));
+        assert_eq!(fx.asked(), ["t1", "t4"], "nobody stopped at t2 or t3");
+
+        // Left alone, the track that follows is asked about, and no more
+        // than that however long the queue is left.
+        tokio::time::sleep(AHEAD_DELAY + LOAD_DELAY).await;
+        fx.settle().await;
+        assert_eq!(fx.asked(), ["t1", "t4", "t5"]);
+        tokio::time::sleep(Duration::from_secs(600)).await;
+        fx.settle().await;
+        assert_eq!(fx.asked(), ["t1", "t4", "t5"]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_burst_of_queue_changes_asks_about_the_next_track_once() {
+        let (mut fx, _gate) = Fixture::awkward(None, false);
+        fx.app.set_delays(LOAD_DELAY, AHEAD_DELAY);
+        let tracks = fx.tracks[..5].to_vec();
+        fx.send(Command::PlayTracks { tracks, start: 0 }).await;
+        fx.settle().await;
+        assert_eq!(fx.asked(), ["t1"], "the queue has only just been made");
+        tokio::time::sleep(AHEAD_DELAY + LOAD_DELAY).await;
+        fx.settle().await;
+        assert_eq!(fx.asked(), ["t1", "t2"], "one track ahead, not four");
+
+        // The track that follows is taken out, then the one that took its
+        // place: what follows changed twice in a moment.
+        for _ in 0..2 {
+            fx.send(Command::RemoveFromQueue(1)).await;
+            tokio::time::sleep(AHEAD_DELAY / 10).await;
+            fx.settle().await;
+        }
+        assert_eq!(fx.queue_ids(), ["t1", "t4", "t5"]);
+        assert_eq!(fx.asked(), ["t1", "t2"], "not while it is still changing");
+        tokio::time::sleep(AHEAD_DELAY).await;
+        fx.settle().await;
+        assert_eq!(fx.asked(), ["t1", "t2", "t4"], "t3 was never going to play");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_track_stopped_before_its_stream_was_asked_for_is_never_asked_about() {
+        let (mut fx, _gate) = Fixture::awkward(None, false);
+        fx.app.set_delays(LOAD_DELAY, AHEAD_DELAY);
+        let tracks = fx.tracks[..2].to_vec();
+        let app = fx.app.clone();
+        let play =
+            tokio::spawn(
+                async move { app.dispatch(Command::PlayTracks { tracks, start: 0 }).await },
+            );
+        tokio::time::sleep(LOAD_DELAY / 5).await;
+        fx.send(Command::Stop).await;
+        play.await
+            .expect("not cancelled")
+            .expect("command succeeds");
+        tokio::time::sleep(Duration::from_secs(60)).await;
+        fx.settle().await;
+        assert!(fx.asked().is_empty(), "{:?}", fx.asked());
     }
 
     #[tokio::test]

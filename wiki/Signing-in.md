@@ -26,6 +26,11 @@ window you went on using: Google replaces a session's cookies while a
 browser has it open, and earlier copies stop working. Log in in a private
 window, export from there, and close the window without logging out.
 
+The cookies are not given to yt-dlp unless you switch on **Fetch audio
+with my sign-in** in the settings. That is for what only Premium members
+may hear, and for when YouTube answers "sign in to use this" because it
+has stopped trusting your address. The user guide says what it involves.
+
 Reading the cookies straight from a browser is not built yet.
 
 More detail:

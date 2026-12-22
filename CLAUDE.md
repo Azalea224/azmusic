@@ -135,6 +135,14 @@ choice was made. The shape to keep in mind:
   track's while the current one plays. Call `prepare_next` wherever a
   command changes which track follows. A kept stream that fails to open is
   looked for afresh once (`reused_stream`).
+- **Asking for a stream waits until the user has settled.** Every request
+  to yt-dlp is one to YouTube, and a burst of them gets the address
+  refused as a bot. A track whose stream is not at hand is asked about
+  only after it has stayed current for `LOAD_DELAY`; `prepare_next` asks
+  only once the queue has been left alone for `AHEAD_DELAY`, and only
+  ever about the one track that follows. A failed load stops playback and
+  does not move on to the next track. Keep all three, and do not add
+  anything that asks about more of the queue.
 - **Catalogue pages are read through the App, and shown by the interface.**
   `App::album`, `App::artist` and `App::playlist` pass through to the
   provider. A link to one makes the core send `Event::OpenPageRequested`;
@@ -246,7 +254,11 @@ without notice, and none of it can be exercised from CI.
   (2026-12-22). There is still no recording of a signed-in reply among
   the fixtures, so the tests do not cover how those pages are read: a
   change to that code can only be proved by someone signing in. Say so.
-  The cookies are not passed to yt-dlp.
+  The cookies reach yt-dlp only if the user switched on "Fetch audio with
+  my sign-in" (`playback.signed_in_streams`, off by default): the core
+  then sets `ResolveOptions::as_account`, and the provider writes them to
+  a 0600 file under `$XDG_RUNTIME_DIR/azmusic` for the length of that one
+  call (`CookieFile`). That path has only met the fake resolver.
 - **The service's lists lag behind a change.** Asked for the liked songs
   straight after a like is taken back, it still lists the song. So the
   Liked tab takes the row out itself on `Event::Rated` instead of

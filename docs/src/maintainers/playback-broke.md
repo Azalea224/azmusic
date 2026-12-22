@@ -75,8 +75,8 @@ it checks search only.
 | What the user sees | Usual cause |
 |---|---|
 | "unexpected response from the service" | The situation on this page |
-| "sign in to use this" | YouTube wants proof it is not talking to a bot, or the track is age-restricted; signing in resolves both. The log line "yt-dlp could not find the stream" carries yt-dlp's own message, which says which |
-| "the service is rate limiting requests" | Too many requests from one address; wait |
+| "sign in to use this" | YouTube wants proof it is not talking to a bot, or the track is age-restricted; signing in and switching on *Fetch audio with my sign-in* in the settings resolves both (signing in alone does not: the cookies only reach yt-dlp with that switch on). The log line "yt-dlp could not find the stream" carries yt-dlp's own message, which says which |
+| "the service is rate limiting requests" | Too many requests from one address; wait. Every failed try counts against the address, so do not retry in a loop |
 | "this track cannot be played" | Region lock, age gate, removed, or needs Premium |
 | "could not play the stream: the stream could not be opened", on every track | mpv asked for the stream and was refused (HTTP 403). YouTube refuses a new stream address for a few seconds, until the time yt-dlp reports as `available_at`; the resolver waits for it (`ytdlp.rs`). Check that yt-dlp still reports that field and that the wait still happens (`AZMUSIC_LOG=debug` shows "waiting for the stream to become available") |
 | "could not run yt-dlp" | yt-dlp is not installed or not where Settings says |

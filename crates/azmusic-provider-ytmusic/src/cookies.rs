@@ -10,6 +10,7 @@
 //! cookies are kept; whatever else the file holds is never used.
 
 use std::fmt;
+use std::path::{Path, PathBuf};
 
 /// The cookie the service signs requests with.
 const SIGNING: &str = "SAPISID";
@@ -117,6 +118,80 @@ fn from_header(text: &str) -> Vec<Cookie> {
         .collect()
 }
 
+/// The cookies of a `Cookie` header as a Netscape-format cookies file,
+/// which is the form yt-dlp takes them in. `expires` is the time, in
+/// seconds since 1970, the file says they last until.
+fn cookies_txt(header: &str, expires: u64) -> String {
+    let mut text = String::from("# Netscape HTTP Cookie File\n");
+    for cookie in from_header(header) {
+        // A cookie named `__Host-` belongs to one host and no others.
+        let (domain, subdomains) = if cookie.name.starts_with("__Host-") {
+            ("www.youtube.com", "FALSE")
+        } else {
+            (".youtube.com", "TRUE")
+        };
+        text.push_str(&format!(
+            "{domain}\t{subdomains}\t/\tTRUE\t{expires}\t{}\t{}\n",
+            cookie.name, cookie.value
+        ));
+    }
+    text
+}
+
+/// How long the file says its cookies last. It is removed long before.
+const FILE_LIFETIME: u64 = 24 * 60 * 60;
+
+/// A cookies file written for one call of the stream resolver, and
+/// removed when this is dropped. Only the user can read it.
+pub(crate) struct CookieFile {
+    path: PathBuf,
+}
+
+impl CookieFile {
+    /// Writes the cookies of `header` to a new file in `dir`, making the
+    /// directory if need be. `now` is the time in seconds since 1970.
+    pub(crate) fn write(dir: &Path, header: &str, now: u64) -> std::io::Result<Self> {
+        use std::io::Write;
+        use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+        use std::sync::atomic::{AtomicU64, Ordering};
+
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(dir)?;
+        let name = format!(
+            "yt-dlp-{}-{}.txt",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        );
+        let path = dir.join(name);
+        // One left by a run that was killed, with this run's number.
+        let _ = std::fs::remove_file(&path);
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&path)?;
+        // From here on the file is removed whatever happens.
+        let written = Self { path };
+        file.write_all(cookies_txt(header, now + FILE_LIFETIME).as_bytes())?;
+        Ok(written)
+    }
+
+    /// Where the file is.
+    pub(crate) fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl Drop for CookieFile {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.path);
+    }
+}
+
 /// The `Cookie` header to sign in with, from a cookies file's contents or
 /// from a header copied out of a browser.
 ///
@@ -173,6 +248,63 @@ mod tests {
     use super::*;
 
     const NOW: u64 = 1_800_000_000;
+
+    #[test]
+    fn a_header_becomes_a_cookies_file_yt_dlp_can_read() {
+        let text = cookies_txt(
+            "SAPISID=abc/def; __Secure-3PSID=x.y; __Host-A=1",
+            1_900_000_000,
+        );
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(
+            lines,
+            [
+                "# Netscape HTTP Cookie File",
+                ".youtube.com\tTRUE\t/\tTRUE\t1900000000\tSAPISID\tabc/def",
+                ".youtube.com\tTRUE\t/\tTRUE\t1900000000\t__Secure-3PSID\tx.y",
+                "www.youtube.com\tFALSE\t/\tTRUE\t1900000000\t__Host-A\t1",
+            ]
+        );
+        // And reads back as the header it was made from.
+        let header = cookie_header(&text, NOW).expect("a cookies file");
+        assert_eq!(header, "SAPISID=abc/def; __Secure-3PSID=x.y; __Host-A=1");
+    }
+
+    #[test]
+    fn the_cookies_file_is_private_and_removed_when_done_with() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = std::env::temp_dir().join(format!("azmusic-cookie-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = {
+            let file = CookieFile::write(&dir.join("made"), "SAPISID=abc", NOW).expect("written");
+            let path = file.path().to_owned();
+            let mode = |path: &Path| {
+                std::fs::metadata(path)
+                    .expect("exists")
+                    .permissions()
+                    .mode()
+                    & 0o777
+            };
+            assert_eq!(mode(&path), 0o600);
+            assert_eq!(mode(&dir.join("made")), 0o700);
+            let text = std::fs::read_to_string(&path).expect("readable");
+            assert!(text.contains("\tSAPISID\tabc\n"));
+
+            // A second one does not take the first one's place.
+            let other = CookieFile::write(&dir.join("made"), "SAPISID=abc", NOW).expect("written");
+            assert_ne!(other.path(), path);
+            path
+        };
+        assert!(!path.exists(), "removed when dropped");
+        assert_eq!(
+            std::fs::read_dir(dir.join("made"))
+                .expect("the directory stays")
+                .count(),
+            0
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     fn file(lines: &[&str]) -> String {
         let mut text = String::from("# Netscape HTTP Cookie File\n# A comment\n\n");
