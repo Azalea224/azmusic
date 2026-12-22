@@ -33,8 +33,13 @@ generated from those titles, so the title is the changelog entry.
   that are not on the allow-list in `deny.toml`.
 - **CXX-Qt is pinned to an exact version.** Update it deliberately, read its
   changelog first, and run the interface by hand afterwards.
-- **The Rust toolchain is pinned** in `rust-toolchain.toml`. Bump it in a
-  commit of its own.
+- **Rust is the current stable**, not a pinned version. A new Rust release
+  can add lints that fail CI on a commit that changed nothing related: fix
+  them in a commit of their own.
+- **Native libraries come from the system.** Qt, libmpv and OpenSSL are
+  linked as shared libraries. Do not turn on a crate feature that builds its
+  own copy of a C library (`vendored`, `bundled`, `rustls` with its own
+  crypto) without a decision record saying why.
 - Add a dependency only when a crate first needs it, and prefer ones with
   more than one maintainer.
 

@@ -15,10 +15,12 @@
 set -g app_id io.github.azalea224.azmusic
 set -g repo (path resolve (status dirname))
 
-# What the build and the app need. qt6-wayland lets it run natively on
-# Wayland; deno is the JavaScript runtime yt-dlp needs for YouTube.
-set -g packages base-devel clang pkgconf openssl \
-    qt6-base qt6-declarative qt6-wayland mpv yt-dlp deno
+# What the build and the app need, all from Arch's own repositories.
+# azmusic links the system's Qt, mpv and OpenSSL. qt6-wayland lets it run
+# natively on Wayland; deno is the JavaScript runtime yt-dlp needs for
+# YouTube.
+set -g packages base-devel openssl qt6-base qt6-declarative qt6-wayland \
+    mpv yt-dlp deno
 
 function say
     set_color --bold; echo "==> $argv"; set_color normal
@@ -97,9 +99,10 @@ if not set -q _flag_no_deps
        system install the packages listed in README.md and use --no-deps."
 
     set -l wanted $packages
-    # Arch packages Rust two ways. Keep whichever is already there.
+    # Arch's own Rust is all the build needs. If rustup is already there,
+    # it is used instead (the two packages cannot both be installed).
     if not command -q cargo
-        set -a wanted rustup
+        set -a wanted rust
     end
 
     set -l missing
@@ -120,17 +123,21 @@ if not set -q _flag_no_deps
     end
 end
 
-# rustup installs no compiler by default; get the one this project pins.
-if command -q rustup
-    say "Checking the Rust toolchain"
-    pushd $repo
-    rustup toolchain install
-    or fail "rustup could not install the toolchain"
-    popd
-end
-
 command -q cargo
-or fail "cargo was not found. Install rustup, or run without --no-deps."
+or fail "cargo was not found. Install the rust package, or run without --no-deps."
+
+# A fresh rustup has no compiler yet; Arch's rust package always does.
+pushd $repo
+if not cargo --version >/dev/null 2>&1
+    if command -q rustup
+        say "Installing stable Rust with rustup"
+        rustup toolchain install stable
+        or fail "rustup could not install stable Rust"
+    else
+        fail "cargo is installed but does not run"
+    end
+end
+popd
 
 # --- build -----------------------------------------------------------------
 
@@ -181,14 +188,3 @@ if not command -q yt-dlp
     echo
     echo "yt-dlp was not found. Search will work, but nothing will play."
 end
-
-echo "
-Start it from your launcher, or run:
-    $bin
-
-To check search and playback against YouTube Music from a terminal:
-    cd $repo
-    cargo run -p azmusic-provider-ytmusic --example probe -- --resolve \"a song you know\"
-
-To try the interface with a made-up catalogue and no network:
-    $bin --demo"

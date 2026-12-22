@@ -5,10 +5,8 @@ members = ["crates/*"]
 [workspace.package]
 version = "0.1.0-alpha.0"
 edition = "2024"
-rust-version = "1.97"
 license = "GPL-3.0-or-later"
 repository = "https://github.com/Azalea224/azmusic"
-homepage = "https://github.com/Azalea224/azmusic"
 authors = ["Azalea224 and azmusic contributors"]
 publish = false
 
@@ -21,7 +19,6 @@ azmusic-audio = { path = "crates/azmusic-audio" }
 azmusic-core = { path = "crates/azmusic-core" }
 azmusic-theme = { path = "crates/azmusic-theme" }
 azmusic-plugin-api = { path = "crates/azmusic-plugin-api" }
-azmusic-plugin-host = { path = "crates/azmusic-plugin-host" }
 azmusic-integrations = { path = "crates/azmusic-integrations" }
 azmusic-ui-qt = { path = "crates/azmusic-ui-qt" }
 

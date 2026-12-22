@@ -1,6 +1,7 @@
 # Maintainer: Azalea224 <https://github.com/Azalea224>
 #
-# Builds azmusic from a tagged release against the system's Qt.
+# Builds azmusic from a tagged release against the system's Qt, mpv and
+# OpenSSL, following the Arch Rust package guidelines.
 #
 # Status: a skeleton. It has not been built with makepkg yet, and no tag
 # exists for it to download. It is completed and tested in milestone 7; see
@@ -20,11 +21,12 @@ depends=(
   'glibc'
   'hicolor-icon-theme'
   'mpv'
+  'openssl'
   'qt6-base'
   'qt6-declarative'
   'yt-dlp'
 )
-makedepends=('cargo' 'clang')
+makedepends=('cargo')
 optdepends=(
   'deno: the JavaScript runtime yt-dlp needs for YouTube'
   'qt6-wayland: run natively on Wayland'
@@ -44,6 +46,11 @@ build() {
   export RUSTUP_TOOLCHAIN=stable
   export CARGO_TARGET_DIR=target
   export QMAKE=/usr/bin/qmake6
+  # The Qt glue is C++ compiled into static libraries that rustc links.
+  # makepkg's LTO flags make those objects unusable to it unless they also
+  # carry ordinary machine code.
+  CFLAGS+=' -ffat-lto-objects'
+  CXXFLAGS+=' -ffat-lto-objects'
   cargo build --frozen --release --package azmusic
 }
 

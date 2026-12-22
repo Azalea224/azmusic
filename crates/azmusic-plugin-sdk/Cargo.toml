@@ -3,7 +3,6 @@ name = "azmusic-plugin-sdk"
 description = "Guest-side helpers for writing azmusic plugins in Rust"
 version.workspace = true
 edition.workspace = true
-rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 authors.workspace = true

@@ -3,7 +3,6 @@ name = "azmusic-ui-qt"
 description = "The azmusic interface: Qt Quick (QML) on top of the core, bridged with CXX-Qt"
 version.workspace = true
 edition.workspace = true
-rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 authors.workspace = true

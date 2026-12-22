@@ -3,7 +3,6 @@ name = "azmusic-provider-ytmusic"
 description = "The built-in YouTube Music provider"
 version.workspace = true
 edition.workspace = true
-rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 authors.workspace = true
@@ -26,3 +25,4 @@ ytmapi-rs.workspace = true
 [dev-dependencies]
 azmusic-provider = { workspace = true, features = ["testkit"] }
 tokio = { workspace = true, features = ["macros", "rt"] }
+tracing-subscriber.workspace = true

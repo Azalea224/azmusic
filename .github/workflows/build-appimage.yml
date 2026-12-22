@@ -46,7 +46,7 @@ jobs:
           ref: ${{ inputs.ref }}
           persist-credentials: false
 
-      - name: Install the pinned Rust toolchain
+      - name: Install stable Rust
         run: rustup toolchain install
 
       # No caches in this workflow: release artefacts are built from

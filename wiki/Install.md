@@ -4,7 +4,8 @@
 
 ## Build from source
 
-You need Rust, Qt 6.8 or newer, libmpv, a C++ compiler, and yt-dlp to run it.
+You need current stable Rust, Qt 6.8 or newer, libmpv, OpenSSL, a C++
+compiler, and yt-dlp to run it.
 
 **Arch**
 
@@ -12,7 +13,7 @@ On Arch with the fish shell, `./install.fish` in the repository does all of
 it: packages, build, and an install under `~/.local`. By hand:
 
 ```bash
-sudo pacman -S --needed rustup qt6-base qt6-declarative mpv yt-dlp deno clang
+sudo pacman -S --needed base-devel rust qt6-base qt6-declarative mpv yt-dlp deno
 ```
 
 **Debian 13 / Ubuntu 26.04**
@@ -21,7 +22,8 @@ sudo pacman -S --needed rustup qt6-base qt6-declarative mpv yt-dlp deno clang
 sudo apt install rustup qt6-base-dev qt6-declarative-dev qt6-declarative-dev-tools \
     qml6-module-qtqml qml6-module-qtqml-workerscript qml6-module-qtquick \
     qml6-module-qtquick-controls qml6-module-qtquick-layouts \
-    qml6-module-qtquick-templates qml6-module-qtquick-window libmpv-dev yt-dlp clang
+    qml6-module-qtquick-templates qml6-module-qtquick-window \
+    libmpv-dev libssl-dev pkg-config g++ yt-dlp
 ```
 
 Then:

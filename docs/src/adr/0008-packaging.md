@@ -24,9 +24,14 @@ Qt must be rebuilt for each distribution release.
 - **yt-dlp is not bundled.** It is a dependency in the `PKGBUILD`, and the
   AppImage uses the system's or downloads it to the user's data folder, so
   it can be updated separately.
-- **One Rust toolchain is pinned** in `rust-toolchain.toml` and is the
-  minimum supported version. azmusic is an application, not a library, so a
-  range of supported compilers buys nothing.
+- **azmusic builds with the current stable Rust**, from a distribution's
+  package or rustup, and declares no minimum version. A pinned toolchain was
+  tried first and dropped: distribution packages ignore the pin, and it set
+  a floor the code did not need.
+- **Native libraries are the system's, linked as shared libraries**: Qt,
+  libmpv and OpenSSL. Nothing is built from vendored sources, so a packaged
+  azmusic gets security fixes with the rest of the system. The build uses
+  the default C++ compiler and needs no extra tools.
 
 ## Consequences
 

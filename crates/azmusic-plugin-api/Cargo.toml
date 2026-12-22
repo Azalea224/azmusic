@@ -3,7 +3,6 @@ name = "azmusic-plugin-api"
 description = "The azmusic plugin API, defined in WIT"
 version.workspace = true
 edition.workspace = true
-rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 authors.workspace = true

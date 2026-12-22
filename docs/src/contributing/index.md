@@ -8,10 +8,11 @@ at the top of the repository. This chapter adds detail.
 
 | Tool | Version | For |
 |---|---|---|
-| Rust | The one in `rust-toolchain.toml`; `rustup` installs it for you | Everything |
+| Rust | Current stable, from your distribution or `rustup` | Everything |
 | Qt | 6.8 or newer, with Qt Quick and Qt Quick Controls | The interface crate and the executable |
 | libmpv | 0.35 or newer (client API 2) | The audio engine, and so the executable |
-| A C++ compiler | Any recent GCC or Clang | Compiling the generated Qt glue |
+| A C++ compiler | Any recent GCC or Clang; whichever `c++` is | Compiling the generated Qt glue |
+| OpenSSL, with headers | 3.x | Talking to services over TLS |
 | yt-dlp, with a JavaScript runtime such as Deno | Recent | Finding streams when you run the app against YouTube Music |
 | `just` | Any | Optional task shortcuts |
 
