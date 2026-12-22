@@ -54,7 +54,7 @@ azmusic-plugin-sdk ──► azmusic-plugin-api
 | `azmusic-plugin-host` | Plugin manifests and permissions; the WebAssembly runtime from milestone 5 | plugin-api |
 | `azmusic-plugin-sdk` | Helpers for plugin authors | plugin-api |
 | `azmusic-integrations` | Deep links, Discord, MPRIS, tray, shortcuts | core |
-| `azmusic-ui-qt` | The interface. QML files and the Rust types QML can see | theme; core from milestone 1 |
+| `azmusic-ui-qt` | The interface. QML files and the Rust types QML can see | theme, core, model |
 | `azmusic` | The executable: command line, logging, wiring | everything |
 
 ## Rules
@@ -104,7 +104,9 @@ cheap.
   are async and run there.
 - The audio engine has its own threads and reports through a channel.
 - Results come back to the interface by queuing a closure onto the Qt
-  thread. Nothing else crosses the boundary.
+  thread. Nothing else crosses the boundary. `search.rs` and `player.rs`
+  in `azmusic-ui-qt` are the two places this happens, and the pattern to
+  copy.
 
 ## Where to add things
 

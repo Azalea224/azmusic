@@ -9,9 +9,17 @@
 //! core. See `docs/src/adr/0002-ui-toolkit.md` for why.
 //!
 //! The QML files in `qml/` are the interface. The Rust types in
-//! [`bridge`] are what QML can see of the application.
+//! [`bridge`], [`search`] and [`player`] are what QML can see of the
+//! application. They hold no logic: they pass requests to the core and copy
+//! its answers into Qt properties.
 
 pub mod bridge;
+mod context;
+mod format;
+pub mod player;
+pub mod search;
+
+pub use context::Context;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -34,7 +42,9 @@ const MAIN_QML: &str = "qrc:/qt/qml/io/github/azalea224/azmusic/qml/Main.qml";
 ///
 /// The binary must call `cxx_qt::init_crate!(azmusic_ui_qt)` before this, so
 /// the linker keeps the generated Qt registration code.
-pub fn run() -> i32 {
+pub fn run(context: Context) -> i32 {
+    context::set(context);
+
     let mut app = QGuiApplication::new();
     if let Some(mut app) = app.as_mut() {
         app.as_mut().set_application_name(&QString::from("azmusic"));

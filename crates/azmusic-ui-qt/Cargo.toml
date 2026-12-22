@@ -15,7 +15,11 @@ links = "azmusic_ui_qt"
 workspace = true
 
 [dependencies]
+azmusic-core.workspace = true
+azmusic-model.workspace = true
 azmusic-theme.workspace = true
+tokio = { workspace = true, features = ["rt", "sync"] }
+tracing.workspace = true
 cxx.workspace = true
 cxx-qt.workspace = true
 cxx-qt-lib = { workspace = true, features = ["qt_full"] }

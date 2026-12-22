@@ -67,7 +67,11 @@ jobs:
         run: qmllint -I target/cxxqt/qml_modules crates/azmusic-ui-qt/qml/*.qml
 
       - name: Check the interface starts
-        run: AZMUSIC_QUIT_AFTER_START=1 timeout 60 target/debug/azmusic
+        env:
+          AZMUSIC_QUIT_AFTER_START: "1"
+        run: |
+          timeout 60 target/debug/azmusic
+          timeout 60 target/debug/azmusic --demo
 
   hygiene:
     name: Licences, spelling, workflows and docs

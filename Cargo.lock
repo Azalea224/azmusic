@@ -38,9 +38,14 @@ dependencies = [
 name = "azmusic"
 version = "0.1.0-alpha.0"
 dependencies = [
+ "azmusic-audio",
+ "azmusic-core",
  "azmusic-integrations",
+ "azmusic-provider",
+ "azmusic-provider-ytmusic",
  "azmusic-ui-qt",
  "cxx-qt",
+ "tokio",
  "tracing",
  "tracing-subscriber",
 ]
@@ -147,11 +152,15 @@ dependencies = [
 name = "azmusic-ui-qt"
 version = "0.1.0-alpha.0"
 dependencies = [
+ "azmusic-core",
+ "azmusic-model",
  "azmusic-theme",
  "cxx",
  "cxx-qt",
  "cxx-qt-build",
  "cxx-qt-lib",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]

@@ -24,8 +24,13 @@ against them, but that is not checked in CI and can stop at any time.
 ```bash
 cargo test --workspace     # the whole test suite
 cargo run                  # open the window
+cargo run -- --demo        # the same, with a made-up catalogue and no network
 just check                 # what CI runs
 ```
+
+`--demo` swaps the real service for a fake one with 10,000 generated tracks
+(search for "track" to see them all) and plays nothing. Use it when working
+on the interface.
 
 Then read
 [ARCHITECTURE.md](https://github.com/Azalea224/azmusic/blob/main/ARCHITECTURE.md).
@@ -45,7 +50,11 @@ Most logic lives in those crates on purpose.
 ## Working on the interface
 
 The QML files are in `crates/azmusic-ui-qt/qml/`. The Rust types QML can see
-are in `crates/azmusic-ui-qt/src/bridge.rs`.
+are in `crates/azmusic-ui-qt/src/`: `bridge.rs` (`App`, `Theme`),
+`search.rs` (`SearchModel`) and `player.rs` (`Player`). QML reaches each as
+a singleton by the name in brackets.
+
+A new QML file or bridge file must be listed in the crate's `build.rs`.
 
 - Take colours and sizes from the `Theme` singleton (`Theme.accent`,
   `Theme.spacing`). Never write a colour or a pixel size directly in QML.

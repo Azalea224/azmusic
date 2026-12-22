@@ -34,6 +34,7 @@ qml-lint:
 smoke:
     cargo build -p azmusic
     AZMUSIC_QUIT_AFTER_START=1 QT_QPA_PLATFORM=offscreen timeout 60 target/debug/azmusic
+    AZMUSIC_QUIT_AFTER_START=1 QT_QPA_PLATFORM=offscreen timeout 60 target/debug/azmusic --demo
 
 # All tests.
 test:

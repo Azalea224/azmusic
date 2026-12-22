@@ -6,10 +6,16 @@
 use cxx_qt_build::{CxxQtBuilder, QmlModule};
 
 fn main() {
-    CxxQtBuilder::new_qml_module(
-        QmlModule::new("io.github.azalea224.azmusic").qml_files(["qml/Main.qml"]),
-    )
-    .files(["src/bridge.rs"])
+    CxxQtBuilder::new_qml_module(QmlModule::new("io.github.azalea224.azmusic").qml_files([
+        "qml/Main.qml",
+        "qml/PlayerBar.qml",
+        "qml/SearchPage.qml",
+        "qml/Sidebar.qml",
+        "qml/TrackRow.qml",
+        "qml/TransportButton.qml",
+        "qml/TransportIcon.qml",
+    ]))
+    .files(["src/bridge.rs", "src/player.rs", "src/search.rs"])
     .build()
     .export();
 }

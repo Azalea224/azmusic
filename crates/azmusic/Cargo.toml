@@ -13,8 +13,14 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+azmusic-audio.workspace = true
+azmusic-core.workspace = true
 azmusic-integrations.workspace = true
+# `testkit` provides the made-up catalogue behind `--demo`.
+azmusic-provider = { workspace = true, features = ["testkit"] }
+azmusic-provider-ytmusic.workspace = true
 azmusic-ui-qt.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread"] }
 cxx-qt.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true

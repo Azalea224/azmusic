@@ -56,6 +56,33 @@ impl FakeProvider {
         Self { id, tracks }
     }
 
+    /// Adds `count` generated tracks to the catalogue, all matching the
+    /// search "track". For trying the interface with a long list.
+    #[must_use]
+    pub fn with_generated(mut self, count: usize) -> Self {
+        const ARTISTS: [&str; 4] = [
+            "The Placeholders",
+            "Nadia Rowe",
+            "Koji Arai",
+            "Vale & Finch",
+        ];
+        let id = self.id.clone();
+        self.tracks.extend((1..=count).map(|n| Track {
+            id: TrackId::new(id.clone(), format!("g{n}")).expect("generated id is valid"),
+            title: format!("Generated Track {n}"),
+            artists: vec![ArtistRef {
+                id: None,
+                name: ARTISTS[n % ARTISTS.len()].to_owned(),
+            }],
+            album: None,
+            duration: Some(Duration::from_secs(120 + (n as u64 * 37) % 240)),
+            artwork: Artwork::default(),
+            explicit: n % 9 == 0,
+            like: LikeStatus::Indifferent,
+        }));
+        self
+    }
+
     /// The whole catalogue.
     pub fn tracks(&self) -> &[Track] {
         &self.tracks

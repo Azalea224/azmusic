@@ -1,12 +1,11 @@
 // SPDX-FileCopyrightText: 2026 Azalea224 and azmusic contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// The main window.
+// The main window: sidebar and page on top, player bar along the bottom.
 //
-// This is the milestone 0 placeholder: it proves that Rust and QML are wired
-// together and that every colour and size comes from the `Theme` singleton. The
-// real interface (search, library, player bar) replaces the body of this
-// file in milestone 1.
+// Every colour and size comes from the `Theme` singleton. Data comes from
+// the `SearchModel` and `Player` singletons, which are thin views of the
+// Rust core.
 
 import QtQuick
 import QtQuick.Controls.Basic
@@ -18,10 +17,10 @@ ApplicationWindow {
 
     width: 1200
     height: 800
-    minimumWidth: 400
-    minimumHeight: 300
+    minimumWidth: 640
+    minimumHeight: 420
     visible: true
-    title: App.name
+    title: Player.hasTrack ? qsTr("%1 - %2").arg(Player.title).arg(App.name) : App.name
     color: Theme.background
 
     // Start-up check for CI: see QUIT_AFTER_START_ENV in the Rust crate.
@@ -39,94 +38,40 @@ ApplicationWindow {
         when: Theme.fontFamily.length > 0
     }
 
-    RowLayout {
+    ColumnLayout {
         anchors.fill: parent
         spacing: 0
 
-        // Sidebar placeholder.
-        Rectangle {
+        RowLayout {
+            Layout.fillWidth: true
             Layout.fillHeight: true
-            Layout.preferredWidth: 220
-            color: Theme.surface
+            spacing: 0
 
-            ColumnLayout {
-                anchors.fill: parent
-                anchors.margins: Theme.spacing * 2
-                spacing: Theme.spacing
+            Sidebar {
+                Layout.fillHeight: true
+                Layout.preferredWidth: 220
+            }
 
-                Label {
-                    text: App.name
-                    color: Theme.text
-                    font.pixelSize: Theme.baseSize * 1.6
-                    font.weight: Font.DemiBold
-                }
+            Rectangle {
+                Layout.fillHeight: true
+                Layout.preferredWidth: 1
+                color: Theme.border
+            }
 
-                Label {
-                    text: qsTr("Version %1").arg(App.version)
-                    color: Theme.textMuted
-                }
-
-                Item {
-                    Layout.fillHeight: true
-                }
-
-                Button {
-                    id: schemeButton
-
-                    Layout.fillWidth: true
-                    implicitHeight: Theme.baseSize * 2.6
-                    text: Theme.dark ? qsTr("Use light theme") : qsTr("Use dark theme")
-                    onClicked: Theme.useScheme(!Theme.dark)
-
-                    contentItem: Label {
-                        text: schemeButton.text
-                        color: Theme.accentText
-                        horizontalAlignment: Text.AlignHCenter
-                        verticalAlignment: Text.AlignVCenter
-                    }
-
-                    background: Rectangle {
-                        radius: Theme.radius
-                        color: Theme.accent
-                        opacity: schemeButton.down ? 0.8 : 1
-                    }
-                }
+            SearchPage {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
             }
         }
 
         Rectangle {
-            Layout.fillHeight: true
-            Layout.preferredWidth: 1
+            Layout.fillWidth: true
+            Layout.preferredHeight: 1
             color: Theme.border
         }
 
-        // Main area placeholder.
-        Item {
+        PlayerBar {
             Layout.fillWidth: true
-            Layout.fillHeight: true
-
-            ColumnLayout {
-                anchors.centerIn: parent
-                width: Math.min(parent.width - Theme.spacing * 6, 520)
-                spacing: Theme.spacing * 2
-
-                Label {
-                    Layout.fillWidth: true
-                    text: qsTr("The native rewrite has started")
-                    color: Theme.text
-                    font.pixelSize: Theme.baseSize * 2
-                    font.weight: Font.DemiBold
-                    wrapMode: Text.WordWrap
-                }
-
-                Label {
-                    Layout.fillWidth: true
-                    text: qsTr("This window is the foundation: a Rust core, a Qt Quick interface, and a theme that drives every colour you see. Search and playback arrive in the next milestone.")
-                    color: Theme.textMuted
-                    wrapMode: Text.WordWrap
-                    lineHeight: 1.3
-                }
-            }
         }
     }
 }

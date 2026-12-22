@@ -1,0 +1,37 @@
+// SPDX-FileCopyrightText: 2026 Azalea224 and azmusic contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! What the bridge objects need to reach the core.
+//!
+//! QML creates the bridge objects itself, so they cannot be handed the core
+//! through a constructor. [`crate::run`] stores it here before any QML loads.
+
+use std::sync::OnceLock;
+
+use azmusic_core::App;
+use azmusic_model::ProviderId;
+use tokio::runtime::Handle;
+
+/// Everything the interface needs from the rest of the application.
+#[derive(Debug, Clone)]
+pub struct Context {
+    /// The application core.
+    pub app: App,
+    /// Where async work runs, so the Qt thread never blocks.
+    pub runtime: Handle,
+    /// The provider searches go to.
+    pub provider: ProviderId,
+}
+
+static CONTEXT: OnceLock<Context> = OnceLock::new();
+
+/// Stores the context. Only the first call has any effect.
+pub(crate) fn set(context: Context) {
+    let _ = CONTEXT.set(context);
+}
+
+/// The context, or `None` when a bridge object is created outside
+/// [`crate::run`], as QML tooling does.
+pub(crate) fn get() -> Option<&'static Context> {
+    CONTEXT.get()
+}
