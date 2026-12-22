@@ -2,8 +2,10 @@
 
 > **Status:** the theme format and its loader exist and are tested
 > (`azmusic-theme`). Loading themes from your config folder and reloading
-> them as you save arrives in milestone 4. Until then the app uses the
-> built-in dark and light themes.
+> them as you save arrives in milestone 4, together with a *System* theme
+> that follows your desktop's Qt colours, a *Portal* theme and more
+> built-in themes (see the roadmap). Until then the app uses the built-in
+> dark and light themes.
 
 A theme is one TOML file of *design tokens*: named colours, sizes and
 spacing. The interface never hard-codes a colour; it asks the theme. Change

@@ -61,11 +61,13 @@ into the app or not yet checked against the live service · ✅ done
 | 🟨 | Settings saved to disk | TOML; schema and defaults are done | 2 |
 | 🟨 | Import of existing settings | New: reads the Electron `settings.json` | 4 |
 | ⬜ | Settings window: General, Appearance, Discord, Plugins, Advanced | Native window; Advanced becomes Playback and Diagnostics | 4 |
-| 🟨 | Theme: system, light, dark | Built-in themes are done | 4 |
+| 🟨 | Theme: system, light, dark | The built-in dark and light themes are done. "System" becomes the *Portal* theme: light or dark, accent and contrast from the desktop portal, followed while the app runs | 4 |
+| ⬜ | Follow the desktop's Qt colours | **New:** the *System* theme. Reads the desktop's `.colors` scheme (`kdeglobals`, or the file qtengine's configuration names), else Qt's palette (qt6ct and other platform themes), and restyles when they change, so matugen-generated colours are followed. Colours only, not widget styles | 4 |
+| ⬜ | More built-in themes | **New:** Catppuccin (four), Dracula, Everforest (two), Gruvbox (two), Kanagawa, Nord, Rosé Pine (three), Tokyo Night, carried over from zx-player's theme files | 4 |
 | 🟨 | Accent colour: custom | `Theme::with_accent` is done | 4 |
 | 🟨 | Accent colour: KDE Plasma, followed live | `kdeglobals` reading is done; watching the file is not | 4 |
 | 🟨 | Font size: small, medium, large | Sizes are defined | 4 |
-| ⬜ | Custom CSS | **Replaced:** user theme files with live reload | 4 |
+| ⬜ | Custom CSS | **Replaced:** user theme files with live reload, which can inherit from `system`; `.colors` files can be used as themes | 4 |
 | ⬜ | Custom JavaScript | **Replaced:** plugins | 5 |
 
 ## Plugins

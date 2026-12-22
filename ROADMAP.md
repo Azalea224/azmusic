@@ -44,10 +44,44 @@ which azmusic honours. If cookies become what it takes, sign-in
 | 🟨 | **1. Walking skeleton** | Search for a track and hear it: real YouTube Music search, yt-dlp, libmpv, a list in the window | The interface toolkit passes its [go/no-go review](docs/src/adr/0002-ui-toolkit.md); an AppImage builds in CI |
 | ⬜ | **2. Player core** | Queue, radio, MPRIS, tray, settings on disk, single instance, deep links | Media keys and lock-screen controls work |
 | ⬜ | **3. Account and library** | Sign in with browser cookies; home, explore, library, album, artist and playlist pages; likes; history; playlist editing | It is usable as a daily player when signed in |
-| ⬜ | **4. Theming and settings** | User themes with live reload, system and KDE accent, font size, the full settings window, import of Electron settings | A theme file edited on disk restyles the running app |
+| ⬜ | **4. Theming and settings** | User themes with live reload; a *System* theme that follows the desktop's Qt colours as they change; a *Portal* theme; a set of built-in themes; KDE accent; font size; the full settings window; import of Electron settings. See [theming in milestone 4](#theming-in-milestone-4) | A theme file edited on disk restyles the running app, and so does a change to the desktop's colours |
 | ⬜ | **5. Plugins** | The plugin host and permissions, interface contributions, first-party lyrics overlay and sleep timer; built-in playback speed, fine volume and mini player | The example plugin can be built from the plugin guide alone |
 | ⬜ | **6. Integrations** | Discord Rich Presence (desktop client and arRPC), global shortcut, autostart, start minimised | Every row of the parity checklist passes |
 | ⬜ | **7. Release** | AppImage for x86_64 and aarch64, Arch `PKGBUILD`, release automation, complete docs | **1.0.0** is tagged |
+
+### Theming in milestone 4
+
+azmusic draws its own controls from design tokens
+([decision record 6](docs/src/adr/0006-themes.md)), so a desktop's Qt theme
+does not reach it by itself. Milestone 4 makes the desktop one of the places
+token values can come from. *Settings → Appearance* will offer:
+
+- **System**: your desktop's Qt colours. They are read from the KDE-format
+  `.colors` scheme the desktop points at (Plasma's `kdeglobals`, or the file
+  named in qtengine's configuration), and otherwise from the palette Qt is
+  given by whichever platform theme is loaded (qt6ct, qtengine, Plasma,
+  LXQt, GTK). They are **followed while the app runs**: when the scheme file
+  is rewritten, or Qt reports a new palette, the app restyles without a
+  restart. That is what makes wallpaper-driven desktops work, where matugen
+  or a shell built on it regenerates the colours.
+- **Portal**: follows the desktop portal's appearance settings the way
+  GNOME applications do: light or dark, accent colour and contrast, also
+  while the app runs. This is what the Electron app's "system" theme
+  becomes.
+- **Built-in themes**, beside azmusic's own dark and light: Catppuccin
+  (Latte, Frappé, Macchiato, Mocha), Dracula, Everforest (Dark, Light),
+  Gruvbox (Dark, Light), Kanagawa, Nord, Rosé Pine (Rosé Pine, Moon, Dawn)
+  and Tokyo Night. They are carried over from zx-player's theme files
+  (same author, GPL-3.0-or-later) as ordinary azmusic theme files, and the
+  palettes' own projects and licences, all MIT or MIT/X11, are credited as
+  they are there.
+- **Your own** theme files, reloaded as you save. `inherits` may name
+  `system`, to change single tokens on top of the desktop's colours, and a
+  `.colors` file placed in the themes folder can be picked as a theme.
+
+Only colours are followed. Widget styles (Kvantum, Breeze, Darkly) shape
+Qt Widgets, which azmusic does not use, and libadwaita is a GTK library;
+the Portal theme is how azmusic fits a GNOME desktop.
 
 ## After 1.0
 

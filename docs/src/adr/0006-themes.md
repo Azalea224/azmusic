@@ -27,6 +27,47 @@ Plasma themes can contain code. That is the case against code in themes.
   opt-in setting, because frameless windows on Wayland have known bugs with
   dragging and resizing.
 
+## Amendment, December 2026: themes that follow the desktop
+
+Because the interface draws its own controls from tokens, a desktop's Qt
+theme (qt6ct, Kvantum, qtengine, Plasma) changes nothing in azmusic by
+itself. People who theme their whole desktop, often from the wallpaper
+with matugen, expect an application to follow. This is planned for
+milestone 4.
+
+- The desktop becomes a **source of token values**, not a second styling
+  system. QML still binds only to `Theme`.
+- **System** takes its values from the KDE-format `.colors` scheme the
+  desktop points at (`kdeglobals`, or the file named in qtengine's
+  `config.json`), and otherwise from the palette Qt has been given by the
+  platform theme. A `.colors` file is preferred because it says more than a
+  Qt palette does, such as the colours for errors.
+- **Portal** takes light or dark, the accent and contrast from the desktop
+  portal's appearance settings, on top of the built-in light and dark
+  themes.
+- Both are **followed while the app runs**: the scheme file is watched, and
+  Qt's palette-change and the portal's setting-changed notifications are
+  listened to.
+- Reading and mapping `.colors` files belongs in `azmusic-theme`, next to
+  the `kdeglobals` reader, and is tested against recorded scheme files.
+  Reading Qt's palette belongs in `azmusic-ui-qt`, the only crate that may
+  depend on Qt, which hands plain colours to `azmusic-theme`.
+- `inherits` accepts `system` beside `dark` and `light`, and a `.colors`
+  file in the themes folder can be used as a theme. Both are still data
+  with no code.
+- More themes ship built in (the list is in the roadmap), carried over
+  from zx-player, a GPL-3.0-or-later project by the same author whose
+  themes use the same idea of colour roles. Each becomes an ordinary theme
+  file. The palettes they use belong to other projects, all under MIT or
+  MIT/X11; the themes guide credits each one, as zx-player's does, and the
+  files carry the licence information `reuse lint` needs.
+- There is no theme for one particular shell. A shell that writes a
+  `.colors` scheme for Qt, as Caelestia does for qtengine, is followed by
+  **System**.
+- Only colours are followed. Widget styles do not apply to an interface
+  that does not use Qt Widgets, and following the desktop's fonts and icon
+  theme is not part of this.
+
 ## Consequences
 
 - Installing a stranger's theme cannot harm the user.
