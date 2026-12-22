@@ -517,7 +517,7 @@ impl qobject::PageModel {
 
     /// Follows what the core says changed. A rating is shown on the rows
     /// where they are; anything bigger fetches the page again.
-    fn heard(self: Pin<&mut Self>, event: Event) {
+    fn heard(mut self: Pin<&mut Self>, event: Event) {
         match event {
             Event::Rated { track, status } => {
                 let unliked_here = status != LikeStatus::Liked
@@ -526,7 +526,10 @@ impl qobject::PageModel {
                     // Not fetched again: asked straight after the change,
                     // the service still lists the song, and it would come
                     // back looking liked.
-                    self.dropped(&track);
+                    let before = self.rows.len();
+                    self.as_mut().dropped(&track);
+                    let taken_out = before - self.rows.len();
+                    tracing::info!(taken_out, "a like was taken back on the liked songs");
                 } else {
                     self.rated(&track, status);
                 }

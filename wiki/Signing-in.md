@@ -21,6 +21,11 @@ a file only you can read) and sent only to YouTube Music. **Sign out**
 deletes them. They expire now and then; azmusic then asks you to sign in
 again.
 
+If that happens within hours, the cookies were exported from a browser
+window you went on using: Google replaces a session's cookies while a
+browser has it open, and earlier copies stop working. Log in in a private
+window, export from there, and close the window without logging out.
+
 Reading the cookies straight from a browser is not built yet.
 
 More detail:

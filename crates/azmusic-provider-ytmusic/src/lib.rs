@@ -27,6 +27,7 @@ mod browse;
 mod catalog;
 mod cookies;
 mod listing;
+mod ratings;
 mod request;
 mod ytdlp;
 
@@ -132,6 +133,9 @@ pub struct YtMusicProvider {
     /// What became of the sign-in kept from an earlier run. Held while it
     /// is tried, so two callers do not both try.
     kept: tokio::sync::Mutex<Kept>,
+    /// The ratings made in this session, which outweigh the service's
+    /// lists while those catch up.
+    recent: std::sync::Mutex<ratings::RecentRatings>,
 }
 
 /// What became of the sign-in kept from an earlier run.
@@ -196,6 +200,12 @@ impl YtMusicProvider {
         self
     }
 
+    fn recent(&self) -> std::sync::MutexGuard<'_, ratings::RecentRatings> {
+        self.recent
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
     /// The ids of tracks, checked to be this provider's and well formed.
     fn video_ids<'a>(&self, tracks: &'a [TrackId]) -> Result<Vec<&'a str>> {
         tracks
@@ -227,6 +237,7 @@ impl YtMusicProvider {
             catalog,
             secrets: Arc::new(MemorySecrets::new()),
             kept: tokio::sync::Mutex::new(Kept::Untried),
+            recent: std::sync::Mutex::default(),
         }
     }
 }
@@ -324,6 +335,8 @@ impl Provider for YtMusicProvider {
                 other => other,
             })?;
         *self.kept.lock().await = Kept::Settled;
+        // They were another account's, or a session's long past.
+        self.recent().clear();
         if let Err(error) = self.secrets.save(PROVIDER_ID, &header).await {
             // Signed in all the same, until azmusic closes.
             tracing::warn!(%error, "the sign-in could not be kept for next time");
@@ -334,6 +347,7 @@ impl Provider for YtMusicProvider {
     async fn sign_out(&self) -> Result<()> {
         *self.kept.lock().await = Kept::Settled;
         self.catalog.sign_out();
+        self.recent().clear();
         self.secrets
             .clear(PROVIDER_ID)
             .await
@@ -349,13 +363,36 @@ impl Provider for YtMusicProvider {
     }
 
     async fn library(&self, section: LibrarySection) -> Result<Vec<Item>> {
-        self.catalog.library(&self.id, section).await
+        let mut items = self.catalog.library(&self.id, section).await?;
+        let listed = items.len();
+        let left_out = self
+            .recent()
+            .settle(section, &mut items, std::time::Instant::now());
+        if left_out > 0 {
+            tracing::info!(
+                left_out,
+                "the service still lists songs whose like was taken back here"
+            );
+        }
+        tracing::debug!(?section, listed, shown = items.len(), "read the library");
+        Ok(items)
     }
 
     async fn rate(&self, track: &TrackId, status: LikeStatus) -> Result<()> {
         let ids = self.video_ids(std::slice::from_ref(track))?;
         self.signed_in()?;
-        self.catalog.rate(ids[0], status).await
+        let answer = self.catalog.rate(ids[0], status).await;
+        match &answer {
+            Ok(()) => {
+                tracing::info!(song = ids[0], ?status, "the service took the rating");
+                self.recent()
+                    .remember(ids[0], status, std::time::Instant::now());
+            }
+            Err(error) => {
+                tracing::warn!(song = ids[0], ?status, %error, "the service did not take the rating");
+            }
+        }
+        answer
     }
 
     async fn playlist_add(&self, playlist: &PlaylistId, tracks: &[TrackId]) -> Result<()> {

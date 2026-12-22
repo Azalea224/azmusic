@@ -472,16 +472,27 @@ impl CatalogSource for Catalog {
         let client = ytmapi_rs::YtMusic::from_cookie(cookie_header)
             .await
             .map_err(provider_error)?;
+        // Which way the service says no is worth knowing when a sign-in
+        // that used to work stops: it is all there is to go on, since the
+        // cookies themselves are never logged.
         let reply = client
             .raw_json_query::<Post>(Post::account())
             .await
-            .map_err(provider_error)?;
+            .map_err(provider_error)
+            .inspect_err(|error| {
+                if matches!(error, ProviderError::AuthRequired) {
+                    tracing::info!("the service refused the cookies outright (401)");
+                }
+            })?;
         let account = listing::parse_account(&reply)
             .map_err(|error| match error {
                 ProviderError::AuthRequired => ProviderError::AuthExpired,
                 other => other,
             })?
-            .ok_or(ProviderError::AuthExpired)?;
+            .ok_or_else(|| {
+                tracing::info!("the service answered the cookies as if nobody were signed in");
+                ProviderError::AuthExpired
+            })?;
         self.set_session(Some(Arc::new(Session {
             client,
             account: account.clone(),

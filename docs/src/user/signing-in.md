@@ -48,6 +48,23 @@ Cookies expire, and logging out in the browser ends them at once. azmusic
 then says your sign-in is no longer accepted; sign in again with a fresh
 export.
 
+## If the sign-in stops working after a few hours
+
+Google replaces a session's cookies every so often while a browser has
+that session open, and the copies taken earlier then stop working. So
+cookies exported from the browser window you go on using do not last.
+
+Export them from a session no browser will use again:
+
+1. Open a private window (or a browser profile made for this), and log in
+   to music.youtube.com there.
+2. Export the cookies from that window.
+3. Close the window **without logging out**. Logging out would end the
+   session; closing leaves it alive with azmusic as its only user.
+
+A sign-in made this way keeps working until the cookies expire or you
+end the session from your Google account's list of devices.
+
 Setting `AZMUSIC_SECRETS=file` keeps the cookies in the private file even
 where there is a keyring, and `AZMUSIC_SECRETS=memory` keeps them only
 until azmusic closes.
