@@ -7,7 +7,7 @@
 use std::process::ExitCode;
 use std::sync::Arc;
 
-use azmusic_audio::{AudioEngine, NullEngine};
+use azmusic_audio::{AudioEngine, MpvEngine, MpvOptions, NullEngine};
 use azmusic_core::App;
 use azmusic_provider::Provider;
 use azmusic_provider::testkit::FakeProvider;
@@ -31,6 +31,10 @@ Options:
 Environment:
   AZMUSIC_LOG               Log filter, for example `debug` or
                             `azmusic_core=trace`
+  AZMUSIC_AUDIO_OUTPUT      mpv audio output to use, for example `pipewire`,
+                            `alsa`, or `null` for no sound
+  AZMUSIC_DEMO_AUDIO        With --demo: an audio file or address that every
+                            track plays
   AZMUSIC_QUIT_AFTER_START  Close the window once it has shown. For testing
                             that the interface starts
 ";
@@ -73,6 +77,8 @@ fn main() -> ExitCode {
         }
     };
 
+    // The audio engine must be created before the interface: see
+    // `MpvEngine::new`.
     let (provider, engine) = if demo { demo_backends() } else { backends() };
     let provider_id = provider.id().clone();
     let app = App::new([provider], engine);
@@ -99,15 +105,36 @@ fn main() -> ExitCode {
 fn backends() -> (Arc<dyn Provider>, Arc<dyn AudioEngine>) {
     let resolver = Arc::new(YtDlpResolver::new());
     let provider = Arc::new(YtMusicProvider::new(resolver));
-    // The libmpv engine replaces this in the next step of milestone 1.
-    (provider, Arc::new(NullEngine::new()))
+    (provider, mpv_engine())
 }
 
-/// A made-up catalogue and a silent engine, for working on the interface
-/// with no network and no sound.
+/// A made-up catalogue, for working on the interface with no network.
+///
+/// Silent by default. With `AZMUSIC_DEMO_AUDIO` set to an audio file or
+/// address, every track plays that through the real audio engine.
 fn demo_backends() -> (Arc<dyn Provider>, Arc<dyn AudioEngine>) {
-    let provider = Arc::new(FakeProvider::new().with_generated(10_000));
-    (provider, Arc::new(NullEngine::new()))
+    let provider = FakeProvider::new().with_generated(10_000);
+    match std::env::var("AZMUSIC_DEMO_AUDIO") {
+        Ok(url) if !url.is_empty() => (Arc::new(provider.with_stream_url(url)), mpv_engine()),
+        _ => (Arc::new(provider), Arc::new(NullEngine::new())),
+    }
+}
+
+/// The libmpv engine, or a silent one if mpv cannot start, so the rest of
+/// the application stays usable and the reason is visible.
+fn mpv_engine() -> Arc<dyn AudioEngine> {
+    let options = MpvOptions {
+        audio_output: std::env::var("AZMUSIC_AUDIO_OUTPUT")
+            .ok()
+            .filter(|output| !output.is_empty()),
+    };
+    match MpvEngine::new(&options) {
+        Ok(engine) => Arc::new(engine),
+        Err(error) => {
+            tracing::error!(%error, "could not start the audio engine; there will be no sound");
+            Arc::new(NullEngine::new())
+        }
+    }
 }
 
 fn init_logging() {

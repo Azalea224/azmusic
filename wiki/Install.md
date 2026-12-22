@@ -4,12 +4,12 @@
 
 ## Build from source
 
-You need Rust, Qt 6.8 or newer and a C++ compiler.
+You need Rust, Qt 6.8 or newer, libmpv, a C++ compiler, and yt-dlp to run it.
 
 **Arch**
 
 ```bash
-sudo pacman -S --needed rustup qt6-base qt6-declarative clang
+sudo pacman -S --needed rustup qt6-base qt6-declarative mpv yt-dlp clang
 ```
 
 **Debian 13 / Ubuntu 26.04**
@@ -18,7 +18,7 @@ sudo pacman -S --needed rustup qt6-base qt6-declarative clang
 sudo apt install rustup qt6-base-dev qt6-declarative-dev qt6-declarative-dev-tools \
     qml6-module-qtqml qml6-module-qtqml-workerscript qml6-module-qtquick \
     qml6-module-qtquick-controls qml6-module-qtquick-layouts \
-    qml6-module-qtquick-templates qml6-module-qtquick-window clang
+    qml6-module-qtquick-templates qml6-module-qtquick-window libmpv-dev yt-dlp clang
 ```
 
 Then:

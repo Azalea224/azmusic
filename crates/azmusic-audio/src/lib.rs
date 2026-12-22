@@ -17,6 +17,11 @@ use tokio::sync::broadcast;
 
 pub use null::NullEngine;
 
+#[cfg(feature = "mpv")]
+mod mpv;
+#[cfg(feature = "mpv")]
+pub use mpv::{MpvEngine, MpvOptions};
+
 /// Why the engine could not do what was asked.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum AudioError {

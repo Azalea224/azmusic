@@ -19,11 +19,10 @@ depends=(
   'gcc-libs'
   'glibc'
   'hicolor-icon-theme'
+  'mpv'
   'qt6-base'
   'qt6-declarative'
-  # Added with playback in milestone 1:
-  # 'mpv'
-  # 'yt-dlp'
+  'yt-dlp'
 )
 makedepends=('cargo' 'clang')
 optdepends=('qt6-wayland: run natively on Wayland')

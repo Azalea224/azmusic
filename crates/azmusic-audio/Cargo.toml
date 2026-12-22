@@ -12,7 +12,13 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+# The libmpv engine. Needs libmpv installed. Off by default so the core and
+# its tests build with nothing but Rust.
+mpv = ["dep:libmpv2"]
+
 [dependencies]
 azmusic-provider.workspace = true
+libmpv2 = { workspace = true, optional = true }
 thiserror.workspace = true
 tokio = { workspace = true, features = ["sync"] }

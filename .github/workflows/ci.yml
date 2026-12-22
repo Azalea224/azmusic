@@ -39,6 +39,9 @@ jobs:
       - name: Check formatting
         run: cargo fmt --all --check
 
+      - name: Install libmpv
+        run: sudo apt-get update && sudo apt-get install --yes --no-install-recommends libmpv-dev
+
       - name: Install Qt
         uses: jurplel/install-qt-action@b344308e4483fc892e0d27b3cd1b173ebdd95f06 # v4.5.0
         with:

@@ -28,17 +28,18 @@ the [parity checklist](docs/src/contributing/parity.md).
 ## Build and run
 
 You need Rust (the version in `rust-toolchain.toml`, installed automatically
-by `rustup`), Qt 6.8 or newer with Qt Quick, and a C++ compiler.
+by `rustup`), Qt 6.8 or newer with Qt Quick, libmpv, a C++ compiler, and
+yt-dlp to run it.
 
 ```bash
 # Arch
-sudo pacman -S --needed rustup qt6-base qt6-declarative clang
+sudo pacman -S --needed rustup qt6-base qt6-declarative mpv yt-dlp clang
 
 # Debian 13 / Ubuntu 26.04
 sudo apt install rustup qt6-base-dev qt6-declarative-dev qt6-declarative-dev-tools \
     qml6-module-qtqml qml6-module-qtqml-workerscript qml6-module-qtquick \
     qml6-module-qtquick-controls qml6-module-qtquick-layouts \
-    qml6-module-qtquick-templates qml6-module-qtquick-window clang
+    qml6-module-qtquick-templates qml6-module-qtquick-window libmpv-dev yt-dlp clang
 
 cargo run
 ```

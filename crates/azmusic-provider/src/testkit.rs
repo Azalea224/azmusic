@@ -25,6 +25,8 @@ use crate::{
 pub struct FakeProvider {
     id: ProviderId,
     tracks: Vec<Track>,
+    /// When set, every track plays this instead of a `fake://` address.
+    stream_url: Option<String>,
 }
 
 impl FakeProvider {
@@ -53,7 +55,20 @@ impl FakeProvider {
             like: LikeStatus::Indifferent,
         })
         .collect();
-        Self { id, tracks }
+        Self {
+            id,
+            tracks,
+            stream_url: None,
+        }
+    }
+
+    /// Makes every track play `url`, so a real audio engine has something
+    /// to play. Without this, tracks resolve to `fake://` addresses that
+    /// only a test engine accepts.
+    #[must_use]
+    pub fn with_stream_url(mut self, url: impl Into<String>) -> Self {
+        self.stream_url = Some(url.into());
+        self
     }
 
     /// Adds `count` generated tracks to the catalogue, all matching the
@@ -114,10 +129,11 @@ impl Provider for FakeProvider {
 
     async fn playback(&self, track: &TrackId) -> Result<Playback> {
         self.track(track).await?;
-        Ok(Playback::Stream(StreamDescriptor::from_url(format!(
-            "fake://{}",
-            track.raw()
-        ))))
+        let url = match &self.stream_url {
+            Some(url) => url.clone(),
+            None => format!("fake://{}", track.raw()),
+        };
+        Ok(Playback::Stream(StreamDescriptor::from_url(url)))
     }
 
     async fn search(&self, query: &SearchQuery) -> Result<SearchResults> {

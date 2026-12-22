@@ -1,0 +1,4 @@
+# Clippy settings. The lints themselves are chosen in Cargo.toml.
+
+# Tests may unwrap: a panic is how a test fails.
+allow-unwrap-in-tests = true

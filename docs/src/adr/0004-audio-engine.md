@@ -1,6 +1,6 @@
 # 4. libmpv for audio
 
-**Status:** Accepted, December 2026. The integration lands in milestone 1.
+**Status:** Accepted, December 2026. Implemented in milestone 1.
 
 ## Context
 
@@ -29,3 +29,8 @@ for tests and CI.
 - Video later means rendering mpv's output into a Qt Quick item, which needs
   C++ in the interface crate.
 - The core never names mpv, so the engine can be replaced behind the trait.
+- mpv requires the C numeric locale, which Qt changes at start-up. The
+  engine is therefore created before the interface, and the interface sets
+  the numeric locale back. Both places are commented.
+- The engine is an optional feature of `azmusic-audio`, so the core and its
+  tests still build with nothing but Rust.

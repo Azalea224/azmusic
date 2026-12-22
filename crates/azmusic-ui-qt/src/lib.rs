@@ -37,6 +37,22 @@ pub const QUIT_AFTER_START_ENV: &str = "AZMUSIC_QUIT_AFTER_START";
 /// Where the QML entry point is bundled inside the executable.
 const MAIN_QML: &str = "qrc:/qt/qml/io/github/azalea224/azmusic/qml/Main.qml";
 
+/// Puts the C library's number formatting back to the `C` locale.
+///
+/// Qt switches the whole process to the user's locale when the application
+/// object is created. libmpv, which shares the process, needs numbers
+/// formatted the `C` way and documents that embedders must do this. Qt's
+/// own number formatting goes through `QLocale` and is not affected.
+#[allow(unsafe_code)]
+fn keep_c_numeric_locale() {
+    // SAFETY: called once on the main thread before any other thread
+    // formats numbers through the C library; the argument is a valid,
+    // NUL-terminated string.
+    unsafe {
+        libc::setlocale(libc::LC_NUMERIC, c"C".as_ptr());
+    }
+}
+
 /// Opens the main window and runs until the user quits. Returns the process
 /// exit code, which is 1 if the interface could not be loaded.
 ///
@@ -54,6 +70,7 @@ pub fn run(context: Context) -> i32 {
             .set_organization_domain(&QString::from("azalea224.github.io"));
         QGuiApplication::set_desktop_file_name(&QString::from(APP_ID));
     }
+    keep_c_numeric_locale();
 
     // Without this check a QML error would leave the process running with
     // no window, which looks like a hang.

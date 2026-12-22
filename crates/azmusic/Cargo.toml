@@ -13,7 +13,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
-azmusic-audio.workspace = true
+azmusic-audio = { workspace = true, features = ["mpv"] }
 azmusic-core.workspace = true
 azmusic-integrations.workspace = true
 # `testkit` provides the made-up catalogue behind `--demo`.

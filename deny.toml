@@ -28,6 +28,17 @@ allow = [
 ]
 confidence-threshold = 0.9
 
+# libmpv itself is LGPL-2.1-or-later, and so are these bindings to it. The
+# LGPL allows use under the GPL, so this is compatible; it is listed per
+# crate so that an LGPL dependency is always a deliberate choice.
+[[licenses.exceptions]]
+crate = "libmpv2"
+allow = ["LGPL-2.1"]
+
+[[licenses.exceptions]]
+crate = "libmpv2-sys"
+allow = ["LGPL-2.1"]
+
 [bans]
 multiple-versions = "warn"
 wildcards = "deny"

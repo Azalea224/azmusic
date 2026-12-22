@@ -40,7 +40,7 @@ smoke:
 test:
     cargo test --workspace
 
-# Tests for the crates that do not need Qt.
+# Tests for the crates that need neither Qt nor libmpv.
 test-core:
     cargo test --workspace --exclude azmusic-ui-qt --exclude azmusic
 

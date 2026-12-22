@@ -47,7 +47,7 @@ azmusic-plugin-sdk ──► azmusic-plugin-api
 | `azmusic-model` | Tracks, albums, artists, playlists, lyrics, namespaced ids | Nothing else |
 | `azmusic-provider` | The `Provider` and `StreamResolver` traits, capabilities, errors, a fake provider and the conformance suite | model |
 | `azmusic-provider-ytmusic` | The YouTube Music provider and the yt-dlp resolver | provider, model |
-| `azmusic-audio` | The `AudioEngine` trait; a silent engine for tests; libmpv from milestone 1 | provider (for the stream type) |
+| `azmusic-audio` | The `AudioEngine` trait; the libmpv engine (feature `mpv`); a silent engine for tests | provider (for the stream type) |
 | `azmusic-core` | The `App` API, the queue, player state, settings | model, provider, audio |
 | `azmusic-theme` | Design tokens, theme files, KDE accent detection | Nothing else |
 | `azmusic-plugin-api` | The plugin API as a WIT file | Nothing else |

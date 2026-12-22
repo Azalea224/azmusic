@@ -11,6 +11,7 @@ no display and no audio device, so they run anywhere in seconds.
 | The core's behaviour | Against the fake provider and the silent audio engine | `azmusic-core/src/app.rs` |
 | Every provider | The shared conformance suite | `azmusic_provider::testkit::check_conformance` |
 | Parsing a service's responses | Recorded samples checked in as fixtures | In the provider crate |
+| The audio engine | Plays a generated tone through libmpv with a null output, and over HTTP from a local server | `azmusic-audio/src/mpv.rs` |
 | The interface loads at all | `just smoke`: starts the app with no display and closes it | `azmusic-ui-qt` |
 | The interface's behaviour | Qt Quick Test, run headless | From milestone 1 |
 | The plugin host | Small fixture components | From milestone 5 |

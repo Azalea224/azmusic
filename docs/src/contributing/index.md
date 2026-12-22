@@ -10,7 +10,9 @@ at the top of the repository. This chapter adds detail.
 |---|---|---|
 | Rust | The one in `rust-toolchain.toml`; `rustup` installs it for you | Everything |
 | Qt | 6.8 or newer, with Qt Quick and Qt Quick Controls | The interface crate and the executable |
+| libmpv | 0.35 or newer (client API 2) | The audio engine, and so the executable |
 | A C++ compiler | Any recent GCC or Clang | Compiling the generated Qt glue |
+| yt-dlp | Recent | Finding streams when you run the app against YouTube Music |
 | `just` | Any | Optional task shortcuts |
 
 Packages for common distributions are listed in the
@@ -38,8 +40,9 @@ It explains what each crate is for and the rules that keep them apart.
 
 ## Working without Qt
 
-Only `azmusic-ui-qt` and the `azmusic` executable need Qt. Everything else
-builds and tests on a machine with nothing but Rust:
+Only `azmusic-ui-qt` and the `azmusic` executable need Qt, and only the
+executable and the `mpv` feature of `azmusic-audio` need libmpv. Everything
+else builds and tests on a machine with nothing but Rust:
 
 ```bash
 just test-core
