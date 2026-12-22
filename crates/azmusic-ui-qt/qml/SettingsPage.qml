@@ -1,0 +1,428 @@
+// SPDX-FileCopyrightText: 2026 Azalea224 and azmusic contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// The settings: how azmusic looks, how its window behaves and what plays
+// when the queue ends.
+//
+// Nothing here keeps a setting. Each control shows what `Theme` or
+// `Preferences` says and asks them for a change, which goes to the core
+// and comes back to every part of the interface.
+
+import QtQuick
+import QtQuick.Controls.Basic
+import QtQuick.Layouts
+import io.github.azalea224.azmusic
+
+Item {
+    id: page
+
+    // The name of a group of settings.
+    component Heading: Label {
+        Layout.fillWidth: true
+        Layout.topMargin: Theme.spacing * 2
+        color: Theme.text
+        font.pixelSize: Theme.baseSize * 1.3
+        font.weight: Font.DemiBold
+        Accessible.role: Accessible.Heading
+    }
+
+    // The name of one setting.
+    component Name: Label {
+        Layout.fillWidth: true
+        Layout.topMargin: Theme.spacing
+        color: Theme.text
+        font.weight: Font.DemiBold
+    }
+
+    // A sentence about a setting.
+    component Hint: Label {
+        Layout.fillWidth: true
+        color: Theme.textMuted
+        wrapMode: Text.WordWrap
+    }
+
+    Flickable {
+        id: scroll
+
+        anchors.fill: parent
+        contentWidth: width
+        contentHeight: content.implicitHeight + Theme.spacing * 6
+        clip: true
+        boundsBehavior: Flickable.StopAtBounds
+
+        ScrollBar.vertical: ScrollBar {
+            policy: ScrollBar.AsNeeded
+        }
+
+        WheelScroll {
+            view: scroll
+        }
+
+        ColumnLayout {
+            id: content
+
+            x: Theme.spacing * 3
+            y: Theme.spacing * 3
+            width: Math.min(scroll.width - Theme.spacing * 6, Theme.baseSize * 64)
+            spacing: Theme.spacing
+
+            Label {
+                Layout.fillWidth: true
+                text: qsTr("Settings")
+                color: Theme.text
+                font.pixelSize: Theme.baseSize * 1.8
+                font.weight: Font.DemiBold
+                Accessible.role: Accessible.Heading
+            }
+
+            Heading {
+                text: qsTr("Appearance")
+            }
+
+            Name {
+                text: qsTr("Theme")
+            }
+
+            Hint {
+                text: qsTr("System follows your desktop's Qt colours and Portal follows its light or dark setting, both as they change.")
+            }
+
+            Flow {
+                Layout.fillWidth: true
+                spacing: Theme.spacing
+
+                Repeater {
+                    model: Theme.themeIds
+
+                    // One theme, drawn in its own colours.
+                    AbstractButton {
+                        id: card
+
+                        required property int index
+                        required property string modelData
+
+                        readonly property string name: Theme.themeNames[card.index] ?? ""
+                        // Background, panel, accent and text; empty for
+                        // a file that cannot be used.
+                        readonly property var look: (Theme.themeLooks[card.index] ?? "").split(" ")
+                        readonly property bool usable: card.look.length === 4
+                        readonly property bool chosen: Theme.themeId === card.modelData
+
+                        width: Theme.baseSize * 12
+                        height: Theme.baseSize * 4.4
+                        text: card.name
+                        Accessible.role: Accessible.RadioButton
+                        Accessible.checked: card.chosen
+                        onClicked: Theme.chooseTheme(card.modelData)
+
+                        background: Rectangle {
+                            radius: Theme.radius
+                            color: card.usable ? card.look[0] : Theme.surface
+                            border.width: card.chosen || card.visualFocus ? 3 : 1
+                            border.color: card.chosen ? Theme.accent : card.visualFocus ? Theme.text : Theme.border
+                        }
+
+                        contentItem: Item {
+                            // The theme's panel colour, as the sidebar
+                            // would show it.
+                            Rectangle {
+                                x: 4
+                                y: 4
+                                width: parent.width * 0.22
+                                height: parent.height - 8
+                                radius: Math.max(0, Theme.radius - 3)
+                                visible: card.usable
+                                color: card.usable ? card.look[1] : "transparent"
+                            }
+
+                            Label {
+                                anchors.left: parent.left
+                                anchors.right: dot.left
+                                anchors.verticalCenter: parent.verticalCenter
+                                anchors.leftMargin: parent.width * 0.22 + Theme.spacing * 1.5
+                                anchors.rightMargin: Theme.spacing / 2
+                                text: card.name
+                                color: card.usable ? card.look[3] : Theme.danger
+                                elide: Text.ElideRight
+                                maximumLineCount: 2
+                                wrapMode: Text.WordWrap
+                                font.pixelSize: Theme.baseSize * 0.95
+                            }
+
+                            Rectangle {
+                                id: dot
+
+                                anchors.right: parent.right
+                                anchors.verticalCenter: parent.verticalCenter
+                                anchors.rightMargin: Theme.spacing * 1.25
+                                width: Theme.baseSize
+                                height: width
+                                radius: width / 2
+                                visible: card.usable
+                                color: card.usable ? card.look[2] : "transparent"
+                            }
+                        }
+                    }
+                }
+            }
+
+            Hint {
+                visible: Theme.problem.length > 0
+                text: qsTr("This theme cannot be used, so the dark theme is shown: %1").arg(Theme.problem)
+                color: Theme.danger
+            }
+
+            Hint {
+                visible: Theme.themesFolder.length > 0
+                text: qsTr("Your own theme files and .colors schemes go in %1 and are read again as you save them.").arg(Theme.themesFolder)
+            }
+
+            Name {
+                text: qsTr("Accent colour")
+            }
+
+            Flow {
+                Layout.fillWidth: true
+                spacing: Theme.spacing
+
+                PageButton {
+                    text: qsTr("The theme's")
+                    primary: Theme.accentSource === "theme"
+                    onClicked: Theme.chooseAccent("theme", "")
+                }
+
+                PageButton {
+                    text: qsTr("Custom")
+                    primary: Theme.accentSource === "custom"
+                    onClicked: Theme.chooseAccent("custom", Theme.customAccent)
+                }
+
+                PageButton {
+                    visible: Theme.kdeAccent.length > 0
+                    text: qsTr("KDE Plasma's")
+                    primary: Theme.accentSource === "kde"
+                    onClicked: Theme.chooseAccent("kde", "")
+                }
+
+                PageButton {
+                    visible: Theme.portalAccent.length > 0
+                    text: qsTr("The desktop's")
+                    primary: Theme.accentSource === "portal"
+                    onClicked: Theme.chooseAccent("portal", "")
+                }
+            }
+
+            // The accents the theme suggests, and one of the user's own.
+            Flow {
+                Layout.fillWidth: true
+                spacing: Theme.spacing
+
+                Repeater {
+                    model: Theme.accentColors
+
+                    AbstractButton {
+                        id: swatch
+
+                        required property int index
+                        required property string modelData
+
+                        readonly property bool chosen: Theme.accentSource === "custom" && Theme.customAccent === swatch.modelData
+
+                        width: Theme.baseSize * 2.2
+                        height: width
+                        text: Theme.accentNames[swatch.index] ?? ""
+                        Accessible.role: Accessible.RadioButton
+                        Accessible.checked: swatch.chosen
+                        ToolTip.visible: swatch.hovered
+                        ToolTip.delay: 600
+                        ToolTip.text: swatch.text
+                        onClicked: Theme.chooseAccent("custom", swatch.modelData)
+
+                        contentItem: Item {}
+
+                        background: Rectangle {
+                            radius: width / 2
+                            color: swatch.modelData
+                            border.width: swatch.chosen || swatch.visualFocus ? 3 : 0
+                            border.color: Theme.text
+                        }
+                    }
+                }
+
+                TextField {
+                    id: hex
+
+                    // Set when what was typed is not a colour.
+                    property bool refused: false
+
+                    visible: Theme.accentSource === "custom"
+                    implicitWidth: Theme.baseSize * 8
+                    implicitHeight: Theme.baseSize * 2.2
+                    leftPadding: Theme.spacing * 1.5
+                    rightPadding: Theme.spacing * 1.5
+                    color: Theme.text
+                    selectionColor: Theme.accent
+                    selectedTextColor: Theme.accentText
+                    placeholderText: qsTr("#rrggbb")
+                    placeholderTextColor: Theme.textMuted
+                    maximumLength: 7
+                    Accessible.name: qsTr("Custom accent colour")
+                    onEditingFinished: hex.refused = !Theme.chooseAccent("custom", hex.text)
+                    onTextEdited: hex.refused = false
+
+                    // Follow the setting, which the edit above changes by
+                    // way of the core.
+                    Binding {
+                        hex.text: Theme.customAccent
+                        when: !hex.activeFocus
+                    }
+
+                    background: Rectangle {
+                        radius: Theme.radius
+                        color: Theme.surface
+                        border.width: hex.activeFocus ? 2 : 1
+                        border.color: hex.refused ? Theme.danger : hex.activeFocus ? Theme.accent : Theme.border
+                    }
+                }
+            }
+
+            Name {
+                text: qsTr("Text size")
+            }
+
+            Flow {
+                Layout.fillWidth: true
+                spacing: Theme.spacing
+
+                Repeater {
+                    model: [
+                        {
+                            "name": "small",
+                            "text": qsTr("Small")
+                        },
+                        {
+                            "name": "medium",
+                            "text": qsTr("Medium")
+                        },
+                        {
+                            "name": "large",
+                            "text": qsTr("Large")
+                        }
+                    ]
+
+                    PageButton {
+                        required property var modelData
+
+                        text: modelData.text
+                        primary: Theme.fontSize === modelData.name
+                        onClicked: Theme.chooseFontSize(modelData.name)
+                    }
+                }
+            }
+
+            Heading {
+                text: qsTr("Window")
+            }
+
+            ThemedSwitch {
+                id: closeToTray
+
+                Layout.fillWidth: true
+                leftPadding: 0
+                text: qsTr("Keep playing in the tray when the window is closed")
+                onToggled: Preferences.chooseCloseToTray(checked)
+
+                Binding {
+                    closeToTray.checked: Preferences.closeToTray
+                }
+            }
+
+            ThemedSwitch {
+                id: startMinimized
+
+                Layout.fillWidth: true
+                leftPadding: 0
+                text: qsTr("Start hidden in the tray")
+                onToggled: Preferences.chooseStartMinimized(checked)
+
+                Binding {
+                    startMinimized.checked: Preferences.startMinimized
+                }
+            }
+
+            Hint {
+                visible: !App.trayPresent
+                text: qsTr("This desktop is showing no tray at the moment, so the window always opens and closing it quits.")
+            }
+
+            Heading {
+                text: qsTr("Playback")
+            }
+
+            ThemedSwitch {
+                id: autoplay
+
+                Layout.fillWidth: true
+                leftPadding: 0
+                text: qsTr("Carry on with similar music when the queue ends")
+                onToggled: Preferences.chooseAutoplay(checked)
+
+                Binding {
+                    autoplay.checked: Preferences.autoplay
+                }
+            }
+
+            Heading {
+                visible: Preferences.oldSettingsFound
+                text: qsTr("Coming from the Electron app")
+            }
+
+            Hint {
+                visible: Preferences.oldSettingsFound
+                text: qsTr("The settings of YouTube Music Desktop Client are on this computer. Importing them replaces the settings above, apart from the volume, speed and autoplay.")
+            }
+
+            PageButton {
+                visible: Preferences.oldSettingsFound
+                text: Preferences.imported ? qsTr("Import again") : qsTr("Import its settings")
+                onClicked: Preferences.importOldSettings()
+            }
+
+            Hint {
+                visible: Preferences.imported
+                text: Preferences.importNotes.length > 0 ? qsTr("Imported. What did not carry over:") : qsTr("Imported. Everything carried over.")
+                color: Theme.text
+            }
+
+            Repeater {
+                model: Preferences.imported ? Preferences.importNotes : []
+
+                Hint {
+                    required property string modelData
+
+                    text: modelData
+                }
+            }
+
+            Hint {
+                visible: Preferences.importError.length > 0
+                text: Preferences.importError
+                color: Theme.danger
+            }
+
+            Heading {
+                text: qsTr("About")
+            }
+
+            Hint {
+                text: qsTr("%1 %2").arg(App.name).arg(App.version)
+                color: Theme.text
+            }
+
+            Hint {
+                visible: Preferences.settingsFile.length > 0
+                text: qsTr("Settings are kept in %1").arg(Preferences.settingsFile)
+            }
+        }
+    }
+}

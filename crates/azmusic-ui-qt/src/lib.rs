@@ -20,8 +20,10 @@ mod format;
 mod items;
 pub mod pages;
 pub mod player;
+pub mod preferences;
 pub mod queue;
 pub mod search;
+pub mod theme;
 
 pub use context::Context;
 

@@ -1,0 +1,51 @@
+# Dracula: a built-in theme. The colours are the Dracula palette's; see
+# the theme guide for who made it and under which licence.
+name = "Dracula"
+scheme = "dark"
+
+[palette]
+background = "#282a36"
+surface = "#21222c"
+surface_raised = "#343746"
+border = "#44475a"
+text = "#f8f8f2"
+text_muted = "#c5c8d6"
+accent = "#bd93f9"
+on_accent = "#191a21"
+danger = "#ff5555"
+
+[typography]
+family = ""
+base_size = 14
+
+[shape]
+radius = 8
+spacing = 8
+
+[[accents]]
+name = "Purple"
+color = "#bd93f9"
+
+[[accents]]
+name = "Pink"
+color = "#ff79c6"
+
+[[accents]]
+name = "Cyan"
+color = "#8be9fd"
+
+[[accents]]
+name = "Green"
+color = "#50fa7b"
+
+[[accents]]
+name = "Orange"
+color = "#ffb86c"
+
+[[accents]]
+name = "Yellow"
+color = "#f1fa8c"
+
+[[accents]]
+name = "Red"
+color = "#ff5555"

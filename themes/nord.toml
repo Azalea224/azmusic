@@ -1,0 +1,55 @@
+# Nord: a built-in theme. The colours are the Nord palette's; see
+# the theme guide for who made it and under which licence.
+name = "Nord"
+scheme = "dark"
+
+[palette]
+background = "#3b4252"
+surface = "#2e3440"
+surface_raised = "#434c5e"
+border = "#4c566a"
+text = "#eceff4"
+text_muted = "#d8dee9"
+accent = "#88c0d0"
+on_accent = "#2e3440"
+danger = "#bf616a"
+
+[typography]
+family = ""
+base_size = 14
+
+[shape]
+radius = 8
+spacing = 8
+
+[[accents]]
+name = "Frost"
+color = "#88c0d0"
+
+[[accents]]
+name = "Teal"
+color = "#8fbcbb"
+
+[[accents]]
+name = "Blue"
+color = "#81a1c1"
+
+[[accents]]
+name = "Green"
+color = "#a3be8c"
+
+[[accents]]
+name = "Yellow"
+color = "#ebcb8b"
+
+[[accents]]
+name = "Orange"
+color = "#d08770"
+
+[[accents]]
+name = "Purple"
+color = "#b48ead"
+
+[[accents]]
+name = "Red"
+color = "#bf616a"

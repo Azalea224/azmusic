@@ -18,6 +18,7 @@ use azmusic_provider::{
 };
 use tokio::sync::broadcast;
 
+use crate::settings::{Appearance, General};
 use crate::streams::{Kept, Streams};
 use crate::{Queue, RepeatMode, Settings};
 
@@ -156,6 +157,16 @@ pub enum Command {
     /// Turn autoplay on or off: whether the queue carries on with similar
     /// tracks when it reaches its last one.
     SetAutoplay(bool),
+    /// Change how the window and start-up behave. Listeners hear
+    /// [`Event::SettingsChanged`], as for every setting.
+    SetGeneral(General),
+    /// Change the theme, the accent or the text size. The core only keeps
+    /// these; the interface is what draws with them.
+    SetAppearance(Appearance),
+    /// Take up settings read from somewhere else, such as the application
+    /// this one replaces: everything but the playback settings, which stay
+    /// as they are.
+    ImportSettings(Box<Settings>),
     /// Says whether a tray icon is on show. Sent by the tray, so the window
     /// knows whether hiding itself would leave the user a way back.
     SetTrayPresent(bool),
@@ -167,6 +178,9 @@ pub enum Command {
     /// otherwise: what a click on the tray icon does. The interface hears
     /// it as [`Event::ToggleWindowRequested`].
     ToggleWindow,
+    /// Bring the window to the front with the settings on show. The
+    /// interface hears it as [`Event::ShowSettingsRequested`].
+    ShowSettings,
     /// Close the application. The interface hears it as
     /// [`Event::QuitRequested`].
     Quit,
@@ -226,6 +240,8 @@ pub enum Event {
     /// A client asked for the window to be hidden if it is in front and
     /// brought to the front if it is not.
     ToggleWindowRequested,
+    /// A client asked for the settings to be shown.
+    ShowSettingsRequested,
     /// A client asked for the application to close.
     QuitRequested,
     /// A setting changed. Read the new values with [`App::settings`].
@@ -366,6 +382,23 @@ impl App {
         state.volume = volume;
         state.speed = speed;
         state.settings = settings;
+    }
+
+    /// Changes settings that only have to be kept, and tells listeners if
+    /// anything is different afterwards.
+    fn change_settings(&self, change: impl FnOnce(&mut Settings)) {
+        let changed = {
+            let mut state = self.lock();
+            let mut settings = state.settings.clone();
+            change(&mut settings);
+            let settings = settings.sanitised();
+            let changed = settings != state.settings;
+            state.settings = settings;
+            changed
+        };
+        if changed {
+            self.emit(Event::SettingsChanged);
+        }
     }
 
     /// The settings as they stand.
@@ -687,6 +720,26 @@ impl App {
                 self.lock().settings.playback.autoplay = autoplay;
                 self.emit(Event::SettingsChanged);
                 self.request_extension(false, Then::Nothing);
+                Ok(())
+            }
+            Command::SetGeneral(general) => {
+                self.change_settings(|settings| settings.general = general);
+                Ok(())
+            }
+            Command::SetAppearance(appearance) => {
+                self.change_settings(|settings| settings.appearance = appearance);
+                Ok(())
+            }
+            Command::ImportSettings(imported) => {
+                self.change_settings(|settings| {
+                    let playback = settings.playback.clone();
+                    *settings = *imported;
+                    settings.playback = playback;
+                });
+                Ok(())
+            }
+            Command::ShowSettings => {
+                self.emit(Event::ShowSettingsRequested);
                 Ok(())
             }
             Command::SetTrayPresent(present) => {
@@ -1874,6 +1927,74 @@ mod tests {
             }
         }
         assert_eq!(changes, 3);
+    }
+
+    #[tokio::test]
+    async fn settings_that_are_only_kept_are_changed_by_command() {
+        use crate::settings::{AccentSource, FontSize};
+
+        let fx = Fixture::new();
+        let mut events = fx.app.subscribe();
+        fx.app.dispatch(Command::SetVolume(0.4)).await.expect("set");
+
+        let mut appearance = fx.app.settings().appearance;
+        appearance.theme = "  nord ".to_owned();
+        appearance.accent_source = AccentSource::Custom;
+        appearance.accent_color = "not a colour".to_owned();
+        appearance.font_size = FontSize::Large;
+        fx.app
+            .dispatch(Command::SetAppearance(appearance.clone()))
+            .await
+            .expect("set");
+        let kept = fx.app.settings().appearance;
+        assert_eq!(kept.theme, "nord");
+        assert_eq!(kept.accent_color, "#b0b0b0");
+        assert_eq!(kept.font_size, FontSize::Large);
+
+        let mut general = fx.app.settings().general;
+        general.minimize_to_tray = false;
+        fx.app
+            .dispatch(Command::SetGeneral(general))
+            .await
+            .expect("set");
+        assert!(!fx.app.settings().general.minimize_to_tray);
+
+        // Telling it what it already has is not a change.
+        let changes = |events: &mut broadcast::Receiver<Event>| {
+            let mut count = 0;
+            while let Ok(event) = events.try_recv() {
+                if event == Event::SettingsChanged {
+                    count += 1;
+                }
+            }
+            count
+        };
+        assert_eq!(changes(&mut events), 3);
+        fx.app
+            .dispatch(Command::SetAppearance(kept))
+            .await
+            .expect("set");
+        assert_eq!(changes(&mut events), 0);
+
+        // An import leaves the playback settings alone.
+        let mut imported = Settings::default();
+        imported.general.start_minimized = true;
+        imported.playback.volume = 1.0;
+        fx.app
+            .dispatch(Command::ImportSettings(Box::new(imported)))
+            .await
+            .expect("imported");
+        let settings = fx.app.settings();
+        assert!(settings.general.start_minimized);
+        assert_eq!(settings.playback.volume, 0.4);
+        assert_eq!(settings.appearance.theme, "system");
+
+        fx.app.dispatch(Command::ShowSettings).await.expect("asked");
+        let mut asked = false;
+        while let Ok(event) = events.try_recv() {
+            asked |= event == Event::ShowSettingsRequested;
+        }
+        assert!(asked);
     }
 
     #[tokio::test]

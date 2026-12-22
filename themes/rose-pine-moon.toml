@@ -1,0 +1,47 @@
+# Rosé Pine Moon: a built-in theme. The colours are the Rosé Pine palette's; see
+# the theme guide for who made it and under which licence.
+name = "Rosé Pine Moon"
+scheme = "dark"
+
+[palette]
+background = "#393552"
+surface = "#2a273f"
+surface_raised = "#44415a"
+border = "#56526e"
+text = "#e0def4"
+text_muted = "#908caa"
+accent = "#c4a7e7"
+on_accent = "#232136"
+danger = "#eb6f92"
+
+[typography]
+family = ""
+base_size = 14
+
+[shape]
+radius = 8
+spacing = 8
+
+[[accents]]
+name = "Iris"
+color = "#c4a7e7"
+
+[[accents]]
+name = "Foam"
+color = "#9ccfd8"
+
+[[accents]]
+name = "Rose"
+color = "#ea9a97"
+
+[[accents]]
+name = "Gold"
+color = "#f6c177"
+
+[[accents]]
+name = "Love"
+color = "#eb6f92"
+
+[[accents]]
+name = "Pine"
+color = "#3e8fb0"

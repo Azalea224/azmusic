@@ -1,0 +1,47 @@
+# Rosé Pine Dawn: a built-in theme. The colours are the Rosé Pine palette's; see
+# the theme guide for who made it and under which licence.
+name = "Rosé Pine Dawn"
+scheme = "light"
+
+[palette]
+background = "#fffaf3"
+surface = "#f2e9e1"
+surface_raised = "#dfdad9"
+border = "#9893a5"
+text = "#575279"
+text_muted = "#6e6a86"
+accent = "#907aa9"
+on_accent = "#101010"
+danger = "#b4637a"
+
+[typography]
+family = ""
+base_size = 14
+
+[shape]
+radius = 8
+spacing = 8
+
+[[accents]]
+name = "Iris"
+color = "#907aa9"
+
+[[accents]]
+name = "Foam"
+color = "#56949f"
+
+[[accents]]
+name = "Rose"
+color = "#d7827e"
+
+[[accents]]
+name = "Gold"
+color = "#ea9d34"
+
+[[accents]]
+name = "Love"
+color = "#b4637a"
+
+[[accents]]
+name = "Pine"
+color = "#286983"

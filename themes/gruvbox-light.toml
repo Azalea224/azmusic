@@ -1,0 +1,51 @@
+# Gruvbox Light: a built-in theme. The colours are the Gruvbox palette's; see
+# the theme guide for who made it and under which licence.
+name = "Gruvbox Light"
+scheme = "light"
+
+[palette]
+background = "#fbf1c7"
+surface = "#ebdbb2"
+surface_raised = "#d5c4a1"
+border = "#a89984"
+text = "#3c3836"
+text_muted = "#504945"
+accent = "#af3a03"
+on_accent = "#fbf1c7"
+danger = "#9d0006"
+
+[typography]
+family = ""
+base_size = 14
+
+[shape]
+radius = 8
+spacing = 8
+
+[[accents]]
+name = "Orange"
+color = "#af3a03"
+
+[[accents]]
+name = "Yellow"
+color = "#b57614"
+
+[[accents]]
+name = "Green"
+color = "#79740e"
+
+[[accents]]
+name = "Aqua"
+color = "#427b58"
+
+[[accents]]
+name = "Blue"
+color = "#076678"
+
+[[accents]]
+name = "Purple"
+color = "#8f3f71"
+
+[[accents]]
+name = "Red"
+color = "#9d0006"

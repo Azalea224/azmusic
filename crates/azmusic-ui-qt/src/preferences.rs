@@ -1,0 +1,232 @@
+// SPDX-FileCopyrightText: 2026 Azalea224 and azmusic contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! The settings the settings page shows, other than the theme's, which
+//! `Theme` has. The core keeps them; this passes changes on and follows.
+
+// The CXX bridge declares foreign C++ types, which needs `unsafe` blocks.
+#![allow(unsafe_code)]
+// The signal types the bridge generates have no `Debug`.
+#![allow(missing_debug_implementations)]
+
+use std::path::PathBuf;
+use std::pin::Pin;
+
+use azmusic_core::settings::legacy;
+use azmusic_core::{Command, Event, Settings, SettingsFile};
+use cxx_qt::{CxxQtType, Threading};
+use cxx_qt_lib::{QList, QString, QStringList};
+use tokio::sync::broadcast::error::RecvError;
+
+use crate::context::{self, Context};
+
+/// Where the application this one replaces kept its settings, under the
+/// user's configuration directory.
+const OLD_SETTINGS: &str = "youtube-music-client/settings.json";
+
+#[cxx_qt::bridge]
+pub mod qobject {
+    unsafe extern "C++" {
+        include!("cxx-qt-lib/qstring.h");
+        /// Qt's string type.
+        type QString = cxx_qt_lib::QString;
+        include!("cxx-qt-lib/qstringlist.h");
+        /// Qt's list of strings.
+        type QStringList = cxx_qt_lib::QStringList;
+    }
+
+    extern "RustQt" {
+        /// The user's settings. QML reaches it as the singleton
+        /// `Preferences`.
+        ///
+        /// `settingsFile` is where they are kept. `oldSettingsFound` says
+        /// whether the settings of the application this one replaces are
+        /// there to import; after an import `imported` is set and
+        /// `importNotes` lists what did not carry over, or `importError`
+        /// says why it failed.
+        #[qobject]
+        #[qml_element = "Preferences"]
+        #[qml_singleton]
+        #[qproperty(bool, start_minimized, cxx_name = "startMinimized")]
+        #[qproperty(bool, close_to_tray, cxx_name = "closeToTray")]
+        #[qproperty(bool, autoplay)]
+        #[qproperty(QString, settings_file, cxx_name = "settingsFile")]
+        #[qproperty(bool, old_settings_found, cxx_name = "oldSettingsFound")]
+        #[qproperty(bool, imported)]
+        #[qproperty(QStringList, import_notes, cxx_name = "importNotes")]
+        #[qproperty(QString, import_error, cxx_name = "importError")]
+        type Preferences = super::PreferencesRust;
+
+        /// Whether to start with the window hidden in the tray.
+        #[qinvokable]
+        #[cxx_name = "chooseStartMinimized"]
+        fn choose_start_minimized(self: Pin<&mut Preferences>, on: bool);
+
+        /// Whether closing the window leaves the music playing, with the
+        /// tray icon as the way back.
+        #[qinvokable]
+        #[cxx_name = "chooseCloseToTray"]
+        fn choose_close_to_tray(self: Pin<&mut Preferences>, on: bool);
+
+        /// Whether the queue carries on with similar music when it ends.
+        #[qinvokable]
+        #[cxx_name = "chooseAutoplay"]
+        fn choose_autoplay(self: Pin<&mut Preferences>, on: bool);
+
+        /// Takes up the settings of the application this one replaces.
+        #[qinvokable]
+        #[cxx_name = "importOldSettings"]
+        fn import_old_settings(self: Pin<&mut Preferences>);
+    }
+
+    impl cxx_qt::Threading for Preferences {}
+    impl cxx_qt::Initialize for Preferences {}
+}
+
+/// Backing data for [`qobject::Preferences`].
+#[derive(Debug, Default)]
+pub struct PreferencesRust {
+    start_minimized: bool,
+    close_to_tray: bool,
+    autoplay: bool,
+    settings_file: QString,
+    old_settings_found: bool,
+    imported: bool,
+    import_notes: QStringList,
+    import_error: QString,
+    /// Where the old application's settings would be.
+    old_settings: Option<PathBuf>,
+}
+
+fn string_list(strings: &[String]) -> QStringList {
+    let mut list = QList::<QString>::default();
+    for string in strings {
+        list.append(QString::from(string.as_str()));
+    }
+    QStringList::from(&list)
+}
+
+impl cxx_qt::Initialize for qobject::Preferences {
+    /// Shows the settings, then follows them for as long as the object
+    /// lives.
+    fn initialize(mut self: Pin<&mut Self>) {
+        let Some(context) = context::get() else {
+            return;
+        };
+        if let Some(file) = SettingsFile::in_user_config() {
+            let path = file.path().to_string_lossy().into_owned();
+            self.as_mut().set_settings_file(QString::from(path));
+            let old = file
+                .path()
+                .parent()
+                .and_then(|ours| ours.parent())
+                .map(|config_home| config_home.join(OLD_SETTINGS));
+            let found = old.as_deref().is_some_and(std::path::Path::is_file);
+            self.as_mut().rust_mut().old_settings = old;
+            self.as_mut().set_old_settings_found(found);
+        }
+        self.as_mut().show(&context.app.settings());
+
+        let qt_thread = self.qt_thread();
+        let mut events = context.app.subscribe();
+        context.runtime.spawn(async move {
+            loop {
+                match events.recv().await {
+                    Ok(Event::SettingsChanged) | Err(RecvError::Lagged(_)) => {
+                        let settings = context.app.settings();
+                        let queued =
+                            qt_thread.queue(move |preferences| preferences.show(&settings));
+                        // Queuing fails once the object is destroyed.
+                        if queued.is_err() {
+                            break;
+                        }
+                    }
+                    Ok(_) => {}
+                    Err(RecvError::Closed) => break,
+                }
+            }
+        });
+    }
+}
+
+impl qobject::Preferences {
+    fn show(mut self: Pin<&mut Self>, settings: &Settings) {
+        self.as_mut()
+            .set_start_minimized(settings.general.start_minimized);
+        self.as_mut()
+            .set_close_to_tray(settings.general.minimize_to_tray);
+        self.as_mut().set_autoplay(settings.playback.autoplay);
+    }
+
+    fn send(context: &'static Context, command: Command) {
+        context.runtime.spawn(async move {
+            if let Err(error) = context.app.dispatch(command).await {
+                tracing::warn!(%error, "could not change a setting");
+            }
+        });
+    }
+
+    /// See the bridge declaration.
+    pub fn choose_start_minimized(self: Pin<&mut Self>, on: bool) {
+        if let Some(context) = context::get() {
+            let mut general = context.app.settings().general;
+            general.start_minimized = on;
+            Self::send(context, Command::SetGeneral(general));
+        }
+    }
+
+    /// See the bridge declaration.
+    pub fn choose_close_to_tray(self: Pin<&mut Self>, on: bool) {
+        if let Some(context) = context::get() {
+            let mut general = context.app.settings().general;
+            general.minimize_to_tray = on;
+            Self::send(context, Command::SetGeneral(general));
+        }
+    }
+
+    /// See the bridge declaration.
+    pub fn choose_autoplay(self: Pin<&mut Self>, on: bool) {
+        if let Some(context) = context::get() {
+            Self::send(context, Command::SetAutoplay(on));
+        }
+    }
+
+    /// Imports the old application's settings. See the bridge
+    /// declaration.
+    pub fn import_old_settings(self: Pin<&mut Self>) {
+        let (Some(context), Some(file)) = (context::get(), self.old_settings.clone()) else {
+            return;
+        };
+        let qt_thread = self.qt_thread();
+        context.runtime.spawn(async move {
+            let read = tokio::task::spawn_blocking(move || std::fs::read_to_string(file)).await;
+            let outcome = match read {
+                Ok(Ok(json)) => legacy::import_electron(&json)
+                    .map_err(|error| format!("The old settings could not be read: {error}")),
+                Ok(Err(error)) => Err(format!("The old settings could not be read: {error}")),
+                Err(_) => Err("The old settings could not be read.".to_owned()),
+            };
+            let outcome = match outcome {
+                Ok(import) => {
+                    let command = Command::ImportSettings(Box::new(import.settings));
+                    match context.app.dispatch(command).await {
+                        Ok(()) => Ok(import.notes),
+                        Err(error) => Err(error.to_string()),
+                    }
+                }
+                Err(error) => Err(error),
+            };
+            let _ = qt_thread.queue(move |mut preferences| match outcome {
+                Ok(notes) => {
+                    preferences.as_mut().set_import_error(QString::default());
+                    preferences.as_mut().set_import_notes(string_list(&notes));
+                    preferences.as_mut().set_imported(true);
+                }
+                Err(error) => {
+                    preferences.as_mut().set_imported(false);
+                    preferences.as_mut().set_import_error(QString::from(error));
+                }
+            });
+        });
+    }
+}

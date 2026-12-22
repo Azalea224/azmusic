@@ -47,12 +47,42 @@ impl Color {
         0.2126 * linear(self.r) + 0.7152 * linear(self.g) + 0.0722 * linear(self.b)
     }
 
+    /// This colour moved towards `other`: 0.0 leaves it as it is, 1.0
+    /// gives `other`. Used to make the colours a desktop does not say,
+    /// such as a hairline between its background and its text.
+    #[must_use]
+    pub fn mix(self, other: Self, amount: f32) -> Self {
+        let amount = amount.clamp(0.0, 1.0);
+        let channel = |from: u8, to: u8| {
+            let value = f32::from(from) + (f32::from(to) - f32::from(from)) * amount;
+            // The clamp keeps the value within a byte, so the cast is exact.
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            {
+                value.round().clamp(0.0, 255.0) as u8
+            }
+        };
+        Self {
+            r: channel(self.r, other.r),
+            g: channel(self.g, other.g),
+            b: channel(self.b, other.b),
+            a: 255,
+        }
+    }
+
+    /// How well this colour stands out against `other`, by the WCAG
+    /// formula: 1.0 is none at all and 21.0 is black on white.
+    pub fn contrast(self, other: Self) -> f32 {
+        let (a, b) = (self.luminance(), other.luminance());
+        (a.max(b) + 0.05) / (a.min(b) + 0.05)
+    }
+
     /// Black or white, whichever is easier to read on top of this colour.
     pub fn readable_on(self) -> Self {
-        if self.luminance() > 0.4 {
-            Self::rgb(0x10, 0x10, 0x10)
+        let (dark, light) = (Self::rgb(0x10, 0x10, 0x10), Self::rgb(255, 255, 255));
+        if dark.contrast(self) >= light.contrast(self) {
+            dark
         } else {
-            Self::rgb(255, 255, 255)
+            light
         }
     }
 }

@@ -23,13 +23,13 @@ ApplicationWindow {
     // from the tray, a media player control or a second launch.
     visible: !App.startMinimized
 
-    // The page on show: "search", "queue", or "browse" for anything
-    // `PageModel` holds: home, explore, the library, an album, an artist
-    // or a playlist.
+    // The page on show: "search", "queue", "settings", or "browse" for
+    // anything `PageModel` holds: home, explore, the library, an album, an
+    // artist or a playlist.
     property string page: "search"
 
-    // The sidebar entry the user is under: "home", "explore", "search" or
-    // "library".
+    // The sidebar entry the user is under: "home", "explore", "search",
+    // "library" or "settings".
     property string root: "search"
 
     // Where "back" from the first album, artist or playlist leads.
@@ -85,16 +85,33 @@ ApplicationWindow {
         }
         window.root = name;
         PageModel.close();
-        if (name === "search") {
-            window.page = "search";
+        if (name === "search" || name === "settings") {
+            window.page = name;
         } else {
             PageModel.open(name, "");
             window.page = "browse";
         }
     }
 
+    // The colours Qt was given by the desktop, which the System theme is
+    // made from where the desktop has no colour scheme file to read.
+    SystemPalette {
+        id: desktopPalette
+
+        colorGroup: SystemPalette.Active
+        onPaletteChanged: window.handPaletteOver()
+    }
+
+    function handPaletteOver() {
+        const p = desktopPalette;
+        Theme.usePalette(p.window.toString(), p.base.toString(), p.button.toString(), p.text.toString(), p.placeholderText.toString(), p.highlight.toString(), p.highlightedText.toString());
+    }
+
     // The first thing shown is what the service suggests.
-    Component.onCompleted: window.showMainPage("home")
+    Component.onCompleted: {
+        window.handPaletteOver();
+        window.showMainPage("home");
+    }
 
     // Alt+Left, as in a browser.
     Shortcut {
@@ -165,6 +182,12 @@ ApplicationWindow {
             window.bringToFront();
         }
 
+        // "Settings" in the tray icon's menu.
+        function onSettingsRequested() {
+            window.showMainPage("settings");
+            window.bringToFront();
+        }
+
         function onQuitRequested() {
             window.quitting = true;
             Qt.quit();
@@ -209,7 +232,7 @@ ApplicationWindow {
             StackLayout {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                currentIndex: window.page === "queue" ? 1 : window.page === "browse" ? 2 : 0
+                currentIndex: window.page === "queue" ? 1 : window.page === "browse" ? 2 : window.page === "settings" ? 3 : 0
 
                 SearchPage {
                     onPageRequested: (kind, id) => window.browse(kind, id)
@@ -222,6 +245,8 @@ ApplicationWindow {
                     onBackRequested: window.goBack()
                     onSignInRequested: signIn.open()
                 }
+
+                SettingsPage {}
             }
         }
 

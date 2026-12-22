@@ -132,6 +132,7 @@ impl View {
             Some(("Next".to_owned(), self.has_queue, Command::Next)),
             Some(("Previous".to_owned(), self.has_queue, Command::Previous)),
             None,
+            Some(("Settings".to_owned(), true, Command::ShowSettings)),
             Some(("Quit".to_owned(), true, Command::Quit)),
         ]
     }
@@ -348,6 +349,7 @@ mod tests {
                 "(Next)",
                 "(Previous)",
                 "-",
+                "Settings",
                 "Quit"
             ]
         );
@@ -366,6 +368,7 @@ mod tests {
                 "Next",
                 "Previous",
                 "-",
+                "Settings",
                 "Quit"
             ]
         );
@@ -393,6 +396,7 @@ mod tests {
                 Command::TogglePlayPause,
                 Command::Next,
                 Command::Previous,
+                Command::ShowSettings,
                 Command::Quit
             ]
         );

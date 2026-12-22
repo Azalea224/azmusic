@@ -8,13 +8,19 @@ kind of program: it draws its own interface and plays audio itself.
 
 ## What carries over
 
-On first start, azmusic offers to import
-`~/.config/youtube-music-client/settings.json`. It keeps:
+When `~/.config/youtube-music-client/settings.json` is there, *Settings*
+offers to import it, under *Coming from the Electron app*. It keeps:
 
 - start minimised, minimise to tray, launch at login
-- theme (system, light, dark), accent colour and its source, font size
+- theme (light, dark, or "system", which becomes the Portal theme),
+  accent colour and its source, font size
 - all Discord settings
 - which bundled plugins were enabled
+
+Importing replaces azmusic's settings apart from the volume, the speed
+and autoplay, which the old app did not have. Launch at login, the
+Discord settings and the plugins are carried over now and take effect
+when those parts are built (see the roadmap).
 
 ## What changes
 

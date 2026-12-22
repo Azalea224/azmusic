@@ -1,0 +1,59 @@
+# Catppuccin Frappé: a built-in theme. The colours are the Catppuccin palette's; see
+# the theme guide for who made it and under which licence.
+name = "Catppuccin Frappé"
+scheme = "dark"
+
+[palette]
+background = "#303446"
+surface = "#292c3c"
+surface_raised = "#414559"
+border = "#51576d"
+text = "#c6d0f5"
+text_muted = "#a5adce"
+accent = "#a6d189"
+on_accent = "#232634"
+danger = "#e78284"
+
+[typography]
+family = ""
+base_size = 14
+
+[shape]
+radius = 8
+spacing = 8
+
+[[accents]]
+name = "Green"
+color = "#a6d189"
+
+[[accents]]
+name = "Blue"
+color = "#8caaee"
+
+[[accents]]
+name = "Mauve"
+color = "#ca9ee6"
+
+[[accents]]
+name = "Lavender"
+color = "#babbf1"
+
+[[accents]]
+name = "Pink"
+color = "#f4b8e4"
+
+[[accents]]
+name = "Peach"
+color = "#ef9f76"
+
+[[accents]]
+name = "Teal"
+color = "#81c8be"
+
+[[accents]]
+name = "Red"
+color = "#e78284"
+
+[[accents]]
+name = "Yellow"
+color = "#e5c890"

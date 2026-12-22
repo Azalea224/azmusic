@@ -15,7 +15,6 @@
 use std::pin::Pin;
 
 use azmusic_core::{Event, PageRef};
-use azmusic_theme::{Scheme, Theme};
 use cxx_qt::Threading;
 use cxx_qt_lib::QString;
 use tokio::sync::broadcast::error::RecvError;
@@ -67,39 +66,16 @@ pub mod qobject {
         #[cxx_name = "pageRequested"]
         fn page_requested(self: Pin<&mut AppInfo>, kind: QString, id: QString);
 
+        /// Another part of the application, such as the tray icon, asked
+        /// for the settings.
+        #[qsignal]
+        #[cxx_name = "settingsRequested"]
+        fn settings_requested(self: Pin<&mut AppInfo>);
+
         /// Another part of the application asked for it to close.
         #[qsignal]
         #[cxx_name = "quitRequested"]
         fn quit_requested(self: Pin<&mut AppInfo>);
-
-        /// The active theme's design tokens.
-        ///
-        /// QML binds colours, sizes and spacing to these properties and never
-        /// hard-codes them, so changing the theme restyles everything. QML
-        /// reaches it as the singleton `Theme`.
-        #[qobject]
-        #[qml_element = "Theme"]
-        #[qml_singleton]
-        #[qproperty(bool, dark)]
-        #[qproperty(QString, background)]
-        #[qproperty(QString, surface)]
-        #[qproperty(QString, surface_raised, cxx_name = "surfaceRaised")]
-        #[qproperty(QString, border)]
-        #[qproperty(QString, text)]
-        #[qproperty(QString, text_muted, cxx_name = "textMuted")]
-        #[qproperty(QString, accent)]
-        #[qproperty(QString, accent_text, cxx_name = "accentText")]
-        #[qproperty(QString, danger)]
-        #[qproperty(QString, font_family, cxx_name = "fontFamily")]
-        #[qproperty(f64, base_size, cxx_name = "baseSize")]
-        #[qproperty(f64, radius)]
-        #[qproperty(f64, spacing)]
-        type ThemeTokens = super::ThemeTokensRust;
-
-        /// Switches between the built-in dark and light themes.
-        #[qinvokable]
-        #[cxx_name = "useScheme"]
-        fn use_scheme(self: Pin<&mut ThemeTokens>, dark: bool);
     }
 
     impl cxx_qt::Threading for AppInfo {}
@@ -158,6 +134,9 @@ impl cxx_qt::Initialize for qobject::AppInfo {
                     Ok(Event::ToggleWindowRequested) => {
                         qt_thread.queue(|app| app.toggle_requested())
                     }
+                    Ok(Event::ShowSettingsRequested) => {
+                        qt_thread.queue(|app| app.settings_requested())
+                    }
                     Ok(Event::QuitRequested) => qt_thread.queue(|app| app.quit_requested()),
                     Ok(Event::OpenPageRequested(page)) => {
                         let (kind, id) = match page {
@@ -191,78 +170,5 @@ impl cxx_qt::Initialize for qobject::AppInfo {
                 }
             }
         });
-    }
-}
-
-/// Backing data for [`qobject::ThemeTokens`].
-#[derive(Debug)]
-pub struct ThemeTokensRust {
-    dark: bool,
-    background: QString,
-    surface: QString,
-    surface_raised: QString,
-    border: QString,
-    text: QString,
-    text_muted: QString,
-    accent: QString,
-    accent_text: QString,
-    danger: QString,
-    font_family: QString,
-    // Sizes are `f64` because that is QML's number type; `i32` properties
-    // are not understood by `qmllint`.
-    base_size: f64,
-    radius: f64,
-    spacing: f64,
-}
-
-impl From<&Theme> for ThemeTokensRust {
-    fn from(theme: &Theme) -> Self {
-        let p = &theme.palette;
-        Self {
-            dark: theme.scheme == Scheme::Dark,
-            background: QString::from(p.background.to_string()),
-            surface: QString::from(p.surface.to_string()),
-            surface_raised: QString::from(p.surface_raised.to_string()),
-            border: QString::from(p.border.to_string()),
-            text: QString::from(p.text.to_string()),
-            text_muted: QString::from(p.text_muted.to_string()),
-            accent: QString::from(p.accent.to_string()),
-            // Named differently from the token because `onAccent` would read as
-            // a signal handler in QML.
-            accent_text: QString::from(p.on_accent.to_string()),
-            danger: QString::from(p.danger.to_string()),
-            font_family: QString::from(theme.typography.family.as_str()),
-            base_size: f64::from(theme.typography.base_size),
-            radius: f64::from(theme.shape.radius),
-            spacing: f64::from(theme.shape.spacing),
-        }
-    }
-}
-
-impl Default for ThemeTokensRust {
-    fn default() -> Self {
-        Self::from(&Theme::dark())
-    }
-}
-
-impl qobject::ThemeTokens {
-    /// Switches between the built-in dark and light themes.
-    pub fn use_scheme(mut self: Pin<&mut Self>, dark: bool) {
-        let theme = Theme::builtin(if dark { Scheme::Dark } else { Scheme::Light });
-        let t = ThemeTokensRust::from(&theme);
-        self.as_mut().set_dark(t.dark);
-        self.as_mut().set_background(t.background);
-        self.as_mut().set_surface(t.surface);
-        self.as_mut().set_surface_raised(t.surface_raised);
-        self.as_mut().set_border(t.border);
-        self.as_mut().set_text(t.text);
-        self.as_mut().set_text_muted(t.text_muted);
-        self.as_mut().set_accent(t.accent);
-        self.as_mut().set_accent_text(t.accent_text);
-        self.as_mut().set_danger(t.danger);
-        self.as_mut().set_font_family(t.font_family);
-        self.as_mut().set_base_size(t.base_size);
-        self.as_mut().set_radius(t.radius);
-        self.as_mut().set_spacing(t.spacing);
     }
 }

@@ -1,0 +1,51 @@
+# Tokyo Night: a built-in theme. The colours are the Tokyo Night palette's; see
+# the theme guide for who made it and under which licence.
+name = "Tokyo Night"
+scheme = "dark"
+
+[palette]
+background = "#1f2335"
+surface = "#1a1b26"
+surface_raised = "#292e42"
+border = "#3b4261"
+text = "#c0caf5"
+text_muted = "#a9b1d6"
+accent = "#7aa2f7"
+on_accent = "#16161e"
+danger = "#f7768e"
+
+[typography]
+family = ""
+base_size = 14
+
+[shape]
+radius = 8
+spacing = 8
+
+[[accents]]
+name = "Blue"
+color = "#7aa2f7"
+
+[[accents]]
+name = "Magenta"
+color = "#bb9af7"
+
+[[accents]]
+name = "Cyan"
+color = "#7dcfff"
+
+[[accents]]
+name = "Green"
+color = "#9ece6a"
+
+[[accents]]
+name = "Orange"
+color = "#ff9e64"
+
+[[accents]]
+name = "Yellow"
+color = "#e0af68"
+
+[[accents]]
+name = "Red"
+color = "#f7768e"

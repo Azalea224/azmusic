@@ -1,0 +1,59 @@
+# Catppuccin Latte: a built-in theme. The colours are the Catppuccin palette's; see
+# the theme guide for who made it and under which licence.
+name = "Catppuccin Latte"
+scheme = "light"
+
+[palette]
+background = "#eff1f5"
+surface = "#dce0e8"
+surface_raised = "#ccd0da"
+border = "#9ca0b0"
+text = "#4c4f69"
+text_muted = "#5c5f77"
+accent = "#40a02b"
+on_accent = "#101010"
+danger = "#d20f39"
+
+[typography]
+family = ""
+base_size = 14
+
+[shape]
+radius = 8
+spacing = 8
+
+[[accents]]
+name = "Green"
+color = "#40a02b"
+
+[[accents]]
+name = "Blue"
+color = "#1e66f5"
+
+[[accents]]
+name = "Mauve"
+color = "#8839ef"
+
+[[accents]]
+name = "Lavender"
+color = "#7287fd"
+
+[[accents]]
+name = "Pink"
+color = "#ea76cb"
+
+[[accents]]
+name = "Peach"
+color = "#fe640b"
+
+[[accents]]
+name = "Teal"
+color = "#179299"
+
+[[accents]]
+name = "Red"
+color = "#d20f39"
+
+[[accents]]
+name = "Yellow"
+color = "#df8e1d"

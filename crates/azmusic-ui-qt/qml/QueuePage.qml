@@ -47,11 +47,10 @@ Item {
                 }
             }
 
-            Switch {
+            ThemedSwitch {
                 id: autoplay
 
                 text: qsTr("Autoplay")
-                spacing: Theme.spacing
                 Accessible.description: qsTr("When the queue ends, carry on with similar songs")
                 onToggled: QueueModel.changeAutoplay(checked)
 
@@ -59,33 +58,6 @@ Item {
                 // of the core.
                 Binding {
                     autoplay.checked: QueueModel.autoplay
-                }
-
-                indicator: Rectangle {
-                    x: autoplay.leftPadding
-                    y: autoplay.topPadding + (autoplay.availableHeight - height) / 2
-                    implicitWidth: Theme.baseSize * 2.6
-                    implicitHeight: Theme.baseSize * 1.4
-                    radius: height / 2
-                    color: autoplay.checked ? Theme.accent : Theme.border
-                    border.width: autoplay.visualFocus ? 2 : 0
-                    border.color: Theme.text
-
-                    Rectangle {
-                        x: autoplay.checked ? parent.width - width - 3 : 3
-                        y: 3
-                        width: parent.height - 6
-                        height: width
-                        radius: width / 2
-                        color: autoplay.checked ? Theme.accentText : Theme.text
-                    }
-                }
-
-                contentItem: Label {
-                    leftPadding: autoplay.indicator.width + autoplay.spacing
-                    text: autoplay.text
-                    color: Theme.text
-                    verticalAlignment: Text.AlignVCenter
                 }
             }
 

@@ -12,8 +12,10 @@
 //! `inherits` from and overrides only the tokens it cares about.
 
 mod color;
+pub mod desktop;
 pub mod kde;
+pub mod library;
 mod theme;
 
 pub use color::{Color, ColorError};
-pub use theme::{Palette, Scheme, Shape, Theme, ThemeError, Typography};
+pub use theme::{Accent, Palette, Scheme, Shape, Theme, ThemeError, Typography};

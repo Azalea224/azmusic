@@ -68,6 +68,33 @@ milestone 4.
   that does not use Qt Widgets, and following the desktop's fonts and icon
   theme is not part of this.
 
+## Amendment, December 2026: how it was built
+
+- **Files are looked at, not watched.** About once a second
+  azmusic asks for the time and size of the desktop's scheme file, the
+  configuration that names it, and the files in the themes folder, and
+  reads again what changed. That is a handful of `stat` calls, needs no
+  further dependency, and does not care how a file is replaced: written
+  in place, renamed over, or a link pointed elsewhere, which is where
+  file-watching interfaces differ and generators differ too.
+- **Qt's palette is read by QML** (`SystemPalette`) and handed to the
+  `Theme` object, so no C++ is written for it.
+- **The portal's settings are read over D-Bus** in `azmusic-integrations`
+  and passed on as the portal gives them; `azmusic-theme` says what they
+  mean.
+- **A desktop's colours are checked before they are used.** A scheme names
+  fewer colours than there are tokens, and a generated one may give the
+  same colour to the page and its panels, or muted text that cannot be
+  read. Missing and unusable colours are worked out from the background
+  and the text.
+- **`inherits` takes any built-in theme**, not only `dark`, `light` and
+  `system`. It does not take another file, so files cannot form a loop.
+- **A theme may list accents** (`[[accents]]`) for settings to offer.
+- **The text size setting is measured from the theme's own**, so a theme
+  that sets `base_size` keeps its say at "medium".
+- **Settings are a page of the main window**, not a second window, which
+  a tiling desktop would lay out beside the player.
+
 ## Consequences
 
 - Installing a stranger's theme cannot harm the user.

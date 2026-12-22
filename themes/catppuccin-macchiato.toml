@@ -1,0 +1,59 @@
+# Catppuccin Macchiato: a built-in theme. The colours are the Catppuccin palette's; see
+# the theme guide for who made it and under which licence.
+name = "Catppuccin Macchiato"
+scheme = "dark"
+
+[palette]
+background = "#24273a"
+surface = "#1e2030"
+surface_raised = "#363a4f"
+border = "#494d64"
+text = "#cad3f5"
+text_muted = "#a5adcb"
+accent = "#a6da95"
+on_accent = "#181926"
+danger = "#ed8796"
+
+[typography]
+family = ""
+base_size = 14
+
+[shape]
+radius = 8
+spacing = 8
+
+[[accents]]
+name = "Green"
+color = "#a6da95"
+
+[[accents]]
+name = "Blue"
+color = "#8aadf4"
+
+[[accents]]
+name = "Mauve"
+color = "#c6a0f6"
+
+[[accents]]
+name = "Lavender"
+color = "#b7bdf8"
+
+[[accents]]
+name = "Pink"
+color = "#f5bde6"
+
+[[accents]]
+name = "Peach"
+color = "#f5a97f"
+
+[[accents]]
+name = "Teal"
+color = "#8bd5ca"
+
+[[accents]]
+name = "Red"
+color = "#ed8796"
+
+[[accents]]
+name = "Yellow"
+color = "#eed49f"

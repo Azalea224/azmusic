@@ -22,6 +22,7 @@
 //! is where a provider's sign-in is kept, in the desktop keyring (through
 //! `zbus`) or, where there is none, in a private file.
 
+pub mod appearance;
 pub mod deep_link;
 pub mod discord;
 pub mod file_chooser;

@@ -1,0 +1,51 @@
+# Gruvbox Dark: a built-in theme. The colours are the Gruvbox palette's; see
+# the theme guide for who made it and under which licence.
+name = "Gruvbox Dark"
+scheme = "dark"
+
+[palette]
+background = "#32302f"
+surface = "#282828"
+surface_raised = "#3c3836"
+border = "#504945"
+text = "#ebdbb2"
+text_muted = "#a89984"
+accent = "#fabd2f"
+on_accent = "#1d2021"
+danger = "#fb4934"
+
+[typography]
+family = ""
+base_size = 14
+
+[shape]
+radius = 8
+spacing = 8
+
+[[accents]]
+name = "Yellow"
+color = "#fabd2f"
+
+[[accents]]
+name = "Orange"
+color = "#fe8019"
+
+[[accents]]
+name = "Green"
+color = "#b8bb26"
+
+[[accents]]
+name = "Aqua"
+color = "#8ec07c"
+
+[[accents]]
+name = "Blue"
+color = "#83a598"
+
+[[accents]]
+name = "Purple"
+color = "#d3869b"
+
+[[accents]]
+name = "Red"
+color = "#fb4934"

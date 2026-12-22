@@ -58,48 +58,46 @@ impl Default for General {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AccentSource {
-    /// The colour in [`Appearance::accent_color`].
+    /// The theme's own.
     #[default]
+    Theme,
+    /// The colour in [`Appearance::accent_color`].
     Custom,
     /// KDE Plasma's accent, read live from `kdeglobals`.
     Kde,
     /// The desktop's accent colour from the settings portal.
-    System,
+    Portal,
 }
 
 /// Text size.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FontSize {
-    /// 13 px base.
+    /// A little smaller than the theme's own size.
     Small,
-    /// 14 px base.
+    /// The theme's own size.
     #[default]
     Medium,
-    /// 16 px base.
+    /// Larger than the theme's own size.
     Large,
-}
-
-impl FontSize {
-    /// The base font size in pixels.
-    pub fn px(self) -> u32 {
-        match self {
-            Self::Small => 13,
-            Self::Medium => 14,
-            Self::Large => 16,
-        }
-    }
 }
 
 /// Theme, accent and font size.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Appearance {
-    /// `system`, `light`, `dark`, or the name of an installed theme.
+    /// The id of the theme: `system` (the desktop's Qt colours), `portal`
+    /// (the desktop portal's light or dark), a built-in theme such as
+    /// `dark` or `nord`, or the file name of one in the themes folder.
     pub theme: String,
     /// Where the accent colour comes from.
+    ///
+    /// Written as `accent`. Files from before the settings page say
+    /// `accent_source = "custom"` with the dark theme's grey, which nobody
+    /// chose; that key is no longer read, so they get the theme's own.
+    #[serde(rename = "accent")]
     pub accent_source: AccentSource,
-    /// The custom accent, and the fallback when the chosen source has none.
+    /// The accent when [`Self::accent_source`] is `custom`, as `#rrggbb`.
     pub accent_color: String,
     /// Text size.
     pub font_size: FontSize,
@@ -109,11 +107,17 @@ impl Default for Appearance {
     fn default() -> Self {
         Self {
             theme: "system".to_owned(),
-            accent_source: AccentSource::Custom,
+            accent_source: AccentSource::Theme,
             accent_color: "#b0b0b0".to_owned(),
             font_size: FontSize::Medium,
         }
     }
+}
+
+/// Whether `text` is a colour as settings write one: `#rrggbb`.
+fn is_color(text: &str) -> bool {
+    text.strip_prefix('#')
+        .is_some_and(|hex| hex.len() == 6 && hex.bytes().all(|byte| byte.is_ascii_hexdigit()))
 }
 
 /// Volume, speed and quality.
@@ -198,6 +202,16 @@ impl Settings {
         };
         if !SPEED_RANGE.contains(&playback.speed) {
             playback.speed = defaults.speed;
+        }
+        let defaults = Appearance::default();
+        let appearance = &mut self.appearance;
+        appearance.theme = appearance.theme.trim().to_owned();
+        if appearance.theme.is_empty() {
+            appearance.theme = defaults.theme;
+        }
+        appearance.accent_color = appearance.accent_color.trim().to_ascii_lowercase();
+        if !is_color(&appearance.accent_color) {
+            appearance.accent_color = defaults.accent_color;
         }
         self
     }
@@ -384,6 +398,7 @@ pub mod legacy {
         g.launch_at_login = old.general.launch_at_login.unwrap_or(g.launch_at_login);
 
         let a = &mut settings.appearance;
+        let old_theme_was_system = old.appearance.theme.as_deref() == Some("system");
         if let Some(theme) = old
             .appearance
             .theme
@@ -391,13 +406,20 @@ pub mod legacy {
         {
             a.theme = theme;
         }
+        // The old app always had a custom accent unless it followed KDE.
         if let Some(color) = old.appearance.accent_color.map(|c| c.trim().to_owned())
             && !color.is_empty()
         {
             a.accent_color = color;
+            a.accent_source = AccentSource::Custom;
         }
         if old.appearance.accent_source.as_deref() == Some("kde") {
             a.accent_source = AccentSource::Kde;
+        }
+        // Its "system" theme followed the desktop's light or dark, which is
+        // the Portal theme here.
+        if a.theme == "system" && old_theme_was_system {
+            a.theme = "portal".to_owned();
         }
         a.font_size = match old.appearance.font_size.as_deref() {
             Some("small") => FontSize::Small,
@@ -458,6 +480,36 @@ mod tests {
         assert_eq!(s.appearance.theme, "system");
         assert_eq!(s.appearance.accent_color, "#b0b0b0");
         assert!(s.discord.enabled && s.discord.show_buttons && !s.discord.use_arrpc);
+    }
+
+    #[test]
+    fn the_accent_is_the_themes_own_unless_one_was_chosen() {
+        // What every file written before the settings page says.
+        let old = "[appearance]\naccent_source = \"custom\"\naccent_color = \"#b0b0b0\"\n";
+        let s = Settings::from_toml(old).expect("parses");
+        assert_eq!(s.appearance.accent_source, AccentSource::Theme);
+
+        let chosen = "[appearance]\naccent = \"custom\"\naccent_color = \"#FF3366\"\n";
+        let s = Settings::from_toml(chosen).expect("parses").sanitised();
+        assert_eq!(s.appearance.accent_source, AccentSource::Custom);
+        assert_eq!(s.appearance.accent_color, "#ff3366");
+        let text = s.to_toml().expect("serialises");
+        assert!(text.contains("accent = \"custom\""), "{text}");
+        assert!(!text.contains("accent_source"), "{text}");
+    }
+
+    #[test]
+    fn appearance_settings_nothing_can_use_go_back_to_the_defaults() {
+        let mut s = Settings::default();
+        s.appearance.theme = "   ".to_owned();
+        s.appearance.accent_color = "red".to_owned();
+        let s = s.sanitised();
+        assert_eq!(s.appearance.theme, "system");
+        assert_eq!(s.appearance.accent_color, "#b0b0b0");
+        // A theme that is not installed is kept: it may be installed later.
+        let mut s = Settings::default();
+        s.appearance.theme = "plum.toml".to_owned();
+        assert_eq!(s.sanitised().appearance.theme, "plum.toml");
     }
 
     #[test]

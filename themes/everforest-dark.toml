@@ -1,0 +1,51 @@
+# Everforest Dark: a built-in theme. The colours are the Everforest palette's; see
+# the theme guide for who made it and under which licence.
+name = "Everforest Dark"
+scheme = "dark"
+
+[palette]
+background = "#343f44"
+surface = "#2d353b"
+surface_raised = "#3d484d"
+border = "#475258"
+text = "#d3c6aa"
+text_muted = "#9da9a0"
+accent = "#a7c080"
+on_accent = "#232a2e"
+danger = "#e67e80"
+
+[typography]
+family = ""
+base_size = 14
+
+[shape]
+radius = 8
+spacing = 8
+
+[[accents]]
+name = "Green"
+color = "#a7c080"
+
+[[accents]]
+name = "Aqua"
+color = "#83c092"
+
+[[accents]]
+name = "Blue"
+color = "#7fbbb3"
+
+[[accents]]
+name = "Yellow"
+color = "#dbbc7f"
+
+[[accents]]
+name = "Orange"
+color = "#e69875"
+
+[[accents]]
+name = "Purple"
+color = "#d699b6"
+
+[[accents]]
+name = "Red"
+color = "#e67e80"

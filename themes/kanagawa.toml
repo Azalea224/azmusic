@@ -1,0 +1,55 @@
+# Kanagawa: a built-in theme. The colours are the Kanagawa palette's; see
+# the theme guide for who made it and under which licence.
+name = "Kanagawa"
+scheme = "dark"
+
+[palette]
+background = "#1f1f28"
+surface = "#181820"
+surface_raised = "#2a2a37"
+border = "#363646"
+text = "#dcd7ba"
+text_muted = "#c8c093"
+accent = "#7e9cd8"
+on_accent = "#16161d"
+danger = "#e82424"
+
+[typography]
+family = ""
+base_size = 14
+
+[shape]
+radius = 8
+spacing = 8
+
+[[accents]]
+name = "Blue"
+color = "#7e9cd8"
+
+[[accents]]
+name = "Violet"
+color = "#957fb8"
+
+[[accents]]
+name = "Aqua"
+color = "#7aa89f"
+
+[[accents]]
+name = "Green"
+color = "#98bb6c"
+
+[[accents]]
+name = "Yellow"
+color = "#e6c384"
+
+[[accents]]
+name = "Orange"
+color = "#ffa066"
+
+[[accents]]
+name = "Pink"
+color = "#d27e99"
+
+[[accents]]
+name = "Red"
+color = "#ff5d62"

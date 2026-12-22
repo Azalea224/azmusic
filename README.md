@@ -16,7 +16,8 @@ azmusic is not affiliated with or endorsed by YouTube or Google.
 
 - Search, home, library, playlists, queue and radio for YouTube Music, in a
   native interface with no embedded browser
-- Themes you can write yourself: one TOML file, reloaded as you save
+- Themes you can write yourself: one TOML file, reloaded as you save; a
+  theme that follows your desktop's colours; and a set of built-in ones
 - Sandboxed plugins (WebAssembly) that can add lyrics sources, timers,
   scrobblers and, later, whole music services
 - Desktop integration: MPRIS media keys, tray icon, Discord Rich Presence,

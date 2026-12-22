@@ -16,11 +16,13 @@ fn main() {
         "qml/QueuePage.qml",
         "qml/SearchPage.qml",
         "qml/SectionHeading.qml",
+        "qml/SettingsPage.qml",
         "qml/Sidebar.qml",
         "qml/SignInDialog.qml",
         "qml/ThemedMenu.qml",
         "qml/ThemedMenuItem.qml",
         "qml/ThemedSlider.qml",
+        "qml/ThemedSwitch.qml",
         "qml/TrackMenu.qml",
         "qml/TrackRow.qml",
         "qml/TransportButton.qml",
@@ -32,8 +34,10 @@ fn main() {
         "src/bridge.rs",
         "src/pages.rs",
         "src/player.rs",
+        "src/preferences.rs",
         "src/queue.rs",
         "src/search.rs",
+        "src/theme.rs",
     ])
     .build()
     .export();

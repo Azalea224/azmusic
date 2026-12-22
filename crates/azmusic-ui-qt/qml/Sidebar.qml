@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Azalea224 and azmusic contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// The left column: the app's name, navigation, and the theme switch.
-// The way to each main page, who is signed in, and the theme switch.
+// The left column: the app's name, the way to each main page, who is
+// signed in, and the settings.
 
 import QtQuick
 import QtQuick.Controls.Basic
@@ -12,8 +12,8 @@ import io.github.azalea224.azmusic
 Rectangle {
     id: sidebar
 
-    // The page on show: "home", "explore", "search", "library" or
-    // "queue".
+    // The page on show: "home", "explore", "search", "library", "queue"
+    // or "settings".
     property string page: "home"
 
     // Sent when the user picks a page.
@@ -163,9 +163,9 @@ Rectangle {
             onClicked: Account.signOut()
         }
 
-        WideButton {
-            text: Theme.dark ? qsTr("Use light theme") : qsTr("Use dark theme")
-            onClicked: Theme.useScheme(!Theme.dark)
+        PageEntry {
+            name: "settings"
+            text: qsTr("Settings")
         }
     }
 }

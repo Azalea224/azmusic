@@ -32,7 +32,7 @@ pub fn accent_from_kdeglobals(content: &str) -> Option<Color> {
         .find_map(|value| parse_color(value))
 }
 
-fn parse_ini(content: &str) -> BTreeMap<&str, BTreeMap<&str, &str>> {
+pub(crate) fn parse_ini(content: &str) -> BTreeMap<&str, BTreeMap<&str, &str>> {
     let mut sections: BTreeMap<&str, BTreeMap<&str, &str>> = BTreeMap::new();
     let mut current = "";
     for line in content.lines() {
@@ -56,7 +56,7 @@ fn parse_ini(content: &str) -> BTreeMap<&str, BTreeMap<&str, &str>> {
 
 /// KDE writes colours as `r,g,b` (sometimes with a fourth alpha value) and
 /// occasionally as hex.
-fn parse_color(value: &str) -> Option<Color> {
+pub(crate) fn parse_color(value: &str) -> Option<Color> {
     if let Ok(color) = value.parse::<Color>() {
         return Some(color);
     }

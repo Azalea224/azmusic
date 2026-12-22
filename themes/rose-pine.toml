@@ -1,0 +1,47 @@
+# Rosé Pine: a built-in theme. The colours are the Rosé Pine palette's; see
+# the theme guide for who made it and under which licence.
+name = "Rosé Pine"
+scheme = "dark"
+
+[palette]
+background = "#26233a"
+surface = "#1f1d2e"
+surface_raised = "#403d52"
+border = "#524f67"
+text = "#e0def4"
+text_muted = "#908caa"
+accent = "#c4a7e7"
+on_accent = "#191724"
+danger = "#eb6f92"
+
+[typography]
+family = ""
+base_size = 14
+
+[shape]
+radius = 8
+spacing = 8
+
+[[accents]]
+name = "Iris"
+color = "#c4a7e7"
+
+[[accents]]
+name = "Foam"
+color = "#9ccfd8"
+
+[[accents]]
+name = "Rose"
+color = "#ebbcba"
+
+[[accents]]
+name = "Gold"
+color = "#f6c177"
+
+[[accents]]
+name = "Love"
+color = "#eb6f92"
+
+[[accents]]
+name = "Pine"
+color = "#31748f"

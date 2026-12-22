@@ -66,15 +66,14 @@ brought the window to the front.
   seek, set the volume, speed, repeat mode and shuffle, hand over a link to
   open, raise the window and quit.
 - **Tray.** A StatusNotifierItem icon with Show, Play or Pause, Next,
-  Previous and Quit; a click shows or hides the window. With a tray
+  Previous, Settings and Quit; a click shows or hides the window. With a tray
   present, closing the window keeps azmusic playing in it
   (`minimize_to_tray`); `start_minimized` starts it there. Without a tray both
   are ignored, so the window can never be lost.
 - **Settings on disk.** `~/.config/azmusic/settings.toml` (or under
   `XDG_CONFIG_HOME`), read at start-up and written a moment after a change.
-  Volume, speed and autoplay are changed in the app; the rest by editing the
-  file until the settings window of milestone 4. A file that cannot be read
-  is kept as `settings.toml.unreadable` and defaults are used.
+  A file that cannot be read is kept as `settings.toml.unreadable` and
+  defaults are used.
 - **Single instance.** A second launch hands over to the running one, with
   the link it was started with, and exits. No activation token is passed
   on yet.
@@ -124,7 +123,10 @@ tab.
   each a list, with Play and Shuffle where there are songs.
 - **Likes.** A heart on every song row and in the player bar, and Like in a
   song's menu; the change shows everywhere the song is listed, and a song
-  whose like is taken back leaves the Liked tab at once.
+  whose like is taken back leaves the Liked tab at once and stays out,
+  though the service goes on listing it for a while (seen against the
+  real service, 2026-12-22). A song just liked may take as long to appear
+  there; nothing is done about that yet.
 - **Playlist editing.** Add to playlist in a song's menu, and Remove from
   playlist on a playlist of the user's own.
 - **Not built:** reading the cookies straight from a browser; creating,
@@ -138,17 +140,39 @@ tab.
 | 🟨 | **1. Walking skeleton** | Search for a track and hear it: real YouTube Music search, yt-dlp, libmpv, a list in the window | The interface toolkit passes its [go/no-go review](docs/src/adr/0002-ui-toolkit.md); an AppImage builds in CI |
 | ✅ | **2. Player core** | Queue, radio, MPRIS, tray, settings on disk, single instance, deep links | Media keys and lock-screen controls work |
 | 🟨 | **3. Account and library** | Sign in with browser cookies; home, explore, library, album, artist and playlist pages; likes; history; playlist editing | It is usable as a daily player when signed in |
-| ⬜ | **4. Theming and settings** | User themes with live reload; a *System* theme that follows the desktop's Qt colours as they change; a *Portal* theme; a set of built-in themes; KDE accent; font size; the full settings window; import of Electron settings. See [theming in milestone 4](#theming-in-milestone-4) | A theme file edited on disk restyles the running app, and so does a change to the desktop's colours |
+| 🟨 | **4. Theming and settings** | User themes with live reload; a *System* theme that follows the desktop's Qt colours as they change; a *Portal* theme; a set of built-in themes; KDE accent; font size; the full settings window; import of Electron settings. See [theming in milestone 4](#theming-in-milestone-4) | A theme file edited on disk restyles the running app, and so does a change to the desktop's colours |
 | ⬜ | **5. Plugins** | The plugin host and permissions, interface contributions, first-party lyrics overlay and sleep timer; built-in playback speed, fine volume, gapless playback and mini player | The example plugin can be built from the plugin guide alone |
 | ⬜ | **6. Integrations** | Discord Rich Presence (desktop client and arRPC), global shortcut, autostart, start minimised | Every row of the parity checklist passes |
 | ⬜ | **7. Release** | AppImage for x86_64 and aarch64, Arch `PKGBUILD`, release automation, complete docs | **1.0.0** is tagged |
 
 ### Theming in milestone 4
 
+**Built, checked in headless runs and tried by hand on a Hyprland desktop
+with qtengine (2026-12-22):** the window taking the desktop's colours and
+following them as they were regenerated, the built-in themes, the accent
+and text size, a theme file of the user's own reloading as it was saved,
+the Portal theme, *Settings* in the tray menu, and the window switches
+being kept across a restart. What was seen working in the headless runs: choosing each kind of theme
+in the settings; a theme file edited on disk restyling the running window,
+a mistake in it being reported and mending it putting the theme back; the
+System theme taking Qt's palette, then the scheme file named in a
+qtengine configuration, and following that file as it was rewritten; the
+Portal theme following the desktop's light or dark setting as it changed;
+a custom accent, the text sizes, the window and autoplay switches, and
+the import of the Electron app's settings. Still
+to be tried: a Plasma or qt6ct desktop under the System theme, KDE's
+accent, a portal that offers an accent colour or asks for contrast, and
+the import against a real settings file.
+
+Not built: the Discord and plugin pages of the settings, which arrive
+with what they configure (milestones 5 and 6), and launch at login
+(milestone 6). The settings are a page of the main window, not a second
+window.
+
 azmusic draws its own controls from design tokens
 ([decision record 6](docs/src/adr/0006-themes.md)), so a desktop's Qt theme
 does not reach it by itself. Milestone 4 makes the desktop one of the places
-token values can come from. *Settings → Appearance* will offer:
+token values can come from. *Settings* offers:
 
 - **System**: your desktop's Qt colours. They are read from the KDE-format
   `.colors` scheme the desktop points at (Plasma's `kdeglobals`, or the file

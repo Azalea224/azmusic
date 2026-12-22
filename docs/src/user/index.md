@@ -1,8 +1,8 @@
 # User guide
 
 > **Status:** searching, playing, the queue, radio, media keys, the tray
-> icon and album, artist and playlist pages are built, in development
-> builds only. This guide describes how
+> icon, album, artist and playlist pages, signing in, themes and the
+> settings are built, in development builds only. This guide describes how
 > azmusic will work at 1.0 and is filled in as each milestone lands.
 
 azmusic is a music player for YouTube Music that runs as a normal desktop
@@ -17,7 +17,7 @@ application, and audio is played by its own player.
 | Queue, radio, media keys, tray icon | Milestone 2 |
 | Album, artist and playlist pages; home and explore | Milestone 3 (built) |
 | Sign in; your library, likes and playlists | Milestone 3 (built) |
-| Themes and the settings window | Milestone 4 |
+| Themes and the settings | Milestone 4 (built) |
 | Plugins: lyrics overlay, sleep timer | Milestone 5 |
 | Discord Rich Presence, global shortcut, start at login | Milestone 6 |
 
@@ -52,7 +52,8 @@ to stop at the end.
 ## The tray icon and the window
 
 If your desktop has a system tray, azmusic puts an icon in it. Clicking it
-shows or hides the window, and its menu can play, pause, skip and quit.
+shows or hides the window, and its menu can play, pause, skip, open the
+settings and quit.
 Closing the window then leaves azmusic playing in the tray; choose *Quit*
 in the tray menu to stop it. On a desktop without a tray, closing the
 window quits.
@@ -62,16 +63,25 @@ of opening another.
 
 ## Settings
 
-Settings are kept in `~/.config/azmusic/settings.toml`. Volume, speed and
-autoplay are saved as you change them. Until the settings window arrives
-(milestone 4) the others are changed by editing the file while azmusic is
-closed, for example:
+*Settings*, at the bottom of the sidebar and in the tray icon's menu, has:
 
-```toml
-[general]
-minimize_to_tray = false    # closing the window quits, even with a tray
-start_minimized = true   # start in the tray without showing the window
-```
+- **Theme.** *System* follows your desktop's Qt colours and *Portal* its
+  light or dark setting, both while azmusic runs; then come the built-in
+  themes and any [theme files](../themes/index.md) of your own. Each is
+  drawn in its own colours, and choosing one restyles the window at once.
+- **Accent colour**: the theme's own, one you pick, or your desktop's
+  where it has one.
+- **Text size**: small, medium or large.
+- **Keep playing in the tray when the window is closed**, and **Start
+  hidden in the tray**. Both need a tray icon to come back from, and do
+  nothing on a desktop that shows none.
+- **Carry on with similar music when the queue ends** (autoplay, which
+  the queue page also has).
+- **Import** of the old Electron app's settings, when they are on the
+  computer: see [coming from the Electron app](migrating.md).
+
+Everything is saved as you change it, in `~/.config/azmusic/settings.toml`
+(or under `XDG_CONFIG_HOME`), together with the volume and the speed.
 
 ## Links
 

@@ -1,0 +1,59 @@
+# Catppuccin Mocha: a built-in theme. The colours are the Catppuccin palette's; see
+# the theme guide for who made it and under which licence.
+name = "Catppuccin Mocha"
+scheme = "dark"
+
+[palette]
+background = "#1e1e2e"
+surface = "#181825"
+surface_raised = "#313244"
+border = "#45475a"
+text = "#cdd6f4"
+text_muted = "#a6adc8"
+accent = "#a6e3a1"
+on_accent = "#11111b"
+danger = "#f38ba8"
+
+[typography]
+family = ""
+base_size = 14
+
+[shape]
+radius = 8
+spacing = 8
+
+[[accents]]
+name = "Green"
+color = "#a6e3a1"
+
+[[accents]]
+name = "Blue"
+color = "#89b4fa"
+
+[[accents]]
+name = "Mauve"
+color = "#cba6f7"
+
+[[accents]]
+name = "Lavender"
+color = "#b4befe"
+
+[[accents]]
+name = "Pink"
+color = "#f5c2e7"
+
+[[accents]]
+name = "Peach"
+color = "#fab387"
+
+[[accents]]
+name = "Teal"
+color = "#94e2d5"
+
+[[accents]]
+name = "Red"
+color = "#f38ba8"
+
+[[accents]]
+name = "Yellow"
+color = "#f9e2af"

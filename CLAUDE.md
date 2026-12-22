@@ -63,6 +63,12 @@ Environment notes:
 - To drive the window without a display: `xvfb-run` with
   `QT_QPA_PLATFORM=xcb QT_QUICK_BACKEND=software`, and `xdotool` for input
   (click a field before typing; Xvfb gives nothing focus).
+- The System theme under `xvfb-run` takes whatever palette the platform
+  theme named in `QT_QPA_PLATFORMTHEME` gives, so screenshots differ from
+  machine to machine unless a test picks a built-in theme. The portal a
+  private bus starts offers light or dark through `gsettings set
+  org.gnome.desktop.interface color-scheme` (kept in the scratch
+  `XDG_CONFIG_HOME`), and no accent colour.
 - **Run every such check inside `dbus-run-session`.** The developer usually
   has their own azmusic open. On the real session bus a test launch hands
   over to it, and anything the test then sends over MPRIS (a `Quit`, a
@@ -174,7 +180,28 @@ choice was made. The shape to keep in mind:
 - **Settings** live in `$XDG_CONFIG_HOME/azmusic/settings.toml`. The binary
   loads them into the core (`App::restore`) and `keep_settings_saved`
   writes them after `Event::SettingsChanged`. Tests and the headless checks
-  must point `XDG_CONFIG_HOME` at a scratch directory.
+  must point `XDG_CONFIG_HOME` at a scratch directory. The settings page
+  keeps nothing: `Preferences` and `Theme` send `Command::SetGeneral`,
+  `SetAppearance` and the rest, and show what comes back.
+- **The theme is worked out in the interface, from a setting the core
+  keeps.** `azmusic-theme` turns the choice into tokens with no Qt and no
+  D-Bus in it: `library.rs` has the built-in themes (`themes/*.toml`,
+  each listed there) and `resolve`; `desktop.rs` turns a KDE-format
+  `.colors` scheme, Qt's palette or the portal's settings into a theme.
+  `theme.rs` in the interface gathers what those need: it reads the
+  desktop's scheme file and the user's theme files off the Qt thread and
+  looks at their time and size about once a second (no file watcher, on
+  purpose: decision record 6), takes Qt's palette from QML
+  (`SystemPalette` in `Main.qml`), and follows the portal through
+  `azmusic_integrations::appearance`. Resolving reads nothing from disk.
+- **A desktop's colours are not trusted to be usable.** A generated
+  scheme may give one colour to the page and its panels, or muted text
+  nobody can read; `theme_from_roles` works such colours out afresh, and
+  the tests hold every built-in theme and every desktop theme to a
+  readable contrast. Keep that when adding a token.
+- **`Theme`'s first colours are set in its `initialize`**, before the
+  window is drawn, which is why that one place reads files and may wait
+  up to 300 ms for the portal on the Qt thread. Nowhere else does.
 
 ### Talking to YouTube Music
 
@@ -224,8 +251,11 @@ without notice, and none of it can be exercised from CI.
   straight after a like is taken back, it still lists the song. So the
   Liked tab takes the row out itself on `Event::Rated` instead of
   fetching again, and every song read from that list is marked liked
-  whatever its row says (`liked_tracks`). Expect the same of any list
-  re-read right after an edit.
+  whatever its row says (`liked_tracks`). The provider also remembers
+  the ratings made in the last ten minutes (`ratings.rs`) and puts them
+  over what a part of the library lists, so a song does not come back
+  when the tab is opened again. Expect the same lag of any list re-read
+  right after an edit.
 - Streams come from the external `yt-dlp` program (`ytdlp.rs`). It is not
   bundled on purpose, so users can update it without an azmusic release. Ids are
   validated (`is_video_id`) before reaching its command line.
@@ -242,8 +272,15 @@ without notice, and none of it can be exercised from CI.
 Things that cost time once and are not obvious from the code:
 
 - Bridge objects are exposed to QML as **singletons** (`App`, `Theme`,
-  `Player`, `SearchModel`), and numeric properties as `f64`. `qmllint` cannot
-  check `i32` properties or CXX-Qt types used as child objects.
+  `Preferences`, `Player`, `SearchModel`), and numeric properties as `f64`.
+  `qmllint` cannot check `i32` properties or CXX-Qt types used as child
+  objects.
+- **`qmllint` can fail with exit code 255 and print nothing.** It did for
+  a `property list<string>` bound to the result of `split()`; a
+  `property var` was fine. When that happens, lint the files one at a
+  time to find which, then take parts out of a copy.
+- An attribute such as `#[allow(...)]` is not accepted on an item inside
+  the bridge; put the allowance at the top of the file.
 - A `#[qproperty]` declared with explicit `READ, NOTIFY` flags gets no Rust
   setter; leave the flags off.
 - Results from async work reach QML through `qt_thread().queue(...)`; nothing

@@ -33,7 +33,7 @@ All crates live in `crates/`. Arrows mean "depends on".
 
 ```
 azmusic (binary)
- ├─► azmusic-ui-qt ──────► azmusic-theme
+ ├─► azmusic-ui-qt ──────► azmusic-theme, azmusic-integrations
  ├─► azmusic-integrations ─► azmusic-core
  └─► ...                      ├─► azmusic-audio ────► azmusic-provider
                               └─► azmusic-provider ─► azmusic-model
@@ -49,12 +49,12 @@ azmusic-plugin-sdk ──► azmusic-plugin-api
 | `azmusic-provider-ytmusic` | The YouTube Music provider and the yt-dlp resolver | provider, model |
 | `azmusic-audio` | The `AudioEngine` trait; the libmpv engine (feature `mpv`); a silent engine for tests | provider (for the stream type) |
 | `azmusic-core` | The `App` API, the queue, player state, settings | model, provider, audio |
-| `azmusic-theme` | Design tokens, theme files, KDE accent detection | Nothing else |
+| `azmusic-theme` | Design tokens, theme files, the built-in themes, and turning a desktop's colours (a `.colors` scheme, Qt's palette, the portal's settings) into a theme | Nothing else |
 | `azmusic-plugin-api` | The plugin API as a WIT file | Nothing else |
 | `azmusic-plugin-host` | Plugin manifests and permissions; the WebAssembly runtime from milestone 5 | plugin-api |
 | `azmusic-plugin-sdk` | Helpers for plugin authors | plugin-api |
-| `azmusic-integrations` | Deep links, Discord, MPRIS, tray, shortcuts, the desktop keyring and file chooser | core, provider (for `SecretStore`) |
-| `azmusic-ui-qt` | The interface. QML files and the Rust types QML can see | theme, core, model, integrations (for the desktop's file chooser) |
+| `azmusic-integrations` | Deep links, Discord, MPRIS, tray, shortcuts, the desktop keyring, file chooser and appearance settings | core, provider (for `SecretStore`) |
+| `azmusic-ui-qt` | The interface. QML files and the Rust types QML can see | theme, core, model, integrations (for the desktop's file chooser and appearance settings) |
 | `azmusic` | The executable: command line, logging, wiring | everything |
 
 ## Rules
@@ -116,7 +116,8 @@ cheap.
 | Show something new in the player | `PlayerSnapshot` in `azmusic-core` |
 | Support a feature of a service | The `Provider` trait and its `Capability`, then the provider |
 | Add a music service | A new crate implementing `Provider`; run the conformance suite |
-| Add a colour or size the interface can use | A token in `azmusic-theme`, then `ThemeTokens` in the bridge (QML sees it as `Theme`) |
+| Add a colour or size the interface can use | A token in `azmusic-theme` (and in every file in `themes/`), then `ThemeTokens` in `theme.rs` (QML sees it as `Theme`) |
+| Add a built-in theme | A file in `themes/` and its id in `azmusic-theme`'s `library.rs` |
 | Let plugins do something new | The WIT file in `azmusic-plugin-api`, then the host |
-| Add a setting | `azmusic-core::settings`; give it a default |
+| Add a setting | `azmusic-core::settings`; give it a default. A `Command` changes it, and `Preferences` (or `Theme`) and `SettingsPage.qml` show it |
 | Add a desktop integration | A module in `azmusic-integrations` that listens to `App` events |

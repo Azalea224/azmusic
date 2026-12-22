@@ -17,9 +17,29 @@ pub enum ThemeError {
     /// unreadable colour. The message names the line and key.
     #[error("{0}")]
     Parse(#[from] toml::de::Error),
-    /// `inherits` names something other than a built-in theme.
-    #[error("unknown base theme {0:?}: inherit from \"dark\" or \"light\"")]
+    /// `inherits` names a theme that is not there.
+    #[error(
+        "unknown base theme {0:?}: inherit from \"dark\", \"light\", \"system\" or another built-in theme"
+    )]
     UnknownBase(String),
+}
+
+impl ThemeError {
+    /// The error in one line, for showing beside a setting: the line of
+    /// `source` it is on, when that is known, then what is wrong.
+    pub fn in_one_line(&self, source: &str) -> String {
+        let Self::Parse(error) = self else {
+            return self.to_string();
+        };
+        let line = error.span().map(|span| {
+            let before = &source.as_bytes()[..span.start.min(source.len())];
+            before.iter().filter(|byte| **byte == b'\n').count() + 1
+        });
+        match line {
+            Some(line) => format!("line {line}: {}", error.message()),
+            None => error.message().to_owned(),
+        }
+    }
 }
 
 /// Whether a theme is dark or light. Decides which built-in theme fills in
@@ -75,6 +95,15 @@ pub struct Shape {
     pub spacing: u32,
 }
 
+/// An accent colour a theme suggests, beside the one it uses.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Accent {
+    /// What the colour is called, as shown in settings.
+    pub name: String,
+    /// The colour.
+    pub color: Color,
+}
+
 /// A complete set of design tokens.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Theme {
@@ -88,6 +117,10 @@ pub struct Theme {
     pub typography: Typography,
     /// Shape.
     pub shape: Shape,
+    /// Accent colours that suit the theme, for the user to pick from. The
+    /// one in use is `palette.accent`. May be empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub accents: Vec<Accent>,
 }
 
 /// A user theme file: every token optional.
@@ -100,6 +133,7 @@ struct ThemeFile {
     palette: PaletteFile,
     typography: TypographyFile,
     shape: ShapeFile,
+    accents: Option<Vec<Accent>>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -149,18 +183,29 @@ impl Theme {
         }
     }
 
+    /// Loads a user theme file that inherits from nothing but the
+    /// built-in dark and light themes. See [`Self::from_toml_on`].
+    pub fn from_toml(text: &str) -> Result<Self, ThemeError> {
+        Self::from_toml_on(text, |_| None)
+    }
+
     /// Loads a user theme file.
     ///
-    /// Tokens the file leaves out come from the theme it `inherits` (`dark`
-    /// or `light`). Without `inherits`, the base follows the file's `scheme`,
-    /// and without that it is the dark theme. Misspelt keys are an error, so
-    /// a typo does not silently do nothing.
-    pub fn from_toml(text: &str) -> Result<Self, ThemeError> {
+    /// Tokens the file leaves out come from the theme it `inherits`:
+    /// `dark`, `light`, or whatever `base` knows by that name, which is
+    /// how the other built-in themes and `system` are offered. Without
+    /// `inherits`, the base follows the file's `scheme`, and without that
+    /// it is the dark theme. Misspelt keys are an error, so a typo does
+    /// not silently do nothing.
+    pub fn from_toml_on(
+        text: &str,
+        base: impl Fn(&str) -> Option<Self>,
+    ) -> Result<Self, ThemeError> {
         let file: ThemeFile = toml::from_str(text)?;
         let mut theme = match file.inherits.as_deref() {
             Some("dark") => Self::dark(),
             Some("light") => Self::light(),
-            Some(other) => return Err(ThemeError::UnknownBase(other.to_owned())),
+            Some(other) => base(other).ok_or_else(|| ThemeError::UnknownBase(other.to_owned()))?,
             None => Self::builtin(file.scheme.unwrap_or_default()),
         };
 
@@ -179,6 +224,9 @@ impl Theme {
             background, surface, surface_raised, border, text, text_muted, accent, on_accent, danger);
         apply!(file.typography => theme.typography; family, base_size);
         apply!(file.shape => theme.shape; radius, spacing);
+        if let Some(accents) = file.accents {
+            theme.accents = accents;
+        }
 
         // An accent override without a matching on_accent would risk
         // unreadable buttons, so derive one.
