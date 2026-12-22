@@ -18,6 +18,10 @@ Rectangle {
     // Sent when the user presses the queue button.
     signal queueToggled
 
+    // Sent when the user asks for the album or the artist of what is
+    // playing: `kind` and `id` are what `PageModel.open` takes.
+    signal pageRequested(string kind, string id)
+
     implicitHeight: content.implicitHeight + Theme.spacing * 3
     color: Theme.surface
 
@@ -72,32 +76,76 @@ Rectangle {
             spacing: Theme.spacing * 3
 
             // What is playing.
-            ColumnLayout {
+            RowLayout {
                 Layout.fillWidth: true
                 Layout.preferredWidth: 1
-                spacing: Theme.spacing / 4
+                spacing: Theme.spacing * 1.5
 
-                Label {
-                    Layout.fillWidth: true
-                    text: Player.hasTrack ? Player.title : qsTr("Nothing playing")
-                    color: Player.hasTrack ? Theme.text : Theme.textMuted
-                    elide: Text.ElideRight
-                    font.weight: Font.DemiBold
+                CoverArt {
+                    visible: Player.hasTrack && Player.art.length > 0
+                    Layout.preferredWidth: Theme.baseSize * 3
+                    Layout.preferredHeight: Theme.baseSize * 3
+                    source: Player.art
                 }
 
-                Label {
+                ColumnLayout {
                     Layout.fillWidth: true
-                    visible: Player.hasTrack
-                    text: Player.status === "loading" ? qsTr("Loading...") : Player.artists
-                    color: Theme.textMuted
-                    elide: Text.ElideRight
-                    font.pixelSize: Theme.baseSize * 0.9
+                    spacing: Theme.spacing / 4
+
+                    // The title leads to the album, the line under it to
+                    // the artist, when the track says where they are.
+                    Label {
+                        Layout.fillWidth: true
+                        text: Player.hasTrack ? Player.title : qsTr("Nothing playing")
+                        color: Player.hasTrack ? Theme.text : Theme.textMuted
+                        elide: Text.ElideRight
+                        font.weight: Font.DemiBold
+                        font.underline: titleArea.containsMouse && titleArea.enabled
+
+                        MouseArea {
+                            id: titleArea
+
+                            anchors.fill: parent
+                            enabled: Player.hasTrack && Player.albumId.length > 0
+                            hoverEnabled: true
+                            cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+                            onClicked: bar.pageRequested("album", Player.albumId)
+                        }
+                    }
+
+                    Label {
+                        Layout.fillWidth: true
+                        visible: Player.hasTrack
+                        text: Player.status === "loading" ? qsTr("Loading...") : Player.artists
+                        color: Theme.textMuted
+                        elide: Text.ElideRight
+                        font.pixelSize: Theme.baseSize * 0.9
+                        font.underline: artistArea.containsMouse && artistArea.enabled
+
+                        MouseArea {
+                            id: artistArea
+
+                            anchors.fill: parent
+                            enabled: Player.hasTrack && Player.artistId.length > 0 && Player.status !== "loading"
+                            hoverEnabled: true
+                            cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+                            onClicked: bar.pageRequested("artist", Player.artistId)
+                        }
+                    }
                 }
             }
 
             // Transport.
             RowLayout {
                 spacing: Theme.spacing
+
+                TransportButton {
+                    glyph: "shuffle"
+                    toggle: true
+                    active: Player.shuffle
+                    onClicked: Player.toggleShuffle()
+                    Accessible.name: Player.shuffle ? qsTr("Shuffle: on") : qsTr("Shuffle: off")
+                }
 
                 TransportButton {
                     glyph: "previous"

@@ -1,7 +1,8 @@
 # User guide
 
-> **Status:** searching, playing, the queue, radio, media keys and the tray
-> icon are built, in development builds only. This guide describes how
+> **Status:** searching, playing, the queue, radio, media keys, the tray
+> icon and album, artist and playlist pages are built, in development
+> builds only. This guide describes how
 > azmusic will work at 1.0 and is filled in as each milestone lands.
 
 azmusic is a music player for YouTube Music that runs as a normal desktop
@@ -14,17 +15,35 @@ application, and audio is played by its own player.
 |---|---|
 | Search and play a track | Milestone 1 |
 | Queue, radio, media keys, tray icon | Milestone 2 |
-| Sign in; home, library and playlists | Milestone 3 |
+| Album, artist and playlist pages | Milestone 3 (built) |
+| Sign in; home, library and your playlists | Milestone 3 |
 | Themes and the settings window | Milestone 4 |
 | Plugins: lyrics overlay, sleep timer | Milestone 5 |
 | Discord Rich Presence, global shortcut, start at login | Milestone 6 |
+
+## Searching and browsing
+
+A search finds songs, albums, artists and playlists together. The buttons
+under the search field narrow it to one kind. Choosing a song plays it;
+choosing anything else opens its page.
+
+An album's or a playlist's page lists its songs, with **Play**, **Shuffle**
+and **Add to queue** at the top. An artist's page lists their top songs,
+albums and singles, each of which opens in turn. The arrow at the top left,
+Alt+Left or a mouse's back button goes back.
+
+A song's menu has *Go to artist* and *Go to album*, and so do the title and
+the artist's name in the player bar.
 
 ## The queue, radio and autoplay
 
 The **⋯** button on a song (or a right click) opens its menu: *Play next*,
 *Add to queue* and *Start radio*, which plays the song and then songs like
 it. The queue button at the right of the player bar opens the queue, where
-a song's menu jumps to it or removes it.
+a song's menu jumps to it, moves it up or down, or removes it.
+
+The shuffle button in the player bar mixes the songs that follow the one
+playing. Switching it off puts them back in their order.
 
 With **Autoplay** on, azmusic adds similar songs when the last song in the
 queue starts, so the music does not stop. Switch it off on the queue page
@@ -56,10 +75,9 @@ start_minimized = true   # start in the tray without showing the window
 
 ## Links
 
-Links to a song on `music.youtube.com`, and `azmusic://` and
-`youtubemusic://` links, open in azmusic: the song plays and its radio
-follows. Links to albums, artists and playlists will work once those pages
-exist (milestone 3).
+Links to `music.youtube.com`, and `azmusic://` and `youtubemusic://` links,
+open in azmusic. A link to a song plays it, and its radio follows. A link
+to an album, an artist or a playlist opens its page.
 
 ## Good to know
 

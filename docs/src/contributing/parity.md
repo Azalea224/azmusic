@@ -15,13 +15,13 @@ into the app or not yet checked against the live service · ✅ done
 
 | | Feature in the Electron app | In azmusic | Milestone |
 |---|---|---|---|
-| 🟨 | Search | Song search works in the app and against live YouTube Music (checked 2026-12-22). Suggestions and other result kinds follow | 1, 3 |
+| 🟨 | Search | Songs, albums, artists and playlists together, with the top result first, or one kind at a time. In the app, checked against live YouTube Music and tried by hand in a development build (2026-12-22). Suggestions follow | 1, 3 |
 | 🟨 | Play a track | A track found by search plays in the app on a home connection (heard 2026-12-22, in a development build). Starting takes about ten seconds without sign-in; the song after it starts in about one, because its stream is found while the current one plays, and a repeated song restarts at once (measured 2026-12-22). It cannot be tried from a hosted machine, which YouTube refuses | 1 |
-| 🟨 | Queue, next, previous, repeat | A queue page (jump to a song, remove one, clear), Play next and Add to queue in a song's menu, and next, previous and repeat in the player bar. In the app and tried by hand in a development build on a Hyprland desktop (2026-12-22). No reordering yet | 2 |
+| 🟨 | Queue, next, previous, repeat | A queue page (jump to a song, remove one, clear), Play next and Add to queue in a song's menu, and next, previous and repeat in the player bar. In the app and tried by hand in a development build on a Hyprland desktop (2026-12-22). Shuffle, and Move up and Move down in a queue row's menu, were tried by hand the same day. No reordering by dragging | 2 |
 | 🟨 | Radio and autoplay | `Provider::radio`. Start radio in a song's menu; with autoplay on, the queue is extended when its last song starts. In the app, checked against live YouTube Music and listened to in a development build (2026-12-22) | 2 |
 | ⬜ | Home and explore pages | Native pages | 3 |
 | ⬜ | Library: playlists, songs, albums, artists, history, likes | Native pages | 3 |
-| ⬜ | Album, artist and playlist pages | Native pages | 3 |
+| 🟨 | Album, artist and playlist pages | Native pages with cover art, Play, Shuffle and Add to queue, back through the pages opened, and Go to artist and Go to album from a song. In the app and checked against live YouTube Music; opening pages, going back and the two "Go to" entries tried by hand in a development build (2026-12-22), the three buttons at the top of a page only in a headless run. A playlist shows its first hundred or so songs only | 3 |
 | ⬜ | Like and dislike | `Provider::rate` | 3 |
 | ⬜ | Create and edit playlists | `Provider::playlist_add` and friends | 3 |
 | ⬜ | Sign in on Google's page | **Replaced:** import cookies from a browser or a cookies file | 3 |
@@ -36,8 +36,8 @@ into the app or not yet checked against the live service · ✅ done
 | 🟨 | Close to tray; start minimised | Both work when a tray is present and are ignored when there is none. Set in the settings file (`minimize_to_tray`, `start_minimized`) until the settings window. Both tried by hand in a development build on a Hyprland desktop (2026-12-22) | 2, 6 |
 | ⬜ | Launch at login | Autostart through the desktop portal | 6 |
 | 🟨 | Single instance; second launch focuses the window | The bus name `io.github.azalea224.azmusic` and the freedesktop Application interface. In the app; a second launch brought the window forward when tried by hand in a development build on a Hyprland desktop (2026-12-22). `--new-instance` starts a second one anyway | 2 |
-| 🟨 | `youtubemusic://open?url=` links | Kept, plus `azmusic://` and plain `https://music.youtube.com/` addresses. A link to a song plays it and starts its radio, at start-up or handed to the running app (checked against live YouTube Music, 2026-12-22). Links to an album, artist or playlist are refused with a message until those pages exist | 2, 3 |
-| 🟨 | MPRIS: play, pause, next, previous, stop, raise, quit, metadata, position | Same, and seeking, volume, speed and repeat. In the app; media keys and the lock screen's controls tried by hand in a development build on a Hyprland desktop (2026-12-22). No shuffle or `OpenUri` yet | 2 |
+| 🟨 | `youtubemusic://open?url=` links | Kept, plus `azmusic://` and plain `https://music.youtube.com/` addresses. A link to a song plays it and starts its radio, at start-up or handed to the running app (checked against live YouTube Music, 2026-12-22). Links to an album, an artist or a playlist open its page, including an album shared as a playlist link (checked the same way, in a headless run) | 2, 3 |
+| 🟨 | MPRIS: play, pause, next, previous, stop, raise, quit, metadata, position | Same, and seeking, volume, speed and repeat. In the app; media keys and the lock screen's controls tried by hand in a development build on a Hyprland desktop (2026-12-22). Shuffle and `OpenUri` were tried by hand the same day | 2 |
 | ⬜ | Global shortcut for Settings (`Ctrl+Shift+S`, fallback `Ctrl+Alt+S`) | Global shortcuts portal | 6 |
 | ⬜ | Custom title bar with File and View menus | System title bar by default; custom one optional | 4 |
 | 🟨 | Native Wayland | Qt on Wayland; the AppImage bundles the Wayland plugins. Not yet tried on a Wayland session | 1 |

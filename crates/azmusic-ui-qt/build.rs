@@ -7,19 +7,26 @@ use cxx_qt_build::{CxxQtBuilder, QmlModule};
 
 fn main() {
     CxxQtBuilder::new_qml_module(QmlModule::new("io.github.azalea224.azmusic").qml_files([
+        "qml/BrowsePage.qml",
+        "qml/CoverArt.qml",
+        "qml/ItemRow.qml",
         "qml/Main.qml",
+        "qml/PageButton.qml",
         "qml/PlayerBar.qml",
         "qml/QueuePage.qml",
         "qml/SearchPage.qml",
+        "qml/SectionHeading.qml",
         "qml/Sidebar.qml",
         "qml/ThemedMenu.qml",
         "qml/ThemedSlider.qml",
         "qml/TrackRow.qml",
         "qml/TransportButton.qml",
         "qml/TransportIcon.qml",
+        "qml/WheelScroll.qml",
     ]))
     .files([
         "src/bridge.rs",
+        "src/pages.rs",
         "src/player.rs",
         "src/queue.rs",
         "src/search.rs",

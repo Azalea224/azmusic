@@ -21,7 +21,7 @@ mod queue;
 pub mod settings;
 mod streams;
 
-pub use app::{App, Command, CoreError, Event, PlayerSnapshot, PlayerStatus};
+pub use app::{App, Command, CoreError, Event, PageRef, PlayerSnapshot, PlayerStatus};
 pub use persist::keep_settings_saved;
 pub use queue::{Queue, RepeatMode};
 pub use settings::{Settings, SettingsFile};

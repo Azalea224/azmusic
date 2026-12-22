@@ -9,7 +9,7 @@ Item {
     id: icon
 
     // One of "play", "pause", "next", "previous", "repeat", "repeat-one",
-    // "queue", "volume", "more" or "remove".
+    // "shuffle", "queue", "volume", "more", "remove" or "back".
     property string glyph: "play"
     property color ink: "white"
 
@@ -94,6 +94,31 @@ Item {
                 shape.triangle(context, 0.48, 0.54, 0.2, 0.76, 0.48, 0.98);
                 if (shape.glyph === "repeat-one")
                     context.fillRect(width * 0.45, height * 0.38, width * 0.1, height * 0.24);
+                break;
+            case "shuffle":
+                // Two lines that cross, each ending in an arrow head.
+                context.lineWidth = width * 0.11;
+                context.beginPath();
+                context.moveTo(width * 0.04, height * 0.24);
+                context.bezierCurveTo(width * 0.45, height * 0.24, width * 0.45, height * 0.76, width * 0.78, height * 0.76);
+                context.moveTo(width * 0.04, height * 0.76);
+                context.bezierCurveTo(width * 0.45, height * 0.76, width * 0.45, height * 0.24, width * 0.78, height * 0.24);
+                context.stroke();
+                shape.triangle(context, 0.74, 0.04, 1, 0.24, 0.74, 0.44);
+                shape.triangle(context, 0.74, 0.56, 1, 0.76, 0.74, 0.96);
+                break;
+            case "back":
+                // An arrow pointing left.
+                context.lineWidth = width * 0.12;
+                context.lineCap = "round";
+                context.lineJoin = "round";
+                context.beginPath();
+                context.moveTo(width * 0.94, height / 2);
+                context.lineTo(width * 0.08, height / 2);
+                context.moveTo(width * 0.44, height * 0.14);
+                context.lineTo(width * 0.08, height / 2);
+                context.lineTo(width * 0.44, height * 0.86);
+                context.stroke();
                 break;
             case "volume":
                 // A loudspeaker and one sound wave.

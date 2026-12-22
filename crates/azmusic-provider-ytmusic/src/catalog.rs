@@ -5,8 +5,8 @@
 //!
 //! `ytmapi-rs` makes the requests: it knows the headers, the client version
 //! and the visitor id the service expects. The replies are read here, by
-//! [`parse_song_search`] and [`parse_watch_queue`], rather than by that
-//! crate's own parsers. Those
+//! [`parse_song_search`] and [`parse_watch_queue`], and in the `browse`
+//! module, rather than by that crate's own parsers. Those
 //! reject a whole reply when one result is unusual, and YouTube Music mixes
 //! unusual results in often (a music video among songs has no album, for
 //! one). Here a result that cannot be read is skipped and the rest are kept.
@@ -18,19 +18,23 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use azmusic_model::{
-    AlbumId, AlbumRef, ArtistId, ArtistRef, Artwork, LikeStatus, ProviderId, Thumbnail, Track,
-    TrackId,
+    Album, AlbumId, AlbumRef, Artist, ArtistId, ArtistRef, Artwork, LikeStatus, Page, Playlist,
+    PlaylistId, ProviderId, SearchFilter, SearchResults, Thumbnail, Track, TrackId,
 };
 use azmusic_provider::{ProviderError, Result};
 use serde_json::Value;
 use tokio::sync::OnceCell;
 use ytmapi_rs::auth::noauth::NoAuthToken;
-use ytmapi_rs::common::{VideoID, YoutubeID};
+use ytmapi_rs::common::{AlbumID, ArtistChannelID, PlaylistID, VideoID, YoutubeID};
 use ytmapi_rs::error::ErrorKind;
-use ytmapi_rs::query::search::{FilteredSearch, SongsFilter};
-use ytmapi_rs::query::{GetWatchPlaylistQuery, SearchQuery};
+use ytmapi_rs::query::search::{
+    AlbumsFilter, ArtistsFilter, BasicSearch, FilteredSearch, PlaylistsFilter, SongsFilter,
+};
+use ytmapi_rs::query::{
+    GetAlbumQuery, GetArtistQuery, GetPlaylistTracksQuery, GetWatchPlaylistQuery, SearchQuery,
+};
 
-use crate::is_video_id;
+use crate::{browse, is_video_id};
 
 /// Where catalogue answers come from. The provider holds one of these so
 /// its tests can supply answers without the network.
@@ -42,6 +46,25 @@ pub(crate) trait CatalogSource: Send + Sync + std::fmt::Debug {
     /// The queue the service plays from a track: the track itself first,
     /// then tracks like it. `video_id` has been checked by the caller.
     async fn watch_queue(&self, provider: &ProviderId, video_id: &str) -> Result<Vec<Track>>;
+
+    /// Searches for everything at once (`filter` is `None`), or for albums,
+    /// artists or playlists. Songs alone go through `search_songs`.
+    async fn search(
+        &self,
+        provider: &ProviderId,
+        text: &str,
+        filter: Option<SearchFilter>,
+    ) -> Result<SearchResults>;
+
+    /// An album and its tracks. The id has been checked by the caller, as
+    /// have the ids given to `artist` and `playlist`.
+    async fn album(&self, id: &AlbumId) -> Result<(Album, Vec<Track>)>;
+
+    /// An artist and the shelves on their page.
+    async fn artist(&self, id: &ArtistId) -> Result<(Artist, Page)>;
+
+    /// A playlist and the first page of its tracks.
+    async fn playlist(&self, id: &PlaylistId) -> Result<(Playlist, Vec<Track>)>;
 }
 
 /// The signed-out connection to YouTube Music.
@@ -97,6 +120,70 @@ impl CatalogSource for Catalog {
             .map_err(provider_error)?;
         parse_watch_queue(provider, &reply)
     }
+
+    async fn search(
+        &self,
+        provider: &ProviderId,
+        text: &str,
+        filter: Option<SearchFilter>,
+    ) -> Result<SearchResults> {
+        let client = self.client().await?;
+        let reply = match filter {
+            None | Some(SearchFilter::Tracks) => {
+                let query: SearchQuery<'_, BasicSearch> = text.into();
+                client.raw_json_query(query).await
+            }
+            Some(SearchFilter::Albums) => {
+                let query: SearchQuery<'_, FilteredSearch<AlbumsFilter>> = text.into();
+                client.raw_json_query(query).await
+            }
+            Some(SearchFilter::Artists) => {
+                let query: SearchQuery<'_, FilteredSearch<ArtistsFilter>> = text.into();
+                client.raw_json_query(query).await
+            }
+            Some(SearchFilter::Playlists) => {
+                let query: SearchQuery<'_, FilteredSearch<PlaylistsFilter>> = text.into();
+                client.raw_json_query(query).await
+            }
+        }
+        .map_err(provider_error)?;
+        browse::parse_search(provider, &reply)
+    }
+
+    async fn album(&self, id: &AlbumId) -> Result<(Album, Vec<Track>)> {
+        let query = GetAlbumQuery::new(AlbumID::from_raw(id.raw()));
+        let reply = self
+            .client()
+            .await?
+            .raw_json_query(query)
+            .await
+            .map_err(provider_error)?;
+        browse::parse_album(id.provider(), id, &reply)
+    }
+
+    async fn artist(&self, id: &ArtistId) -> Result<(Artist, Page)> {
+        let query = GetArtistQuery::new(ArtistChannelID::from_raw(id.raw()));
+        let reply = self
+            .client()
+            .await?
+            .raw_json_query(query)
+            .await
+            .map_err(provider_error)?;
+        browse::parse_artist(id.provider(), id, &reply)
+    }
+
+    async fn playlist(&self, id: &PlaylistId) -> Result<(Playlist, Vec<Track>)> {
+        // A playlist's page is asked for by the list's id with a prefix.
+        let page = format!("VL{}", id.raw());
+        let query = GetPlaylistTracksQuery::new(PlaylistID::from_raw(page));
+        let reply = self
+            .client()
+            .await?
+            .raw_json_query(query)
+            .await
+            .map_err(provider_error)?;
+        browse::parse_playlist(id.provider(), id, &reply)
+    }
 }
 
 /// Reads the reply to a song search.
@@ -149,7 +236,7 @@ pub(crate) fn parse_song_search(provider: &ProviderId, reply: &str) -> Result<Ve
 }
 
 /// An error the service put in its reply instead of results.
-fn reply_error(error: &Value) -> ProviderError {
+pub(crate) fn reply_error(error: &Value) -> ProviderError {
     let message = error
         .get("message")
         .and_then(Value::as_str)
@@ -163,7 +250,7 @@ fn reply_error(error: &Value) -> ProviderError {
 
 /// One row of a results shelf as a track. `None` if it has no title or no
 /// id azmusic would be willing to hand to the stream resolver.
-fn track_from_item(provider: &ProviderId, item: &Value) -> Option<Track> {
+pub(crate) fn track_from_item(provider: &ProviderId, item: &Value) -> Option<Track> {
     let columns = item.get("flexColumns")?.as_array()?;
     let runs = |column: &Value| -> Vec<Value> {
         column
@@ -193,6 +280,16 @@ fn track_from_item(provider: &ProviderId, item: &Value) -> Option<Track> {
 
     let byline = columns.get(1).map(runs).unwrap_or_default();
     let (artists, album, duration) = read_byline(provider, &byline);
+    // A playlist's page gives the album a column of its own. Elsewhere
+    // that column holds a play count, which links to no album.
+    let album = album.or_else(|| read_byline(provider, &runs(columns.get(2)?)).1);
+    // On an album's or a playlist's page the length has a column of its
+    // own instead of a place in the line under the title.
+    let duration = duration.or_else(|| {
+        item.pointer("/fixedColumns/0/musicResponsiveListItemFixedColumnRenderer/text/runs/0/text")
+            .and_then(Value::as_str)
+            .and_then(parse_clock)
+    });
 
     Some(Track {
         id,
@@ -307,7 +404,7 @@ fn is_explicit(item: &Value) -> bool {
 }
 
 /// The cover images in a list of thumbnails, when there is one.
-fn artwork(thumbnails: Option<&Value>) -> Artwork {
+pub(crate) fn artwork(thumbnails: Option<&Value>) -> Artwork {
     Artwork(
         thumbnails
             .and_then(Value::as_array)
@@ -316,7 +413,7 @@ fn artwork(thumbnails: Option<&Value>) -> Artwork {
     )
 }
 
-fn run_text(run: &Value) -> Option<&str> {
+pub(crate) fn run_text(run: &Value) -> Option<&str> {
     run.get("text").and_then(Value::as_str)
 }
 
@@ -340,7 +437,7 @@ fn thumbnail(value: &Value) -> Option<Thumbnail> {
 /// pages, which is how they are told apart; the parts are separated by a
 /// run holding a bullet. Parts that are neither (a view count, say) are
 /// ignored.
-fn read_byline(
+pub(crate) fn read_byline(
     provider: &ProviderId,
     runs: &[Value],
 ) -> (Vec<ArtistRef>, Option<AlbumRef>, Option<Duration>) {

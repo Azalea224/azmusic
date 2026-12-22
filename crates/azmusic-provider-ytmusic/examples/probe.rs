@@ -9,7 +9,9 @@
 //! ```
 //!
 //! It searches for songs and prints what came back, then looks the first
-//! result up by its id and asks for the radio that follows it. With
+//! result up by its id and asks for the radio that follows it. It then
+//! searches for everything at once and opens the first album, artist and
+//! playlist that turn up. With
 //! `--resolve` it also asks the stream resolver for the first result's audio
 //! stream. It exits
 //! with a failure if any step fails or the search finds nothing, so the
@@ -18,7 +20,7 @@
 use std::process::ExitCode;
 use std::sync::Arc;
 
-use azmusic_model::SearchQuery;
+use azmusic_model::{Item, SearchFilter, SearchQuery};
 use azmusic_provider::{Playback, Provider};
 use azmusic_provider_ytmusic::{YtDlpResolver, YtMusicProvider};
 
@@ -46,7 +48,11 @@ async fn main() -> ExitCode {
     let text = words.join(" ");
 
     let provider = YtMusicProvider::new(Arc::new(YtDlpResolver::new()));
-    let results = match provider.search(&SearchQuery::new(text.as_str())).await {
+    let songs = SearchQuery {
+        text: text.clone(),
+        filter: Some(SearchFilter::Tracks),
+    };
+    let results = match provider.search(&songs).await {
         Ok(results) => results,
         Err(error) => {
             eprintln!("search failed: {error}");
@@ -104,6 +110,11 @@ async fn main() -> ExitCode {
         }
     }
 
+    if let Err(error) = pages(&provider, &text).await {
+        eprintln!("{error}");
+        return ExitCode::FAILURE;
+    }
+
     if resolve {
         match provider.playback(&first.id).await {
             Ok(Playback::Stream(stream)) => {
@@ -128,4 +139,86 @@ async fn main() -> ExitCode {
         }
     }
     ExitCode::SUCCESS
+}
+
+/// Searches for everything at once and opens one page of each kind found.
+async fn pages(provider: &YtMusicProvider, text: &str) -> Result<(), String> {
+    let results = provider
+        .search(&SearchQuery::new(text))
+        .await
+        .map_err(|error| format!("the search for everything failed: {error}"))?;
+    let found: Vec<&Item> = results
+        .top
+        .iter()
+        .chain(results.shelves.iter().flat_map(|shelf| &shelf.items))
+        .collect();
+    let count = |kind: fn(&Item) -> bool| found.iter().filter(|item| kind(item)).count();
+    println!(
+        "everything for {text:?}: {} songs, {} albums, {} artists, {} playlists",
+        count(|item| matches!(item, Item::Track(_))),
+        count(|item| matches!(item, Item::Album(_))),
+        count(|item| matches!(item, Item::Artist(_))),
+        count(|item| matches!(item, Item::Playlist(_))),
+    );
+    if found.is_empty() {
+        return Err("the search for everything found nothing".into());
+    }
+
+    if let Some(Item::Album(album)) = found.iter().find(|item| matches!(item, Item::Album(_))) {
+        let (album, tracks) = provider
+            .album(&album.id)
+            .await
+            .map_err(|error| format!("opening album {} failed: {error}", album.id))?;
+        println!(
+            "album {}: {} ({}), {} tracks",
+            album.id,
+            album.title,
+            album
+                .year
+                .map_or_else(|| "no year".into(), |year| year.to_string()),
+            tracks.len()
+        );
+        if tracks.is_empty() {
+            return Err(format!("album {} has no tracks", album.id));
+        }
+    }
+    if let Some(Item::Artist(artist)) = found.iter().find(|item| matches!(item, Item::Artist(_))) {
+        let (artist, page) = provider
+            .artist(&artist.id)
+            .await
+            .map_err(|error| format!("opening artist {} failed: {error}", artist.id))?;
+        let shelves: Vec<_> = page
+            .shelves
+            .iter()
+            .map(|shelf| format!("{} ({})", shelf.title, shelf.items.len()))
+            .collect();
+        println!(
+            "artist {}: {}: {}",
+            artist.id,
+            artist.name,
+            shelves.join(", ")
+        );
+        if page.shelves.is_empty() {
+            return Err(format!("artist {} has an empty page", artist.id));
+        }
+    }
+    if let Some(Item::Playlist(playlist)) =
+        found.iter().find(|item| matches!(item, Item::Playlist(_)))
+    {
+        let (playlist, tracks) = provider
+            .playlist(&playlist.id)
+            .await
+            .map_err(|error| format!("opening playlist {} failed: {error}", playlist.id))?;
+        println!(
+            "playlist {}: {} by {}, {} tracks on its first page",
+            playlist.id,
+            playlist.title,
+            playlist.owner.as_deref().unwrap_or("nobody named"),
+            tracks.len()
+        );
+        if tracks.is_empty() {
+            return Err(format!("playlist {} has no tracks", playlist.id));
+        }
+    }
+    Ok(())
 }

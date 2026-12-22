@@ -320,6 +320,7 @@ mod tests {
             queue_index: with_track.then_some(0),
             queue_len: usize::from(with_track),
             repeat: RepeatMode::Off,
+            shuffle: false,
         }
     }
 

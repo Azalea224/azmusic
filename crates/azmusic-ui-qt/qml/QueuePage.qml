@@ -126,6 +126,8 @@ Item {
             model: QueueModel
             reuseItems: true
             boundsBehavior: Flickable.StopAtBounds
+            // How soon a glide after a touchpad swipe comes to rest.
+            flickDeceleration: 3500
             Accessible.role: Accessible.List
             Accessible.name: qsTr("Queue")
 
@@ -141,6 +143,10 @@ Item {
 
             ScrollBar.vertical: ScrollBar {
                 policy: ScrollBar.AsNeeded
+            }
+
+            WheelScroll {
+                view: list
             }
 
             // Keep the track that is playing in view as the queue moves on.
@@ -174,6 +180,25 @@ Item {
         Action {
             text: qsTr("Play now")
             onTriggered: QueueModel.play(rowMenu.row)
+        }
+
+        Action {
+            text: qsTr("Play next")
+            // Behind the song that is playing, wherever this one is now.
+            enabled: rowMenu.row !== QueueModel.currentRow && rowMenu.row !== QueueModel.currentRow + 1
+            onTriggered: QueueModel.moveRow(rowMenu.row, rowMenu.row > QueueModel.currentRow ? QueueModel.currentRow + 1 : QueueModel.currentRow)
+        }
+
+        Action {
+            text: qsTr("Move up")
+            enabled: rowMenu.row > 0
+            onTriggered: QueueModel.moveRow(rowMenu.row, rowMenu.row - 1)
+        }
+
+        Action {
+            text: qsTr("Move down")
+            enabled: rowMenu.row >= 0 && rowMenu.row < QueueModel.length - 1
+            onTriggered: QueueModel.moveRow(rowMenu.row, rowMenu.row + 1)
         }
 
         Action {

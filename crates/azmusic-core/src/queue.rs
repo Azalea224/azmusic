@@ -23,8 +23,41 @@ pub enum RepeatMode {
 #[derive(Debug, Clone, Default)]
 pub struct Queue {
     tracks: Vec<Track>,
+    /// For each track, where it stood before the queue was shuffled.
+    /// Only meaningful while `shuffled`; kept the same length as `tracks`.
+    places: Vec<u64>,
     current: Option<usize>,
     repeat: RepeatMode,
+    shuffled: bool,
+    dice: Dice,
+}
+
+/// A small random number generator: enough to shuffle a queue, and not
+/// worth a dependency.
+#[derive(Debug, Clone)]
+struct Dice(u64);
+
+impl Default for Dice {
+    fn default() -> Self {
+        use std::hash::{BuildHasher, Hasher};
+        // The standard library seeds each `RandomState` differently.
+        let seed = std::collections::hash_map::RandomState::new()
+            .build_hasher()
+            .finish();
+        Self(seed | 1)
+    }
+}
+
+impl Dice {
+    /// A number below `bound`, which must not be zero.
+    fn below(&mut self, bound: usize) -> usize {
+        // xorshift64*.
+        self.0 ^= self.0 >> 12;
+        self.0 ^= self.0 << 25;
+        self.0 ^= self.0 >> 27;
+        let value = self.0.wrapping_mul(0x2545_F491_4F6C_DD1D) >> 33;
+        usize::try_from(value).unwrap_or(0) % bound
+    }
 }
 
 impl Queue {
@@ -42,11 +75,21 @@ impl Queue {
             Some(start.min(tracks.len() - 1))
         };
         self.tracks = tracks;
+        self.number_places();
+        if self.shuffled {
+            self.shuffle_what_follows();
+        }
     }
 
-    /// Adds tracks at the end.
+    /// Adds tracks at the end. They stay at the end when the queue is
+    /// shuffled: what was just added is not mixed into what was there.
     pub fn append(&mut self, tracks: impl IntoIterator<Item = Track>) {
         self.tracks.extend(tracks);
+        let mut place = self.places.iter().copied().max().map_or(0, |last| last + 1);
+        while self.places.len() < self.tracks.len() {
+            self.places.push(place);
+            place += 1;
+        }
     }
 
     /// Inserts a track right after the current one, or first when nothing is
@@ -54,6 +97,87 @@ impl Queue {
     pub fn play_next(&mut self, track: Track) {
         let at = self.current.map_or(0, |i| i + 1);
         self.tracks.insert(at, track);
+        // Unshuffled, it stays behind the track it was put after.
+        let place = self
+            .current
+            .and_then(|i| self.places.get(i).copied())
+            .unwrap_or(0);
+        self.places.insert(at, place);
+    }
+
+    /// Moves the track at `from` so that it ends up at `to`. Returns whether
+    /// anything moved. The cursor stays on the track it was on.
+    pub fn move_track(&mut self, from: usize, to: usize) -> bool {
+        if from == to || from >= self.tracks.len() || to >= self.tracks.len() {
+            return false;
+        }
+        let track = self.tracks.remove(from);
+        self.tracks.insert(to, track);
+        let place = self.places.remove(from);
+        self.places.insert(to, place);
+        self.current = self.current.map(|cur| {
+            if cur == from {
+                to
+            } else if from < cur && cur <= to {
+                cur - 1
+            } else if to <= cur && cur < from {
+                cur + 1
+            } else {
+                cur
+            }
+        });
+        true
+    }
+
+    /// Whether the queue is shuffled.
+    pub fn shuffled(&self) -> bool {
+        self.shuffled
+    }
+
+    /// Shuffles or unshuffles the queue.
+    ///
+    /// Shuffling leaves the current track and what came before it alone and
+    /// mixes what follows. Unshuffling puts every track back where it stood,
+    /// with the cursor still on the current one. While the queue is
+    /// shuffled, a queue that replaces it is shuffled too.
+    pub fn set_shuffled(&mut self, shuffled: bool) {
+        if shuffled == self.shuffled {
+            return;
+        }
+        self.shuffled = shuffled;
+        if shuffled {
+            self.number_places();
+            self.shuffle_what_follows();
+        } else {
+            let current = self.current;
+            let mut rows: Vec<(u64, bool, Track)> = std::mem::take(&mut self.tracks)
+                .into_iter()
+                .zip(std::mem::take(&mut self.places))
+                .enumerate()
+                .map(|(index, (track, place))| (place, Some(index) == current, track))
+                .collect();
+            // Stable, so tracks added while shuffled keep their order.
+            rows.sort_by_key(|(place, _, _)| *place);
+            self.current = rows.iter().position(|(_, is_current, _)| *is_current);
+            self.tracks = rows.into_iter().map(|(_, _, track)| track).collect();
+            self.number_places();
+        }
+    }
+
+    /// Makes the order the tracks are in now the one to go back to.
+    fn number_places(&mut self) {
+        self.places = (0..self.tracks.len() as u64).collect();
+    }
+
+    /// Mixes the tracks after the cursor (all of them when there is none).
+    fn shuffle_what_follows(&mut self) {
+        let first = self.current.map_or(0, |cur| cur + 1);
+        // Fisher-Yates over the tail.
+        for index in (first + 1..self.tracks.len()).rev() {
+            let other = first + self.dice.below(index - first + 1);
+            self.tracks.swap(index, other);
+            self.places.swap(index, other);
+        }
     }
 
     /// Removes the track at `index`. Returns it, or `None` when out of range.
@@ -65,6 +189,7 @@ impl Queue {
             return None;
         }
         let removed = self.tracks.remove(index);
+        self.places.remove(index);
         self.current = match self.current {
             Some(_) if self.tracks.is_empty() => None,
             Some(cur) if index < cur => Some(cur - 1),
@@ -77,6 +202,7 @@ impl Queue {
     /// Empties the queue.
     pub fn clear(&mut self) {
         self.tracks.clear();
+        self.places.clear();
         self.current = None;
     }
 
@@ -262,5 +388,100 @@ mod tests {
         let q = queue(&["a", "b"], 9);
         assert_eq!(q.current_index(), Some(1));
         assert_eq!(queue(&[], 0).current_index(), None);
+    }
+
+    fn titles(q: &Queue) -> Vec<&str> {
+        q.tracks().iter().map(|t| t.title.as_str()).collect()
+    }
+
+    const TEN: [&str; 10] = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"];
+
+    #[test]
+    fn moving_a_track_keeps_the_cursor_on_what_is_playing() {
+        let mut q = queue(&["a", "b", "c", "d"], 1);
+        assert!(q.move_track(3, 0));
+        assert_eq!(titles(&q), ["d", "a", "b", "c"]);
+        assert_eq!(title(q.current()), Some("b"));
+
+        assert!(q.move_track(0, 3));
+        assert_eq!(titles(&q), ["a", "b", "c", "d"]);
+        assert_eq!(title(q.current()), Some("b"));
+
+        // Moving the current track takes the cursor with it.
+        assert!(q.move_track(1, 2));
+        assert_eq!(titles(&q), ["a", "c", "b", "d"]);
+        assert_eq!(q.current_index(), Some(2));
+
+        assert!(!q.move_track(1, 1));
+        assert!(!q.move_track(0, 9));
+        assert!(!q.move_track(9, 0));
+    }
+
+    #[test]
+    fn shuffling_mixes_only_what_follows_the_current_track() {
+        let mut q = queue(&TEN, 2);
+        q.set_shuffled(true);
+        assert!(q.shuffled());
+        assert_eq!(&titles(&q)[..3], ["a", "b", "c"]);
+        assert_eq!(title(q.current()), Some("c"));
+
+        let mut tail = titles(&q)[3..].to_vec();
+        tail.sort_unstable();
+        assert_eq!(tail, &TEN[3..], "the same tracks, none lost or doubled");
+    }
+
+    #[test]
+    fn shuffling_changes_the_order() {
+        // Ten tracks can come out in the order they went in, but not
+        // twenty times in a row.
+        let moved = (0..20).any(|_| {
+            let mut q = queue(&TEN, 0);
+            q.set_shuffled(true);
+            titles(&q) != TEN
+        });
+        assert!(moved);
+    }
+
+    #[test]
+    fn unshuffling_puts_the_tracks_back_and_keeps_the_current_one() {
+        let mut q = queue(&TEN, 0);
+        q.set_shuffled(true);
+        let playing = title(q.skip_next()).map(str::to_owned);
+        let playing = title(q.skip_next()).map(str::to_owned).or(playing);
+
+        q.set_shuffled(false);
+        assert_eq!(titles(&q), TEN);
+        assert_eq!(title(q.current()).map(str::to_owned), playing);
+    }
+
+    #[test]
+    fn tracks_added_while_shuffled_find_a_place_when_unshuffled() {
+        let mut q = queue(&TEN, 0);
+        q.set_shuffled(true);
+        q.play_next(track("next"));
+        q.append([track("last")]);
+        assert_eq!(titles(&q)[1], "next");
+        assert_eq!(titles(&q)[11], "last");
+        q.remove(5);
+
+        q.set_shuffled(false);
+        let order = titles(&q);
+        assert_eq!(&order[..2], ["a", "next"], "behind the track it followed");
+        assert_eq!(order[order.len() - 1], "last");
+        assert_eq!(order.len(), 11);
+    }
+
+    #[test]
+    fn a_queue_that_replaces_a_shuffled_one_is_shuffled_too() {
+        let mut q = Queue::new();
+        q.set_shuffled(true);
+        let moved = (0..20).any(|_| {
+            q.replace(TEN.iter().map(|n| track(n)).collect(), 0);
+            assert_eq!(title(q.current()), Some("a"), "what was asked for plays");
+            titles(&q) != TEN
+        });
+        assert!(moved);
+        q.set_shuffled(false);
+        assert_eq!(titles(&q), TEN);
     }
 }

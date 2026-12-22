@@ -16,6 +16,8 @@
 pub mod bridge;
 mod context;
 mod format;
+mod items;
+pub mod pages;
 pub mod player;
 pub mod queue;
 pub mod search;

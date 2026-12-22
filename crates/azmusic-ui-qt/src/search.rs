@@ -4,7 +4,7 @@
 //! The search results list.
 //!
 //! [`qobject::SearchModel`] is a Qt list model, so a QML `ListView` only
-//! creates rows for the tracks on screen however long the list is.
+//! creates rows for the results on screen however long the list is.
 
 // The CXX bridge declares foreign C++ types, which needs `unsafe` blocks.
 #![allow(unsafe_code)]
@@ -14,11 +14,12 @@
 use std::pin::Pin;
 
 use azmusic_core::Command;
-use azmusic_model::{SearchQuery, Track};
+use azmusic_model::{SearchFilter, SearchQuery, Track};
 use cxx_qt::{CxxQtType, Threading};
-use cxx_qt_lib::{QByteArray, QHash, QHashPair_i32_QByteArray, QModelIndex, QString, QVariant};
+use cxx_qt_lib::{QHash, QHashPair_i32_QByteArray, QModelIndex, QString, QVariant};
 
-use crate::{context, format};
+use crate::context;
+use crate::items::{self, Row};
 
 #[cxx_qt::bridge]
 pub mod qobject {
@@ -42,17 +43,19 @@ pub mod qobject {
     }
 
     extern "RustQt" {
-        /// The tracks found by the last search. QML reaches it as the
-        /// singleton `SearchModel` and uses it as a `ListView` model.
+        /// What the last search found. QML reaches it as the singleton
+        /// `SearchModel` and uses it as a `ListView` model.
         ///
-        /// Each row has the roles `title`, `artists`, `duration` (as text)
-        /// and `explicit`. QML reads the properties and changes them only
-        /// through `search`.
+        /// A row is a track, an album, an artist or a playlist, with the
+        /// roles listed at `items::role_names`. `filter` is `all`, `songs`,
+        /// `albums`, `artists` or `playlists`. QML reads the properties and
+        /// changes them only through `search` and `changeFilter`.
         #[qobject]
         #[base = QAbstractListModel]
         #[qml_element = "SearchModel"]
         #[qml_singleton]
         #[qproperty(QString, query)]
+        #[qproperty(QString, filter)]
         #[qproperty(bool, busy)]
         #[qproperty(QString, error)]
         type SearchModel = super::SearchModelRust;
@@ -62,8 +65,13 @@ pub mod qobject {
         #[qinvokable]
         fn search(self: Pin<&mut SearchModel>, text: &QString);
 
-        /// Plays the track on `row`, with the rest of the results as the
-        /// queue.
+        /// Searches again for one kind of result only, or for everything.
+        #[qinvokable]
+        #[cxx_name = "changeFilter"]
+        fn change_filter(self: Pin<&mut SearchModel>, filter: &QString);
+
+        /// Plays the track on `row`, with the other tracks listed with it
+        /// as the queue. Does nothing on a row that is not a track.
         #[qinvokable]
         fn play(self: Pin<&mut SearchModel>, row: i32);
 
@@ -108,24 +116,42 @@ pub mod qobject {
     impl cxx_qt::Threading for SearchModel {}
 }
 
-/// Role numbers. Qt reserves everything below `Qt::UserRole` (256).
-mod role {
-    pub(super) const TITLE: i32 = 256;
-    pub(super) const ARTISTS: i32 = 257;
-    pub(super) const DURATION: i32 = 258;
-    pub(super) const EXPLICIT: i32 = 259;
+/// The search filter a name from QML stands for. Anything unknown, and
+/// `all`, is a search for everything.
+fn filter_named(name: &str) -> Option<SearchFilter> {
+    match name {
+        "songs" => Some(SearchFilter::Tracks),
+        "albums" => Some(SearchFilter::Albums),
+        "artists" => Some(SearchFilter::Artists),
+        "playlists" => Some(SearchFilter::Playlists),
+        _ => None,
+    }
 }
 
 /// Backing data for [`qobject::SearchModel`].
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct SearchModelRust {
     query: QString,
+    filter: QString,
     busy: bool,
     error: QString,
-    tracks: Vec<Track>,
+    rows: Vec<Row>,
     /// Counts searches, so a slow answer to an old query cannot overwrite a
     /// newer one.
     generation: u64,
+}
+
+impl Default for SearchModelRust {
+    fn default() -> Self {
+        Self {
+            query: QString::default(),
+            filter: QString::from("all"),
+            busy: false,
+            error: QString::default(),
+            rows: Vec::new(),
+            generation: 0,
+        }
+    }
 }
 
 impl qobject::SearchModel {
@@ -147,12 +173,13 @@ impl qobject::SearchModel {
         };
 
         self.as_mut().set_busy(true);
+        let query = SearchQuery {
+            text,
+            filter: filter_named(&self.filter.to_string()),
+        };
         let qt_thread = self.qt_thread();
         context.runtime.spawn(async move {
-            let result = context
-                .app
-                .search(&context.provider, &SearchQuery::new(text))
-                .await;
+            let result = context.app.search(&context.provider, &query).await;
             // The closure runs on the Qt thread. Queuing fails only if the
             // model is gone, in which case there is nobody to tell.
             let _ = qt_thread.queue(move |mut model| {
@@ -160,7 +187,7 @@ impl qobject::SearchModel {
                     return;
                 }
                 match result {
-                    Ok(results) => model.as_mut().replace(results.tracks().cloned().collect()),
+                    Ok(results) => model.as_mut().replace(items::rows_of_search(results)),
                     Err(error) => {
                         tracing::warn!(%error, "search failed");
                         model.as_mut().replace(Vec::new());
@@ -172,47 +199,28 @@ impl qobject::SearchModel {
         });
     }
 
-    /// Plays a row. See the bridge declaration.
-    pub fn play(self: Pin<&mut Self>, row: i32) {
-        let Ok(start) = usize::try_from(row) else {
-            return;
-        };
-        if start >= self.tracks.len() {
+    /// Changes the filter and searches again. See the bridge declaration.
+    pub fn change_filter(mut self: Pin<&mut Self>, filter: &QString) {
+        if &self.filter == filter {
             return;
         }
-        let Some(context) = context::get() else {
-            return;
-        };
-        let tracks = self.tracks.clone();
-        context.runtime.spawn(async move {
-            // Failures reach the interface as an `Event::Error` from the
-            // core, so they are only logged here.
-            if let Err(error) = context
-                .app
-                .dispatch(Command::PlayTracks { tracks, start })
-                .await
-            {
-                tracing::warn!(%error, "could not start playback");
-            }
-        });
+        self.as_mut().set_filter(filter.clone());
+        let query = self.query.clone();
+        self.search(&query);
+    }
+
+    /// Plays a row. See the bridge declaration.
+    pub fn play(self: Pin<&mut Self>, row: i32) {
+        if let Some((tracks, start)) = items::tracks_around(&self.rows, row) {
+            items::send(vec![Command::PlayTracks { tracks, start }]);
+        }
     }
 
     /// Sends the core a command about the track on `row`, if there is one.
     fn send_for_row(&self, row: i32, command: fn(Track) -> Command) {
-        let track = usize::try_from(row)
-            .ok()
-            .and_then(|row| self.tracks.get(row));
-        let (Some(track), Some(context)) = (track, context::get()) else {
-            return;
-        };
-        let command = command(track.clone());
-        context.runtime.spawn(async move {
-            // Failures reach the interface as an `Event::Error` from the
-            // core, so they are only logged here.
-            if let Err(error) = context.app.dispatch(command).await {
-                tracing::warn!(%error, "command failed");
-            }
-        });
+        if let Some(track) = items::track_at(&self.rows, row) {
+            items::send(vec![command(track.clone())]);
+        }
     }
 
     /// Queues a row to play next. See the bridge declaration.
@@ -231,47 +239,42 @@ impl qobject::SearchModel {
     }
 
     /// Swaps the whole list, telling attached views to rebuild.
-    fn replace(mut self: Pin<&mut Self>, tracks: Vec<Track>) {
+    fn replace(mut self: Pin<&mut Self>, rows: Vec<Row>) {
         // SAFETY: begin and end are called as a pair around the change, on
         // the Qt thread, as QAbstractItemModel requires.
         unsafe { self.as_mut().begin_reset_model() };
-        self.as_mut().rust_mut().tracks = tracks;
+        self.as_mut().rust_mut().rows = rows;
         unsafe { self.as_mut().end_reset_model() };
     }
 
     fn data(&self, index: &QModelIndex, role: i32) -> QVariant {
-        let track = usize::try_from(index.row())
+        usize::try_from(index.row())
             .ok()
-            .and_then(|row| self.tracks.get(row));
-        let Some(track) = track else {
-            return QVariant::default();
-        };
-        match role {
-            role::TITLE => QVariant::from(&QString::from(track.title.as_str())),
-            role::ARTISTS => QVariant::from(&QString::from(track.artist_line())),
-            role::DURATION => {
-                let text = track.duration.map(format::clock).unwrap_or_default();
-                QVariant::from(&QString::from(text))
-            }
-            role::EXPLICIT => QVariant::from(&track.explicit),
-            _ => QVariant::default(),
-        }
+            .and_then(|row| self.rows.get(row))
+            .map(|row| items::data(row, role))
+            .unwrap_or_default()
     }
 
     fn role_names(&self) -> QHash<QHashPair_i32_QByteArray> {
-        let mut roles = QHash::<QHashPair_i32_QByteArray>::default();
-        for (role, name) in [
-            (role::TITLE, "title"),
-            (role::ARTISTS, "artists"),
-            (role::DURATION, "duration"),
-            (role::EXPLICIT, "explicit"),
-        ] {
-            roles.insert_clone(&role, &QByteArray::from(name));
-        }
-        roles
+        items::role_names()
     }
 
     fn row_count(&self, _parent: &QModelIndex) -> i32 {
-        i32::try_from(self.tracks.len()).unwrap_or(i32::MAX)
+        i32::try_from(self.rows.len()).unwrap_or(i32::MAX)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn filters_have_names() {
+        assert_eq!(filter_named("all"), None);
+        assert_eq!(filter_named("songs"), Some(SearchFilter::Tracks));
+        assert_eq!(filter_named("albums"), Some(SearchFilter::Albums));
+        assert_eq!(filter_named("artists"), Some(SearchFilter::Artists));
+        assert_eq!(filter_named("playlists"), Some(SearchFilter::Playlists));
+        assert_eq!(filter_named("anything else"), None);
     }
 }

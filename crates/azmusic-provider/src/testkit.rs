@@ -12,7 +12,8 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use azmusic_model::{
-    ArtistRef, Artwork, Item, LikeStatus, ProviderId, SearchQuery, SearchResults, Shelf, Track,
+    Album, AlbumId, AlbumRef, Artist, ArtistId, ArtistRef, Artwork, Item, LikeStatus, Page,
+    Playlist, PlaylistId, ProviderId, SearchFilter, SearchQuery, SearchResults, Shelf, Track,
     TrackId,
 };
 
@@ -21,11 +22,15 @@ use crate::{
     StreamDescriptor,
 };
 
-/// An in-memory provider with a handful of made-up tracks.
+/// An in-memory provider with a handful of made-up tracks, the albums they
+/// are on, the artists who made them and one playlist.
 #[derive(Debug, Clone)]
 pub struct FakeProvider {
     id: ProviderId,
     tracks: Vec<Track>,
+    albums: Vec<Album>,
+    artists: Vec<Artist>,
+    playlist: Playlist,
     /// When set, every track plays this instead of a `fake://` address.
     stream_url: Option<String>,
 }
@@ -34,33 +39,93 @@ impl FakeProvider {
     /// A provider with the id `fake` and a fixed demo catalogue.
     pub fn new() -> Self {
         let id = ProviderId::new("fake").expect("static id is valid");
-        let tracks = [
-            ("t1", "Morning Static", "The Placeholders", 187),
-            ("t2", "Paper Lanterns", "Nadia Rowe", 214),
-            ("t3", "Low Tide Radio", "The Placeholders", 242),
-            ("t4", "Static in the Afternoon", "Koji Arai", 199),
-            ("t5", "Lantern Song", "Nadia Rowe", 176),
+        let artists: Vec<Artist> = [
+            ("ar1", "The Placeholders"),
+            ("ar2", "Nadia Rowe"),
+            ("ar3", "Koji Arai"),
+        ]
+        .into_iter()
+        .map(|(raw, name)| Artist {
+            id: ArtistId::new(id.clone(), raw).expect("static id is valid"),
+            name: name.to_owned(),
+            artwork: Artwork::default(),
+        })
+        .collect();
+        let credit = |artist: usize| ArtistRef {
+            id: Some(artists[artist].id.clone()),
+            name: artists[artist].name.clone(),
+        };
+        let albums: Vec<Album> = [
+            ("al1", "Test Signals", 0, 2019),
+            ("al2", "Lanterns", 1, 2021),
+            ("al3", "Afternoons", 2, 2023),
+        ]
+        .into_iter()
+        .map(|(raw, title, artist, year)| Album {
+            id: AlbumId::new(id.clone(), raw).expect("static id is valid"),
+            title: title.to_owned(),
+            artists: vec![credit(artist)],
+            year: Some(year),
+            artwork: Artwork::default(),
+        })
+        .collect();
+        // Each track is on the album of the artist who made it.
+        let tracks: Vec<Track> = [
+            ("t1", "Morning Static", 0, 187),
+            ("t2", "Paper Lanterns", 1, 214),
+            ("t3", "Low Tide Radio", 0, 242),
+            ("t4", "Static in the Afternoon", 2, 199),
+            ("t5", "Lantern Song", 1, 176),
         ]
         .into_iter()
         .map(|(raw, title, artist, secs)| Track {
             id: TrackId::new(id.clone(), raw).expect("static id is valid"),
             title: title.to_owned(),
-            artists: vec![ArtistRef {
-                id: None,
-                name: artist.to_owned(),
-            }],
-            album: None,
+            artists: vec![credit(artist)],
+            album: Some(AlbumRef {
+                id: Some(albums[artist].id.clone()),
+                title: albums[artist].title.clone(),
+            }),
             duration: Some(Duration::from_secs(secs)),
             artwork: Artwork::default(),
             explicit: false,
             like: LikeStatus::Indifferent,
         })
         .collect();
+        let playlist = Playlist {
+            id: PlaylistId::new(id.clone(), "pl1").expect("static id is valid"),
+            title: "Static and Lanterns".to_owned(),
+            owner: Some("Fake Music".to_owned()),
+            track_count: Some(5),
+            artwork: Artwork::default(),
+            editable: false,
+        };
         Self {
             id,
             tracks,
+            albums,
+            artists,
+            playlist,
             stream_url: None,
         }
+    }
+
+    /// The tracks on an album, in the catalogue's order.
+    fn tracks_on(&self, album: &AlbumId) -> Vec<Track> {
+        self.tracks
+            .iter()
+            .filter(|track| track.album.as_ref().and_then(|a| a.id.as_ref()) == Some(album))
+            .cloned()
+            .collect()
+    }
+
+    /// The tracks credited to an artist.
+    fn tracks_by(&self, artist: &ArtistId) -> Vec<Track> {
+        self.tracks
+            .iter()
+            .filter(|track| track.artists.iter().any(|a| a.id.as_ref() == Some(artist)))
+            .cloned()
+            .collect()
     }
 
     /// Makes every track play `url`, so a real audio engine has something
@@ -129,12 +194,18 @@ impl Provider for FakeProvider {
             .with(Capability::Radio)
     }
 
-    /// `https://fake.example/track/<id>` points at a track.
+    /// `https://fake.example/track/<id>` points at a track, and likewise
+    /// `album`, `artist` and `playlist`.
     fn link_target(&self, url: &str) -> Option<LinkTarget> {
-        let raw = url.strip_prefix("https://fake.example/track/")?;
-        TrackId::new(self.id.clone(), raw)
-            .ok()
-            .map(LinkTarget::Track)
+        let (kind, raw) = url.strip_prefix("https://fake.example/")?.split_once('/')?;
+        let id = self.id.clone();
+        match kind {
+            "track" => TrackId::new(id, raw).ok().map(LinkTarget::Track),
+            "album" => AlbumId::new(id, raw).ok().map(LinkTarget::Album),
+            "artist" => ArtistId::new(id, raw).ok().map(LinkTarget::Artist),
+            "playlist" => PlaylistId::new(id, raw).ok().map(LinkTarget::Playlist),
+            _ => None,
+        }
     }
 
     async fn playback(&self, track: &TrackId) -> Result<Playback> {
@@ -148,23 +219,115 @@ impl Provider for FakeProvider {
 
     async fn search(&self, query: &SearchQuery) -> Result<SearchResults> {
         let needle = query.text.to_lowercase();
-        let items: Vec<Item> = self
-            .tracks
-            .iter()
-            .filter(|t| {
-                t.title.to_lowercase().contains(&needle)
-                    || t.artist_line().to_lowercase().contains(&needle)
-            })
-            .cloned()
-            .map(Item::Track)
-            .collect();
-        Ok(SearchResults {
-            top: None,
-            shelves: vec![Shelf {
-                title: "Songs".into(),
-                items,
-            }],
+        let has = |text: &str| text.to_lowercase().contains(&needle);
+        let tracks = || {
+            self.tracks
+                .iter()
+                .filter(|t| has(&t.title) || has(&t.artist_line()))
+                .cloned()
+                .map(Item::Track)
+        };
+        let albums = || {
+            self.albums
+                .iter()
+                .filter(|a| has(&a.title) || a.artists.iter().any(|by| has(&by.name)))
+                .cloned()
+                .map(Item::Album)
+        };
+        let artists = || {
+            self.artists
+                .iter()
+                .filter(|a| has(&a.name))
+                .cloned()
+                .map(Item::Artist)
+        };
+        let playlists = || {
+            Some(&self.playlist)
+                .filter(|p| has(&p.title))
+                .cloned()
+                .map(Item::Playlist)
+                .into_iter()
+        };
+        let shelf = |title: &str, items: Vec<Item>| Shelf {
+            title: title.into(),
+            items,
+        };
+        Ok(match query.filter {
+            // Everything at once: the artist whose name matches is singled
+            // out, and the rest come as one mixed list, songs first.
+            None => SearchResults {
+                top: artists().next(),
+                shelves: vec![shelf(
+                    "",
+                    tracks()
+                        .chain(albums())
+                        .chain(artists())
+                        .chain(playlists())
+                        .collect(),
+                )],
+            },
+            Some(SearchFilter::Tracks) => SearchResults {
+                top: None,
+                shelves: vec![shelf("Songs", tracks().collect())],
+            },
+            Some(SearchFilter::Albums) => SearchResults {
+                top: None,
+                shelves: vec![shelf("Albums", albums().collect())],
+            },
+            Some(SearchFilter::Artists) => SearchResults {
+                top: None,
+                shelves: vec![shelf("Artists", artists().collect())],
+            },
+            Some(SearchFilter::Playlists) => SearchResults {
+                top: None,
+                shelves: vec![shelf("Playlists", playlists().collect())],
+            },
         })
+    }
+
+    async fn album(&self, id: &AlbumId) -> Result<(Album, Vec<Track>)> {
+        let album = self
+            .albums
+            .iter()
+            .find(|album| &album.id == id)
+            .ok_or_else(|| ProviderError::NotFound(id.to_string()))?;
+        Ok((album.clone(), self.tracks_on(id)))
+    }
+
+    async fn artist(&self, id: &ArtistId) -> Result<(Artist, Page)> {
+        let artist = self
+            .artists
+            .iter()
+            .find(|artist| &artist.id == id)
+            .ok_or_else(|| ProviderError::NotFound(id.to_string()))?;
+        let albums = self
+            .albums
+            .iter()
+            .filter(|album| album.artists.iter().any(|by| by.id.as_ref() == Some(id)))
+            .cloned()
+            .map(Item::Album)
+            .collect();
+        let page = Page {
+            title: artist.name.clone(),
+            shelves: vec![
+                Shelf {
+                    title: "Top songs".into(),
+                    items: self.tracks_by(id).into_iter().map(Item::Track).collect(),
+                },
+                Shelf {
+                    title: "Albums".into(),
+                    items: albums,
+                },
+            ],
+        };
+        Ok((artist.clone(), page))
+    }
+
+    async fn playlist(&self, id: &PlaylistId) -> Result<(Playlist, Vec<Track>)> {
+        if id != &self.playlist.id {
+            return Err(ProviderError::NotFound(id.to_string()));
+        }
+        Ok((self.playlist.clone(), self.tracks[..5].to_vec()))
     }
 
     async fn track(&self, id: &TrackId) -> Result<Track> {
@@ -198,6 +361,9 @@ impl Provider for FakeProvider {
 /// 3. Asking to play a track from a different provider is `NotFound`.
 /// 4. Radio does not hand back the track it was seeded with, and looking a
 ///    track up returns that track.
+/// 5. With the catalogue advertised, an album, artist or playlist that a
+///    search finds can be opened, comes back under the id it was asked for,
+///    and holds only the provider's own ids.
 pub async fn check_conformance(provider: &dyn Provider, known_track: &TrackId) {
     let id = provider.id().clone();
     let caps = provider.capabilities();
@@ -258,6 +424,8 @@ pub async fn check_conformance(provider: &dyn Provider, known_track: &TrackId) {
         assert_unsupported(provider.track(known_track).await, Capability::TrackInfo);
     }
 
+    check_catalog(provider).await;
+
     if !caps.has(Capability::Home) {
         assert_unsupported(provider.home().await, Capability::Home);
     }
@@ -287,6 +455,90 @@ pub async fn check_conformance(provider: &dyn Provider, known_track: &TrackId) {
     match provider.playback(&foreign).await {
         Err(ProviderError::NotFound(_)) => {}
         other => panic!("playing a foreign track must be NotFound, got {other:?}"),
+    }
+}
+
+/// Rule 5: what a search finds can be opened.
+async fn check_catalog(provider: &dyn Provider) {
+    let id = provider.id().clone();
+    if !provider.capabilities().has(Capability::Catalog) {
+        let raw = "anything";
+        let album = AlbumId::new(id.clone(), raw).expect("static id is valid");
+        assert_unsupported(provider.album(&album).await, Capability::Catalog);
+        let artist = ArtistId::new(id.clone(), raw).expect("static id is valid");
+        assert_unsupported(provider.artist(&artist).await, Capability::Catalog);
+        let playlist = PlaylistId::new(id, raw).expect("static id is valid");
+        assert_unsupported(provider.playlist(&playlist).await, Capability::Catalog);
+        return;
+    }
+    let own = |tracks: &[Track], what: &str| {
+        for track in tracks {
+            assert_eq!(
+                track.id.provider(),
+                &id,
+                "{what} holds a foreign id: {}",
+                track.id
+            );
+        }
+    };
+    let own_items = |items: &[Item], what: &str| {
+        for item in items {
+            let provider = match item {
+                Item::Track(track) => track.id.provider(),
+                Item::Album(album) => album.id.provider(),
+                Item::Artist(artist) => artist.id.provider(),
+                Item::Playlist(playlist) => playlist.id.provider(),
+            };
+            assert_eq!(provider, &id, "{what} holds a foreign id");
+        }
+    };
+    for filter in [
+        None,
+        Some(SearchFilter::Albums),
+        Some(SearchFilter::Artists),
+        Some(SearchFilter::Playlists),
+    ] {
+        let query = SearchQuery {
+            text: "a".into(),
+            filter,
+        };
+        let results = provider
+            .search(&query)
+            .await
+            .expect("the catalogue is advertised, so every kind of search must work");
+        let found: Vec<Item> = results
+            .top
+            .into_iter()
+            .chain(results.shelves.into_iter().flat_map(|shelf| shelf.items))
+            .collect();
+        own_items(&found, "a search");
+        // Opening the first of each kind is enough to show it can be done.
+        if let Some(wanted) = found.iter().find_map(|item| match item {
+            Item::Album(album) => Some(&album.id),
+            _ => None,
+        }) {
+            let (album, tracks) = provider.album(wanted).await.expect("an album opens");
+            assert_eq!(&album.id, wanted, "a different album came back");
+            own(&tracks, "an album");
+        }
+        if let Some(wanted) = found.iter().find_map(|item| match item {
+            Item::Artist(artist) => Some(&artist.id),
+            _ => None,
+        }) {
+            let (artist, page) = provider.artist(wanted).await.expect("an artist opens");
+            assert_eq!(&artist.id, wanted, "a different artist came back");
+            for shelf in &page.shelves {
+                own_items(&shelf.items, "an artist's page");
+            }
+        }
+        if let Some(wanted) = found.iter().find_map(|item| match item {
+            Item::Playlist(playlist) => Some(&playlist.id),
+            _ => None,
+        }) {
+            let (playlist, tracks) = provider.playlist(wanted).await.expect("a playlist opens");
+            assert_eq!(&playlist.id, wanted, "a different playlist came back");
+            own(&tracks, "a playlist");
+        }
     }
 }
 
@@ -321,5 +573,35 @@ mod tests {
             .await
             .expect("search");
         assert_eq!(by_artist.tracks().count(), 2);
+    }
+
+    #[tokio::test]
+    async fn the_catalogue_hangs_together() {
+        let provider = FakeProvider::new();
+        let everything = provider
+            .search(&SearchQuery::new("lantern"))
+            .await
+            .expect("search");
+        assert_eq!(everything.top, None, "no artist is called that");
+        // Two songs, the album and the playlist.
+        assert_eq!(everything.shelves[0].items.len(), 4);
+
+        let Some(Item::Album(album)) = everything.shelves[0].items.get(2) else {
+            panic!("an album follows the songs");
+        };
+        let (opened, tracks) = provider.album(&album.id).await.expect("album");
+        assert_eq!(opened.title, "Lanterns");
+        assert_eq!(tracks.len(), 2);
+
+        let artist = tracks[0].artists[0].id.clone().expect("artists have pages");
+        let (artist, page) = provider.artist(&artist).await.expect("artist");
+        assert_eq!(artist.name, "Nadia Rowe");
+        assert_eq!(page.shelves.len(), 2);
+
+        let by_name = provider
+            .search(&SearchQuery::new("nadia"))
+            .await
+            .expect("search");
+        assert!(matches!(by_name.top, Some(Item::Artist(_))));
     }
 }

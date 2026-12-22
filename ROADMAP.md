@@ -46,7 +46,9 @@ brought the window to the front.
 - **Queue.** A queue page lists what is playing next; a row jumps to that
   song or removes it, and the queue can be cleared. A song's menu in the
   search results has Play next and Add to queue. The player bar has repeat
-  (off, all, one). Reordering by dragging is not built.
+  (off, all, one) and shuffle, which mixes what follows the song that is
+  playing and puts the order back when switched off. A row's menu moves a
+  song up or down; reordering by dragging is not built.
 - **Radio and autoplay.** Start radio in a song's menu plays that song and
   then songs like it. With autoplay on (the default, switched on the queue
   page) the queue is extended the same way when its last song starts, so
@@ -61,7 +63,8 @@ brought the window to the front.
   address is kept; opening the next song's audio before the current one
   ends (gapless playback) is milestone 5.
 - **MPRIS.** The desktop sees what is playing and can play, pause, skip,
-  seek, set the volume, speed and repeat mode, raise the window and quit.
+  seek, set the volume, speed, repeat mode and shuffle, hand over a link to
+  open, raise the window and quit.
 - **Tray.** A StatusNotifierItem icon with Show, Play or Pause, Next,
   Previous and Quit; a click shows or hides the window. With a tray
   present, closing the window keeps azmusic playing in it
@@ -78,15 +81,40 @@ brought the window to the front.
 - **Links.** `azmusic://`, `youtubemusic://open?url=` and
   `https://music.youtube.com/watch?v=` links to a song play it and start
   its radio, at start-up or handed over from a second launch. Links to an
-  album, artist or playlist say they cannot be opened yet: those pages are
-  milestone 3.
+  album, artist or playlist open its page.
+
+**Where milestone 3 stands**: started, with the part that needs no account.
+Shuffle, moving songs in the queue and the MPRIS additions above, and
+everything below, were checked in headless runs and against live YouTube
+Music, and most of it tried by hand in a development build on a Hyprland
+desktop, on 2026-12-22. Not yet tried by hand: Play, Shuffle and Add to
+queue at the top of a page, and links to an album, artist or playlist.
+
+- **Album, artist and playlist pages.** A page shows the cover, what it is
+  and its songs, with Play, Shuffle and Add to queue; an artist's page lists
+  top songs, albums, singles and the rest of what the service shows, and
+  each of those opens in turn. Back (the arrow, Alt+Left or a mouse's back
+  button) returns through the pages opened. A song's menu has Go to artist
+  and Go to album, and so do the title and artist in the player bar. A
+  playlist shows its first hundred or so songs; the rest are not fetched
+  yet.
+- **Search for everything.** A search returns songs, albums, artists and
+  playlists together, the service's top result first, and can be narrowed
+  to one kind.
+- **Cover art** in lists, on pages and in the player bar, fetched from the
+  address the service gives.
+- **Scrolling** like other applications: a wheel notch moves a list two and
+  a half rows, and a touchpad swipe moves further than Qt's own handling
+  and glides to a stop.
+- **Not started:** signing in, and with it home, explore, the library,
+  likes, history and playlist editing.
 
 | | Milestone | What you get | Done when |
 |---|---|---|---|
 | ✅ | **0. Foundation** | Workspace, licence, CI, docs, a first window | CI is green on a building workspace |
 | 🟨 | **1. Walking skeleton** | Search for a track and hear it: real YouTube Music search, yt-dlp, libmpv, a list in the window | The interface toolkit passes its [go/no-go review](docs/src/adr/0002-ui-toolkit.md); an AppImage builds in CI |
 | ✅ | **2. Player core** | Queue, radio, MPRIS, tray, settings on disk, single instance, deep links | Media keys and lock-screen controls work |
-| ⬜ | **3. Account and library** | Sign in with browser cookies; home, explore, library, album, artist and playlist pages; likes; history; playlist editing | It is usable as a daily player when signed in |
+| 🟨 | **3. Account and library** | Sign in with browser cookies; home, explore, library, album, artist and playlist pages; likes; history; playlist editing | It is usable as a daily player when signed in |
 | ⬜ | **4. Theming and settings** | User themes with live reload; a *System* theme that follows the desktop's Qt colours as they change; a *Portal* theme; a set of built-in themes; KDE accent; font size; the full settings window; import of Electron settings. See [theming in milestone 4](#theming-in-milestone-4) | A theme file edited on disk restyles the running app, and so does a change to the desktop's colours |
 | ⬜ | **5. Plugins** | The plugin host and permissions, interface contributions, first-party lyrics overlay and sleep timer; built-in playback speed, fine volume, gapless playback and mini player | The example plugin can be built from the plugin guide alone |
 | ⬜ | **6. Integrations** | Discord Rich Presence (desktop client and arRPC), global shortcut, autostart, start minimised | Every row of the parity checklist passes |

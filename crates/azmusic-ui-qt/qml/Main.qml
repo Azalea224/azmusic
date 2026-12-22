@@ -4,8 +4,8 @@
 // The main window: sidebar and page on top, player bar along the bottom.
 //
 // Every colour and size comes from the `Theme` singleton. Data comes from
-// the `SearchModel`, `QueueModel` and `Player` singletons, which are thin
-// views of the Rust core.
+// the `SearchModel`, `PageModel`, `QueueModel` and `Player` singletons,
+// which are thin views of the Rust core.
 
 import QtQuick
 import QtQuick.Controls.Basic
@@ -23,8 +23,67 @@ ApplicationWindow {
     // from the tray, a media player control or a second launch.
     visible: !App.startMinimized
 
-    // The page on show: "search" or "queue".
+    // The page on show: "search", "queue", or "browse" for an album, an
+    // artist or a playlist.
     property string page: "search"
+
+    // Where "back" from the first album, artist or playlist leads.
+    property string pageBeforeBrowsing: "search"
+
+    // What the queue was opened over, to return to when it is closed.
+    property string pageBeforeQueue: "search"
+
+    // Shows an album, an artist or a playlist.
+    function browse(kind, id) {
+        // With no page open yet, this is the first: remember where from.
+        if (PageModel.kind.length === 0)
+            window.pageBeforeBrowsing = window.page === "browse" ? "search" : window.page;
+        PageModel.open(kind, id);
+        window.page = "browse";
+    }
+
+    // Shows the queue over whatever is open, or puts that back.
+    function toggleQueue() {
+        if (window.page !== "queue") {
+            window.pageBeforeQueue = window.page;
+            window.page = "queue";
+        } else if (window.pageBeforeQueue === "browse" && PageModel.kind.length === 0) {
+            window.page = "search";
+        } else {
+            window.page = window.pageBeforeQueue;
+        }
+    }
+
+    // Goes back a page, or out of the albums, artists and playlists.
+    function goBack() {
+        if (window.page !== "browse")
+            return;
+        if (PageModel.canGoBack) {
+            PageModel.back();
+        } else {
+            window.page = window.pageBeforeBrowsing;
+            PageModel.close();
+        }
+    }
+
+    // What a press in the sidebar does. Search starts afresh; the queue
+    // only covers what is open.
+    function showMainPage(name) {
+        if (name === "queue") {
+            if (window.page !== "queue")
+                window.toggleQueue();
+            return;
+        }
+        window.page = name;
+        PageModel.close();
+    }
+
+    // Alt+Left, as in a browser.
+    Shortcut {
+        sequences: [StandardKey.Back]
+        enabled: window.page === "browse"
+        onActivated: window.goBack()
+    }
 
     // Set once the application has been asked to quit. Qt closes every
     // window on the way out, and that close must not be turned into
@@ -82,6 +141,12 @@ ApplicationWindow {
                 window.bringToFront();
         }
 
+        // A link to an album, an artist or a playlist.
+        function onPageRequested(kind, id) {
+            window.browse(kind, id);
+            window.bringToFront();
+        }
+
         function onQuitRequested() {
             window.quitting = true;
             Qt.quit();
@@ -109,7 +174,7 @@ ApplicationWindow {
                 Layout.fillHeight: true
                 Layout.preferredWidth: 220
                 page: window.page
-                onPageRequested: name => window.page = name
+                onPageRequested: name => window.showMainPage(name)
             }
 
             Rectangle {
@@ -121,11 +186,17 @@ ApplicationWindow {
             StackLayout {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                currentIndex: window.page === "queue" ? 1 : 0
+                currentIndex: window.page === "queue" ? 1 : window.page === "browse" ? 2 : 0
 
-                SearchPage {}
+                SearchPage {
+                    onPageRequested: (kind, id) => window.browse(kind, id)
+                }
 
                 QueuePage {}
+
+                BrowsePage {
+                    onBackRequested: window.goBack()
+                }
             }
         }
 
@@ -138,7 +209,8 @@ ApplicationWindow {
         PlayerBar {
             Layout.fillWidth: true
             queueOpen: window.page === "queue"
-            onQueueToggled: window.page = window.page === "queue" ? "search" : "queue"
+            onQueueToggled: window.toggleQueue()
+            onPageRequested: (kind, id) => window.browse(kind, id)
         }
     }
 }

@@ -20,6 +20,14 @@ ItemDelegate {
     // Whether this is the track that is playing.
     property bool current: false
 
+    // Whether the row leads with a picture instead of its place in the
+    // list, and the picture's address.
+    property bool showArt: false
+    property string artSource: ""
+
+    // Whether there is a menu of things to do with the row.
+    property bool hasMenu: true
+
     // Sent when the user picks this track, by mouse or keyboard.
     signal activated
     // Sent when the user asks what else can be done with this track: the
@@ -32,10 +40,14 @@ ItemDelegate {
     Accessible.name: row.current ? qsTr("%1 by %2, playing").arg(row.title).arg(row.artists) : qsTr("%1 by %2").arg(row.title).arg(row.artists)
 
     onClicked: row.activated()
-    Keys.onMenuPressed: row.menuRequested()
+    Keys.onMenuPressed: {
+        if (row.hasMenu)
+            row.menuRequested();
+    }
 
     TapHandler {
         acceptedButtons: Qt.RightButton
+        enabled: row.hasMenu
         onTapped: row.menuRequested()
     }
 
@@ -46,9 +58,35 @@ ItemDelegate {
     contentItem: RowLayout {
         spacing: Theme.spacing * 2
 
+        CoverArt {
+            visible: row.showArt
+            Layout.preferredWidth: Theme.baseSize * 2.9
+            Layout.preferredHeight: Theme.baseSize * 2.9
+            source: row.showArt ? row.artSource : ""
+
+            // The play mark goes over the picture of the track that is
+            // playing.
+            Rectangle {
+                anchors.fill: parent
+                visible: row.current
+                color: Theme.background
+                opacity: 0.6
+            }
+
+            TransportIcon {
+                anchors.centerIn: parent
+                visible: row.current
+                width: Theme.baseSize * 1.3
+                height: width
+                glyph: "play"
+                ink: Theme.accent
+            }
+        }
+
         // The position in the list, or a play mark on the track that is
         // playing.
         Item {
+            visible: !row.showArt
             Layout.preferredWidth: Theme.baseSize * 3.5
             Layout.fillHeight: true
 
@@ -125,6 +163,9 @@ ItemDelegate {
             glyph: "more"
             subtle: true
             implicitWidth: Theme.baseSize * 2.2
+            // Kept in the layout when hidden, so lengths stay in a column.
+            opacity: row.hasMenu ? 1 : 0
+            enabled: row.hasMenu
             onClicked: row.menuRequested()
             Accessible.name: qsTr("More actions for %1").arg(row.title)
         }

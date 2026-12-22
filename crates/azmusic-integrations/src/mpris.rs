@@ -26,6 +26,8 @@ use mpris_server::{
     Server, Signal, Time, TrackId, Volume,
 };
 use tokio::runtime::Handle;
+
+use crate::{deep_link, single_instance};
 use tokio::sync::broadcast::error::RecvError;
 
 /// The last part of the bus name, `org.mpris.MediaPlayer2.azmusic`.
@@ -139,6 +141,7 @@ async fn seeked(server: &Server<Service>, position: Duration) {
 struct View {
     playback_status: PlaybackStatus,
     loop_status: LoopStatus,
+    shuffle: bool,
     rate: PlaybackRate,
     metadata: Metadata,
     volume: Volume,
@@ -164,6 +167,7 @@ impl View {
                 PlayerStatus::Stopped => PlaybackStatus::Stopped,
             },
             loop_status: loop_status(snapshot.repeat),
+            shuffle: snapshot.shuffle,
             rate: f64::from(snapshot.speed),
             metadata: metadata(snapshot),
             volume: f64::from(snapshot.volume),
@@ -184,6 +188,9 @@ impl View {
         }
         if self.loop_status != old.loop_status {
             changes.push(Property::LoopStatus(self.loop_status));
+        }
+        if self.shuffle != old.shuffle {
+            changes.push(Property::Shuffle(self.shuffle));
         }
         if self.rate != old.rate {
             changes.push(Property::Rate(self.rate));
@@ -413,7 +420,11 @@ impl RootInterface for Service {
     }
 
     async fn supported_uri_schemes(&self) -> fdo::Result<Vec<String>> {
-        Ok(Vec::new())
+        Ok(deep_link::SCHEMES
+            .iter()
+            .chain(&["https"])
+            .map(|scheme| (*scheme).to_owned())
+            .collect())
     }
 
     async fn supported_mime_types(&self) -> fdo::Result<Vec<String>> {
@@ -492,10 +503,12 @@ impl PlayerInterface for Service {
         Ok(())
     }
 
-    async fn open_uri(&self, _uri: String) -> fdo::Result<()> {
-        Err(fdo::Error::NotSupported(
-            "azmusic cannot open addresses over MPRIS yet".into(),
-        ))
+    async fn open_uri(&self, uri: String) -> fdo::Result<()> {
+        let link = deep_link::parse(&uri)
+            .ok_or_else(|| fdo::Error::InvalidArgs("this is not a link azmusic can open".into()))?;
+        // Opening takes seconds; whether it worked is shown in the window.
+        single_instance::open_link(&self.app, link);
+        Ok(())
     }
 
     async fn playback_status(&self) -> fdo::Result<PlaybackStatus> {
@@ -529,11 +542,12 @@ impl PlayerInterface for Service {
     }
 
     async fn shuffle(&self) -> fdo::Result<bool> {
-        Ok(false)
+        Ok(self.view().shuffle)
     }
 
-    async fn set_shuffle(&self, _shuffle: bool) -> zbus::Result<()> {
-        Err(fdo::Error::NotSupported("azmusic cannot shuffle yet".into()).into())
+    async fn set_shuffle(&self, shuffle: bool) -> zbus::Result<()> {
+        self.send(Command::SetShuffle(shuffle));
+        Ok(())
     }
 
     async fn metadata(&self) -> fdo::Result<Metadata> {
@@ -645,6 +659,7 @@ mod tests {
             queue_index: Some(0),
             queue_len: 3,
             repeat: RepeatMode::Off,
+            shuffle: false,
         }
     }
 

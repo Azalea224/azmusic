@@ -56,6 +56,13 @@ Environment notes:
 - To drive the window without a display: `xvfb-run` with
   `QT_QPA_PLATFORM=xcb QT_QUICK_BACKEND=software`, and `xdotool` for input
   (click a field before typing; Xvfb gives nothing focus).
+- **Run every such check inside `dbus-run-session`.** The developer usually
+  has their own azmusic open. On the real session bus a test launch hands
+  over to it, and anything the test then sends over MPRIS (a `Quit`, a
+  `Next`) lands on their player. `dbus-run-session -- xvfb-run -a ...`
+  keeps a test to itself; single instance, MPRIS and second-launch links
+  all still work inside it. It leaves `xdg-desktop-portal` helpers behind:
+  stop the ones the run started, and no others.
 
 ## Architecture
 
@@ -108,6 +115,20 @@ choice was made. The shape to keep in mind:
   track's while the current one plays. Call `prepare_next` wherever a
   command changes which track follows. A kept stream that fails to open is
   looked for afresh once (`reused_stream`).
+- **Catalogue pages are read through the App, and shown by the interface.**
+  `App::album`, `App::artist` and `App::playlist` pass through to the
+  provider. A link to one makes the core send `Event::OpenPageRequested`;
+  nothing plays. In the interface `PageModel` (`pages.rs`) holds the open
+  page and the ones before it, and `items.rs` holds what it shares with
+  `SearchModel`: rows that are a track, an album, an artist or a playlist,
+  with one set of roles. Playing a row queues the tracks under the same
+  heading.
+- **Cover art is fetched by QML** (`CoverArt.qml`, an `Image`) straight
+  from the address the provider gives; the core never downloads pictures.
+  It needs Qt's TLS and JPEG plugins at run time.
+- **Shuffle keeps places.** The queue remembers each track's place in the
+  unshuffled order, so switching shuffle off restores it; only what
+  follows the cursor is ever mixed.
 - **Settings** live in `$XDG_CONFIG_HOME/azmusic/settings.toml`. The binary
   loads them into the core (`App::restore`) and `keep_settings_saved`
   writes them after `Event::SettingsChanged`. Tests and the headless checks
@@ -122,6 +143,14 @@ without notice, and none of it can be exercised from CI.
   by row, skipping rows that cannot be read. Do not switch to `ytmapi-rs`'s own
   parsers: they reject a whole reply over one unusual row, which happens on
   real searches. Tests run against trimmed recordings in `src/fixtures/`.
+  `catalog.rs` reads song searches, the queue after a track and single
+  rows; `browse.rs` reads mixed and filtered searches and the album,
+  artist and playlist pages.
+- A playlist page is asked for as `VL` + its id, and only its first page
+  (about a hundred tracks) is read. An album asked for as a playlist (an
+  `OLAK5uy_` id, which is what the service's share link gives) comes back
+  with tracks and no header; the page is then named after the album the
+  tracks are on.
 - Streams come from the external `yt-dlp` program (`ytdlp.rs`). It is not
   bundled on purpose, so users can update it without an azmusic release. Ids are
   validated (`is_video_id`) before reaching its command line.
@@ -150,6 +179,25 @@ Things that cost time once and are not obvious from the code:
   `LC_NUMERIC` afterwards. Keep both.
 - A QML load failure must exit non-zero (see `run` in the UI crate's `lib.rs`);
   the start-up check in CI relies on it.
+- **Lists scroll through `WheelScroll.qml`**, not Qt Quick's own wheel
+  handling, which is several times slower than other applications. It
+  tells a wheel from a touchpad by the scroll phase: under Wayland a wheel
+  notch also carries a pixel distance (about 15), so `pixelDelta` cannot
+  be used for that. `QT_LOGGING_RULES="azmusic.wheel.debug=true"` prints
+  each event.
+- **Xvfb is not Wayland.** Under X11 a wheel notch has no pixel distance
+  and there is no touchpad at all, so scrolling and anything else that
+  depends on the platform has to be tried under Wayland: a headless sway
+  (`WLR_BACKENDS=headless WLR_RENDERER=pixman`) started with
+  `systemd-run --user`, since started from a shell it is killed as it
+  starts, with input from a client of wlroots' virtual pointer (wheel:
+  `axis_source` 0 and `axis_discrete`; touchpad: `axis_source` 1, `axis`,
+  then `axis_stop`) and `grim` for screenshots. The unit inherits the
+  real session bus, so start azmusic in it as
+  `dbus-run-session -- azmusic --new-instance`.
+- **Qt's messages, QML warnings included, go to the journal when stderr is
+  not a terminal.** Set `QT_FORCE_STDERR_LOGGING=1` in a headless run, or
+  a log file that looks clean proves nothing.
 - `qmlformat` output differs between Qt versions, so it is not enforced.
 
 ## Conventions that are enforced or easy to break

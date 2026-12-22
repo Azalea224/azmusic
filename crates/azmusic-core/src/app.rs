@@ -8,7 +8,10 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use azmusic_audio::{AudioEngine, AudioError, AudioEvent, EngineState};
-use azmusic_model::{ProviderId, SearchQuery, SearchResults, Track, TrackId};
+use azmusic_model::{
+    Album, AlbumId, Artist, ArtistId, Page, Playlist, PlaylistId, ProviderId, SearchQuery,
+    SearchResults, Track, TrackId,
+};
 use azmusic_provider::{
     Capability, LinkTarget, Playback, Provider, ProviderError, StreamDescriptor,
 };
@@ -38,9 +41,17 @@ pub enum CoreError {
     /// A link that no provider recognises.
     #[error("this link is not one azmusic can open")]
     UnknownLink,
-    /// A link to something there is no page for yet.
-    #[error("links to {0} cannot be opened yet; only links to a track can")]
-    LinkNotSupportedYet(&'static str),
+}
+
+/// A page of the catalogue the interface can show.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PageRef {
+    /// An album and its tracks.
+    Album(AlbumId),
+    /// An artist and what is on their page.
+    Artist(ArtistId),
+    /// A playlist and its tracks.
+    Playlist(PlaylistId),
 }
 
 /// What the player is doing, as shown to the user.
@@ -78,6 +89,8 @@ pub struct PlayerSnapshot {
     pub queue_len: usize,
     /// Repeat mode.
     pub repeat: RepeatMode,
+    /// Whether the queue is shuffled.
+    pub shuffle: bool,
 }
 
 /// A request to change something.
@@ -99,6 +112,13 @@ pub enum Command {
     /// Take the track at a queue position out of the queue. Removing the
     /// one that is playing moves on to the next, or stops at the end.
     RemoveFromQueue(usize),
+    /// Move the track at one queue position to another.
+    MoveInQueue {
+        /// Where the track is.
+        from: usize,
+        /// Where it should end up.
+        to: usize,
+    },
     /// Stop and empty the queue.
     ClearQueue,
     /// Play this track, then tracks like it: the queue becomes the track
@@ -128,6 +148,10 @@ pub enum Command {
     SetSpeed(f32),
     /// Set the repeat mode.
     SetRepeat(RepeatMode),
+    /// Shuffle the queue, or put it back in order. Shuffling mixes what
+    /// follows the current track; a queue started while it is on is
+    /// shuffled too.
+    SetShuffle(bool),
     /// Turn autoplay on or off: whether the queue carries on with similar
     /// tracks when it reaches its last one.
     SetAutoplay(bool),
@@ -162,6 +186,9 @@ pub enum Event {
     Error(String),
     /// A client asked for the window to be brought to the front.
     ShowWindowRequested,
+    /// Someone asked for a page of the catalogue to be shown, by opening a
+    /// link to it. The interface answers by showing the page.
+    OpenPageRequested(PageRef),
     /// A client asked for the window to be hidden if it is in front and
     /// brought to the front if it is not.
     ToggleWindowRequested,
@@ -352,6 +379,21 @@ impl App {
         Ok(self.provider(provider)?.search(query).await?)
     }
 
+    /// An album and its tracks.
+    pub async fn album(&self, id: &AlbumId) -> Result<(Album, Vec<Track>), CoreError> {
+        Ok(self.provider(id.provider())?.album(id).await?)
+    }
+
+    /// An artist and the shelves on their page.
+    pub async fn artist(&self, id: &ArtistId) -> Result<(Artist, Page), CoreError> {
+        Ok(self.provider(id.provider())?.artist(id).await?)
+    }
+
+    /// A playlist and its tracks.
+    pub async fn playlist(&self, id: &PlaylistId) -> Result<(Playlist, Vec<Track>), CoreError> {
+        Ok(self.provider(id.provider())?.playlist(id).await?)
+    }
+
     /// Carries out a command.
     pub async fn dispatch(&self, command: Command) -> Result<(), CoreError> {
         match command {
@@ -386,6 +428,24 @@ impl App {
                 }
             }
             Command::RemoveFromQueue(index) => self.remove_from_queue(index).await,
+            Command::MoveInQueue { from, to } => {
+                if self.lock().queue.move_track(from, to) {
+                    self.queue_reordered();
+                }
+                Ok(())
+            }
+            Command::SetShuffle(shuffle) => {
+                let changed = {
+                    let mut state = self.lock();
+                    let changed = state.queue.shuffled() != shuffle;
+                    state.queue.set_shuffled(shuffle);
+                    changed
+                };
+                if changed {
+                    self.queue_reordered();
+                }
+                Ok(())
+            }
             Command::ClearQueue => {
                 {
                     let mut state = self.lock();
@@ -585,6 +645,23 @@ impl App {
         }
     }
 
+    fn show_page(&self, page: PageRef) -> Result<(), CoreError> {
+        self.emit(Event::OpenPageRequested(page));
+        Ok(())
+    }
+
+    /// Tells everyone the queue's order changed under the track that is
+    /// playing, which carries on.
+    fn queue_reordered(&self) {
+        self.emit(Event::QueueChanged);
+        // The position in the queue, and whether shuffle is on, are in the
+        // snapshot.
+        self.emit_player();
+        // The current track may now be the last, or have another after it.
+        self.request_extension(false, Then::Nothing);
+        self.prepare_next();
+    }
+
     async fn after_cursor_move(&self, moved: bool) -> Result<(), CoreError> {
         if moved {
             self.emit(Event::QueueChanged);
@@ -766,9 +843,11 @@ impl App {
                 let _ = self.start_radio(track).await;
                 Ok(())
             }
-            LinkTarget::Album(_) => Err(CoreError::LinkNotSupportedYet("albums")),
-            LinkTarget::Artist(_) => Err(CoreError::LinkNotSupportedYet("artists")),
-            LinkTarget::Playlist(_) => Err(CoreError::LinkNotSupportedYet("playlists")),
+            // A page is the interface's to load and show. Nothing plays:
+            // a link to an album is a wish to look at it.
+            LinkTarget::Album(id) => self.show_page(PageRef::Album(id)),
+            LinkTarget::Artist(id) => self.show_page(PageRef::Artist(id)),
+            LinkTarget::Playlist(id) => self.show_page(PageRef::Playlist(id)),
         }
     }
 
@@ -962,6 +1041,7 @@ impl App {
             queue_index: state.queue.current_index(),
             queue_len: state.queue.len(),
             repeat: state.queue.repeat(),
+            shuffle: state.queue.shuffled(),
         }
     }
 
@@ -1779,5 +1859,82 @@ mod tests {
             reported |= matches!(event, Event::Error(_));
         }
         assert!(reported);
+    }
+
+    #[tokio::test]
+    async fn shuffling_and_moving_leave_the_playing_track_alone() {
+        let (mut fx, _gate) = Fixture::awkward(None, false);
+        let tracks = fx.tracks.clone();
+        let all = tracks.len();
+        fx.send(Command::PlayTracks { tracks, start: 0 }).await;
+        fx.settle().await;
+        let mut events = fx.app.subscribe();
+
+        fx.send(Command::SetShuffle(true)).await;
+        fx.settle().await;
+        let snapshot = fx.app.snapshot();
+        assert!(snapshot.shuffle);
+        assert_eq!(snapshot.status, PlayerStatus::Playing);
+        assert_eq!(fx.playing().as_deref(), Some("t1"));
+        assert_eq!(fx.engine.loaded_url().as_deref(), Some("fake://t1"));
+        assert!(matches!(events.try_recv(), Ok(Event::QueueChanged)));
+
+        // Whatever follows now has its stream found ahead of time.
+        let next = fx.queue_ids()[1].clone();
+        assert!(fx.asked().contains(&next), "{:?} lacks {next}", fx.asked());
+
+        fx.send(Command::MoveInQueue {
+            from: 0,
+            to: all - 1,
+        })
+        .await;
+        assert_eq!(fx.app.snapshot().queue_index, Some(all - 1));
+        assert_eq!(fx.playing().as_deref(), Some("t1"));
+        assert_eq!(fx.engine.loaded_url().as_deref(), Some("fake://t1"));
+
+        fx.send(Command::SetShuffle(false)).await;
+        let ids = fx.queue_ids();
+        let mut sorted = ids.clone();
+        sorted.sort();
+        assert_eq!(ids.len(), all);
+        assert_eq!(fx.playing().as_deref(), Some("t1"));
+        assert!(!fx.app.snapshot().shuffle);
+        assert_eq!(sorted.len(), all);
+    }
+
+    #[tokio::test]
+    async fn a_link_to_a_page_asks_the_interface_to_show_it() {
+        let mut fx = Fixture::new();
+        let mut events = fx.app.subscribe();
+        fx.send(Command::OpenLink("https://fake.example/album/al2".into()))
+            .await;
+        let Ok(Event::OpenPageRequested(PageRef::Album(id))) = events.try_recv() else {
+            panic!("the album was asked for");
+        };
+        assert_eq!(
+            fx.app.snapshot().status,
+            PlayerStatus::Stopped,
+            "nothing plays"
+        );
+
+        // And the page can then be read through the App.
+        let (album, tracks) = fx.app.album(&id).await.expect("the album opens");
+        assert_eq!(album.title, "Lanterns");
+        assert_eq!(tracks.len(), 2);
+
+        fx.send(Command::OpenLink("https://fake.example/artist/ar1".into()))
+            .await;
+        assert!(matches!(
+            events.try_recv(),
+            Ok(Event::OpenPageRequested(PageRef::Artist(_)))
+        ));
+        fx.send(Command::OpenLink(
+            "https://fake.example/playlist/pl1".into(),
+        ))
+        .await;
+        let Ok(Event::OpenPageRequested(PageRef::Playlist(id))) = events.try_recv() else {
+            panic!("the playlist was asked for");
+        };
+        assert_eq!(fx.app.playlist(&id).await.expect("opens").1.len(), 5);
     }
 }

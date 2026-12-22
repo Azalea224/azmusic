@@ -74,6 +74,11 @@ pub mod qobject {
         #[qinvokable]
         fn remove(self: Pin<&mut QueueModel>, row: i32);
 
+        /// Moves the track on row `from` to row `to`.
+        #[qinvokable]
+        #[cxx_name = "moveRow"]
+        fn move_row(self: Pin<&mut QueueModel>, from: i32, to: i32);
+
         /// Stops and empties the queue.
         #[qinvokable]
         fn clear(self: Pin<&mut QueueModel>);
@@ -130,6 +135,21 @@ pub mod qobject {
         #[inherit]
         #[cxx_name = "endRemoveRows"]
         unsafe fn end_remove_rows(self: Pin<&mut QueueModel>);
+
+        #[inherit]
+        #[cxx_name = "beginMoveRows"]
+        unsafe fn begin_move_rows(
+            self: Pin<&mut QueueModel>,
+            source_parent: &QModelIndex,
+            first: i32,
+            last: i32,
+            destination_parent: &QModelIndex,
+            destination: i32,
+        ) -> bool;
+
+        #[inherit]
+        #[cxx_name = "endMoveRows"]
+        unsafe fn end_move_rows(self: Pin<&mut QueueModel>);
     }
 
     impl cxx_qt::Threading for QueueModel {}
@@ -174,6 +194,13 @@ enum Change {
     Appended,
     /// The old tracks without the one at this position.
     Removed(usize),
+    /// The old tracks with one of them somewhere else.
+    Moved {
+        /// Where it was.
+        from: usize,
+        /// Where it is now.
+        to: usize,
+    },
     /// Anything else: views start again.
     Reset,
 }
@@ -193,6 +220,25 @@ fn change(old: &[Track], new: &[Track]) -> Change {
             .unwrap_or(new.len());
         if same(&old[at + 1..], &new[at..]) {
             Change::Removed(at)
+        } else {
+            Change::Reset
+        }
+    } else if old.len() == new.len() {
+        // One track moved if, between the first and the last row that
+        // differ, the rest only shifted by one.
+        let differs = |index: &usize| old[*index].id != new[*index].id;
+        let first = (0..old.len()).find(differs).unwrap_or(0);
+        let last = (0..old.len()).rfind(differs).unwrap_or(0);
+        if old[first].id == new[last].id && same(&old[first + 1..=last], &new[first..last]) {
+            Change::Moved {
+                from: first,
+                to: last,
+            }
+        } else if old[last].id == new[first].id && same(&old[first..last], &new[first + 1..=last]) {
+            Change::Moved {
+                from: last,
+                to: first,
+            }
         } else {
             Change::Reset
         }
@@ -291,6 +337,28 @@ impl qobject::QueueModel {
                 self.as_mut().rust_mut().tracks = tracks;
                 unsafe { self.as_mut().end_remove_rows() };
             }
+            Change::Moved { from, to } => {
+                // Qt names the row the moved one goes in front of, counted
+                // before the move.
+                let before = if to > from { to + 1 } else { to };
+                let moving = unsafe {
+                    self.as_mut().begin_move_rows(
+                        &root,
+                        qt_row(from),
+                        qt_row(from),
+                        &root,
+                        qt_row(before),
+                    )
+                };
+                if moving {
+                    self.as_mut().rust_mut().tracks = tracks;
+                    unsafe { self.as_mut().end_move_rows() };
+                } else {
+                    unsafe { self.as_mut().begin_reset_model() };
+                    self.as_mut().rust_mut().tracks = tracks;
+                    unsafe { self.as_mut().end_reset_model() };
+                }
+            }
             Change::Reset => {
                 unsafe { self.as_mut().begin_reset_model() };
                 self.as_mut().rust_mut().tracks = tracks;
@@ -334,6 +402,21 @@ impl qobject::QueueModel {
     /// Removes a row. See the bridge declaration.
     pub fn remove(self: Pin<&mut Self>, row: i32) {
         self.for_row(row, Command::RemoveFromQueue);
+    }
+
+    /// Moves a row. See the bridge declaration.
+    pub fn move_row(self: Pin<&mut Self>, from: i32, to: i32) {
+        let Some(context) = context::get() else {
+            return;
+        };
+        let row = |row: i32| {
+            usize::try_from(row)
+                .ok()
+                .filter(|row| *row < self.tracks.len())
+        };
+        if let (Some(from), Some(to)) = (row(from), row(to)) {
+            Self::send(context, Command::MoveInQueue { from, to });
+        }
     }
 
     /// Empties the queue. See the bridge declaration.
@@ -421,7 +504,25 @@ mod tests {
         assert_eq!(change(&["a"], &[]), Change::Removed(0));
         // The same track twice: removing either leaves the same list.
         assert_eq!(change(&["a", "a"], &["a"]), Change::Removed(1));
-        assert_eq!(change(&["a", "b"], &["b", "a"]), Change::Reset);
+        let moved = |from, to| Change::Moved { from, to };
+        assert_eq!(change(&["a", "b"], &["b", "a"]), moved(0, 1));
+        assert_eq!(
+            change(&["a", "b", "c", "d"], &["a", "d", "b", "c"]),
+            moved(3, 1)
+        );
+        assert_eq!(
+            change(&["a", "b", "c", "d"], &["b", "c", "d", "a"]),
+            moved(0, 3)
+        );
+        assert_eq!(
+            change(&["a", "b", "c", "d"], &["a", "c", "b", "d"]),
+            moved(1, 2)
+        );
+        assert_eq!(
+            change(&["a", "b", "c", "d"], &["d", "c", "b", "a"]),
+            Change::Reset
+        );
+        assert_eq!(change(&["a", "b", "c"], &["a", "b", "x"]), Change::Reset);
         assert_eq!(change(&["a", "b"], &["c"]), Change::Reset);
         assert_eq!(change(&["a", "b", "c"], &["a"]), Change::Reset);
         assert_eq!(change(&["a", "b"], &["x", "a", "b"]), Change::Reset);

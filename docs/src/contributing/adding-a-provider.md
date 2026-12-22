@@ -46,6 +46,10 @@ nothing else.
    }
    ```
 
+   Among other things it checks that an album, artist or playlist a
+   search finds can be opened and comes back under the id asked for, if
+   you advertise `Capability::Catalog`.
+
 7. **Test parsing against recorded responses**, not the live service.
 
 8. **Register the provider** where the executable builds the `App`.

@@ -14,7 +14,7 @@
 
 use std::pin::Pin;
 
-use azmusic_core::Event;
+use azmusic_core::{Event, PageRef};
 use azmusic_theme::{Scheme, Theme};
 use cxx_qt::Threading;
 use cxx_qt_lib::QString;
@@ -60,6 +60,12 @@ pub mod qobject {
         #[qsignal]
         #[cxx_name = "toggleRequested"]
         fn toggle_requested(self: Pin<&mut AppInfo>);
+
+        /// A link to an album, an artist or a playlist was opened. `kind`
+        /// and `id` are what `PageModel.open` takes.
+        #[qsignal]
+        #[cxx_name = "pageRequested"]
+        fn page_requested(self: Pin<&mut AppInfo>, kind: QString, id: QString);
 
         /// Another part of the application asked for it to close.
         #[qsignal]
@@ -153,6 +159,16 @@ impl cxx_qt::Initialize for qobject::AppInfo {
                         qt_thread.queue(|app| app.toggle_requested())
                     }
                     Ok(Event::QuitRequested) => qt_thread.queue(|app| app.quit_requested()),
+                    Ok(Event::OpenPageRequested(page)) => {
+                        let (kind, id) = match page {
+                            PageRef::Album(id) => ("album", id.to_string()),
+                            PageRef::Artist(id) => ("artist", id.to_string()),
+                            PageRef::Playlist(id) => ("playlist", id.to_string()),
+                        };
+                        qt_thread.queue(move |app| {
+                            app.page_requested(QString::from(kind), QString::from(id));
+                        })
+                    }
                     Ok(Event::TrayChanged(present)) => {
                         qt_thread.queue(move |app| app.set_tray_present(present))
                     }

@@ -16,6 +16,9 @@ use tokio::sync::broadcast::error::RecvError;
 
 use crate::{context, format};
 
+/// The width, in pixels, the picture in the player bar is asked for at.
+const ART_PX: u32 = 96;
+
 #[cxx_qt::bridge]
 pub mod qobject {
     unsafe extern "C++" {
@@ -31,7 +34,9 @@ pub mod qobject {
         /// `status` is one of `stopped`, `loading`, `playing` or `paused`.
         /// `position` and `duration` are in seconds; `duration` is 0 when
         /// unknown. `repeat` is one of `off`, `all` or `one`. `speed` is 1
-        /// at normal speed. QML reads these properties and changes them
+        /// at normal speed. `trackId` is the id of the track, `art` the
+        /// address of its picture, and `artistId` and `albumId` the pages
+        /// it leads to, each empty when there is none. QML reads these properties and changes them
         /// only through the functions below.
         #[qobject]
         #[qml_element = "Player"]
@@ -46,7 +51,12 @@ pub mod qobject {
         #[qproperty(QString, duration_text, cxx_name = "durationText")]
         #[qproperty(f64, volume)]
         #[qproperty(f64, speed)]
+        #[qproperty(QString, art)]
+        #[qproperty(QString, track_id, cxx_name = "trackId")]
+        #[qproperty(QString, artist_id, cxx_name = "artistId")]
+        #[qproperty(QString, album_id, cxx_name = "albumId")]
         #[qproperty(QString, repeat)]
+        #[qproperty(bool, shuffle)]
         #[qproperty(QString, error)]
         type Player = super::PlayerRust;
 
@@ -76,6 +86,11 @@ pub mod qobject {
         #[cxx_name = "cycleRepeat"]
         fn cycle_repeat(self: Pin<&mut Player>);
 
+        /// Shuffles the queue, or puts it back in order.
+        #[qinvokable]
+        #[cxx_name = "toggleShuffle"]
+        fn toggle_shuffle(self: Pin<&mut Player>);
+
         /// Puts the playback speed back to normal.
         #[qinvokable]
         #[cxx_name = "resetSpeed"]
@@ -104,9 +119,14 @@ pub struct PlayerRust {
     duration_text: QString,
     volume: f64,
     speed: f64,
+    art: QString,
+    track_id: QString,
+    artist_id: QString,
+    album_id: QString,
     repeat: QString,
     /// The mode behind `repeat`, for working out the next one.
     repeat_mode: RepeatMode,
+    shuffle: bool,
     error: QString,
 }
 
@@ -123,8 +143,13 @@ impl Default for PlayerRust {
             duration_text: QString::default(),
             volume: 1.0,
             speed: 1.0,
+            art: QString::default(),
+            track_id: QString::default(),
+            artist_id: QString::default(),
+            album_id: QString::default(),
             repeat: QString::from(repeat_name(RepeatMode::Off)),
             repeat_mode: RepeatMode::Off,
+            shuffle: false,
             error: QString::default(),
         }
     }
@@ -210,6 +235,24 @@ impl qobject::Player {
         };
         self.as_mut().set_title(QString::from(title));
         self.as_mut().set_artists(QString::from(artists));
+        // The picture, and the pages the track leads to, for the player
+        // bar. Empty when the track has none.
+        let track = snapshot.track.as_ref();
+        let art = track.and_then(|track| track.artwork.best_for(ART_PX));
+        self.as_mut()
+            .set_art(QString::from(art.map_or("", |art| art.url.as_str())));
+        let id = track.map(|track| track.id.to_string()).unwrap_or_default();
+        self.as_mut().set_track_id(QString::from(id));
+        let artist = track
+            .and_then(|track| track.artists.iter().find_map(|artist| artist.id.as_ref()))
+            .map(ToString::to_string)
+            .unwrap_or_default();
+        self.as_mut().set_artist_id(QString::from(artist));
+        let album = track
+            .and_then(|track| track.album.as_ref()?.id.as_ref())
+            .map(ToString::to_string)
+            .unwrap_or_default();
+        self.as_mut().set_album_id(QString::from(album));
 
         // Prefer what the engine measured; fall back to what the catalogue
         // says until the stream has loaded.
@@ -226,6 +269,7 @@ impl qobject::Player {
         self.as_mut()
             .set_repeat(QString::from(repeat_name(snapshot.repeat)));
         self.as_mut().rust_mut().repeat_mode = snapshot.repeat;
+        self.as_mut().set_shuffle(snapshot.shuffle);
         self.show_position(snapshot.position);
     }
 
@@ -284,6 +328,11 @@ impl qobject::Player {
     /// Moves to the next repeat mode.
     pub fn cycle_repeat(self: Pin<&mut Self>) {
         self.send(Command::SetRepeat(next_repeat(self.repeat_mode)));
+    }
+
+    /// Shuffles the queue, or puts it back in order.
+    pub fn toggle_shuffle(self: Pin<&mut Self>) {
+        self.send(Command::SetShuffle(!self.shuffle));
     }
 
     /// Puts the playback speed back to normal.
