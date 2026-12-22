@@ -48,7 +48,25 @@ nothing else.
 
    Among other things it checks that an album, artist or playlist a
    search finds can be opened and comes back under the id asked for, if
-   you advertise `Capability::Catalog`.
+   you advertise `Capability::Catalog`; that home and explore open, if you
+   advertise them; and that everything belonging to an account answers
+   `AuthRequired` while nobody is signed in.
+
+   A provider with accounts also runs `check_account`, with credentials
+   your test configuration accepts:
+
+   ```rust
+   azmusic_provider::testkit::check_account(&provider, credentials, &known).await;
+   ```
+
+   It signs in, opens each part of the library, likes a track and takes
+   the like back, adds a track to the first playlist the account may edit
+   and removes it, and signs out. Run it against a stand-in for your
+   service, never a real account.
+
+   Keep what you are given at sign-in in the `SecretStore` the executable
+   hands you, not in a file of your own, and never put it in an error
+   message or a log line.
 
 7. **Test parsing against recorded responses**, not the live service.
 

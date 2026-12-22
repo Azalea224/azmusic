@@ -179,12 +179,7 @@ Item {
                     else
                         page.pageRequested(kind, pageId);
                 }
-                onMenuRequested: {
-                    rowMenu.row = index;
-                    rowMenu.artistId = artistId;
-                    rowMenu.albumId = albumId;
-                    rowMenu.popup();
-                }
+                onMenuRequested: rowMenu.openFor(index, trackId, artistId, albumId, liked)
             }
 
             ScrollBar.vertical: ScrollBar {
@@ -207,40 +202,12 @@ Item {
         }
     }
 
-    ThemedMenu {
+    TrackMenu {
         id: rowMenu
 
-        // The row the menu was opened for, and the pages its track leads
-        // to.
-        property int row: -1
-        property string artistId: ""
-        property string albumId: ""
-
-        Action {
-            text: qsTr("Play next")
-            onTriggered: SearchModel.playNext(rowMenu.row)
-        }
-
-        Action {
-            text: qsTr("Add to queue")
-            onTriggered: SearchModel.enqueue(rowMenu.row)
-        }
-
-        Action {
-            text: qsTr("Start radio")
-            onTriggered: SearchModel.startRadio(rowMenu.row)
-        }
-
-        Action {
-            text: qsTr("Go to artist")
-            enabled: rowMenu.artistId.length > 0
-            onTriggered: page.pageRequested("artist", rowMenu.artistId)
-        }
-
-        Action {
-            text: qsTr("Go to album")
-            enabled: rowMenu.albumId.length > 0
-            onTriggered: page.pageRequested("album", rowMenu.albumId)
-        }
+        onPlayNextRequested: row => SearchModel.playNext(row)
+        onEnqueueRequested: row => SearchModel.enqueue(row)
+        onRadioRequested: row => SearchModel.startRadio(row)
+        onPageRequested: (kind, id) => page.pageRequested(kind, id)
     }
 }

@@ -1,29 +1,28 @@
 # Signing in
 
-> Planned for milestone 3. This page describes how it will work.
+> Built in milestone 3 and not yet proven: nobody has signed in to YouTube
+> Music with it. If it fails for you, please open an issue.
 
 You do not need to sign in to search and play. Signing in adds your library,
-playlists, likes and recommendations.
+playlists, likes and history.
 
 azmusic has no login page, because it has no built-in browser. Instead it
 uses the cookies your browser already holds after you log in to
-[music.youtube.com](https://music.youtube.com).
+[music.youtube.com](https://music.youtube.com). It never sees your password.
 
-**Import from your browser**
-
-1. Log in to music.youtube.com in Firefox or a Chromium-based browser.
-2. In azmusic, open *Settings → Account → Import from browser*.
-3. Pick the browser.
-
-**Or use a cookies file**
-
-1. Export your YouTube cookies to a `cookies.txt` file with a browser
+1. Log in to music.youtube.com in your browser.
+2. Export the cookies for that site to a `cookies.txt` file with a browser
    extension made for that.
-2. In azmusic, open *Settings → Account → Use a cookies file*.
+3. In azmusic, press **Sign in** at the bottom of the sidebar, choose the
+   file and press **Sign in**.
+4. Delete the `cookies.txt` file.
 
-The cookies are kept in your desktop's keyring and sent only to YouTube.
-*Sign out* deletes them. They expire now and then; azmusic will ask you to
-import them again.
+The cookies are kept in your desktop's keyring (or, where there is none, in
+a file only you can read) and sent only to YouTube Music. **Sign out**
+deletes them. They expire now and then; azmusic then asks you to sign in
+again.
+
+Reading the cookies straight from a browser is not built yet.
 
 More detail:
 [Signing in, in the user guide](https://github.com/Azalea224/azmusic/blob/main/docs/src/user/signing-in.md).

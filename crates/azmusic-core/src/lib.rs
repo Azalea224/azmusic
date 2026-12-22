@@ -22,6 +22,11 @@ pub mod settings;
 mod streams;
 
 pub use app::{App, Command, CoreError, Event, PageRef, PlayerSnapshot, PlayerStatus};
+// What clients of the App need to name about accounts and the library,
+// so they depend on the core alone.
+pub use azmusic_provider::{
+    Account, AuthState, Capability, Credentials, LibrarySection, ProviderError,
+};
 pub use persist::keep_settings_saved;
 pub use queue::{Queue, RepeatMode};
 pub use settings::{Settings, SettingsFile};

@@ -133,11 +133,23 @@ Rectangle {
                         }
                     }
                 }
+
+                TransportButton {
+                    visible: Account.state === "in" && Player.hasTrack
+                    glyph: Player.liked ? "heart-filled" : "heart"
+                    subtle: !Player.liked
+                    onClicked: Account.rate(Player.trackId, !Player.liked)
+                    Accessible.name: Player.liked ? qsTr("Remove from liked songs") : qsTr("Like")
+                    ToolTip.visible: hovered
+                    ToolTip.delay: 600
+                    ToolTip.text: Accessible.name
+                }
             }
 
             // Transport.
             RowLayout {
                 spacing: Theme.spacing
+
 
                 TransportButton {
                     glyph: "shuffle"

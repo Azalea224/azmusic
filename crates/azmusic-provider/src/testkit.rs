@@ -8,6 +8,8 @@
 //! set of rules every provider must follow; each provider crate runs it
 //! against itself in its tests.
 
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -18,12 +20,22 @@ use azmusic_model::{
 };
 
 use crate::{
-    Capabilities, Capability, LinkTarget, Playback, Provider, ProviderError, Result,
-    StreamDescriptor,
+    Account, AuthState, Capabilities, Capability, Credentials, LibrarySection, LinkTarget,
+    Playback, Provider, ProviderError, Result, StreamDescriptor,
 };
 
+/// What the fake service knows about its one listener.
+#[derive(Debug, Default)]
+struct Listener {
+    signed_in: bool,
+    ratings: HashMap<TrackId, LikeStatus>,
+    /// The tracks on the listener's own playlist, in order.
+    mix: Vec<TrackId>,
+}
+
 /// An in-memory provider with a handful of made-up tracks, the albums they
-/// are on, the artists who made them and one playlist.
+/// are on, the artists who made them, one playlist of the service's and
+/// one of the listener's own. Signing in takes [`FakeProvider::SIGN_IN`].
 #[derive(Debug, Clone)]
 pub struct FakeProvider {
     id: ProviderId,
@@ -31,6 +43,10 @@ pub struct FakeProvider {
     albums: Vec<Album>,
     artists: Vec<Artist>,
     playlist: Playlist,
+    /// The listener's own playlist. Its tracks are in [`Listener::mix`].
+    mix: Playlist,
+    /// Shared by every copy of the provider, as an account is.
+    listener: Arc<Mutex<Listener>>,
     /// When set, every track plays this instead of a `fake://` address.
     stream_url: Option<String>,
 }
@@ -100,14 +116,89 @@ impl FakeProvider {
             artwork: Artwork::default(),
             editable: false,
         };
+        let mix = Playlist {
+            id: PlaylistId::new(id.clone(), "pl2").expect("static id is valid"),
+            title: "My Mix".to_owned(),
+            owner: Some(Self::LISTENER.to_owned()),
+            track_count: None,
+            artwork: Artwork::default(),
+            editable: false,
+        };
+        let listener = Listener {
+            mix: vec![tracks[1].id.clone(), tracks[3].id.clone()],
+            ..Listener::default()
+        };
         Self {
             id,
             tracks,
             albums,
             artists,
             playlist,
+            mix,
+            listener: Arc::new(Mutex::new(listener)),
             stream_url: None,
         }
+    }
+
+    /// What to sign in with: `Credentials::CookieHeader` holding this word.
+    pub const SIGN_IN: &'static str = "demo";
+
+    /// The name of the account that signs in.
+    pub const LISTENER: &'static str = "Demo Listener";
+
+    /// The credentials the fake service accepts.
+    pub fn credentials() -> Credentials {
+        Credentials::CookieHeader(Self::SIGN_IN.to_owned())
+    }
+
+    fn listener(&self) -> MutexGuard<'_, Listener> {
+        self.listener
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// The listener, if signed in.
+    fn account(&self) -> Result<MutexGuard<'_, Listener>> {
+        let listener = self.listener();
+        if listener.signed_in {
+            Ok(listener)
+        } else {
+            Err(ProviderError::AuthRequired)
+        }
+    }
+
+    /// Tracks as the listener sees them: with their rating, when signed
+    /// in.
+    fn rated(&self, tracks: impl IntoIterator<Item = Track>) -> Vec<Track> {
+        let listener = self.listener();
+        tracks
+            .into_iter()
+            .map(|mut track| {
+                if listener.signed_in {
+                    track.like = listener.ratings.get(&track.id).copied().unwrap_or_default();
+                }
+                track
+            })
+            .collect()
+    }
+
+    /// The listener's own playlist as it is now.
+    fn mix_now(&self) -> (Playlist, Vec<Track>) {
+        let (ids, signed_in) = {
+            let listener = self.listener();
+            (listener.mix.clone(), listener.signed_in)
+        };
+        let tracks: Vec<Track> = ids
+            .iter()
+            .filter_map(|id| self.tracks.iter().find(|track| &track.id == id))
+            .cloned()
+            .collect();
+        let playlist = Playlist {
+            track_count: u32::try_from(tracks.len()).ok(),
+            editable: signed_in,
+            ..self.mix.clone()
+        };
+        (playlist, self.rated(tracks))
     }
 
     /// The tracks on an album, in the catalogue's order.
@@ -188,10 +279,168 @@ impl Provider for FakeProvider {
 
     fn capabilities(&self) -> Capabilities {
         Capabilities::none()
+            .with(Capability::Auth)
+            .with(Capability::Home)
+            .with(Capability::Explore)
             .with(Capability::Search)
             .with(Capability::Catalog)
             .with(Capability::TrackInfo)
+            .with(Capability::Library)
+            .with(Capability::History)
+            .with(Capability::Rating)
+            .with(Capability::PlaylistEditing)
             .with(Capability::Radio)
+    }
+
+    async fn auth_state(&self) -> AuthState {
+        if self.listener().signed_in {
+            AuthState::SignedIn(Account {
+                name: Self::LISTENER.to_owned(),
+                avatar_url: None,
+                premium: Some(false),
+            })
+        } else {
+            AuthState::SignedOut
+        }
+    }
+
+    async fn sign_in(&self, credentials: Credentials) -> Result<Account> {
+        match credentials {
+            Credentials::CookieHeader(word) if word.trim() == Self::SIGN_IN => {
+                self.listener().signed_in = true;
+                Ok(Account {
+                    name: Self::LISTENER.to_owned(),
+                    avatar_url: None,
+                    premium: Some(false),
+                })
+            }
+            _ => Err(ProviderError::Other(format!(
+                "Fake Music is signed in to with the word {}",
+                Self::SIGN_IN
+            ))),
+        }
+    }
+
+    async fn sign_out(&self) -> Result<()> {
+        self.listener().signed_in = false;
+        Ok(())
+    }
+
+    async fn home(&self) -> Result<Page> {
+        let shelf = |title: &str, items: Vec<Item>| Shelf {
+            title: title.into(),
+            items,
+        };
+        let picks = self.rated(self.tracks.iter().take(4).cloned());
+        Ok(Page {
+            title: "Home".into(),
+            shelves: vec![
+                shelf("Quick picks", picks.into_iter().map(Item::Track).collect()),
+                shelf(
+                    "Albums for you",
+                    self.albums.iter().cloned().map(Item::Album).collect(),
+                ),
+                shelf(
+                    "Playlists",
+                    vec![
+                        Item::Playlist(self.playlist.clone()),
+                        Item::Playlist(self.mix_now().0),
+                    ],
+                ),
+            ],
+        })
+    }
+
+    async fn explore(&self) -> Result<Page> {
+        Ok(Page {
+            title: "Explore".into(),
+            shelves: vec![
+                Shelf {
+                    title: "New albums".into(),
+                    items: self.albums.iter().rev().cloned().map(Item::Album).collect(),
+                },
+                Shelf {
+                    title: "Trending".into(),
+                    items: self
+                        .rated(self.tracks.iter().take(5).rev().cloned())
+                        .into_iter()
+                        .map(Item::Track)
+                        .collect(),
+                },
+            ],
+        })
+    }
+
+    async fn library(&self, section: LibrarySection) -> Result<Vec<Item>> {
+        drop(self.account()?);
+        let tracks = |tracks: Vec<Track>| self.rated(tracks).into_iter().map(Item::Track).collect();
+        Ok(match section {
+            LibrarySection::Playlists => vec![
+                Item::Playlist(self.mix_now().0),
+                Item::Playlist(self.playlist.clone()),
+            ],
+            LibrarySection::Tracks => tracks(self.tracks.iter().take(3).cloned().collect()),
+            LibrarySection::Albums => self
+                .albums
+                .iter()
+                .take(2)
+                .cloned()
+                .map(Item::Album)
+                .collect(),
+            LibrarySection::Artists => self
+                .artists
+                .iter()
+                .take(2)
+                .cloned()
+                .map(Item::Artist)
+                .collect(),
+            LibrarySection::Liked => {
+                let liked: Vec<Track> = {
+                    let listener = self.listener();
+                    self.tracks
+                        .iter()
+                        .filter(|track| listener.ratings.get(&track.id) == Some(&LikeStatus::Liked))
+                        .cloned()
+                        .collect()
+                };
+                tracks(liked)
+            }
+            LibrarySection::History => {
+                tracks(self.tracks.iter().skip(2).take(3).cloned().collect())
+            }
+        })
+    }
+
+    async fn rate(&self, track: &TrackId, status: LikeStatus) -> Result<()> {
+        self.track(track).await?;
+        let mut listener = self.account()?;
+        if status == LikeStatus::Indifferent {
+            listener.ratings.remove(track);
+        } else {
+            listener.ratings.insert(track.clone(), status);
+        }
+        Ok(())
+    }
+
+    async fn playlist_add(&self, playlist: &PlaylistId, tracks: &[TrackId]) -> Result<()> {
+        for track in tracks {
+            self.track(track).await?;
+        }
+        let mut listener = self.account()?;
+        if playlist != &self.mix.id {
+            return Err(ProviderError::Other("that playlist is not yours".into()));
+        }
+        listener.mix.extend(tracks.iter().cloned());
+        Ok(())
+    }
+
+    async fn playlist_remove(&self, playlist: &PlaylistId, tracks: &[TrackId]) -> Result<()> {
+        let mut listener = self.account()?;
+        if playlist != &self.mix.id {
+            return Err(ProviderError::Other("that playlist is not yours".into()));
+        }
+        listener.mix.retain(|kept| !tracks.contains(kept));
+        Ok(())
     }
 
     /// `https://fake.example/track/<id>` points at a track, and likewise
@@ -242,11 +491,10 @@ impl Provider for FakeProvider {
                 .map(Item::Artist)
         };
         let playlists = || {
-            Some(&self.playlist)
-                .filter(|p| has(&p.title))
-                .cloned()
-                .map(Item::Playlist)
+            [self.playlist.clone(), self.mix_now().0]
                 .into_iter()
+                .filter(|p| has(&p.title))
+                .map(Item::Playlist)
         };
         let shelf = |title: &str, items: Vec<Item>| Shelf {
             title: title.into(),
@@ -324,18 +572,26 @@ impl Provider for FakeProvider {
     }
 
     async fn playlist(&self, id: &PlaylistId) -> Result<(Playlist, Vec<Track>)> {
+        if id == &self.mix.id {
+            return Ok(self.mix_now());
+        }
         if id != &self.playlist.id {
             return Err(ProviderError::NotFound(id.to_string()));
         }
-        Ok((self.playlist.clone(), self.tracks[..5].to_vec()))
+        Ok((
+            self.playlist.clone(),
+            self.rated(self.tracks[..5].iter().cloned()),
+        ))
     }
 
     async fn track(&self, id: &TrackId) -> Result<Track> {
-        self.tracks
+        let track = self
+            .tracks
             .iter()
             .find(|t| &t.id == id)
             .cloned()
-            .ok_or_else(|| ProviderError::NotFound(id.to_string()))
+            .ok_or_else(|| ProviderError::NotFound(id.to_string()))?;
+        Ok(self.rated([track]).remove(0))
     }
 
     async fn radio(&self, seed: &TrackId) -> Result<Vec<Track>> {
@@ -364,6 +620,14 @@ impl Provider for FakeProvider {
 /// 5. With the catalogue advertised, an album, artist or playlist that a
 ///    search finds can be opened, comes back under the id it was asked for,
 ///    and holds only the provider's own ids.
+/// 6. A home or explore page that is advertised opens and holds only the
+///    provider's own ids.
+/// 7. What needs an account (the library, rating, playlist editing) says
+///    [`ProviderError::AuthRequired`] while nobody is signed in, rather
+///    than failing some other way or answering as if for nobody.
+///
+/// Nobody must be signed in when this is called. [`check_account`] has the
+/// rules for a provider that can be signed in to.
 pub async fn check_conformance(provider: &dyn Provider, known_track: &TrackId) {
     let id = provider.id().clone();
     let caps = provider.capabilities();
@@ -426,17 +690,70 @@ pub async fn check_conformance(provider: &dyn Provider, known_track: &TrackId) {
 
     check_catalog(provider).await;
 
-    if !caps.has(Capability::Home) {
-        assert_unsupported(provider.home().await, Capability::Home);
+    for (capability, page) in [
+        (Capability::Home, provider.home().await),
+        (Capability::Explore, provider.explore().await),
+    ] {
+        if caps.has(capability) {
+            let page = page.unwrap_or_else(|error| panic!("{capability:?} is advertised: {error}"));
+            for shelf in &page.shelves {
+                assert_own(&id, &shelf.items, "a page of suggestions");
+            }
+        } else {
+            assert_unsupported(page, capability);
+        }
+    }
+
+    if caps.has(Capability::Auth) {
+        assert_eq!(
+            provider.auth_state().await,
+            AuthState::SignedOut,
+            "the suite starts with nobody signed in"
+        );
+    }
+    let playlist = PlaylistId::new(id.clone(), "anything").expect("static id is valid");
+    let tracks = std::slice::from_ref(known_track);
+    let needs_account = [
+        (
+            Capability::Library,
+            provider
+                .library(LibrarySection::Playlists)
+                .await
+                .map(|_| ()),
+        ),
+        (
+            Capability::History,
+            provider.library(LibrarySection::History).await.map(|_| ()),
+        ),
+        (
+            Capability::Rating,
+            provider.rate(known_track, LikeStatus::Liked).await,
+        ),
+        (
+            Capability::PlaylistEditing,
+            provider.playlist_add(&playlist, tracks).await,
+        ),
+        (
+            Capability::PlaylistEditing,
+            provider.playlist_remove(&playlist, tracks).await,
+        ),
+    ];
+    for (capability, result) in needs_account {
+        if !caps.has(capability) {
+            // A provider with a library but no history still refuses the
+            // history, in its own way.
+            if capability != Capability::History || !caps.has(Capability::Library) {
+                assert_unsupported(result, capability);
+            }
+        } else if caps.has(Capability::Auth) {
+            assert!(
+                matches!(result, Err(ProviderError::AuthRequired)),
+                "{capability:?} with nobody signed in must be AuthRequired, got {result:?}"
+            );
+        }
     }
     if !caps.has(Capability::Lyrics) {
         assert_unsupported(provider.lyrics(known_track).await, Capability::Lyrics);
-    }
-    if !caps.has(Capability::Rating) {
-        assert_unsupported(
-            provider.rate(known_track, LikeStatus::Liked).await,
-            Capability::Rating,
-        );
     }
     if !caps.has(Capability::Auth) {
         assert_unsupported(provider.sign_out().await, Capability::Auth);
@@ -455,6 +772,152 @@ pub async fn check_conformance(provider: &dyn Provider, known_track: &TrackId) {
     match provider.playback(&foreign).await {
         Err(ProviderError::NotFound(_)) => {}
         other => panic!("playing a foreign track must be NotFound, got {other:?}"),
+    }
+}
+
+/// Fails unless every item is the provider's own.
+fn assert_own(id: &ProviderId, items: &[Item], what: &str) {
+    for item in items {
+        let provider = match item {
+            Item::Track(track) => track.id.provider(),
+            Item::Album(album) => album.id.provider(),
+            Item::Artist(artist) => artist.id.provider(),
+            Item::Playlist(playlist) => playlist.id.provider(),
+        };
+        assert_eq!(provider, id, "{what} holds a foreign id");
+    }
+}
+
+/// The rules for a provider that can be signed in to, checked by signing
+/// in with `credentials`, which must be good. Nobody must be signed in
+/// when this is called, and nobody is afterwards.
+///
+/// 1. Signing in says whose account it is, and [`Provider::auth_state`]
+///    agrees until signing out.
+/// 2. Every advertised part of the library opens and holds only the
+///    provider's own ids.
+/// 3. A track that is liked is among the liked tracks, and is not once its
+///    rating is cleared.
+/// 4. A track added to a playlist the account may edit is on it, and is
+///    not once it is removed. Skipped when the library has no such
+///    playlist.
+pub async fn check_account(
+    provider: &dyn Provider,
+    credentials: Credentials,
+    known_track: &TrackId,
+) {
+    let id = provider.id().clone();
+    let caps = provider.capabilities();
+    assert!(
+        caps.has(Capability::Auth),
+        "check_account is for providers that advertise signing in"
+    );
+    let account = provider
+        .sign_in(credentials)
+        .await
+        .expect("good credentials sign in");
+    assert!(!account.name.trim().is_empty(), "an account has a name");
+    assert_eq!(provider.auth_state().await, AuthState::SignedIn(account));
+
+    let mut sections = Vec::new();
+    if caps.has(Capability::Library) {
+        sections.extend([
+            LibrarySection::Playlists,
+            LibrarySection::Tracks,
+            LibrarySection::Albums,
+            LibrarySection::Artists,
+            LibrarySection::Liked,
+        ]);
+    }
+    if caps.has(Capability::History) {
+        sections.push(LibrarySection::History);
+    }
+    for section in sections {
+        let items = provider
+            .library(section)
+            .await
+            .unwrap_or_else(|error| panic!("{section:?} of the library opens: {error}"));
+        assert_own(&id, &items, "the library");
+    }
+
+    let liked = |items: Vec<Item>| {
+        items
+            .iter()
+            .any(|item| matches!(item, Item::Track(track) if &track.id == known_track))
+    };
+    if caps.has(Capability::Rating) && caps.has(Capability::Library) {
+        provider
+            .rate(known_track, LikeStatus::Liked)
+            .await
+            .expect("rating is advertised");
+        let now = provider
+            .library(LibrarySection::Liked)
+            .await
+            .expect("opens");
+        assert!(liked(now), "a liked track is among the liked tracks");
+        provider
+            .rate(known_track, LikeStatus::Indifferent)
+            .await
+            .expect("a rating can be cleared");
+        let now = provider
+            .library(LibrarySection::Liked)
+            .await
+            .expect("opens");
+        assert!(!liked(now), "a track whose rating was cleared is not liked");
+    }
+
+    if caps.has(Capability::PlaylistEditing) && caps.has(Capability::Library) {
+        let playlists = provider
+            .library(LibrarySection::Playlists)
+            .await
+            .expect("opens");
+        let mut editable = None;
+        for item in playlists {
+            let Item::Playlist(listed) = item else {
+                continue;
+            };
+            let (playlist, _) = provider.playlist(&listed.id).await.expect("it opens");
+            if playlist.editable {
+                editable = Some(playlist.id);
+                break;
+            }
+        }
+        if let Some(playlist) = editable {
+            let holds = |tracks: Vec<Track>| tracks.iter().any(|track| &track.id == known_track);
+            let tracks = std::slice::from_ref(known_track);
+            // Start from a playlist without the track, whatever was there.
+            if holds(provider.playlist(&playlist).await.expect("opens").1) {
+                provider
+                    .playlist_remove(&playlist, tracks)
+                    .await
+                    .expect("removing is advertised");
+            }
+            provider
+                .playlist_add(&playlist, tracks)
+                .await
+                .expect("adding is advertised");
+            assert!(
+                holds(provider.playlist(&playlist).await.expect("opens").1),
+                "a track that was added is on the playlist"
+            );
+            provider
+                .playlist_remove(&playlist, tracks)
+                .await
+                .expect("removing is advertised");
+            assert!(
+                !holds(provider.playlist(&playlist).await.expect("opens").1),
+                "a track that was removed is not on the playlist"
+            );
+        }
+    }
+
+    provider.sign_out().await.expect("signing out works");
+    assert_eq!(provider.auth_state().await, AuthState::SignedOut);
+    if caps.has(Capability::Library) {
+        assert!(matches!(
+            provider.library(LibrarySection::Playlists).await,
+            Err(ProviderError::AuthRequired)
+        ));
     }
 }
 
@@ -558,6 +1021,60 @@ mod tests {
         let provider = FakeProvider::new();
         let known = provider.tracks()[0].id.clone();
         check_conformance(&provider, &known).await;
+        check_account(&provider, FakeProvider::credentials(), &known).await;
+    }
+
+    #[tokio::test]
+    async fn signing_in_takes_the_right_word_only() {
+        let provider = FakeProvider::new();
+        let wrong = Credentials::CookieHeader("guess".into());
+        assert!(provider.sign_in(wrong).await.is_err());
+        assert_eq!(provider.auth_state().await, AuthState::SignedOut);
+        // A copy of the provider is the same service: the account is one.
+        let copy = provider.clone();
+        provider.sign_in(FakeProvider::credentials()).await.unwrap();
+        assert!(matches!(copy.auth_state().await, AuthState::SignedIn(_)));
+    }
+
+    #[tokio::test]
+    async fn the_listeners_playlist_can_be_edited_only_signed_in() {
+        let provider = FakeProvider::new();
+        let mix: PlaylistId = "fake:pl2".parse().unwrap();
+        let (playlist, tracks) = provider.playlist(&mix).await.unwrap();
+        assert!(!playlist.editable);
+        assert_eq!(tracks.len(), 2);
+
+        provider.sign_in(FakeProvider::credentials()).await.unwrap();
+        let added: TrackId = "fake:t1".parse().unwrap();
+        provider
+            .playlist_add(&mix, std::slice::from_ref(&added))
+            .await
+            .unwrap();
+        let (playlist, tracks) = provider.playlist(&mix).await.unwrap();
+        assert!(playlist.editable);
+        assert_eq!(playlist.track_count, Some(3));
+        assert_eq!(tracks.last().map(|track| &track.id), Some(&added));
+
+        // The service's own playlist is not the listener's to change.
+        let theirs: PlaylistId = "fake:pl1".parse().unwrap();
+        assert!(provider.playlist_add(&theirs, &[added]).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn a_rating_shows_wherever_the_track_does() {
+        let provider = FakeProvider::new();
+        provider.sign_in(FakeProvider::credentials()).await.unwrap();
+        let track: TrackId = "fake:t1".parse().unwrap();
+        provider.rate(&track, LikeStatus::Liked).await.unwrap();
+        assert_eq!(
+            provider.track(&track).await.unwrap().like,
+            LikeStatus::Liked
+        );
+        let home = provider.home().await.unwrap();
+        let Item::Track(first) = &home.shelves[0].items[0] else {
+            panic!("a track");
+        };
+        assert_eq!(first.like, LikeStatus::Liked);
     }
 
     #[tokio::test]

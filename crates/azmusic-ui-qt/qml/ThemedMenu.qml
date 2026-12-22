@@ -20,23 +20,5 @@ Menu {
         border.color: Theme.border
     }
 
-    delegate: MenuItem {
-        id: entry
-
-        implicitHeight: Theme.baseSize * 2.4
-        leftPadding: Theme.spacing * 1.5
-        rightPadding: Theme.spacing * 1.5
-
-        contentItem: Label {
-            text: entry.text
-            color: Theme.text
-            verticalAlignment: Text.AlignVCenter
-            elide: Text.ElideRight
-        }
-
-        background: Rectangle {
-            radius: Theme.radius / 2
-            color: entry.highlighted ? Theme.border : "transparent"
-        }
-    }
+    delegate: ThemedMenuItem {}
 }

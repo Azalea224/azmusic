@@ -3,17 +3,18 @@
 
 //! The App API: queries, commands and events.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use azmusic_audio::{AudioEngine, AudioError, AudioEvent, EngineState};
 use azmusic_model::{
-    Album, AlbumId, Artist, ArtistId, Page, Playlist, PlaylistId, ProviderId, SearchQuery,
-    SearchResults, Track, TrackId,
+    Album, AlbumId, Artist, ArtistId, Item, LikeStatus, Page, Playlist, PlaylistId, ProviderId,
+    SearchQuery, SearchResults, Track, TrackId,
 };
 use azmusic_provider::{
-    Capability, LinkTarget, Playback, Provider, ProviderError, StreamDescriptor,
+    Account, AuthState, Capability, Credentials, LibrarySection, LinkTarget, Playback, Provider,
+    ProviderError, StreamDescriptor,
 };
 use tokio::sync::broadcast;
 
@@ -169,6 +170,39 @@ pub enum Command {
     /// Close the application. The interface hears it as
     /// [`Event::QuitRequested`].
     Quit,
+    /// Sign in to a provider. Listeners hear [`Event::AccountChanged`]; a
+    /// failure is returned to whoever asked and to nobody else.
+    SignIn {
+        /// The provider to sign in to.
+        provider: ProviderId,
+        /// What the user brought to sign in with.
+        credentials: Credentials,
+    },
+    /// Sign out of a provider and forget the saved sign-in.
+    SignOut(ProviderId),
+    /// Like a track, dislike it or clear its rating. Listeners hear
+    /// [`Event::Rated`].
+    Rate {
+        /// The track.
+        track: TrackId,
+        /// Its new rating.
+        status: LikeStatus,
+    },
+    /// Add tracks to the end of a playlist. Listeners hear
+    /// [`Event::PlaylistChanged`].
+    AddToPlaylist {
+        /// The playlist.
+        playlist: PlaylistId,
+        /// What to add, in order.
+        tracks: Vec<TrackId>,
+    },
+    /// Take tracks out of a playlist.
+    RemoveFromPlaylist {
+        /// The playlist.
+        playlist: PlaylistId,
+        /// What to take out.
+        tracks: Vec<TrackId>,
+    },
 }
 
 /// Something that changed, or that one client asked of another.
@@ -198,6 +232,18 @@ pub enum Event {
     SettingsChanged,
     /// A tray icon appeared (`true`) or went away.
     TrayChanged(bool),
+    /// Someone signed in to or out of a provider, or its sign-in ran out.
+    /// Read the new state with [`App::account`].
+    AccountChanged(ProviderId),
+    /// A track's rating changed. Sent after the service accepted it.
+    Rated {
+        /// The track.
+        track: TrackId,
+        /// Its rating now.
+        status: LikeStatus,
+    },
+    /// Tracks were added to or taken out of a playlist.
+    PlaylistChanged(PlaylistId),
 }
 
 /// Whether more tracks are being fetched for the end of the queue.
@@ -239,6 +285,8 @@ struct State {
     speed: f32,
     settings: Settings,
     tray_present: bool,
+    /// Who is signed in to each provider, as last heard.
+    accounts: HashMap<ProviderId, AuthState>,
     /// Counts replacements of the whole queue, so tracks fetched for one
     /// queue are not added to another.
     queue_epoch: u64,
@@ -287,6 +335,7 @@ impl App {
             speed: 1.0,
             settings: Settings::default(),
             tray_present: false,
+            accounts: HashMap::new(),
             queue_epoch: 0,
             load_generation: 0,
             extension: Extension::Idle,
@@ -370,28 +419,123 @@ impl App {
         self.lock().queue.tracks().to_vec()
     }
 
+    /// Whether a provider can do something. `false` for a provider that
+    /// is not registered.
+    pub fn can(&self, provider: &ProviderId, capability: Capability) -> bool {
+        self.providers
+            .get(provider)
+            .is_some_and(|provider| provider.capabilities().has(capability))
+    }
+
+    /// Who is signed in to a provider, as last heard. Nobody, until
+    /// [`App::refresh_accounts`] has asked.
+    pub fn account(&self, provider: &ProviderId) -> AuthState {
+        self.lock()
+            .accounts
+            .get(provider)
+            .cloned()
+            .unwrap_or(AuthState::SignedOut)
+    }
+
+    /// Asks every provider that has accounts who is signed in, which is
+    /// also when a sign-in kept from an earlier run is taken up. Listeners
+    /// hear [`Event::AccountChanged`] for each one that changed. Call at
+    /// start-up, from a task: a provider may need the network to answer.
+    pub async fn refresh_accounts(&self) {
+        for (id, provider) in self.providers.iter() {
+            if provider.capabilities().has(Capability::Auth) {
+                let state = provider.auth_state().await;
+                self.set_account(id, state);
+            }
+        }
+    }
+
+    fn set_account(&self, provider: &ProviderId, account: AuthState) {
+        let changed = {
+            let mut state = self.lock();
+            let before = state.accounts.insert(provider.clone(), account.clone());
+            before.unwrap_or(AuthState::SignedOut) != account
+        };
+        if changed {
+            self.emit(Event::AccountChanged(provider.clone()));
+        }
+    }
+
+    /// Passes a provider's answer on, taking note when it says the sign-in
+    /// has run out: the account is then shown as expired everywhere.
+    fn heard<T>(
+        &self,
+        provider: &ProviderId,
+        answer: Result<T, ProviderError>,
+    ) -> Result<T, CoreError> {
+        if matches!(answer, Err(ProviderError::AuthExpired)) {
+            self.set_account(provider, AuthState::Expired);
+        }
+        Ok(answer?)
+    }
+
+    /// Like [`Self::heard`], for a change the user asked for from a menu
+    /// or a button: a failure is also sent as [`Event::Error`], so it
+    /// shows in the window whoever asked.
+    fn told<T>(
+        &self,
+        provider: &ProviderId,
+        answer: Result<T, ProviderError>,
+    ) -> Result<T, CoreError> {
+        if let Err(error) = &answer {
+            self.emit(Event::Error(error.to_string()));
+        }
+        self.heard(provider, answer)
+    }
+
     /// Searches one provider.
     pub async fn search(
         &self,
         provider: &ProviderId,
         query: &SearchQuery,
     ) -> Result<SearchResults, CoreError> {
-        Ok(self.provider(provider)?.search(query).await?)
+        let answer = self.provider(provider)?.search(query).await;
+        self.heard(provider, answer)
+    }
+
+    /// A provider's home page.
+    pub async fn home(&self, provider: &ProviderId) -> Result<Page, CoreError> {
+        let answer = self.provider(provider)?.home().await;
+        self.heard(provider, answer)
+    }
+
+    /// A provider's explore page.
+    pub async fn explore(&self, provider: &ProviderId) -> Result<Page, CoreError> {
+        let answer = self.provider(provider)?.explore().await;
+        self.heard(provider, answer)
+    }
+
+    /// One part of the signed-in user's library.
+    pub async fn library(
+        &self,
+        provider: &ProviderId,
+        section: LibrarySection,
+    ) -> Result<Vec<Item>, CoreError> {
+        let answer = self.provider(provider)?.library(section).await;
+        self.heard(provider, answer)
     }
 
     /// An album and its tracks.
     pub async fn album(&self, id: &AlbumId) -> Result<(Album, Vec<Track>), CoreError> {
-        Ok(self.provider(id.provider())?.album(id).await?)
+        let answer = self.provider(id.provider())?.album(id).await;
+        self.heard(id.provider(), answer)
     }
 
     /// An artist and the shelves on their page.
     pub async fn artist(&self, id: &ArtistId) -> Result<(Artist, Page), CoreError> {
-        Ok(self.provider(id.provider())?.artist(id).await?)
+        let answer = self.provider(id.provider())?.artist(id).await;
+        self.heard(id.provider(), answer)
     }
 
     /// A playlist and its tracks.
     pub async fn playlist(&self, id: &PlaylistId) -> Result<(Playlist, Vec<Track>), CoreError> {
-        Ok(self.provider(id.provider())?.playlist(id).await?)
+        let answer = self.provider(id.provider())?.playlist(id).await;
+        self.heard(id.provider(), answer)
     }
 
     /// Carries out a command.
@@ -560,6 +704,50 @@ impl App {
             }
             Command::Quit => {
                 self.emit(Event::QuitRequested);
+                Ok(())
+            }
+            Command::SignIn {
+                provider,
+                credentials,
+            } => {
+                let account: Account = self.provider(&provider)?.sign_in(credentials).await?;
+                self.set_account(&provider, AuthState::SignedIn(account));
+                Ok(())
+            }
+            Command::SignOut(provider) => {
+                let outcome = self.provider(&provider)?.sign_out().await;
+                // Whatever went wrong, nobody is signed in any more unless
+                // the provider says otherwise.
+                let now = self.provider(&provider)?.auth_state().await;
+                self.set_account(&provider, now);
+                Ok(outcome?)
+            }
+            Command::Rate { track, status } => {
+                let answer = self.provider(track.provider())?.rate(&track, status).await;
+                self.told(track.provider(), answer)?;
+                let playing = {
+                    let mut state = self.lock();
+                    let current = state.queue.current().map(|current| current.id.clone());
+                    state.queue.set_like(&track, status) && current.as_ref() == Some(&track)
+                };
+                if playing {
+                    self.emit_player();
+                }
+                self.emit(Event::Rated { track, status });
+                Ok(())
+            }
+            Command::AddToPlaylist { playlist, tracks } => {
+                let provider = self.provider(playlist.provider())?;
+                let answer = provider.playlist_add(&playlist, &tracks).await;
+                self.told(playlist.provider(), answer)?;
+                self.emit(Event::PlaylistChanged(playlist));
+                Ok(())
+            }
+            Command::RemoveFromPlaylist { playlist, tracks } => {
+                let provider = self.provider(playlist.provider())?;
+                let answer = provider.playlist_remove(&playlist, &tracks).await;
+                self.told(playlist.provider(), answer)?;
+                self.emit(Event::PlaylistChanged(playlist));
                 Ok(())
             }
         }
@@ -1936,5 +2124,183 @@ mod tests {
             panic!("the playlist was asked for");
         };
         assert_eq!(fx.app.playlist(&id).await.expect("opens").1.len(), 5);
+    }
+    #[tokio::test]
+    async fn signing_in_and_out_is_heard_by_everyone() {
+        let mut fx = Fixture::new();
+        let fake = ProviderId::new("fake").unwrap();
+        let mut events = fx.app.subscribe();
+        assert!(fx.app.can(&fake, Capability::Auth));
+        assert_eq!(fx.app.account(&fake), AuthState::SignedOut);
+        assert!(matches!(
+            fx.app.library(&fake, LibrarySection::Playlists).await,
+            Err(CoreError::Provider(ProviderError::AuthRequired))
+        ));
+
+        // A wrong word is an error for whoever asked, and nothing changes.
+        let wrong = Command::SignIn {
+            provider: fake.clone(),
+            credentials: Credentials::CookieHeader("guess".into()),
+        };
+        assert!(fx.app.dispatch(wrong).await.is_err());
+        assert!(events.try_recv().is_err());
+
+        fx.send(Command::SignIn {
+            provider: fake.clone(),
+            credentials: FakeProvider::credentials(),
+        })
+        .await;
+        assert_eq!(
+            events.try_recv().ok(),
+            Some(Event::AccountChanged(fake.clone()))
+        );
+        let AuthState::SignedIn(account) = fx.app.account(&fake) else {
+            panic!("signed in");
+        };
+        assert_eq!(account.name, FakeProvider::LISTENER);
+        let playlists = fx.app.library(&fake, LibrarySection::Playlists).await;
+        assert_eq!(playlists.expect("the library opens").len(), 2);
+
+        fx.send(Command::SignOut(fake.clone())).await;
+        assert_eq!(
+            events.try_recv().ok(),
+            Some(Event::AccountChanged(fake.clone()))
+        );
+        assert_eq!(fx.app.account(&fake), AuthState::SignedOut);
+    }
+
+    #[tokio::test]
+    async fn a_sign_in_from_an_earlier_run_is_taken_up_at_start() {
+        let fake = ProviderId::new("fake").unwrap();
+        // The provider is already signed in, as it is once it has found
+        // its saved sign-in; the core has not heard yet.
+        let provider = FakeProvider::new();
+        provider.sign_in(FakeProvider::credentials()).await.unwrap();
+        let app = App::new(
+            [Arc::new(provider) as Arc<dyn Provider>],
+            Arc::new(NullEngine::new()),
+        );
+        assert_eq!(app.account(&fake), AuthState::SignedOut);
+        let mut events = app.subscribe();
+        app.refresh_accounts().await;
+        assert_eq!(
+            events.try_recv().ok(),
+            Some(Event::AccountChanged(fake.clone()))
+        );
+        assert!(matches!(app.account(&fake), AuthState::SignedIn(_)));
+        // Asking again changes nothing and says nothing.
+        app.refresh_accounts().await;
+        assert!(events.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn a_rating_reaches_the_service_the_queue_and_the_player() {
+        let mut fx = Fixture::new();
+        let fake = ProviderId::new("fake").unwrap();
+        fx.send(Command::SignIn {
+            provider: fake.clone(),
+            credentials: FakeProvider::credentials(),
+        })
+        .await;
+        let tracks = fx.tracks[..2].to_vec();
+        let (first, second) = (tracks[0].id.clone(), tracks[1].id.clone());
+        fx.send(Command::PlayTracks { tracks, start: 0 }).await;
+        fx.settle().await;
+        let mut events = fx.app.subscribe();
+
+        fx.send(Command::Rate {
+            track: first.clone(),
+            status: LikeStatus::Liked,
+        })
+        .await;
+        assert_eq!(
+            fx.app.snapshot().track.map(|track| track.like),
+            Some(LikeStatus::Liked)
+        );
+        let heard: Vec<Event> = std::iter::from_fn(|| events.try_recv().ok()).collect();
+        assert!(heard.iter().any(|event| matches!(event, Event::Player(_))));
+        assert!(heard.contains(&Event::Rated {
+            track: first.clone(),
+            status: LikeStatus::Liked
+        }));
+        let liked = fx.app.library(&fake, LibrarySection::Liked).await.unwrap();
+        assert_eq!(liked.len(), 1);
+
+        // Rating a track that is queued but not playing leaves the player
+        // alone.
+        fx.send(Command::Rate {
+            track: second.clone(),
+            status: LikeStatus::Liked,
+        })
+        .await;
+        let heard: Vec<Event> = std::iter::from_fn(|| events.try_recv().ok()).collect();
+        assert!(!heard.iter().any(|event| matches!(event, Event::Player(_))));
+        assert_eq!(fx.app.queue()[1].like, LikeStatus::Liked);
+
+        // Signed out, a rating is refused, and the window is told why.
+        fx.send(Command::SignOut(fake)).await;
+        let mut events = fx.app.subscribe();
+        let refused = fx
+            .app
+            .dispatch(Command::Rate {
+                track: first,
+                status: LikeStatus::Indifferent,
+            })
+            .await;
+        assert!(matches!(
+            refused,
+            Err(CoreError::Provider(ProviderError::AuthRequired))
+        ));
+        assert_eq!(
+            events.try_recv().ok(),
+            Some(Event::Error("sign in to use this".into()))
+        );
+        assert!(events.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn playlist_edits_reach_the_service_and_are_announced() {
+        let mut fx = Fixture::new();
+        let fake = ProviderId::new("fake").unwrap();
+        fx.send(Command::SignIn {
+            provider: fake,
+            credentials: FakeProvider::credentials(),
+        })
+        .await;
+        let mix: PlaylistId = "fake:pl2".parse().unwrap();
+        let track = fx.tracks[0].id.clone();
+        let mut events = fx.app.subscribe();
+
+        fx.send(Command::AddToPlaylist {
+            playlist: mix.clone(),
+            tracks: vec![track.clone()],
+        })
+        .await;
+        assert_eq!(
+            events.try_recv().ok(),
+            Some(Event::PlaylistChanged(mix.clone()))
+        );
+        assert_eq!(fx.app.playlist(&mix).await.unwrap().1.len(), 3);
+
+        fx.send(Command::RemoveFromPlaylist {
+            playlist: mix.clone(),
+            tracks: vec![track],
+        })
+        .await;
+        assert_eq!(
+            events.try_recv().ok(),
+            Some(Event::PlaylistChanged(mix.clone()))
+        );
+        assert_eq!(fx.app.playlist(&mix).await.unwrap().1.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn home_and_explore_are_read_through_the_app() {
+        let fx = Fixture::new();
+        let fake = ProviderId::new("fake").unwrap();
+        let home = fx.app.home(&fake).await.expect("home opens");
+        assert_eq!(home.shelves[0].title, "Quick picks");
+        let explore = fx.app.explore(&fake).await.expect("explore opens");
+        assert_eq!(explore.shelves.len(), 2);
     }
 }

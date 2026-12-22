@@ -15,6 +15,7 @@ Button {
     leftPadding: Theme.spacing * 2.5
     rightPadding: Theme.spacing * 2.5
     implicitHeight: Theme.baseSize * 2.6
+    opacity: button.enabled ? 1 : 0.5
 
     contentItem: Label {
         text: button.text

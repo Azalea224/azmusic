@@ -52,7 +52,14 @@ Environment notes:
 - Run-time switches: `AZMUSIC_LOG` (tracing filter, default `info`),
   `AZMUSIC_AUDIO_OUTPUT` (mpv `ao`; `null` for no sound device),
   `AZMUSIC_DEMO_AUDIO` (with `--demo`: a file every track plays; a short
-  one makes tracks end, which is how to watch the queue advance).
+  one makes tracks end, which is how to watch the queue advance),
+  `AZMUSIC_SECRETS` (`keyring`, `file` or `memory`: where a sign-in is
+  kept).
+- **A test of the real provider must set `AZMUSIC_SECRETS=memory`.**
+  Without it azmusic asks the Secret Service for a kept sign-in at
+  start-up, and a private bus starts a keyring daemon on demand, which
+  then opens the developer's real keyring files. `--demo` has no secrets
+  and needs nothing. In `--demo` the word to sign in with is `demo`.
 - To drive the window without a display: `xvfb-run` with
   `QT_QPA_PLATFORM=xcb QT_QUICK_BACKEND=software`, and `xdotool` for input
   (click a field before typing; Xvfb gives nothing focus).
@@ -122,7 +129,26 @@ choice was made. The shape to keep in mind:
   page and the ones before it, and `items.rs` holds what it shares with
   `SearchModel`: rows that are a track, an album, an artist or a playlist,
   with one set of roles. Playing a row queues the tracks under the same
-  heading.
+  heading. Home, explore and the parts of the library are pages of
+  `PageModel` too (`home`, `explore`, `library`), read through
+  `App::home`, `App::explore` and `App::library`.
+- **Who is signed in is the core's to know.** `App::account` answers from
+  what the core last heard; `Command::SignIn` and `SignOut`, a provider
+  answering `AuthExpired`, and `App::refresh_accounts` (spawned once at
+  start-up, which is when a kept sign-in is taken up) change it and send
+  `Event::AccountChanged`. `Command::Rate` and the playlist commands send
+  `Event::Rated` and `Event::PlaylistChanged`, which is how every list
+  showing the track or the playlist catches up; their failures are sent as
+  `Event::Error` too. In the interface the `Account` singleton
+  (`account.rs`) is the only thing that sends those commands.
+- **Sign-in secrets go through `SecretStore`** (`azmusic-provider`). The
+  binary hands the provider the desktop's store
+  (`azmusic_integrations::secrets`): the Secret Service over zbus, then a
+  0600 file under `$XDG_STATE_HOME/azmusic/secrets`, looked in and saved
+  to in that order. Never log a secret, put one in an error, or keep one
+  in settings. The keyring code speaks the `plain` session algorithm on
+  purpose (no crypto crate); the secret still only crosses the user's own
+  session bus.
 - **Cover art is fetched by QML** (`CoverArt.qml`, an `Image`) straight
   from the address the provider gives; the core never downloads pictures.
   It needs Qt's TLS and JPEG plugins at run time.
@@ -146,11 +172,36 @@ without notice, and none of it can be exercised from CI.
   `catalog.rs` reads song searches, the queue after a track and single
   rows; `browse.rs` reads mixed and filtered searches and the album,
   artist and playlist pages.
-- A playlist page is asked for as `VL` + its id, and only its first page
-  (about a hundred tracks) is read. An album asked for as a playlist (an
+- A playlist page is asked for as `VL` + its id; the rest of a long one
+  is fetched with the token at the end of its track list, a hundred
+  tracks a time. An album asked for as a playlist (an
   `OLAK5uy_` id, which is what the service's share link gives) comes back
   with tracks and no header; the page is then named after the album the
   tracks are on.
+- `ytmapi-rs` has no query for home, explore, the account or playlist
+  edits, so `request.rs` defines one generic `Post` query (a path and a
+  JSON body) and everything new goes through it and `Catalog::send`.
+- **Pages whose layout is not known for certain are searched, not
+  walked.** `listing.rs` looks through a whole reply for the list
+  renderers it knows (carousels, shelves, grids and their continuations)
+  instead of following a fixed path, because the signed-in pages could
+  not be recorded when it was written. Keep that when fixing it against
+  real replies, and add a trimmed recording as a fixture when you can.
+- **"More" comes in two styles.** An old-style token (`nextContinuationData`)
+  is sent as `ctoken` and `continuation` URL parameters with the same
+  page asked for again; a new-style one (`continuationItemRenderer`) as
+  `{"continuation": token}` in the body. Tokens arrive URL-escaped and
+  only work in the visitor session that got them, so a test recording
+  must fetch a page and its continuation in one process. A playlist page
+  also carries a section-level token for related playlists: `more_tracks_of`
+  takes only the one inside the track list.
+- **Sign-in is the browser's cookies** (`cookies.rs` turns a `cookies.txt`
+  file or a pasted header into the header to send; its errors never
+  repeat a value). The signed-in side (the account menu, the library and
+  history pages, ratings and playlist edits) was written without an
+  account to test with: it passes the fake's conformance run and nothing
+  else. Say so rather than claiming it works, until someone has tried it.
+  The cookies are not passed to yt-dlp.
 - Streams come from the external `yt-dlp` program (`ytdlp.rs`). It is not
   bundled on purpose, so users can update it without an azmusic release. Ids are
   validated (`is_video_id`) before reaching its command line.

@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Azalea224 and azmusic contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The catalogue page that is open: an album, an artist or a playlist.
+//! The page that is open: an album, an artist or a playlist, the home or
+//! explore page, or a part of the library.
 //!
 //! [`qobject::PageModel`] holds one page at a time and remembers the ones
 //! opened before it, so the interface can go back.
@@ -13,10 +14,11 @@
 
 use std::pin::Pin;
 
-use azmusic_core::{Command, CoreError, PageRef};
-use azmusic_model::{Item, Track};
+use azmusic_core::{Command, CoreError, Event, LibrarySection, PageRef, ProviderError};
+use azmusic_model::{Item, LikeStatus, Track, TrackId};
 use cxx_qt::{CxxQtType, Threading};
-use cxx_qt_lib::{QHash, QHashPair_i32_QByteArray, QModelIndex, QString, QVariant};
+use cxx_qt_lib::{QHash, QHashPair_i32_QByteArray, QList, QModelIndex, QString, QVariant};
+use tokio::sync::broadcast::error::RecvError;
 
 use crate::context::{self, Context};
 use crate::items::{self, Row};
@@ -43,18 +45,44 @@ pub mod qobject {
         include!("cxx-qt-lib/qhash.h");
         /// The role-number-to-name table Qt models expose.
         type QHash_i32_QByteArray = cxx_qt_lib::QHash<cxx_qt_lib::QHashPair_i32_QByteArray>;
+        include!("cxx-qt-lib/qlist.h");
+        /// A list of role numbers.
+        type QList_i32 = cxx_qt_lib::QList<i32>;
+    }
+
+    unsafe extern "RustQt" {
+        /// Qt's signal that rows hold new values for some roles.
+        #[inherit]
+        #[qsignal]
+        #[cxx_name = "dataChanged"]
+        fn data_changed(
+            self: Pin<&mut PageModel>,
+            top_left: &QModelIndex,
+            bottom_right: &QModelIndex,
+            roles: &QList_i32,
+        );
+
+        /// The index of a row, for telling views which one changed.
+        #[inherit]
+        fn index(self: &PageModel, row: i32, column: i32, parent: &QModelIndex) -> QModelIndex;
     }
 
     extern "RustQt" {
         /// The open page. QML reaches it as the singleton `PageModel` and
         /// uses it as a `ListView` model for what the page lists.
         ///
-        /// `kind` is `album`, `artist` or `playlist`, or empty before a
-        /// page is opened. `title`, `subtitle` and `art` (a picture's
-        /// address) describe the page; `playable` says whether it has
-        /// tracks to play. The rows have the roles listed at
-        /// `items::role_names`. QML reads the properties and changes them
-        /// only through the functions below.
+        /// `kind` is `album`, `artist`, `playlist`, `home`, `explore` or
+        /// `library`, or empty before a page is opened. `title`,
+        /// `subtitle` and `art` (a picture's address) describe the page;
+        /// `playable` says whether it has tracks to play. `section` is the
+        /// part of the library on show (`playlists`, `songs`, `albums`,
+        /// `artists`, `liked` or `history`). `pageId` is the id of the
+        /// album, artist or playlist, and `editable` whether it is a
+        /// playlist the user may take tracks out of. `needsSignIn` is set
+        /// when the page could not be opened for want of an account. The
+        /// rows have the roles listed at `items::role_names`. QML reads
+        /// the properties and changes them only through the functions
+        /// below.
         #[qobject]
         #[base = QAbstractListModel]
         #[qml_element = "PageModel"]
@@ -67,11 +95,17 @@ pub mod qobject {
         #[qproperty(bool, busy)]
         #[qproperty(QString, error)]
         #[qproperty(bool, can_go_back, cxx_name = "canGoBack")]
+        #[qproperty(QString, section)]
+        #[qproperty(QString, page_id, cxx_name = "pageId")]
+        #[qproperty(bool, editable)]
+        #[qproperty(bool, needs_sign_in, cxx_name = "needsSignIn")]
         type PageModel = super::PageModelRust;
 
-        /// Opens a page. `kind` is `album`, `artist` or `playlist` and `id`
-        /// the id a row gave as `pageId`, `artistId` or `albumId`. The
-        /// page that was open can be returned to with `back`.
+        /// Opens a page. For `album`, `artist` and `playlist`, `id` is the
+        /// id a row gave as `pageId`, `artistId` or `albumId`; for
+        /// `library` it is the part to show; `home` and `explore` take
+        /// none. The page that was open can be returned to with `back`,
+        /// except that one part of the library replaces another.
         #[qinvokable]
         fn open(self: Pin<&mut PageModel>, kind: &QString, id: &QString);
 
@@ -142,6 +176,20 @@ pub mod qobject {
     }
 
     impl cxx_qt::Threading for PageModel {}
+    impl cxx_qt::Initialize for PageModel {}
+}
+
+/// A page the interface can show.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Open {
+    /// An album, an artist or a playlist.
+    Catalogue(PageRef),
+    /// What the service suggests.
+    Home,
+    /// New releases and what is popular.
+    Explore,
+    /// One part of the signed-in user's library.
+    Library(LibrarySection),
 }
 
 /// Backing data for [`qobject::PageModel`].
@@ -155,11 +203,15 @@ pub struct PageModelRust {
     busy: bool,
     error: QString,
     can_go_back: bool,
+    section: QString,
+    page_id: QString,
+    editable: bool,
+    needs_sign_in: bool,
     rows: Vec<Row>,
     /// The page that is open or being opened.
-    current: Option<PageRef>,
+    current: Option<Open>,
     /// The pages opened before it, oldest first.
-    history: Vec<PageRef>,
+    history: Vec<Open>,
     /// Counts requests, so a slow answer for a page the user has left
     /// cannot replace the one they went to.
     generation: u64,
@@ -172,23 +224,65 @@ struct Shown {
     subtitle: String,
     art: String,
     rows: Vec<Row>,
+    /// Whether it is a playlist the user may edit.
+    editable: bool,
 }
 
+/// The parts of the library and the names QML uses for them.
+const SECTIONS: [(&str, LibrarySection); 6] = [
+    ("playlists", LibrarySection::Playlists),
+    ("songs", LibrarySection::Tracks),
+    ("albums", LibrarySection::Albums),
+    ("artists", LibrarySection::Artists),
+    ("liked", LibrarySection::Liked),
+    ("history", LibrarySection::History),
+];
+
 /// The name QML uses for a kind of page.
-fn kind_name(page: &PageRef) -> &'static str {
+fn kind_name(page: &Open) -> &'static str {
     match page {
-        PageRef::Album(_) => "album",
-        PageRef::Artist(_) => "artist",
-        PageRef::Playlist(_) => "playlist",
+        Open::Catalogue(PageRef::Album(_)) => "album",
+        Open::Catalogue(PageRef::Artist(_)) => "artist",
+        Open::Catalogue(PageRef::Playlist(_)) => "playlist",
+        Open::Home => "home",
+        Open::Explore => "explore",
+        Open::Library(_) => "library",
     }
 }
 
-/// The page a kind and an id from QML stand for.
-fn page_named(kind: &str, id: &str) -> Option<PageRef> {
+/// The part of the library a page shows, by the name QML uses, and the id
+/// of an album, artist or playlist.
+fn names_of(page: &Open) -> (&'static str, String) {
+    match page {
+        Open::Library(section) => (
+            SECTIONS
+                .iter()
+                .find(|(_, known)| known == section)
+                .map_or("", |(name, _)| name),
+            String::new(),
+        ),
+        Open::Catalogue(PageRef::Album(id)) => ("", id.to_string()),
+        Open::Catalogue(PageRef::Artist(id)) => ("", id.to_string()),
+        Open::Catalogue(PageRef::Playlist(id)) => ("", id.to_string()),
+        Open::Home | Open::Explore => ("", String::new()),
+    }
+}
+
+/// The page a kind and an id from QML stand for. A part of the library
+/// that is not named, or not known, is the playlists.
+fn page_named(kind: &str, id: &str) -> Option<Open> {
     match kind {
-        "album" => id.parse().ok().map(PageRef::Album),
-        "artist" => id.parse().ok().map(PageRef::Artist),
-        "playlist" => id.parse().ok().map(PageRef::Playlist),
+        "album" => id.parse().ok().map(PageRef::Album).map(Open::Catalogue),
+        "artist" => id.parse().ok().map(PageRef::Artist).map(Open::Catalogue),
+        "playlist" => id.parse().ok().map(PageRef::Playlist).map(Open::Catalogue),
+        "home" => Some(Open::Home),
+        "explore" => Some(Open::Explore),
+        "library" => Some(Open::Library(
+            SECTIONS
+                .iter()
+                .find(|(name, _)| *name == id)
+                .map_or(LibrarySection::Playlists, |(_, section)| *section),
+        )),
         _ => None,
     }
 }
@@ -205,7 +299,40 @@ fn track_rows(tracks: Vec<Track>) -> Vec<Row> {
 }
 
 /// Fetches a page through the App and lays it out.
-async fn load(context: &Context, page: &PageRef) -> Result<Shown, CoreError> {
+async fn load(context: &Context, page: &Open) -> Result<Shown, CoreError> {
+    let page = match page {
+        Open::Catalogue(page) => page,
+        Open::Home => {
+            let page = context.app.home(&context.provider).await?;
+            return Ok(Shown {
+                title: "Home".to_owned(),
+                rows: items::rows_of(page.shelves),
+                ..Shown::default()
+            });
+        }
+        Open::Explore => {
+            let page = context.app.explore(&context.provider).await?;
+            return Ok(Shown {
+                title: "Explore".to_owned(),
+                rows: items::rows_of(page.shelves),
+                ..Shown::default()
+            });
+        }
+        Open::Library(section) => {
+            let items = context.app.library(&context.provider, *section).await?;
+            return Ok(Shown {
+                title: "Library".to_owned(),
+                rows: items
+                    .into_iter()
+                    .map(|item| Row {
+                        item,
+                        section: String::new(),
+                    })
+                    .collect(),
+                ..Shown::default()
+            });
+        }
+    };
     Ok(match page {
         PageRef::Album(id) => {
             let (album, tracks) = context.app.album(id).await?;
@@ -220,6 +347,7 @@ async fn load(context: &Context, page: &PageRef) -> Result<Shown, CoreError> {
                 ]),
                 art: items::art_url(&album.artwork, HEADER_ART_PX),
                 rows: track_rows(tracks),
+                editable: false,
             }
         }
         PageRef::Artist(id) => {
@@ -229,15 +357,16 @@ async fn load(context: &Context, page: &PageRef) -> Result<Shown, CoreError> {
                 subtitle: "Artist".to_owned(),
                 art: items::art_url(&artist.artwork, HEADER_ART_PX),
                 rows: items::rows_of(page.shelves),
+                editable: false,
             }
         }
         PageRef::Playlist(id) => {
             let (playlist, tracks) = context.app.playlist(id).await?;
-            // The count the service gives is of the whole playlist; the
-            // tracks here may be only its first page.
+            // The count the service gives is of the whole playlist, which
+            // can be longer than azmusic reads.
             let count = playlist
                 .track_count
-                .map_or(tracks.len(), |count| count as usize);
+                .map_or(tracks.len(), |count| (count as usize).max(tracks.len()));
             Shown {
                 title: playlist.title,
                 subtitle: items::line([
@@ -247,6 +376,7 @@ async fn load(context: &Context, page: &PageRef) -> Result<Shown, CoreError> {
                 ]),
                 art: items::art_url(&playlist.artwork, HEADER_ART_PX),
                 rows: track_rows(tracks),
+                editable: playlist.editable,
             }
         }
     })
@@ -263,7 +393,12 @@ impl qobject::PageModel {
             return;
         }
         if let Some(previous) = self.as_mut().rust_mut().current.take() {
-            self.as_mut().rust_mut().history.push(previous);
+            // The parts of the library are tabs of one page, not pages to
+            // go back through.
+            let tab = matches!((&previous, &page), (Open::Library(_), Open::Library(_)));
+            if !tab {
+                self.as_mut().rust_mut().history.push(previous);
+            }
         }
         self.show(page);
     }
@@ -292,21 +427,28 @@ impl qobject::PageModel {
             state.history.clear();
         }
         self.as_mut().set_kind(QString::default());
+        self.as_mut().set_section(QString::default());
+        self.as_mut().set_page_id(QString::default());
         self.as_mut().set_can_go_back(false);
         self.as_mut().set_busy(false);
         self.as_mut().set_error(QString::default());
+        self.as_mut().set_needs_sign_in(false);
         self.as_mut().put(Shown::default());
     }
 
     /// Makes `page` the open one and fetches it.
-    fn show(mut self: Pin<&mut Self>, page: PageRef) {
+    fn show(mut self: Pin<&mut Self>, page: Open) {
         let generation = self.generation + 1;
         let can_go_back = !self.history.is_empty();
+        let (section, id) = names_of(&page);
         self.as_mut().rust_mut().generation = generation;
         self.as_mut().rust_mut().current = Some(page.clone());
         self.as_mut().set_kind(QString::from(kind_name(&page)));
+        self.as_mut().set_section(QString::from(section));
+        self.as_mut().set_page_id(QString::from(id));
         self.as_mut().set_can_go_back(can_go_back);
         self.as_mut().set_error(QString::default());
+        self.as_mut().set_needs_sign_in(false);
         // Nothing of the page before stays up under the new page's name.
         self.as_mut().put(Shown::default());
 
@@ -327,6 +469,13 @@ impl qobject::PageModel {
                     Ok(shown) => model.as_mut().put(shown),
                     Err(error) => {
                         tracing::warn!(%error, "could not open the page");
+                        let unsigned = matches!(
+                            error,
+                            CoreError::Provider(
+                                ProviderError::AuthRequired | ProviderError::AuthExpired
+                            )
+                        );
+                        model.as_mut().set_needs_sign_in(unsigned);
                         model.as_mut().set_error(QString::from(error.to_string()));
                     }
                 }
@@ -345,11 +494,58 @@ impl qobject::PageModel {
             .iter()
             .any(|row| matches!(row.item, Item::Track(_)));
         self.as_mut().set_playable(playable);
+        self.as_mut().set_editable(shown.editable);
         // SAFETY: begin and end are called as a pair around the change, on
         // the Qt thread, as QAbstractItemModel requires.
         unsafe { self.as_mut().begin_reset_model() };
         self.as_mut().rust_mut().rows = shown.rows;
         unsafe { self.as_mut().end_reset_model() };
+    }
+
+    /// Follows what the core says changed. A rating is shown on the rows
+    /// where they are; anything bigger fetches the page again.
+    fn heard(self: Pin<&mut Self>, event: Event) {
+        match event {
+            Event::Rated { track, status } => {
+                let unliked_here = status != LikeStatus::Liked
+                    && self.current == Some(Open::Library(LibrarySection::Liked));
+                if unliked_here {
+                    self.reload();
+                } else {
+                    self.rated(&track, status);
+                }
+            }
+            Event::PlaylistChanged(changed) => {
+                if self.current == Some(Open::Catalogue(PageRef::Playlist(changed))) {
+                    self.reload();
+                }
+            }
+            Event::AccountChanged(_) => {
+                // What these pages hold depends on who is asking.
+                let personal = matches!(
+                    self.current,
+                    Some(Open::Home | Open::Library(_) | Open::Catalogue(PageRef::Playlist(_)))
+                );
+                if personal || self.needs_sign_in {
+                    self.reload();
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Shows a track's new rating on its rows without rebuilding the list.
+    fn rated(mut self: Pin<&mut Self>, track: &TrackId, status: LikeStatus) {
+        let changed = items::mark_rated(&mut self.as_mut().rust_mut().rows, track, status);
+        let mut roles = QList::<i32>::default();
+        roles.append(items::LIKED_ROLE);
+        for row in changed
+            .into_iter()
+            .filter_map(|row| i32::try_from(row).ok())
+        {
+            let index = self.index(row, 0, &QModelIndex::default());
+            self.as_mut().data_changed(&index, &index, &roles);
+        }
     }
 
     /// The tracks "play all" means: every track of an album or a playlist,
@@ -437,22 +633,69 @@ impl qobject::PageModel {
     }
 }
 
+impl cxx_qt::Initialize for qobject::PageModel {
+    /// Follows the core's events for as long as the model lives.
+    fn initialize(self: Pin<&mut Self>) {
+        let Some(context) = context::get() else {
+            return;
+        };
+        let qt_thread = self.qt_thread();
+        let mut events = context.app.subscribe();
+        context.runtime.spawn(async move {
+            loop {
+                let event = match events.recv().await {
+                    Ok(
+                        event @ (Event::Rated { .. }
+                        | Event::PlaylistChanged(_)
+                        | Event::AccountChanged(_)),
+                    ) => event,
+                    Ok(_) | Err(RecvError::Lagged(_)) => continue,
+                    Err(RecvError::Closed) => break,
+                };
+                // Queuing fails once the model is destroyed.
+                if qt_thread.queue(move |model| model.heard(event)).is_err() {
+                    break;
+                }
+            }
+        });
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
+    fn the_library_and_the_landing_pages_are_named_too() {
+        assert_eq!(page_named("home", ""), Some(Open::Home));
+        assert_eq!(page_named("explore", "anything"), Some(Open::Explore));
+        for (name, section) in SECTIONS {
+            let page = page_named("library", name).expect("a part of the library");
+            assert_eq!(page, Open::Library(section));
+            assert_eq!(kind_name(&page), "library");
+            assert_eq!(names_of(&page), (name, String::new()));
+        }
+        // With no part named, the playlists.
+        assert_eq!(
+            page_named("library", ""),
+            Some(Open::Library(LibrarySection::Playlists))
+        );
+        let album = page_named("album", "fake:al1").expect("an album");
+        assert_eq!(names_of(&album), ("", "fake:al1".to_owned()));
+    }
+
+    #[test]
     fn pages_are_named_by_kind_and_id() {
         let album = page_named("album", "fake:al1").expect("an album");
         assert_eq!(kind_name(&album), "album");
-        assert!(matches!(album, PageRef::Album(id) if id.raw() == "al1"));
+        assert!(matches!(album, Open::Catalogue(PageRef::Album(id)) if id.raw() == "al1"));
         assert!(matches!(
             page_named("artist", "fake:ar1"),
-            Some(PageRef::Artist(_))
+            Some(Open::Catalogue(PageRef::Artist(_)))
         ));
         assert!(matches!(
             page_named("playlist", "fake:pl1"),
-            Some(PageRef::Playlist(_))
+            Some(Open::Catalogue(PageRef::Playlist(_)))
         ));
         // A track is not a page, and an id needs its provider.
         assert_eq!(page_named("track", "fake:t1"), None);

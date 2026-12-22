@@ -41,7 +41,9 @@ pub enum AuthState {
 /// token for services that issue them.
 #[derive(Clone, PartialEq, Eq)]
 pub enum Credentials {
-    /// The value of a browser's `Cookie` request header for the service.
+    /// The cookies of a browser that is signed in to the service: the
+    /// value of its `Cookie` request header, or the contents of a
+    /// `cookies.txt` file exported from it.
     CookieHeader(String),
     /// A user name and password or app password.
     Password {
@@ -147,6 +149,12 @@ pub trait Provider: Send + Sync {
     /// The home page.
     async fn home(&self) -> Result<Page> {
         Err(ProviderError::Unsupported(Capability::Home))
+    }
+
+    /// The explore page: new releases and what is popular, the same for
+    /// every listener.
+    async fn explore(&self) -> Result<Page> {
+        Err(ProviderError::Unsupported(Capability::Explore))
     }
 
     /// Searches the catalogue.

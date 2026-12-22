@@ -7,7 +7,7 @@
 //! Both lists give QML the same roles, so one row component draws either.
 
 use azmusic_core::Command;
-use azmusic_model::{Artwork, Item, SearchResults, Shelf, Track};
+use azmusic_model::{Artwork, Item, LikeStatus, SearchResults, Shelf, Track, TrackId};
 use cxx_qt_lib::{QByteArray, QHash, QHashPair_i32_QByteArray, QString, QVariant};
 
 use crate::{context, format};
@@ -35,6 +35,7 @@ mod role {
     pub(super) const ARTIST_ID: i32 = 264;
     pub(super) const ALBUM_ID: i32 = 265;
     pub(super) const TRACK_ID: i32 = 266;
+    pub(super) const LIKED: i32 = 267;
 }
 
 /// The roles every row has, by the names QML uses.
@@ -45,7 +46,8 @@ mod role {
 /// is the heading the row belongs under; `pageId` is what to open for a row
 /// that is not a track; `artistId` and `albumId` are the pages a track or
 /// an album leads to, empty when there is none; `trackId` is a track's own
-/// id, for telling which row is playing.
+/// id, for telling which row is playing; `liked` says whether the
+/// signed-in user has liked a track.
 pub(crate) fn role_names() -> QHash<QHashPair_i32_QByteArray> {
     let mut roles = QHash::<QHashPair_i32_QByteArray>::default();
     for (role, name) in [
@@ -60,6 +62,7 @@ pub(crate) fn role_names() -> QHash<QHashPair_i32_QByteArray> {
         (role::ARTIST_ID, "artistId"),
         (role::ALBUM_ID, "albumId"),
         (role::TRACK_ID, "trackId"),
+        (role::LIKED, "liked"),
     ] {
         roles.insert_clone(&role, &QByteArray::from(name));
     }
@@ -143,6 +146,8 @@ pub(crate) fn data(row: &Row, role: i32) -> QVariant {
         (role::DURATION, _) => text(""),
         (role::EXPLICIT, Item::Track(track)) => QVariant::from(&track.explicit),
         (role::EXPLICIT, _) => QVariant::from(&false),
+        (role::LIKED, Item::Track(track)) => QVariant::from(&(track.like == LikeStatus::Liked)),
+        (role::LIKED, _) => QVariant::from(&false),
         (role::KIND, item) => text(kind(item)),
         (role::ART, Item::Track(track)) => text(&art_url(&track.artwork, ROW_ART_PX)),
         (role::ART, Item::Album(album)) => text(&art_url(&album.artwork, ROW_ART_PX)),
@@ -199,6 +204,24 @@ pub(crate) fn rows_of_search(results: SearchResults) -> Vec<Row> {
     top.into_iter().chain(rows_of(results.shelves)).collect()
 }
 
+/// The role a rating changes, for telling views which to read again.
+pub(crate) const LIKED_ROLE: i32 = role::LIKED;
+
+/// Records a track's new rating on every row that shows the track, and
+/// says which rows those were.
+pub(crate) fn mark_rated(rows: &mut [Row], track: &TrackId, status: LikeStatus) -> Vec<usize> {
+    rows.iter_mut()
+        .enumerate()
+        .filter_map(|(index, row)| match &mut row.item {
+            Item::Track(shown) if &shown.id == track && shown.like != status => {
+                shown.like = status;
+                Some(index)
+            }
+            _ => None,
+        })
+        .collect()
+}
+
 /// The track on a row, if the row is a track.
 pub(crate) fn track_at(rows: &[Row], row: i32) -> Option<&Track> {
     match &rows.get(usize::try_from(row).ok()?)?.item {
@@ -251,7 +274,7 @@ pub(crate) fn send(commands: Vec<Command>) {
 
 #[cfg(test)]
 mod tests {
-    use azmusic_model::{Album, AlbumId, LikeStatus, ProviderId, TrackId};
+    use azmusic_model::{Album, AlbumId, ProviderId};
 
     use super::*;
 
@@ -309,6 +332,20 @@ mod tests {
         assert!(tracks_around(&rows, -1).is_none());
         assert!(track_at(&rows, 0).is_some());
         assert!(track_at(&rows, 1).is_none());
+    }
+
+    #[test]
+    fn a_rating_is_recorded_on_each_row_that_shows_the_track() {
+        let mut rows = rows_of(vec![
+            shelf("Top songs", vec![track("a"), album("x"), track("b")]),
+            shelf("Videos", vec![track("a")]),
+        ]);
+        let a = TrackId::new(provider(), "a").expect("valid");
+        assert_eq!(mark_rated(&mut rows, &a, LikeStatus::Liked), [0, 3]);
+        assert_eq!(data(&rows[0], LIKED_ROLE), QVariant::from(&true));
+        assert_eq!(data(&rows[2], LIKED_ROLE), QVariant::from(&false));
+        // Nothing changes the second time, so no row is reported.
+        assert!(mark_rated(&mut rows, &a, LikeStatus::Liked).is_empty());
     }
 
     #[test]

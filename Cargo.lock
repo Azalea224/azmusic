@@ -121,6 +121,7 @@ checksum = "107d767ae7f210ff0fc54d5c3a5b82d419af40bac5d038cc0a8a85c1c9720d0c"
 name = "azmusic"
 version = "0.1.0-alpha.0"
 dependencies = [
+ "async-trait",
  "azmusic-audio",
  "azmusic-core",
  "azmusic-integrations",
@@ -163,8 +164,10 @@ dependencies = [
 name = "azmusic-integrations"
 version = "0.1.0-alpha.0"
 dependencies = [
+ "async-trait",
  "azmusic-core",
  "azmusic-model",
+ "azmusic-provider",
  "ksni",
  "mpris-server",
  "serde",

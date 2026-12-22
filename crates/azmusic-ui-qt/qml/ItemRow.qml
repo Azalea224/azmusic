@@ -5,6 +5,7 @@
 // playlist, as the search results and the catalogue pages hold them. It is
 // a track row that also takes the roles those lists have.
 import QtQuick
+import io.github.azalea224.azmusic
 
 TrackRow {
     id: row
@@ -22,9 +23,14 @@ TrackRow {
     required property string albumId
     // A track's own id; empty for anything else.
     required property string trackId
+    // Whether the signed-in user has liked the track.
+    required property bool liked
 
     artSource: row.art
     // Only a track has things to do besides opening it.
     hasMenu: row.kind === "track"
+    canLike: row.kind === "track" && Account.state === "in"
+    isLiked: row.liked
+    onLikeToggled: Account.rate(row.trackId, !row.liked)
     Accessible.name: row.kind === "track" ? qsTr("%1 by %2").arg(row.title).arg(row.artists) : qsTr("%1, %2").arg(row.title).arg(row.artists)
 }

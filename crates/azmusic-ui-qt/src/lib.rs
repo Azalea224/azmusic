@@ -13,6 +13,7 @@
 //! application. They hold no logic: they pass requests to the core and copy
 //! its answers into Qt properties.
 
+pub mod account;
 pub mod bridge;
 mod context;
 mod format;

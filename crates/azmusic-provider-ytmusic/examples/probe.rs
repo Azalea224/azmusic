@@ -11,7 +11,8 @@
 //! It searches for songs and prints what came back, then looks the first
 //! result up by its id and asks for the radio that follows it. It then
 //! searches for everything at once and opens the first album, artist and
-//! playlist that turn up. With
+//! playlist that turn up, then the home and explore pages and a long
+//! playlist. With
 //! `--resolve` it also asks the stream resolver for the first result's audio
 //! stream. It exits
 //! with a failure if any step fails or the search finds nothing, so the
@@ -21,7 +22,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 
 use azmusic_model::{Item, SearchFilter, SearchQuery};
-use azmusic_provider::{Playback, Provider};
+use azmusic_provider::{LibrarySection, Playback, Provider, ProviderError};
 use azmusic_provider_ytmusic::{YtDlpResolver, YtMusicProvider};
 
 #[tokio::main(flavor = "current_thread")]
@@ -210,7 +211,7 @@ async fn pages(provider: &YtMusicProvider, text: &str) -> Result<(), String> {
             .await
             .map_err(|error| format!("opening playlist {} failed: {error}", playlist.id))?;
         println!(
-            "playlist {}: {} by {}, {} tracks on its first page",
+            "playlist {}: {} by {}, {} tracks",
             playlist.id,
             playlist.title,
             playlist.owner.as_deref().unwrap_or("nobody named"),
@@ -219,6 +220,47 @@ async fn pages(provider: &YtMusicProvider, text: &str) -> Result<(), String> {
         if tracks.is_empty() {
             return Err(format!("playlist {} has no tracks", playlist.id));
         }
+    }
+    landing(provider).await
+}
+
+/// A playlist of more than a hundred songs, to see the rest being fetched.
+/// If it is ever deleted, any long public playlist will do.
+const LONG_PLAYLIST: &str = "ytmusic:PLFgquLnL59alCl_2TQvOiD5Vgm1hCaGSI";
+
+/// Opens the home and explore pages and a long playlist, and asks what
+/// needs an account for it, all signed out.
+async fn landing(provider: &YtMusicProvider) -> Result<(), String> {
+    for (name, page) in [
+        ("home", provider.home().await),
+        ("explore", provider.explore().await),
+    ] {
+        let page = page.map_err(|error| format!("opening {name} failed: {error}"))?;
+        let shelves: Vec<_> = page
+            .shelves
+            .iter()
+            .map(|shelf| format!("{} ({})", shelf.title, shelf.items.len()))
+            .collect();
+        println!("{name}: {}", shelves.join(", "));
+        if page.shelves.is_empty() {
+            return Err(format!("{name} is empty"));
+        }
+    }
+
+    let long = LONG_PLAYLIST.parse().map_err(|_| "a bad playlist id")?;
+    let (playlist, tracks) = provider
+        .playlist(&long)
+        .await
+        .map_err(|error| format!("opening the long playlist failed: {error}"))?;
+    println!("long playlist {}: {} tracks", playlist.title, tracks.len());
+    if tracks.len() <= 100 {
+        return Err("only the first page of the long playlist was read".into());
+    }
+
+    println!("signed in: {:?}", provider.auth_state().await);
+    match provider.library(LibrarySection::Playlists).await {
+        Err(ProviderError::AuthRequired) => println!("library: needs an account, as it should"),
+        other => return Err(format!("the library signed out answered {other:?}")),
     }
     Ok(())
 }

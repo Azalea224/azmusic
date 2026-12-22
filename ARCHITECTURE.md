@@ -45,7 +45,7 @@ azmusic-plugin-sdk ──► azmusic-plugin-api
 | Crate | What it is for | Knows about |
 |---|---|---|
 | `azmusic-model` | Tracks, albums, artists, playlists, lyrics, namespaced ids | Nothing else |
-| `azmusic-provider` | The `Provider` and `StreamResolver` traits, capabilities, errors, a fake provider and the conformance suite | model |
+| `azmusic-provider` | The `Provider`, `StreamResolver` and `SecretStore` traits, capabilities, errors, a fake provider and the conformance suite | model |
 | `azmusic-provider-ytmusic` | The YouTube Music provider and the yt-dlp resolver | provider, model |
 | `azmusic-audio` | The `AudioEngine` trait; the libmpv engine (feature `mpv`); a silent engine for tests | provider (for the stream type) |
 | `azmusic-core` | The `App` API, the queue, player state, settings | model, provider, audio |
@@ -53,7 +53,7 @@ azmusic-plugin-sdk ──► azmusic-plugin-api
 | `azmusic-plugin-api` | The plugin API as a WIT file | Nothing else |
 | `azmusic-plugin-host` | Plugin manifests and permissions; the WebAssembly runtime from milestone 5 | plugin-api |
 | `azmusic-plugin-sdk` | Helpers for plugin authors | plugin-api |
-| `azmusic-integrations` | Deep links, Discord, MPRIS, tray, shortcuts | core |
+| `azmusic-integrations` | Deep links, Discord, MPRIS, tray, shortcuts, the desktop keyring | core, provider (for `SecretStore`) |
 | `azmusic-ui-qt` | The interface. QML files and the Rust types QML can see | theme, core, model |
 | `azmusic` | The executable: command line, logging, wiring | everything |
 

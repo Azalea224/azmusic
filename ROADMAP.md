@@ -83,12 +83,17 @@ brought the window to the front.
   its radio, at start-up or handed over from a second launch. Links to an
   album, artist or playlist open its page.
 
-**Where milestone 3 stands**: started, with the part that needs no account.
-Shuffle, moving songs in the queue and the MPRIS additions above, and
-everything below, were checked in headless runs and against live YouTube
+**Where milestone 3 stands**: built, and half of it proven. The part that
+needs no account was checked in headless runs and against live YouTube
 Music, and most of it tried by hand in a development build on a Hyprland
 desktop, on 2026-12-22. Not yet tried by hand: Play, Shuffle and Add to
 queue at the top of a page, and links to an album, artist or playlist.
+
+**The part that needs an account has never met the real service.** Signing
+in, the library, likes, history and playlist editing were built from what
+is known of YouTube Music's replies and checked against a made-up account
+in `--demo` and in the tests. Nobody has signed in to YouTube Music with it
+yet, so expect some of it to need fixing the first time someone does.
 
 - **Album, artist and playlist pages.** A page shows the cover, what it is
   and its songs, with Play, Shuffle and Add to queue; an artist's page lists
@@ -96,8 +101,13 @@ queue at the top of a page, and links to an album, artist or playlist.
   each of those opens in turn. Back (the arrow, Alt+Left or a mouse's back
   button) returns through the pages opened. A song's menu has Go to artist
   and Go to album, and so do the title and artist in the player bar. A
-  playlist shows its first hundred or so songs; the rest are not fetched
-  yet.
+  long playlist is read to its end, up to about three thousand songs
+  (checked against a live playlist of 182).
+- **Home and explore.** The sidebar opens the service's suggestions and its
+  new releases, shown as lists under the service's own headings; azmusic
+  starts on Home. Checked signed out against live YouTube Music. The
+  service's rows of tiles are lists here, not carousels, and its "moods and
+  genres" buttons are left out.
 - **Search for everything.** A search returns songs, albums, artists and
   playlists together, the service's top result first, and can be narrowed
   to one kind.
@@ -106,8 +116,24 @@ queue at the top of a page, and links to an album, artist or playlist.
 - **Scrolling** like other applications: a wheel notch moves a list two and
   a half rows, and a touchpad swipe moves further than Qt's own handling
   and glides to a stop.
-- **Not started:** signing in, and with it home, explore, the library,
-  likes, history and playlist editing.
+- **Signing in.** With the cookies of a browser that is signed in, given as
+  a `cookies.txt` file or pasted. They are kept in the desktop keyring, or
+  in a file only the user can read where there is none, and used again at
+  the next start. A sign-in the service stops accepting is reported as
+  such. *Never tried against the real service.*
+- **Library.** Playlists, songs, albums, artists, liked songs and history,
+  each a list, with Play and Shuffle where there are songs. *Never tried
+  against the real service.*
+- **Likes.** A heart on every song row and in the player bar, and Like in a
+  song's menu; the change shows everywhere the song is listed. *Never tried
+  against the real service.*
+- **Playlist editing.** Add to playlist in a song's menu, and Remove from
+  playlist on a playlist of the user's own. *Never tried against the real
+  service.*
+- **Not built:** reading the cookies straight from a browser; creating,
+  renaming and deleting playlists; disliking; telling the service what was
+  played, so its history and suggestions follow; signed-in playback (the
+  cookies are not given to yt-dlp, so audio is fetched as before).
 
 | | Milestone | What you get | Done when |
 |---|---|---|---|

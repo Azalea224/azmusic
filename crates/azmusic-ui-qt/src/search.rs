@@ -13,10 +13,11 @@
 
 use std::pin::Pin;
 
-use azmusic_core::Command;
+use azmusic_core::{Command, Event};
 use azmusic_model::{SearchFilter, SearchQuery, Track};
 use cxx_qt::{CxxQtType, Threading};
-use cxx_qt_lib::{QHash, QHashPair_i32_QByteArray, QModelIndex, QString, QVariant};
+use cxx_qt_lib::{QHash, QHashPair_i32_QByteArray, QList, QModelIndex, QString, QVariant};
+use tokio::sync::broadcast::error::RecvError;
 
 use crate::context;
 use crate::items::{self, Row};
@@ -40,6 +41,26 @@ pub mod qobject {
         include!("cxx-qt-lib/qhash.h");
         /// The role-number-to-name table Qt models expose.
         type QHash_i32_QByteArray = cxx_qt_lib::QHash<cxx_qt_lib::QHashPair_i32_QByteArray>;
+        include!("cxx-qt-lib/qlist.h");
+        /// A list of role numbers.
+        type QList_i32 = cxx_qt_lib::QList<i32>;
+    }
+
+    unsafe extern "RustQt" {
+        /// Qt's signal that rows hold new values for some roles.
+        #[inherit]
+        #[qsignal]
+        #[cxx_name = "dataChanged"]
+        fn data_changed(
+            self: Pin<&mut SearchModel>,
+            top_left: &QModelIndex,
+            bottom_right: &QModelIndex,
+            roles: &QList_i32,
+        );
+
+        /// The index of a row, for telling views which one changed.
+        #[inherit]
+        fn index(self: &SearchModel, row: i32, column: i32, parent: &QModelIndex) -> QModelIndex;
     }
 
     extern "RustQt" {
@@ -114,6 +135,45 @@ pub mod qobject {
     }
 
     impl cxx_qt::Threading for SearchModel {}
+    impl cxx_qt::Initialize for SearchModel {}
+}
+
+impl cxx_qt::Initialize for qobject::SearchModel {
+    /// Follows ratings for as long as the model lives, so a row says
+    /// whether its track is liked without the search being run again.
+    fn initialize(self: Pin<&mut Self>) {
+        let Some(context) = context::get() else {
+            return;
+        };
+        let qt_thread = self.qt_thread();
+        let mut events = context.app.subscribe();
+        context.runtime.spawn(async move {
+            loop {
+                let (track, status) = match events.recv().await {
+                    Ok(Event::Rated { track, status }) => (track, status),
+                    Ok(_) | Err(RecvError::Lagged(_)) => continue,
+                    Err(RecvError::Closed) => break,
+                };
+                let queued = qt_thread.queue(move |mut model| {
+                    let changed =
+                        items::mark_rated(&mut model.as_mut().rust_mut().rows, &track, status);
+                    let mut roles = QList::<i32>::default();
+                    roles.append(items::LIKED_ROLE);
+                    for row in changed
+                        .into_iter()
+                        .filter_map(|row| i32::try_from(row).ok())
+                    {
+                        let index = model.index(row, 0, &QModelIndex::default());
+                        model.as_mut().data_changed(&index, &index, &roles);
+                    }
+                });
+                // Queuing fails once the model is destroyed.
+                if queued.is_err() {
+                    break;
+                }
+            }
+        });
+    }
 }
 
 /// The search filter a name from QML stands for. Anything unknown, and

@@ -15,8 +15,8 @@ application, and audio is played by its own player.
 |---|---|
 | Search and play a track | Milestone 1 |
 | Queue, radio, media keys, tray icon | Milestone 2 |
-| Album, artist and playlist pages | Milestone 3 (built) |
-| Sign in; home, library and your playlists | Milestone 3 |
+| Album, artist and playlist pages; home and explore | Milestone 3 (built) |
+| Sign in; your library, likes and playlists | Milestone 3 (built, not yet tried against the real service) |
 | Themes and the settings window | Milestone 4 |
 | Plugins: lyrics overlay, sleep timer | Milestone 5 |
 | Discord Rich Presence, global shortcut, start at login | Milestone 6 |
@@ -85,8 +85,8 @@ to an album, an artist or a playlist opens its page.
   [yt-dlp](https://github.com/yt-dlp/yt-dlp). When YouTube changes
   something, playback can stop working until yt-dlp is updated. This usually
   takes its maintainers a few days.
-- **Signing in is different.** There is no login page. See
-  [Signing in](signing-in.md).
+- **Signing in is different.** There is no login page; azmusic takes the
+  cookies of a browser that is signed in. See [Signing in](signing-in.md).
 - **It is unofficial.** azmusic uses interfaces YouTube does not publish for
   this purpose. Using it is at your own risk; yt-dlp's documentation notes
   that accounts used with unofficial clients can be restricted.

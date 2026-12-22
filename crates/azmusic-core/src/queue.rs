@@ -3,7 +3,7 @@
 
 //! The play queue.
 
-use azmusic_model::Track;
+use azmusic_model::{LikeStatus, Track, TrackId};
 use serde::{Deserialize, Serialize};
 
 /// What happens when the queue reaches its end.
@@ -204,6 +204,17 @@ impl Queue {
         self.tracks.clear();
         self.places.clear();
         self.current = None;
+    }
+
+    /// Records a rating on every copy of a track in the queue. Returns
+    /// whether any copy changed.
+    pub fn set_like(&mut self, track: &TrackId, like: LikeStatus) -> bool {
+        let mut changed = false;
+        for queued in self.tracks.iter_mut().filter(|queued| &queued.id == track) {
+            changed |= queued.like != like;
+            queued.like = like;
+        }
+        changed
     }
 
     /// The track under the cursor.

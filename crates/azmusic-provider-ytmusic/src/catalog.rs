@@ -14,27 +14,68 @@
 //! The parsing functions are plain functions over JSON, each tested against
 //! a trimmed recording of a real reply in `fixtures/`.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
 use async_trait::async_trait;
 use azmusic_model::{
-    Album, AlbumId, AlbumRef, Artist, ArtistId, ArtistRef, Artwork, LikeStatus, Page, Playlist,
-    PlaylistId, ProviderId, SearchFilter, SearchResults, Thumbnail, Track, TrackId,
+    Album, AlbumId, AlbumRef, Artist, ArtistId, ArtistRef, Artwork, Item, LikeStatus, Page,
+    Playlist, PlaylistId, ProviderId, SearchFilter, SearchResults, Shelf, Thumbnail, Track,
+    TrackId,
 };
-use azmusic_provider::{ProviderError, Result};
+use azmusic_provider::{Account, LibrarySection, ProviderError, Result};
 use serde_json::Value;
 use tokio::sync::OnceCell;
+use ytmapi_rs::auth::BrowserToken;
 use ytmapi_rs::auth::noauth::NoAuthToken;
-use ytmapi_rs::common::{AlbumID, ArtistChannelID, PlaylistID, VideoID, YoutubeID};
+use ytmapi_rs::common::{AlbumID, ArtistChannelID, VideoID, YoutubeID};
 use ytmapi_rs::error::ErrorKind;
 use ytmapi_rs::query::search::{
     AlbumsFilter, ArtistsFilter, BasicSearch, FilteredSearch, PlaylistsFilter, SongsFilter,
 };
-use ytmapi_rs::query::{
-    GetAlbumQuery, GetArtistQuery, GetPlaylistTracksQuery, GetWatchPlaylistQuery, SearchQuery,
-};
+use ytmapi_rs::query::{GetAlbumQuery, GetArtistQuery, GetWatchPlaylistQuery, Query, SearchQuery};
 
+use crate::listing::{self, Listing, More};
+use crate::request::Post;
 use crate::{browse, is_video_id};
+
+/// The two pages of suggestions the service has.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Landing {
+    /// What the service suggests to this listener.
+    Home,
+    /// New releases and what is popular.
+    Explore,
+}
+
+impl Landing {
+    fn page(self) -> &'static str {
+        match self {
+            Self::Home => "FEmusic_home",
+            Self::Explore => "FEmusic_explore",
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Home => "home",
+            Self::Explore => "explore",
+        }
+    }
+}
+
+/// How many further parts of the home page are asked for. Each is a few
+/// more shelves; the page goes on for longer than anyone scrolls.
+const HOME_PARTS: usize = 2;
+
+/// How many further parts of a part of the library are asked for, at about
+/// twenty-five items each.
+const LIBRARY_PARTS: usize = 20;
+
+/// How many further parts of a playlist are asked for, at about a hundred
+/// tracks each.
+const PLAYLIST_PARTS: usize = 30;
 
 /// Where catalogue answers come from. The provider holds one of these so
 /// its tests can supply answers without the network.
@@ -63,31 +104,82 @@ pub(crate) trait CatalogSource: Send + Sync + std::fmt::Debug {
     /// An artist and the shelves on their page.
     async fn artist(&self, id: &ArtistId) -> Result<(Artist, Page)>;
 
-    /// A playlist and the first page of its tracks.
+    /// A playlist and its tracks.
     async fn playlist(&self, id: &PlaylistId) -> Result<(Playlist, Vec<Track>)>;
+
+    /// The home page or the explore page.
+    async fn landing(&self, provider: &ProviderId, which: Landing) -> Result<Page>;
+
+    /// One part of the signed-in user's library.
+    async fn library(&self, provider: &ProviderId, section: LibrarySection) -> Result<Vec<Item>>;
+
+    /// Rates a track. Every id given to this and to the two below has
+    /// been checked by the caller.
+    async fn rate(&self, video_id: &str, status: LikeStatus) -> Result<()>;
+
+    /// Adds tracks to the end of a playlist.
+    async fn playlist_add(&self, playlist: &str, video_ids: &[&str]) -> Result<()>;
+
+    /// Takes every entry for these tracks out of a playlist.
+    async fn playlist_remove(&self, playlist: &str, video_ids: &[&str]) -> Result<()>;
+
+    /// Signs in with a `Cookie` header and says whose account it is.
+    /// [`ProviderError::AuthExpired`] when the service does not take the
+    /// cookies as signed in.
+    async fn sign_in(&self, cookie_header: &str) -> Result<Account>;
+
+    /// Goes back to asking as nobody.
+    fn sign_out(&self);
+
+    /// Who is signed in.
+    fn account(&self) -> Option<Account>;
+
+    /// Whether the service has refused the sign-in since it was made.
+    fn expired(&self) -> bool;
 }
 
-/// The signed-out connection to YouTube Music.
+/// A signed-in connection and whose it is.
+struct Session {
+    client: ytmapi_rs::YtMusic<BrowserToken>,
+    account: Account,
+}
+
+/// The connection to YouTube Music: signed out, or as an account once
+/// [`CatalogSource::sign_in`] has succeeded.
 ///
-/// The connection needs one request to set itself up, so it is made on first
-/// use and then kept. A failed attempt is not kept, so the next call tries
-/// again.
+/// A connection needs one request to set itself up, so the signed-out one
+/// is made on first use and then kept. A failed attempt is not kept, so
+/// the next call tries again. While an account is signed in every request
+/// is made as that account, so results are the ones the account would see.
 #[derive(Default)]
 pub(crate) struct Catalog {
-    client: OnceCell<ytmapi_rs::YtMusic<NoAuthToken>>,
+    anonymous: OnceCell<ytmapi_rs::YtMusic<NoAuthToken>>,
+    session: RwLock<Option<Arc<Session>>>,
+    expired: AtomicBool,
 }
 
 impl std::fmt::Debug for Catalog {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Catalog")
-            .field("connected", &self.client.initialized())
+            .field("connected", &self.anonymous.initialized())
+            .field("signed_in", &self.session().is_some())
             .finish()
     }
 }
 
+/// The error in a reply that is an error and nothing else. Such a reply is
+/// short, so long ones are not looked through.
+fn refusal(reply: &str) -> Option<ProviderError> {
+    if reply.len() > 16 * 1024 {
+        return None;
+    }
+    let reply: Value = serde_json::from_str(reply).ok()?;
+    reply.get("error").map(reply_error)
+}
+
 impl Catalog {
-    async fn client(&self) -> Result<&ytmapi_rs::YtMusic<NoAuthToken>> {
-        self.client
+    async fn anonymous(&self) -> Result<&ytmapi_rs::YtMusic<NoAuthToken>> {
+        self.anonymous
             .get_or_try_init(|| async {
                 ytmapi_rs::YtMusic::new_unauthenticated()
                     .await
@@ -95,29 +187,136 @@ impl Catalog {
             })
             .await
     }
+
+    fn session(&self) -> Option<Arc<Session>> {
+        self.session
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
+    }
+
+    fn set_session(&self, session: Option<Arc<Session>>) {
+        *self
+            .session
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = session;
+    }
+
+    /// Sends a request, as the account when one is signed in.
+    ///
+    /// When the service refuses a signed-in request for want of a sign-in,
+    /// the cookies have run out: the session is dropped, so the catalogue
+    /// goes on working signed out, and the failure is
+    /// [`ProviderError::AuthExpired`].
+    async fn send<Q>(&self, query: Q) -> Result<String>
+    where
+        Q: Query<NoAuthToken> + Query<BrowserToken> + Send,
+    {
+        let session = self.session();
+        let reply = match &session {
+            Some(session) => session.client.raw_json_query::<Q>(query).await,
+            None => self.anonymous().await?.raw_json_query::<Q>(query).await,
+        };
+        let result = reply
+            .map_err(provider_error)
+            .and_then(|reply| match refusal(&reply) {
+                Some(error) => Err(error),
+                None => Ok(reply),
+            });
+        self.settle(session.is_some(), result)
+    }
+
+    /// Turns "sign in to use this" into "the sign-in ran out" when the
+    /// request was made signed in.
+    fn settle<T>(&self, signed_in: bool, result: Result<T>) -> Result<T> {
+        match result {
+            Err(ProviderError::AuthRequired) if signed_in => {
+                tracing::warn!("YouTube Music no longer accepts the saved sign-in");
+                self.set_session(None);
+                self.expired.store(true, Ordering::Relaxed);
+                Err(ProviderError::AuthExpired)
+            }
+            other => other,
+        }
+    }
+
+    /// A page of lists and up to `parts` further parts of it, as shelves.
+    /// A shelf that comes round again in a later part is kept once.
+    async fn listing(
+        &self,
+        provider: &ProviderId,
+        page: &str,
+        what: &str,
+        parts: usize,
+    ) -> Result<Vec<Shelf>> {
+        let signed_in = self.session().is_some();
+        let first = self.send(Post::browse(page)).await?;
+        let Listing {
+            mut shelves,
+            mut more,
+        } = self.settle(signed_in, listing::parse_listing(provider, &first, what))?;
+        for _ in 0..parts {
+            let Some(next) = more.take() else { break };
+            let reply = match self.send(more_of(page, &next)).await {
+                Ok(reply) => reply,
+                // What was read so far is worth more than an error.
+                Err(error) => {
+                    tracing::debug!(%error, "could not fetch more of the {what}");
+                    break;
+                }
+            };
+            let Ok(part) = listing::parse_listing(provider, &reply, what) else {
+                break;
+            };
+            if part.shelves.is_empty() {
+                break;
+            }
+            for shelf in part.shelves {
+                let known = shelves
+                    .iter_mut()
+                    .find(|kept| !shelf.title.is_empty() && kept.title == shelf.title);
+                match known {
+                    Some(kept) => {
+                        for item in shelf.items {
+                            if !kept.items.contains(&item) {
+                                kept.items.push(item);
+                            }
+                        }
+                    }
+                    None => shelves.push(shelf),
+                }
+            }
+            more = part.more;
+        }
+        Ok(shelves)
+    }
+
+    /// The first page of a playlist as the service sent it.
+    async fn playlist_page(&self, raw_id: &str) -> Result<String> {
+        // A playlist's page is asked for by the list's id with a prefix.
+        self.send(Post::browse(&format!("VL{raw_id}"))).await
+    }
+}
+
+/// The request for the next part of `page`.
+fn more_of(page: &str, more: &More) -> Post {
+    match more {
+        More::SamePage(token) => Post::browse_more(page, token),
+        More::Token(token) => Post::more(token),
+    }
 }
 
 #[async_trait]
 impl CatalogSource for Catalog {
     async fn search_songs(&self, provider: &ProviderId, text: &str) -> Result<Vec<Track>> {
         let query: SearchQuery<'_, FilteredSearch<SongsFilter>> = text.into();
-        let reply = self
-            .client()
-            .await?
-            .raw_json_query(query)
-            .await
-            .map_err(provider_error)?;
+        let reply = self.send(query).await?;
         parse_song_search(provider, &reply)
     }
 
     async fn watch_queue(&self, provider: &ProviderId, video_id: &str) -> Result<Vec<Track>> {
         let query = GetWatchPlaylistQuery::new_from_video_id(VideoID::from_raw(video_id));
-        let reply = self
-            .client()
-            .await?
-            .raw_json_query(query)
-            .await
-            .map_err(provider_error)?;
+        let reply = self.send(query).await?;
         parse_watch_queue(provider, &reply)
     }
 
@@ -127,62 +326,194 @@ impl CatalogSource for Catalog {
         text: &str,
         filter: Option<SearchFilter>,
     ) -> Result<SearchResults> {
-        let client = self.client().await?;
         let reply = match filter {
             None | Some(SearchFilter::Tracks) => {
                 let query: SearchQuery<'_, BasicSearch> = text.into();
-                client.raw_json_query(query).await
+                self.send(query).await
             }
             Some(SearchFilter::Albums) => {
                 let query: SearchQuery<'_, FilteredSearch<AlbumsFilter>> = text.into();
-                client.raw_json_query(query).await
+                self.send(query).await
             }
             Some(SearchFilter::Artists) => {
                 let query: SearchQuery<'_, FilteredSearch<ArtistsFilter>> = text.into();
-                client.raw_json_query(query).await
+                self.send(query).await
             }
             Some(SearchFilter::Playlists) => {
                 let query: SearchQuery<'_, FilteredSearch<PlaylistsFilter>> = text.into();
-                client.raw_json_query(query).await
+                self.send(query).await
             }
-        }
-        .map_err(provider_error)?;
+        }?;
         browse::parse_search(provider, &reply)
     }
 
     async fn album(&self, id: &AlbumId) -> Result<(Album, Vec<Track>)> {
         let query = GetAlbumQuery::new(AlbumID::from_raw(id.raw()));
-        let reply = self
-            .client()
-            .await?
-            .raw_json_query(query)
-            .await
-            .map_err(provider_error)?;
+        let reply = self.send(query).await?;
         browse::parse_album(id.provider(), id, &reply)
     }
 
     async fn artist(&self, id: &ArtistId) -> Result<(Artist, Page)> {
         let query = GetArtistQuery::new(ArtistChannelID::from_raw(id.raw()));
-        let reply = self
-            .client()
-            .await?
-            .raw_json_query(query)
-            .await
-            .map_err(provider_error)?;
+        let reply = self.send(query).await?;
         browse::parse_artist(id.provider(), id, &reply)
     }
 
     async fn playlist(&self, id: &PlaylistId) -> Result<(Playlist, Vec<Track>)> {
-        // A playlist's page is asked for by the list's id with a prefix.
-        let page = format!("VL{}", id.raw());
-        let query = GetPlaylistTracksQuery::new(PlaylistID::from_raw(page));
-        let reply = self
-            .client()
-            .await?
-            .raw_json_query(query)
+        let reply = self.playlist_page(id.raw()).await?;
+        let (playlist, mut tracks, mut more) = browse::parse_playlist(id.provider(), id, &reply)?;
+        for _ in 0..PLAYLIST_PARTS {
+            let Some(next) = more.take() else { break };
+            let page = format!("VL{}", id.raw());
+            // A long playlist cut short is still a playlist.
+            let Ok(reply) = self.send(more_of(&page, &next)).await else {
+                break;
+            };
+            let Ok((found, after)) = listing::parse_more_tracks(id.provider(), &reply) else {
+                break;
+            };
+            if found.is_empty() {
+                break;
+            }
+            tracks.extend(found);
+            more = after;
+        }
+        if more.is_some() {
+            tracing::info!(
+                tracks = tracks.len(),
+                "the playlist is longer than azmusic reads"
+            );
+        }
+        Ok((playlist, tracks))
+    }
+
+    async fn landing(&self, provider: &ProviderId, which: Landing) -> Result<Page> {
+        let parts = match which {
+            Landing::Home => HOME_PARTS,
+            Landing::Explore => 0,
+        };
+        let shelves = self
+            .listing(provider, which.page(), which.name(), parts)
+            .await?;
+        Ok(Page {
+            title: match which {
+                Landing::Home => "Home".into(),
+                Landing::Explore => "Explore".into(),
+            },
+            shelves,
+        })
+    }
+
+    async fn library(&self, provider: &ProviderId, section: LibrarySection) -> Result<Vec<Item>> {
+        if self.session().is_none() {
+            return Err(if self.expired() {
+                ProviderError::AuthExpired
+            } else {
+                ProviderError::AuthRequired
+            });
+        }
+        let page = match section {
+            LibrarySection::Playlists => "FEmusic_liked_playlists",
+            LibrarySection::Tracks => "FEmusic_liked_videos",
+            LibrarySection::Albums => "FEmusic_liked_albums",
+            LibrarySection::Artists => "FEmusic_library_corpus_artists",
+            LibrarySection::History => "FEmusic_history",
+            LibrarySection::Liked => {
+                // The liked songs are a playlist with an id of its own.
+                let id = PlaylistId::new(provider.clone(), "LM")
+                    .map_err(|_| ProviderError::Other("the liked songs have no id".into()))?;
+                let (_, tracks) = self.playlist(&id).await?;
+                return Ok(tracks.into_iter().map(Item::Track).collect());
+            }
+        };
+        let shelves = self
+            .listing(provider, page, "library", LIBRARY_PARTS)
+            .await?;
+        Ok(shelves.into_iter().flat_map(|shelf| shelf.items).collect())
+    }
+
+    async fn rate(&self, video_id: &str, status: LikeStatus) -> Result<()> {
+        self.send(Post::rate(video_id, status)).await.map(|_| ())
+    }
+
+    async fn playlist_add(&self, playlist: &str, video_ids: &[&str]) -> Result<()> {
+        let reply = self.send(Post::playlist_add(playlist, video_ids)).await?;
+        edit_outcome(&reply)
+    }
+
+    async fn playlist_remove(&self, playlist: &str, video_ids: &[&str]) -> Result<()> {
+        // Taking a track out needs the id of its place in the list, which
+        // only the playlist's own page gives.
+        let page = format!("VL{playlist}");
+        let mut reply = self.playlist_page(playlist).await?;
+        let mut entries = Vec::new();
+        for _ in 0..=PLAYLIST_PARTS {
+            entries.extend(
+                listing::playlist_entries(&reply)
+                    .into_iter()
+                    .filter(|(video_id, _)| video_ids.contains(&video_id.as_str())),
+            );
+            let more = serde_json::from_str::<Value>(&reply)
+                .ok()
+                .and_then(|reply| browse::more_tracks_of(&reply));
+            let Some(more) = more else { break };
+            reply = self.send(more_of(&page, &more)).await?;
+        }
+        if entries.is_empty() {
+            return Err(ProviderError::NotFound(
+                "the playlist does not hold that song".into(),
+            ));
+        }
+        let reply = self.send(Post::playlist_remove(playlist, &entries)).await?;
+        edit_outcome(&reply)
+    }
+
+    async fn sign_in(&self, cookie_header: &str) -> Result<Account> {
+        let client = ytmapi_rs::YtMusic::from_cookie(cookie_header)
             .await
             .map_err(provider_error)?;
-        browse::parse_playlist(id.provider(), id, &reply)
+        let reply = client
+            .raw_json_query::<Post>(Post::account())
+            .await
+            .map_err(provider_error)?;
+        let account = listing::parse_account(&reply)
+            .map_err(|error| match error {
+                ProviderError::AuthRequired => ProviderError::AuthExpired,
+                other => other,
+            })?
+            .ok_or(ProviderError::AuthExpired)?;
+        self.set_session(Some(Arc::new(Session {
+            client,
+            account: account.clone(),
+        })));
+        self.expired.store(false, Ordering::Relaxed);
+        Ok(account)
+    }
+
+    fn sign_out(&self) {
+        self.set_session(None);
+        self.expired.store(false, Ordering::Relaxed);
+    }
+
+    fn account(&self) -> Option<Account> {
+        self.session().map(|session| session.account.clone())
+    }
+
+    fn expired(&self) -> bool {
+        self.expired.load(Ordering::Relaxed)
+    }
+}
+
+/// Whether the service says a playlist edit was made.
+fn edit_outcome(reply: &str) -> Result<()> {
+    let reply: Value = serde_json::from_str(reply).map_err(|_| {
+        ProviderError::Incompatible("the reply to a playlist edit was not JSON".into())
+    })?;
+    match reply.get("status").and_then(Value::as_str) {
+        Some("STATUS_SUCCEEDED") | None => Ok(()),
+        Some(_) => Err(ProviderError::Other(
+            "YouTube Music did not make the change to the playlist".into(),
+        )),
     }
 }
 
@@ -299,8 +630,23 @@ pub(crate) fn track_from_item(provider: &ProviderId, item: &Value) -> Option<Tra
         duration,
         artwork: artwork(item.pointer("/thumbnail/musicThumbnailRenderer/thumbnail/thumbnails")),
         explicit: is_explicit(item),
-        like: LikeStatus::Indifferent,
+        like: like_status(item),
     })
+}
+
+/// The signed-in user's rating of a row, which the row's menu carries.
+fn like_status(item: &Value) -> LikeStatus {
+    let status = item
+        .pointer("/menu/menuRenderer/topLevelButtons")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .find_map(|button| button.pointer("/likeButtonRenderer/likeStatus")?.as_str());
+    match status {
+        Some("LIKE") => LikeStatus::Liked,
+        Some("DISLIKE") => LikeStatus::Disliked,
+        _ => LikeStatus::Indifferent,
+    }
 }
 
 /// Reads the reply to a request for the queue that follows a track.

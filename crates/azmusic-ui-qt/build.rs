@@ -17,14 +17,18 @@ fn main() {
         "qml/SearchPage.qml",
         "qml/SectionHeading.qml",
         "qml/Sidebar.qml",
+        "qml/SignInDialog.qml",
         "qml/ThemedMenu.qml",
+        "qml/ThemedMenuItem.qml",
         "qml/ThemedSlider.qml",
+        "qml/TrackMenu.qml",
         "qml/TrackRow.qml",
         "qml/TransportButton.qml",
         "qml/TransportIcon.qml",
         "qml/WheelScroll.qml",
     ]))
     .files([
+        "src/account.rs",
         "src/bridge.rs",
         "src/pages.rs",
         "src/player.rs",

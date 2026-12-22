@@ -9,7 +9,8 @@ Item {
     id: icon
 
     // One of "play", "pause", "next", "previous", "repeat", "repeat-one",
-    // "shuffle", "queue", "volume", "more", "remove" or "back".
+    // "shuffle", "queue", "volume", "more", "remove", "back", "heart" (an
+    // outline) or "heart-filled".
     property string glyph: "play"
     property color ink: "white"
 
@@ -118,6 +119,20 @@ Item {
                 context.moveTo(width * 0.44, height * 0.14);
                 context.lineTo(width * 0.08, height / 2);
                 context.lineTo(width * 0.44, height * 0.86);
+                context.stroke();
+                break;
+            case "heart":
+            case "heart-filled":
+                // Two lobes that meet in a point at the bottom.
+                context.lineWidth = width * 0.11;
+                context.lineJoin = "round";
+                context.beginPath();
+                context.moveTo(width * 0.5, height * 0.94);
+                context.bezierCurveTo(width * -0.22, height * 0.5, width * 0.12, height * -0.08, width * 0.5, height * 0.28);
+                context.bezierCurveTo(width * 0.88, height * -0.08, width * 1.22, height * 0.5, width * 0.5, height * 0.94);
+                context.closePath();
+                if (shape.glyph === "heart-filled")
+                    context.fill();
                 context.stroke();
                 break;
             case "volume":

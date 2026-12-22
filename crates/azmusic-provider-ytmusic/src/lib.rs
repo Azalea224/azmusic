@@ -8,10 +8,13 @@
 //! notice. The crate is laid out to contain that:
 //!
 //! - Catalogue, search and library calls go through the `ytmapi-rs` crate,
-//!   in the `catalog` module, and their replies are read there and in
-//!   `browse`. Search, album, artist and playlist pages, the radio that
-//!   follows a track and looking one track up are there now, all signed
-//!   out; the library and signing in arrive later in milestone 3.
+//!   in the `catalog` module, and their replies are read there, in `browse`
+//!   and in `listing`. Everything works signed out except the library,
+//!   rating and playlist editing.
+//! - Signing in is by the cookies of a browser that is signed in
+//!   (`cookies`). They are kept in the [`SecretStore`] the provider is
+//!   given, and while they are accepted every request is made as that
+//!   account.
 //! - Finding the audio stream is behind [`StreamResolver`], because it is the
 //!   part that breaks most often. The resolver shipped today runs the
 //!   external `yt-dlp` program ([`YtDlpResolver`]), which its own maintainers
@@ -22,19 +25,25 @@
 
 mod browse;
 mod catalog;
+mod cookies;
+mod listing;
+mod request;
 mod ytdlp;
 
 use std::sync::Arc;
 
 use async_trait::async_trait;
 use azmusic_model::{
-    Album, AlbumId, Artist, ArtistId, Item, Page, Playlist, PlaylistId, ProviderId, SearchFilter,
-    SearchQuery, SearchResults, Shelf, Track, TrackId,
+    Album, AlbumId, Artist, ArtistId, Item, LikeStatus, Page, Playlist, PlaylistId, ProviderId,
+    SearchFilter, SearchQuery, SearchResults, Shelf, Track, TrackId,
 };
 use azmusic_provider::{
-    Capabilities, Capability, LinkTarget, Playback, Provider, ProviderError, ResolveOptions,
-    Result, StreamResolver,
+    Account, AuthState, Capabilities, Capability, Credentials, LibrarySection, LinkTarget,
+    MemorySecrets, Playback, Provider, ProviderError, ResolveOptions, Result, SecretStore,
+    StreamResolver,
 };
+
+use catalog::Landing;
 
 pub use ytdlp::YtDlpResolver;
 
@@ -110,14 +119,31 @@ fn link_target(provider: &ProviderId, url: &str) -> Option<LinkTarget> {
 
 /// The YouTube Music provider.
 ///
-/// For now it can search, open album, artist and playlist pages, look one
-/// track up, find the radio that follows a track and make a track playable,
-/// all signed out. The home page, the library and signing in are added in
-/// milestone 3, and each appears in [`Provider::capabilities`] as it lands.
+/// Signed out it can search, open the home and explore pages and album,
+/// artist and playlist pages, look one track up, find the radio that
+/// follows a track and make a track playable. Signed in with a browser's
+/// cookies it also reads the library, the liked songs and the listening
+/// history, rates tracks and adds to and removes from playlists.
 pub struct YtMusicProvider {
     id: ProviderId,
     resolver: Arc<dyn StreamResolver>,
     catalog: Arc<dyn catalog::CatalogSource>,
+    secrets: Arc<dyn SecretStore>,
+    /// What became of the sign-in kept from an earlier run. Held while it
+    /// is tried, so two callers do not both try.
+    kept: tokio::sync::Mutex<Kept>,
+}
+
+/// What became of the sign-in kept from an earlier run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Kept {
+    /// Not looked for yet, or looked for when the service could not be
+    /// reached.
+    Untried,
+    /// Used, absent, or replaced by signing in or out since.
+    Settled,
+    /// The service no longer takes it.
+    Refused,
 }
 
 impl std::fmt::Debug for YtMusicProvider {
@@ -137,15 +163,58 @@ impl YtMusicProvider {
         self.catalog.watch_queue(&self.id, track.raw()).await
     }
 
+    /// Fails unless an account is signed in, so a request that needs one
+    /// is not sent without.
+    fn signed_in(&self) -> Result<()> {
+        if self.catalog.account().is_some() {
+            Ok(())
+        } else if self.catalog.expired() {
+            Err(ProviderError::AuthExpired)
+        } else {
+            Err(ProviderError::AuthRequired)
+        }
+    }
+
     /// Whether an id is one of this provider's and safe to put in a
     /// request for a page.
     fn is_mine(&self, provider: &ProviderId, raw: &str) -> bool {
         provider == &self.id && is_page_id(raw)
     }
 
-    /// A provider that finds streams with `resolver`.
+    /// A provider that finds streams with `resolver`. A sign-in lasts
+    /// until the program ends unless [`Self::with_secrets`] gives it
+    /// somewhere to be kept.
     pub fn new(resolver: Arc<dyn StreamResolver>) -> Self {
         Self::with_catalog(resolver, Arc::new(catalog::Catalog::default()))
+    }
+
+    /// Keeps the sign-in in `secrets`, and looks there for one from an
+    /// earlier run the first time [`Provider::auth_state`] is asked.
+    #[must_use]
+    pub fn with_secrets(mut self, secrets: Arc<dyn SecretStore>) -> Self {
+        self.secrets = secrets;
+        self
+    }
+
+    /// The ids of tracks, checked to be this provider's and well formed.
+    fn video_ids<'a>(&self, tracks: &'a [TrackId]) -> Result<Vec<&'a str>> {
+        tracks
+            .iter()
+            .map(|track| {
+                (track.provider() == &self.id && is_video_id(track.raw()))
+                    .then(|| track.raw())
+                    .ok_or_else(|| ProviderError::NotFound(track.to_string()))
+            })
+            .collect()
+    }
+
+    /// A playlist's id, checked the same way.
+    fn playlist_id<'a>(&self, playlist: &'a PlaylistId) -> Result<&'a str> {
+        if self.is_mine(playlist.provider(), playlist.raw()) {
+            Ok(playlist.raw())
+        } else {
+            Err(ProviderError::NotFound(playlist.to_string()))
+        }
     }
 
     fn with_catalog(
@@ -156,6 +225,8 @@ impl YtMusicProvider {
             id: ProviderId::new(PROVIDER_ID).expect("static id is valid"),
             resolver,
             catalog,
+            secrets: Arc::new(MemorySecrets::new()),
+            kept: tokio::sync::Mutex::new(Kept::Untried),
         }
     }
 }
@@ -172,10 +243,139 @@ impl Provider for YtMusicProvider {
 
     fn capabilities(&self) -> Capabilities {
         Capabilities::none()
+            .with(Capability::Auth)
+            .with(Capability::Home)
+            .with(Capability::Explore)
             .with(Capability::Search)
             .with(Capability::Catalog)
             .with(Capability::TrackInfo)
+            .with(Capability::Library)
+            .with(Capability::History)
+            .with(Capability::Rating)
+            .with(Capability::PlaylistEditing)
             .with(Capability::Radio)
+    }
+
+    async fn auth_state(&self) -> AuthState {
+        if let Some(account) = self.catalog.account() {
+            return AuthState::SignedIn(account);
+        }
+        if self.catalog.expired() {
+            return AuthState::Expired;
+        }
+        let mut kept = self.kept.lock().await;
+        match *kept {
+            Kept::Untried => {}
+            Kept::Settled => return AuthState::SignedOut,
+            Kept::Refused => return AuthState::Expired,
+        }
+        let header = match self.secrets.load(PROVIDER_ID).await {
+            Ok(Some(header)) => header,
+            Ok(None) => {
+                *kept = Kept::Settled;
+                return AuthState::SignedOut;
+            }
+            Err(error) => {
+                tracing::warn!(%error, "could not look for a saved sign-in");
+                *kept = Kept::Settled;
+                return AuthState::SignedOut;
+            }
+        };
+        match self.catalog.sign_in(&header).await {
+            Ok(account) => {
+                *kept = Kept::Settled;
+                AuthState::SignedIn(account)
+            }
+            Err(ProviderError::AuthExpired | ProviderError::AuthRequired) => {
+                *kept = Kept::Refused;
+                tracing::warn!("the saved sign-in is no longer accepted");
+                AuthState::Expired
+            }
+            // Most likely there is no network yet. The sign-in is kept and
+            // tried again the next time someone asks.
+            Err(error) => {
+                tracing::warn!(%error, "could not use the saved sign-in yet");
+                AuthState::SignedOut
+            }
+        }
+    }
+
+    async fn sign_in(&self, credentials: Credentials) -> Result<Account> {
+        let Credentials::CookieHeader(given) = credentials else {
+            return Err(ProviderError::Other(
+                "YouTube Music is signed in to with the cookies of a browser".into(),
+            ));
+        };
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |since| since.as_secs());
+        let header = cookies::cookie_header(&given, now)
+            .map_err(|error| ProviderError::Other(error.to_string()))?;
+        let account = self
+            .catalog
+            .sign_in(&header)
+            .await
+            .map_err(|error| match error {
+                ProviderError::AuthExpired | ProviderError::AuthRequired => ProviderError::Other(
+                    "YouTube Music does not take these cookies as signed in. Sign in to \
+                     music.youtube.com in your browser and export them again."
+                        .into(),
+                ),
+                other => other,
+            })?;
+        *self.kept.lock().await = Kept::Settled;
+        if let Err(error) = self.secrets.save(PROVIDER_ID, &header).await {
+            // Signed in all the same, until azmusic closes.
+            tracing::warn!(%error, "the sign-in could not be kept for next time");
+        }
+        Ok(account)
+    }
+
+    async fn sign_out(&self) -> Result<()> {
+        *self.kept.lock().await = Kept::Settled;
+        self.catalog.sign_out();
+        self.secrets
+            .clear(PROVIDER_ID)
+            .await
+            .map_err(|error| ProviderError::Other(format!("signed out, but {error}")))
+    }
+
+    async fn home(&self) -> Result<Page> {
+        self.catalog.landing(&self.id, Landing::Home).await
+    }
+
+    async fn explore(&self) -> Result<Page> {
+        self.catalog.landing(&self.id, Landing::Explore).await
+    }
+
+    async fn library(&self, section: LibrarySection) -> Result<Vec<Item>> {
+        self.catalog.library(&self.id, section).await
+    }
+
+    async fn rate(&self, track: &TrackId, status: LikeStatus) -> Result<()> {
+        let ids = self.video_ids(std::slice::from_ref(track))?;
+        self.signed_in()?;
+        self.catalog.rate(ids[0], status).await
+    }
+
+    async fn playlist_add(&self, playlist: &PlaylistId, tracks: &[TrackId]) -> Result<()> {
+        let playlist = self.playlist_id(playlist)?;
+        let ids = self.video_ids(tracks)?;
+        self.signed_in()?;
+        if ids.is_empty() {
+            return Ok(());
+        }
+        self.catalog.playlist_add(playlist, &ids).await
+    }
+
+    async fn playlist_remove(&self, playlist: &PlaylistId, tracks: &[TrackId]) -> Result<()> {
+        let playlist = self.playlist_id(playlist)?;
+        let ids = self.video_ids(tracks)?;
+        self.signed_in()?;
+        if ids.is_empty() {
+            return Ok(());
+        }
+        self.catalog.playlist_remove(playlist, &ids).await
     }
 
     fn link_target(&self, url: &str) -> Option<LinkTarget> {
@@ -258,7 +458,7 @@ impl Provider for YtMusicProvider {
 #[cfg(test)]
 mod tests {
     use azmusic_provider::StreamDescriptor;
-    use azmusic_provider::testkit::check_conformance;
+    use azmusic_provider::testkit::{check_account, check_conformance};
 
     use super::*;
 
@@ -279,9 +479,30 @@ mod tests {
         }
     }
 
+    /// What the stub service remembers of its one account.
+    #[derive(Debug, Default)]
+    struct StubState {
+        signed_in: bool,
+        expired: bool,
+        liked: Vec<String>,
+        /// The tracks on the one playlist the account may edit.
+        own: Vec<String>,
+        /// Every cookie header a sign-in was tried with.
+        offered: Vec<String>,
+    }
+
     /// A catalogue that answers from memory.
-    #[derive(Debug)]
-    struct StubCatalog;
+    #[derive(Debug, Default)]
+    struct StubCatalog(std::sync::Mutex<StubState>);
+
+    impl StubCatalog {
+        fn state(&self) -> std::sync::MutexGuard<'_, StubState> {
+            self.0.lock().unwrap()
+        }
+    }
+
+    /// The id of the playlist the stub account may edit.
+    const OWN_PLAYLIST: &str = "PLown";
 
     #[async_trait]
     impl catalog::CatalogSource for StubCatalog {
@@ -349,19 +570,135 @@ mod tests {
         }
 
         async fn playlist(&self, id: &PlaylistId) -> Result<(Playlist, Vec<Track>)> {
+            let own = id.raw() == OWN_PLAYLIST;
             let playlist = Playlist {
                 id: id.clone(),
                 title: "Evening".into(),
                 owner: None,
                 track_count: Some(1),
                 artwork: azmusic_model::Artwork::default(),
-                editable: false,
+                editable: own,
             };
-            Ok((
-                playlist,
-                vec![stub_track(id.provider(), "abcdefghijk", "Low Tide")],
-            ))
+            let tracks = if own {
+                self.state()
+                    .own
+                    .iter()
+                    .map(|raw| stub_track(id.provider(), raw, "Mine"))
+                    .collect()
+            } else {
+                vec![stub_track(id.provider(), "abcdefghijk", "Low Tide")]
+            };
+            Ok((playlist, tracks))
         }
+
+        async fn landing(&self, provider: &ProviderId, which: Landing) -> Result<Page> {
+            Ok(Page {
+                title: format!("{which:?}"),
+                shelves: vec![Shelf {
+                    title: "Picks".into(),
+                    items: vec![Item::Album(stub_album(provider))],
+                }],
+            })
+        }
+
+        async fn library(
+            &self,
+            provider: &ProviderId,
+            section: LibrarySection,
+        ) -> Result<Vec<Item>> {
+            let state = self.state();
+            if !state.signed_in {
+                return Err(ProviderError::AuthRequired);
+            }
+            Ok(match section {
+                LibrarySection::Playlists => vec![Item::Playlist(Playlist {
+                    id: PlaylistId::new(provider.clone(), OWN_PLAYLIST).unwrap(),
+                    title: "Mine".into(),
+                    owner: None,
+                    track_count: None,
+                    artwork: azmusic_model::Artwork::default(),
+                    editable: false,
+                })],
+                LibrarySection::Liked => state
+                    .liked
+                    .iter()
+                    .map(|raw| Item::Track(stub_track(provider, raw, "Liked")))
+                    .collect(),
+                LibrarySection::Albums => vec![Item::Album(stub_album(provider))],
+                LibrarySection::Artists => vec![Item::Artist(stub_artist(provider))],
+                LibrarySection::Tracks | LibrarySection::History => {
+                    vec![Item::Track(stub_track(provider, "abcdefghijk", "Low Tide"))]
+                }
+            })
+        }
+
+        async fn rate(&self, video_id: &str, status: LikeStatus) -> Result<()> {
+            let mut state = self.state();
+            state.liked.retain(|liked| liked != video_id);
+            if status == LikeStatus::Liked {
+                state.liked.push(video_id.to_owned());
+            }
+            Ok(())
+        }
+
+        async fn playlist_add(&self, playlist: &str, video_ids: &[&str]) -> Result<()> {
+            assert_eq!(playlist, OWN_PLAYLIST);
+            self.state()
+                .own
+                .extend(video_ids.iter().map(|id| (*id).to_owned()));
+            Ok(())
+        }
+
+        async fn playlist_remove(&self, playlist: &str, video_ids: &[&str]) -> Result<()> {
+            assert_eq!(playlist, OWN_PLAYLIST);
+            self.state()
+                .own
+                .retain(|kept| !video_ids.contains(&kept.as_str()));
+            Ok(())
+        }
+
+        /// Takes any header whose signing cookie is `good`, has no network
+        /// for one whose is `offline`, and refuses the rest.
+        async fn sign_in(&self, cookie_header: &str) -> Result<Account> {
+            let mut state = self.state();
+            state.offered.push(cookie_header.to_owned());
+            if cookie_header.starts_with("SAPISID=offline") {
+                return Err(ProviderError::Network("no network".into()));
+            }
+            if !cookie_header.starts_with("SAPISID=good") {
+                return Err(ProviderError::AuthExpired);
+            }
+            state.signed_in = true;
+            state.expired = false;
+            Ok(stub_account())
+        }
+
+        fn sign_out(&self) {
+            let mut state = self.state();
+            state.signed_in = false;
+            state.expired = false;
+        }
+
+        fn account(&self) -> Option<Account> {
+            self.state().signed_in.then(stub_account)
+        }
+
+        fn expired(&self) -> bool {
+            self.state().expired
+        }
+    }
+
+    fn stub_account() -> Account {
+        Account {
+            name: "Nadia".into(),
+            avatar_url: None,
+            premium: None,
+        }
+    }
+
+    /// Cookies the stub takes as signed in, as a browser would export them.
+    fn good_cookies() -> Credentials {
+        Credentials::CookieHeader("SID=session; SAPISID=good".into())
     }
 
     fn stub_album(provider: &ProviderId) -> Album {
@@ -396,7 +733,7 @@ mod tests {
     }
 
     fn offline_provider() -> YtMusicProvider {
-        YtMusicProvider::with_catalog(Arc::new(StubResolver), Arc::new(StubCatalog))
+        YtMusicProvider::with_catalog(Arc::new(StubResolver), Arc::new(StubCatalog::default()))
     }
 
     #[tokio::test]
@@ -404,6 +741,106 @@ mod tests {
         let provider = offline_provider();
         let known: TrackId = "ytmusic:dQw4w9WgXcQ".parse().expect("valid id");
         check_conformance(&provider, &known).await;
+        check_account(&provider, good_cookies(), &known).await;
+    }
+
+    #[tokio::test]
+    async fn a_sign_in_is_kept_and_used_by_the_next_run() {
+        let secrets = Arc::new(MemorySecrets::new());
+        let provider = offline_provider().with_secrets(secrets.clone());
+        assert_eq!(provider.auth_state().await, AuthState::SignedOut);
+        provider.sign_in(good_cookies()).await.unwrap();
+        // The header is kept as it is sent: the signing cookie first.
+        let kept = secrets.load(PROVIDER_ID).await.unwrap().unwrap();
+        assert_eq!(kept, "SAPISID=good; SID=session");
+
+        // The next run starts signed out and finds the sign-in.
+        let next = offline_provider().with_secrets(secrets.clone());
+        assert_eq!(next.auth_state().await, AuthState::SignedIn(stub_account()));
+
+        next.sign_out().await.unwrap();
+        assert_eq!(secrets.load(PROVIDER_ID).await.unwrap(), None);
+        assert_eq!(next.auth_state().await, AuthState::SignedOut);
+    }
+
+    #[tokio::test]
+    async fn a_kept_sign_in_the_service_refuses_has_expired() {
+        let secrets = Arc::new(MemorySecrets::new());
+        secrets.save(PROVIDER_ID, "SAPISID=stale;").await.unwrap();
+        let catalog = Arc::new(StubCatalog::default());
+        let provider = YtMusicProvider::with_catalog(Arc::new(StubResolver), catalog.clone())
+            .with_secrets(secrets.clone());
+        assert_eq!(provider.auth_state().await, AuthState::Expired);
+        // It stays that way, without being tried again and again.
+        assert_eq!(provider.auth_state().await, AuthState::Expired);
+        assert_eq!(catalog.state().offered.len(), 1);
+        // Signing in afresh still works.
+        provider.sign_in(good_cookies()).await.unwrap();
+        assert!(matches!(
+            provider.auth_state().await,
+            AuthState::SignedIn(_)
+        ));
+    }
+
+    #[tokio::test]
+    async fn a_kept_sign_in_is_tried_again_after_a_network_failure() {
+        let secrets = Arc::new(MemorySecrets::new());
+        secrets.save(PROVIDER_ID, "SAPISID=offline;").await.unwrap();
+        let catalog = Arc::new(StubCatalog::default());
+        let provider = YtMusicProvider::with_catalog(Arc::new(StubResolver), catalog.clone())
+            .with_secrets(secrets.clone());
+        assert_eq!(provider.auth_state().await, AuthState::SignedOut);
+        assert_eq!(provider.auth_state().await, AuthState::SignedOut);
+        assert_eq!(catalog.state().offered.len(), 2);
+        // And the sign-in is still kept for when the network is back.
+        assert!(secrets.load(PROVIDER_ID).await.unwrap().is_some());
+    }
+
+    #[tokio::test]
+    async fn what_is_not_cookies_is_refused_before_anything_is_sent() {
+        let catalog = Arc::new(StubCatalog::default());
+        let provider = YtMusicProvider::with_catalog(Arc::new(StubResolver), catalog.clone());
+        for given in [
+            Credentials::CookieHeader("hunter2".into()),
+            Credentials::CookieHeader("SID=session".into()),
+            Credentials::Token("hunter2".into()),
+        ] {
+            let error = provider.sign_in(given).await.unwrap_err();
+            assert!(!error.to_string().contains("hunter2"));
+        }
+        assert!(catalog.state().offered.is_empty());
+
+        // Cookies the service does not take as signed in say what to do.
+        let refused = Credentials::CookieHeader("SAPISID=stale; SID=x".into());
+        let error = provider.sign_in(refused).await.unwrap_err();
+        assert!(error.to_string().contains("export them again"));
+    }
+
+    #[tokio::test]
+    async fn edits_are_refused_for_ids_that_could_not_be_real() {
+        let provider = offline_provider();
+        provider.sign_in(good_cookies()).await.unwrap();
+        let playlist: PlaylistId = format!("ytmusic:{OWN_PLAYLIST}").parse().unwrap();
+        let bad_track: TrackId = "ytmusic:a b".parse().unwrap();
+        let foreign: TrackId = "other:dQw4w9WgXcQ".parse().unwrap();
+        for track in [bad_track, foreign] {
+            assert!(matches!(
+                provider
+                    .playlist_add(&playlist, std::slice::from_ref(&track))
+                    .await,
+                Err(ProviderError::NotFound(_))
+            ));
+            assert!(matches!(
+                provider.rate(&track, LikeStatus::Liked).await,
+                Err(ProviderError::NotFound(_))
+            ));
+        }
+        let bad_playlist: PlaylistId = "ytmusic:PL../x".parse().unwrap();
+        let good: TrackId = "ytmusic:dQw4w9WgXcQ".parse().unwrap();
+        assert!(matches!(
+            provider.playlist_remove(&bad_playlist, &[good]).await,
+            Err(ProviderError::NotFound(_))
+        ));
     }
 
     #[tokio::test]

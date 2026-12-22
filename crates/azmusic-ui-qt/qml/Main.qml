@@ -23,9 +23,14 @@ ApplicationWindow {
     // from the tray, a media player control or a second launch.
     visible: !App.startMinimized
 
-    // The page on show: "search", "queue", or "browse" for an album, an
-    // artist or a playlist.
+    // The page on show: "search", "queue", or "browse" for anything
+    // `PageModel` holds: home, explore, the library, an album, an artist
+    // or a playlist.
     property string page: "search"
+
+    // The sidebar entry the user is under: "home", "explore", "search" or
+    // "library".
+    property string root: "search"
 
     // Where "back" from the first album, artist or playlist leads.
     property string pageBeforeBrowsing: "search"
@@ -54,9 +59,13 @@ ApplicationWindow {
         }
     }
 
+    // Whether "back" leads anywhere: to an earlier page, or out of the
+    // pages opened from a search.
+    readonly property bool canGoBack: PageModel.canGoBack || window.root === "search"
+
     // Goes back a page, or out of the albums, artists and playlists.
     function goBack() {
-        if (window.page !== "browse")
+        if (window.page !== "browse" || !window.canGoBack)
             return;
         if (PageModel.canGoBack) {
             PageModel.back();
@@ -66,22 +75,31 @@ ApplicationWindow {
         }
     }
 
-    // What a press in the sidebar does. Search starts afresh; the queue
-    // only covers what is open.
+    // What a press in the sidebar does. Every entry starts afresh, except
+    // the queue, which only covers what is open.
     function showMainPage(name) {
         if (name === "queue") {
             if (window.page !== "queue")
                 window.toggleQueue();
             return;
         }
-        window.page = name;
+        window.root = name;
         PageModel.close();
+        if (name === "search") {
+            window.page = "search";
+        } else {
+            PageModel.open(name, "");
+            window.page = "browse";
+        }
     }
+
+    // The first thing shown is what the service suggests.
+    Component.onCompleted: window.showMainPage("home")
 
     // Alt+Left, as in a browser.
     Shortcut {
         sequences: [StandardKey.Back]
-        enabled: window.page === "browse"
+        enabled: window.page === "browse" && window.canGoBack
         onActivated: window.goBack()
     }
 
@@ -153,6 +171,10 @@ ApplicationWindow {
         }
     }
 
+    SignInDialog {
+        id: signIn
+    }
+
     font.pixelSize: Theme.baseSize
 
     // An empty family in the theme means "keep the system font".
@@ -173,8 +195,9 @@ ApplicationWindow {
             Sidebar {
                 Layout.fillHeight: true
                 Layout.preferredWidth: 220
-                page: window.page
+                page: window.page === "queue" ? "queue" : window.root
                 onPageRequested: name => window.showMainPage(name)
+                onSignInRequested: signIn.open()
             }
 
             Rectangle {
@@ -195,7 +218,9 @@ ApplicationWindow {
                 QueuePage {}
 
                 BrowsePage {
+                    canLeave: window.canGoBack
                     onBackRequested: window.goBack()
+                    onSignInRequested: signIn.open()
                 }
             }
         }

@@ -13,8 +13,8 @@ use azmusic_core::{App, SettingsFile};
 use azmusic_integrations::mpris::{self, MprisOptions};
 use azmusic_integrations::single_instance::{self, Activation, Claim};
 use azmusic_integrations::tray::{self, TrayOptions};
-use azmusic_provider::Provider;
 use azmusic_provider::testkit::FakeProvider;
+use azmusic_provider::{Provider, SecretError, SecretStore};
 use azmusic_provider_ytmusic::{YtDlpResolver, YtMusicProvider};
 
 const HELP: &str = "\
@@ -125,6 +125,13 @@ fn main() -> ExitCode {
             single_instance::open_link(&app, link);
         }
     }
+    // Finds out who is signed in, which is when a sign-in kept from an
+    // earlier run is taken up. It needs the network, so the window does
+    // not wait for it.
+    runtime.spawn({
+        let app = app.clone();
+        async move { app.refresh_accounts().await }
+    });
     if let Some(file) = settings_file.clone() {
         runtime.spawn(azmusic_core::keep_settings_saved(
             app.clone(),
@@ -197,8 +204,48 @@ async fn offer_tray(app: App) {
 /// The real service and the real audio output.
 fn backends() -> (Arc<dyn Provider>, Arc<dyn AudioEngine>) {
     let resolver = Arc::new(YtDlpResolver::new());
-    let provider = Arc::new(YtMusicProvider::new(resolver));
+    let provider =
+        Arc::new(YtMusicProvider::new(resolver).with_secrets(Arc::new(SignInStore::default())));
     (provider, mpv_engine())
+}
+
+/// Where the sign-in is kept: the desktop keyring, or a private file on a
+/// desktop that has none.
+///
+/// Which of the two is found out the first time the store is used, not at
+/// start-up: asking the keyring can take seconds, and the window should
+/// not wait for it.
+#[derive(Default)]
+struct SignInStore(tokio::sync::OnceCell<Arc<dyn SecretStore>>);
+
+impl SignInStore {
+    async fn store(&self) -> &Arc<dyn SecretStore> {
+        self.0
+            .get_or_init(azmusic_integrations::secrets::default_store)
+            .await
+    }
+}
+
+#[async_trait::async_trait]
+impl SecretStore for SignInStore {
+    fn place(&self) -> String {
+        match self.0.get() {
+            Some(store) => store.place(),
+            None => "the desktop keyring, or a private file where there is none".into(),
+        }
+    }
+
+    async fn load(&self, key: &str) -> Result<Option<String>, SecretError> {
+        self.store().await.load(key).await
+    }
+
+    async fn save(&self, key: &str, secret: &str) -> Result<(), SecretError> {
+        self.store().await.save(key, secret).await
+    }
+
+    async fn clear(&self, key: &str) -> Result<(), SecretError> {
+        self.store().await.clear(key).await
+    }
 }
 
 /// A made-up catalogue, for working on the interface with no network.

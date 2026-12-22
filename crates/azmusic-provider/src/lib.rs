@@ -18,6 +18,7 @@ mod error;
 mod playback;
 mod provider;
 mod resolver;
+mod secrets;
 
 #[cfg(any(test, feature = "testkit"))]
 pub mod testkit;
@@ -27,3 +28,4 @@ pub use error::{ProviderError, Result};
 pub use playback::{Playback, PlayerSession, SessionCommand, StreamDescriptor};
 pub use provider::{Account, AuthState, Credentials, LibrarySection, LinkTarget, Provider};
 pub use resolver::{AudioQuality, ResolveOptions, StreamResolver};
+pub use secrets::{MemorySecrets, SecretError, SecretStore};

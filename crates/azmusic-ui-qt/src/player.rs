@@ -10,6 +10,7 @@ use std::pin::Pin;
 use std::time::Duration;
 
 use azmusic_core::{Command, Event, PlayerSnapshot, PlayerStatus, RepeatMode};
+use azmusic_model::LikeStatus;
 use cxx_qt::{CxxQtType, Threading};
 use cxx_qt_lib::QString;
 use tokio::sync::broadcast::error::RecvError;
@@ -57,6 +58,7 @@ pub mod qobject {
         #[qproperty(QString, album_id, cxx_name = "albumId")]
         #[qproperty(QString, repeat)]
         #[qproperty(bool, shuffle)]
+        #[qproperty(bool, liked)]
         #[qproperty(QString, error)]
         type Player = super::PlayerRust;
 
@@ -127,6 +129,8 @@ pub struct PlayerRust {
     /// The mode behind `repeat`, for working out the next one.
     repeat_mode: RepeatMode,
     shuffle: bool,
+    /// Whether the signed-in user has liked the track that is playing.
+    liked: bool,
     error: QString,
 }
 
@@ -150,6 +154,7 @@ impl Default for PlayerRust {
             repeat: QString::from(repeat_name(RepeatMode::Off)),
             repeat_mode: RepeatMode::Off,
             shuffle: false,
+            liked: false,
             error: QString::default(),
         }
     }
@@ -243,6 +248,8 @@ impl qobject::Player {
             .set_art(QString::from(art.map_or("", |art| art.url.as_str())));
         let id = track.map(|track| track.id.to_string()).unwrap_or_default();
         self.as_mut().set_track_id(QString::from(id));
+        self.as_mut()
+            .set_liked(track.is_some_and(|track| track.like == LikeStatus::Liked));
         let artist = track
             .and_then(|track| track.artists.iter().find_map(|artist| artist.id.as_ref()))
             .map(ToString::to_string)

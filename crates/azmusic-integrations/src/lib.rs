@@ -17,9 +17,14 @@
 //! |---|---|---|
 //! | Discord transports | 6 | `discord-rich-presence`, a WebSocket client |
 //! | Global shortcut, autostart | 6 | `ashpd` |
+//!
+//! [`secrets`] is the odd one out: it serves providers, not the App API. It
+//! is where a provider's sign-in is kept, in the desktop keyring (through
+//! `zbus`) or, where there is none, in a private file.
 
 pub mod deep_link;
 pub mod discord;
 pub mod mpris;
+pub mod secrets;
 pub mod single_instance;
 pub mod tray;

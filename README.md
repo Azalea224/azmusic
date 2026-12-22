@@ -43,7 +43,8 @@ sudo pacman -S --needed base-devel rust qt6-base qt6-declarative mpv yt-dlp deno
 # Debian 13 / Ubuntu 26.04
 sudo apt install rustup qt6-base-dev qt6-declarative-dev qt6-declarative-dev-tools \
     qml6-module-qtqml qml6-module-qtqml-workerscript qml6-module-qtquick \
-    qml6-module-qtquick-controls qml6-module-qtquick-layouts \
+    qml6-module-qtquick-controls qml6-module-qtquick-dialogs \
+    qml6-module-qtquick-layouts \
     qml6-module-qtquick-templates qml6-module-qtquick-window \
     libmpv-dev libssl-dev pkg-config g++ yt-dlp
 

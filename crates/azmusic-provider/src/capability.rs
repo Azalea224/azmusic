@@ -15,6 +15,8 @@ pub enum Capability {
     Auth,
     /// A home page of recommendations.
     Home,
+    /// A page of new releases and what is popular.
+    Explore,
     /// Free-text search.
     Search,
     /// Search-as-you-type suggestions.

@@ -19,7 +19,8 @@ azmusic-integrations.workspace = true
 azmusic-provider = { workspace = true, features = ["testkit"] }
 azmusic-provider-ytmusic.workspace = true
 azmusic-ui-qt.workspace = true
-tokio = { workspace = true, features = ["rt-multi-thread"] }
+async-trait.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread", "sync"] }
 cxx-qt.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true

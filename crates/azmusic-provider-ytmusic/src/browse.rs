@@ -18,6 +18,7 @@ use serde_json::Value;
 
 use crate::catalog::{artwork, read_byline, reply_error, run_text, track_from_item};
 use crate::is_video_id;
+use crate::listing::{More, more_in};
 
 /// Where a link says what kind of page it leads to.
 const PAGE_TYPE: &str =
@@ -52,6 +53,12 @@ fn page_of(endpoint: Option<&Value>) -> Option<(PageKind, &str)> {
     let kind = match browse.pointer(PAGE_TYPE)?.as_str()? {
         "MUSIC_PAGE_TYPE_ALBUM" => PageKind::Album,
         "MUSIC_PAGE_TYPE_ARTIST" | "MUSIC_PAGE_TYPE_USER_CHANNEL" => PageKind::Artist,
+        // An artist in the signed-in user's library leads to a page of
+        // what they saved by that artist. Its id is the artist's with a
+        // prefix, and the artist's own page is what azmusic opens.
+        "MUSIC_PAGE_TYPE_LIBRARY_ARTIST" => {
+            return Some((PageKind::Artist, id.strip_prefix("MPLA").unwrap_or(id)));
+        }
         "MUSIC_PAGE_TYPE_PLAYLIST" => PageKind::Playlist,
         _ => return None,
     };
@@ -66,7 +73,7 @@ fn runs_of(text: Option<&Value>) -> &[Value] {
 }
 
 /// A piece of text as one string.
-fn text_of(text: Option<&Value>) -> String {
+pub(crate) fn text_of(text: Option<&Value>) -> String {
     runs_of(text).iter().filter_map(run_text).collect()
 }
 
@@ -186,7 +193,7 @@ fn page_item(
 }
 
 /// One row of a list: a track, or something that opens a page.
-fn item_from_row(provider: &ProviderId, row: &Value) -> Option<Item> {
+pub(crate) fn item_from_row(provider: &ProviderId, row: &Value) -> Option<Item> {
     let Some((kind, raw_id)) = page_of(row.get("navigationEndpoint")) else {
         let mut track = track_from_item(provider, row)?;
         // A row can say `Song` where the artist would be. That is what it
@@ -244,7 +251,7 @@ fn playable(
 }
 
 /// One tile of a carousel.
-fn item_from_tile(provider: &ProviderId, tile: &Value) -> Option<Item> {
+pub(crate) fn item_from_tile(provider: &ProviderId, tile: &Value) -> Option<Item> {
     let title = text_of(tile.get("title"));
     let line = runs_of(tile.get("subtitle"));
     let endpoint = tile.get("navigationEndpoint");
@@ -295,7 +302,7 @@ fn tracks_in(provider: &ProviderId, contents: Option<&Value>) -> (Vec<Track>, us
 }
 
 /// A reply as JSON, unless it is not JSON or says the request failed.
-fn read(reply: &str, what: &str) -> Result<Value> {
+pub(crate) fn read(reply: &str, what: &str) -> Result<Value> {
     let reply: Value = serde_json::from_str(reply)
         .map_err(|_| ProviderError::Incompatible(format!("the {what} reply was not JSON")))?;
     if let Some(error) = reply.get("error") {
@@ -306,7 +313,7 @@ fn read(reply: &str, what: &str) -> Result<Value> {
 
 /// Fails when there were rows and none of them could be read: the layout
 /// changed.
-fn all_unreadable(kept: usize, skipped: usize, what: &str) -> Result<()> {
+pub(crate) fn all_unreadable(kept: usize, skipped: usize, what: &str) -> Result<()> {
     if kept == 0 && skipped > 0 {
         return Err(ProviderError::Incompatible(format!(
             "none of the {what} could be read"
@@ -483,10 +490,24 @@ pub(crate) fn parse_album(
     Ok((album, tracks))
 }
 
-/// Reads a playlist's page: the playlist, and the tracks on its first page.
+/// How to ask for more of a playlist's tracks, from its page. The token
+/// sits among the tracks; the page has another, for playlists like this
+/// one, which is not wanted.
+pub(crate) fn more_tracks_of(reply: &Value) -> Option<More> {
+    reply
+        .pointer(BESIDE_HEADER)
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|section| section.get("musicPlaylistShelfRenderer"))
+        .find_map(more_in)
+}
+
+/// Reads a playlist's page: the playlist, the tracks on its first page, and
+/// how to ask for the next.
 ///
-/// A long playlist comes in pages of about a hundred tracks; the ones after
-/// the first are not fetched yet.
+/// A long playlist comes in pages of about a hundred tracks; the caller
+/// asks for the ones after the first with what is returned here.
 ///
 /// An album can be asked for as a playlist, which is how the service's own
 /// "share" link names it. The reply then has the tracks and no header, so
@@ -495,8 +516,9 @@ pub(crate) fn parse_playlist(
     provider: &ProviderId,
     id: &PlaylistId,
     reply: &str,
-) -> Result<(Playlist, Vec<Track>)> {
+) -> Result<(Playlist, Vec<Track>, Option<More>)> {
     let reply = read(reply, "playlist")?;
+    let more = more_tracks_of(&reply);
 
     let mut tracks = Vec::new();
     let mut skipped = 0;
@@ -514,7 +536,9 @@ pub(crate) fn parse_playlist(
     let header = match page_header(&reply, "playlist") {
         Ok(header) => header,
         Err(no_header) => {
-            return album_as_playlist(id, tracks).ok_or(no_header);
+            return album_as_playlist(id, tracks)
+                .map(|(playlist, tracks)| (playlist, tracks, more))
+                .ok_or(no_header);
         }
     };
     let title = text_of(header.get("title"));
@@ -540,9 +564,15 @@ pub(crate) fn parse_playlist(
             .iter()
             .find_map(|text| track_count(text)),
         artwork: artwork(header.pointer(ROW_THUMBNAILS)),
-        editable: false,
+        // The header of a playlist the signed-in user made is wrapped in
+        // one that can be edited.
+        editable: reply.pointer(HEADER).is_some_and(|first| {
+            first
+                .get("musicEditablePlaylistDetailHeaderRenderer")
+                .is_some()
+        }),
     };
-    Ok((playlist, tracks))
+    Ok((playlist, tracks, more))
 }
 
 /// A playlist page for tracks that came with no header: they must all be
@@ -773,8 +803,10 @@ mod tests {
     #[test]
     fn reads_a_recorded_playlist() {
         let id = PlaylistId::new(provider(), "PLUwsfagaCki_t8Anqjmp7_XN7bybwWyK5").unwrap();
-        let (playlist, tracks) =
+        let (playlist, tracks, more) =
             parse_playlist(&provider(), &id, include_str!("fixtures/playlist.json")).unwrap();
+        assert_eq!(more, None);
+        assert!(!playlist.editable);
         assert_eq!(playlist.title, "Green Day - Greatest Hits");
         assert_eq!(playlist.owner.as_deref(), Some("Ali Aideel Ismail"));
         assert_eq!(playlist.track_count, Some(57));
@@ -790,6 +822,35 @@ mod tests {
                 .iter()
                 .all(|track| { track.album.as_ref().is_some_and(|album| album.id.is_some()) })
         );
+    }
+
+    #[test]
+    fn a_recorded_long_playlist_says_how_to_ask_for_the_rest() {
+        let id = PlaylistId::new(provider(), "PLFgquLnL59alCl_2TQvOiD5Vgm1hCaGSI").unwrap();
+        let (playlist, tracks, more) = parse_playlist(
+            &provider(),
+            &id,
+            include_str!("fixtures/playlist_long.json"),
+        )
+        .unwrap();
+        assert!(!playlist.title.is_empty());
+        assert!(!playlist.editable);
+        assert_eq!(tracks.len(), 4);
+        assert_eq!(tracks[0].title, "BELLAKEO");
+        // The token among the tracks, not the page's other one.
+        assert!(matches!(more, Some(More::Token(_))));
+    }
+
+    #[test]
+    fn a_playlist_the_listener_made_can_be_edited() {
+        let mut reply: Value =
+            serde_json::from_str(include_str!("fixtures/playlist.json")).unwrap();
+        let first = reply.pointer_mut(HEADER).unwrap();
+        *first =
+            json!({ "musicEditablePlaylistDetailHeaderRenderer": { "header": first.clone() } });
+        let id = PlaylistId::new(provider(), "PLmine").unwrap();
+        let (playlist, _, _) = parse_playlist(&provider(), &id, &reply.to_string()).unwrap();
+        assert!(playlist.editable);
     }
 
     #[test]
@@ -869,7 +930,7 @@ mod tests {
     #[test]
     fn reads_a_recorded_album_asked_for_as_a_playlist() {
         let id = PlaylistId::new(provider(), "OLAK5uy_example").unwrap();
-        let (playlist, tracks) = parse_playlist(
+        let (playlist, tracks, _) = parse_playlist(
             &provider(),
             &id,
             include_str!("fixtures/playlist_of_album.json"),

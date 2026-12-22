@@ -13,9 +13,46 @@ Item {
 
     // Sent when the user asks to go back.
     signal backRequested
+    // Sent when the user asks to sign in, from a page that needs it.
+    signal signInRequested
+
+    // Whether there is anywhere to go back to.
+    property bool canLeave: true
 
     // An album's tracks are numbered; everything else leads with a picture.
     readonly property bool numbered: PageModel.kind === "album"
+
+    // Home, explore and the library have a heading; an album, an artist
+    // or a playlist has a picture and its details.
+    readonly property bool plain: PageModel.kind === "home" || PageModel.kind === "explore" || PageModel.kind === "library"
+
+    // The parts of the library, by the names `PageModel.open` takes.
+    readonly property var librarySections: [
+        {
+            "name": "playlists",
+            "text": qsTr("Playlists")
+        },
+        {
+            "name": "songs",
+            "text": qsTr("Songs")
+        },
+        {
+            "name": "albums",
+            "text": qsTr("Albums")
+        },
+        {
+            "name": "artists",
+            "text": qsTr("Artists")
+        },
+        {
+            "name": "liked",
+            "text": qsTr("Liked")
+        },
+        {
+            "name": "history",
+            "text": qsTr("History")
+        }
+    ]
 
     // The "back" button some mice have.
     TapHandler {
@@ -43,6 +80,7 @@ Item {
             TransportButton {
                 Layout.topMargin: Theme.spacing * 2
                 Layout.leftMargin: Theme.spacing * 2
+                visible: page.canLeave
                 glyph: "back"
                 subtle: true
                 onClicked: page.backRequested()
@@ -52,10 +90,64 @@ Item {
                 ToolTip.text: qsTr("Back")
             }
 
+            // Home, explore and the library: a heading, and for the library
+            // its parts.
+            ColumnLayout {
+                Layout.fillWidth: true
+                Layout.margins: Theme.spacing * 3
+                Layout.bottomMargin: Theme.spacing * 2
+                visible: page.plain
+                spacing: Theme.spacing * 2
+
+                Label {
+                    Layout.fillWidth: true
+                    text: PageModel.kind === "home" ? qsTr("Home") : PageModel.kind === "explore" ? qsTr("Explore") : qsTr("Library")
+                    color: Theme.text
+                    font.pixelSize: Theme.baseSize * 2
+                    font.weight: Font.Bold
+                    Accessible.role: Accessible.Heading
+                }
+
+                Flow {
+                    Layout.fillWidth: true
+                    visible: PageModel.kind === "library"
+                    spacing: Theme.spacing
+
+                    Repeater {
+                        model: page.librarySections
+
+                        PageButton {
+                            required property var modelData
+
+                            text: modelData.text
+                            primary: PageModel.section === modelData.name
+                            onClicked: PageModel.open("library", modelData.name)
+                            Accessible.role: Accessible.PageTab
+                        }
+                    }
+                }
+
+                RowLayout {
+                    visible: PageModel.kind === "library" && PageModel.playable
+                    spacing: Theme.spacing
+
+                    PageButton {
+                        text: qsTr("Play")
+                        onClicked: PageModel.playAll(false)
+                    }
+
+                    PageButton {
+                        text: qsTr("Shuffle")
+                        onClicked: PageModel.playAll(true)
+                    }
+                }
+            }
+
             RowLayout {
                 Layout.fillWidth: true
                 Layout.margins: Theme.spacing * 3
                 Layout.topMargin: Theme.spacing
+                visible: !page.plain
                 spacing: Theme.spacing * 3
 
                 CoverArt {
@@ -121,8 +213,10 @@ Item {
                 Layout.bottomMargin: Theme.spacing * 2
                 visible: text.length > 0
                 wrapMode: Text.WordWrap
-                color: PageModel.error.length > 0 ? Theme.danger : Theme.textMuted
+                color: PageModel.error.length > 0 && !PageModel.needsSignIn ? Theme.danger : Theme.textMuted
                 text: {
+                    if (PageModel.needsSignIn)
+                        return Account.state === "expired" ? qsTr("Your sign-in is no longer accepted. Sign in again to see this.") : qsTr("Sign in to see this.");
                     if (PageModel.error.length > 0)
                         return qsTr("This page could not be opened: %1").arg(PageModel.error);
                     if (PageModel.busy)
@@ -136,9 +230,18 @@ Item {
             PageButton {
                 Layout.leftMargin: Theme.spacing * 3
                 Layout.bottomMargin: Theme.spacing * 2
-                visible: PageModel.error.length > 0
+                visible: PageModel.error.length > 0 && !PageModel.needsSignIn
                 text: qsTr("Try again")
                 onClicked: PageModel.reload()
+            }
+
+            PageButton {
+                Layout.leftMargin: Theme.spacing * 3
+                Layout.bottomMargin: Theme.spacing * 2
+                visible: PageModel.needsSignIn && Account.available
+                primary: true
+                text: Account.state === "expired" ? qsTr("Sign in again") : qsTr("Sign in")
+                onClicked: page.signInRequested()
             }
         }
 
@@ -155,12 +258,7 @@ Item {
                 else
                     PageModel.open(kind, pageId);
             }
-            onMenuRequested: {
-                rowMenu.row = index;
-                rowMenu.artistId = artistId;
-                rowMenu.albumId = albumId;
-                rowMenu.popup();
-            }
+            onMenuRequested: rowMenu.openFor(index, trackId, artistId, albumId, liked)
         }
 
         ScrollBar.vertical: ScrollBar {
@@ -172,40 +270,13 @@ Item {
         }
     }
 
-    ThemedMenu {
+    TrackMenu {
         id: rowMenu
 
-        // The row the menu was opened for, and the pages its track leads
-        // to.
-        property int row: -1
-        property string artistId: ""
-        property string albumId: ""
-
-        Action {
-            text: qsTr("Play next")
-            onTriggered: PageModel.playNext(rowMenu.row)
-        }
-
-        Action {
-            text: qsTr("Add to queue")
-            onTriggered: PageModel.enqueue(rowMenu.row)
-        }
-
-        Action {
-            text: qsTr("Start radio")
-            onTriggered: PageModel.startRadio(rowMenu.row)
-        }
-
-        Action {
-            text: qsTr("Go to artist")
-            enabled: rowMenu.artistId.length > 0
-            onTriggered: PageModel.open("artist", rowMenu.artistId)
-        }
-
-        Action {
-            text: qsTr("Go to album")
-            enabled: rowMenu.albumId.length > 0
-            onTriggered: PageModel.open("album", rowMenu.albumId)
-        }
+        playlistId: PageModel.kind === "playlist" && PageModel.editable ? PageModel.pageId : ""
+        onPlayNextRequested: row => PageModel.playNext(row)
+        onEnqueueRequested: row => PageModel.enqueue(row)
+        onRadioRequested: row => PageModel.startRadio(row)
+        onPageRequested: (kind, id) => PageModel.open(kind, id)
     }
 }

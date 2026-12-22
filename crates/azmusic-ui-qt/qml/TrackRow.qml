@@ -28,11 +28,18 @@ ItemDelegate {
     // Whether there is a menu of things to do with the row.
     property bool hasMenu: true
 
+    // Whether the row has a button for liking its track, and whether the
+    // track is liked.
+    property bool canLike: false
+    property bool isLiked: false
+
     // Sent when the user picks this track, by mouse or keyboard.
     signal activated
     // Sent when the user asks what else can be done with this track: the
     // button at the end of the row, a right click or the Menu key.
     signal menuRequested
+    // Sent when the user presses the like button.
+    signal likeToggled
 
     implicitHeight: Theme.baseSize * 4
     leftPadding: Theme.spacing * 3
@@ -121,6 +128,8 @@ ItemDelegate {
                 color: Theme.text
                 font.weight: row.current ? Font.DemiBold : Font.Normal
                 elide: Text.ElideRight
+                // A title in a right-to-left script stays in the column.
+                horizontalAlignment: Text.AlignLeft
             }
 
             RowLayout {
@@ -151,6 +160,15 @@ ItemDelegate {
                     font.pixelSize: Theme.baseSize * 0.9
                 }
             }
+        }
+
+        TransportButton {
+            visible: row.canLike
+            glyph: row.isLiked ? "heart-filled" : "heart"
+            subtle: !row.isLiked
+            implicitWidth: Theme.baseSize * 2.2
+            onClicked: row.likeToggled()
+            Accessible.name: row.isLiked ? qsTr("Remove %1 from liked songs").arg(row.title) : qsTr("Like %1").arg(row.title)
         }
 
         Label {
