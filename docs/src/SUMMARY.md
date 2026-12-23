@@ -6,6 +6,7 @@
 
 - [User guide](user/index.md)
   - [Installing](user/install.md)
+  - [Updating](user/updating.md)
   - [Signing in](user/signing-in.md)
   - [Coming from the Electron app](user/migrating.md)
 
@@ -13,6 +14,7 @@
 
 - [Themes](themes/index.md)
 - [Plugins](plugins/index.md)
+  - [Write your first plugin](plugins/guide.md)
   - [The manifest](plugins/manifest.md)
   - [API reference](plugins/api.md)
 
@@ -42,3 +44,4 @@
   - [7. GPL-3.0-or-later](adr/0007-licence.md)
   - [8. Linux packaging and one pinned toolchain](adr/0008-packaging.md)
   - [9. One App API for every client](adr/0009-app-api.md)
+  - [10. Signed releases](adr/0010-signed-releases.md)

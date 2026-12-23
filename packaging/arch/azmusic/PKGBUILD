@@ -26,7 +26,7 @@ depends=(
   'qt6-declarative'
   'yt-dlp'
 )
-makedepends=('cargo')
+makedepends=('cargo' 'rust-wasm')
 optdepends=(
   'deno: the JavaScript runtime yt-dlp needs for YouTube'
   'qt6-wayland: run natively on Wayland'
@@ -39,6 +39,7 @@ prepare() {
   cd "$pkgname-$_pkgver"
   export RUSTUP_TOOLCHAIN=stable
   cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
+  cargo fetch --locked --manifest-path plugins/Cargo.toml --target wasm32-wasip2
 }
 
 build() {
@@ -52,6 +53,10 @@ build() {
   CFLAGS+=' -ffat-lto-objects'
   CXXFLAGS+=' -ffat-lto-objects'
   cargo build --frozen --release --package azmusic
+  # The plugins that ship with azmusic, as WebAssembly. rust-wasm gives
+  # the system's Rust the target; with rustup it is
+  # `rustup target add wasm32-wasip2`.
+  packaging/build-plugins.sh "$PWD/target/plugins" lyrics-overlay sleep-timer
 }
 
 check() {
@@ -66,6 +71,11 @@ package() {
   cd "$pkgname-$_pkgver"
   local id=io.github.azalea224.azmusic
   install -Dm755 target/release/azmusic "$pkgdir/usr/bin/azmusic"
+  local plugin
+  for plugin in lyrics-overlay sleep-timer; do
+    install -Dm644 -t "$pkgdir/usr/lib/azmusic/plugins/$plugin" \
+      "target/plugins/$plugin/plugin.toml" "target/plugins/$plugin/plugin.wasm"
+  done
   install -Dm644 "packaging/linux/$id.desktop" \
     "$pkgdir/usr/share/applications/$id.desktop"
   install -Dm644 "packaging/linux/$id.metainfo.xml" \

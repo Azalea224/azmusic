@@ -283,6 +283,15 @@ impl Queue {
         self.tracks.get(self.next_index()?)
     }
 
+    /// The track [`Queue::advance`] would move to, without moving: the
+    /// one that plays when the current one ends by itself.
+    pub fn following(&self) -> Option<&Track> {
+        if self.repeat == RepeatMode::One {
+            return self.current();
+        }
+        self.upcoming()
+    }
+
     fn next_index(&self) -> Option<usize> {
         let cur = self.current?;
         if cur + 1 < self.tracks.len() {

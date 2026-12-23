@@ -6,6 +6,7 @@
 //! QML creates the bridge objects itself, so they cannot be handed the core
 //! through a constructor. [`crate::run`] stores it here before any QML loads.
 
+use std::path::PathBuf;
 use std::sync::OnceLock;
 
 use azmusic_core::App;
@@ -21,6 +22,9 @@ pub struct Context {
     pub runtime: Handle,
     /// The provider searches go to.
     pub provider: ProviderId,
+    /// Where the user puts plugins, to tell them; `None` when there is
+    /// no such place.
+    pub plugins_folder: Option<PathBuf>,
 }
 
 static CONTEXT: OnceLock<Context> = OnceLock::new();

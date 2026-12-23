@@ -42,3 +42,18 @@ Qt must be rebuilt for each distribution release.
   can be added there later.
 - Bumping the Rust toolchain is a deliberate commit, and Arch's rolling
   compiler must stay at or above it.
+
+## Amendment, December 2026: azmusic does not download yt-dlp
+
+Decided by the owner on 23 December 2026. The decision above has the
+AppImage use the system's yt-dlp "or downloads it to the user's data
+folder". The second half was never built, and at 1.0 it is not going to
+be: azmusic **checks** at start-up, and on its diagnostics page, whether
+yt-dlp and the JavaScript runtime it needs are there and recent enough,
+and **says what is missing and how to get it**. Fetching and updating
+yt-dlp from inside azmusic is put off until after 1.0. It would mean
+azmusic downloading and running a program from elsewhere, which needs a
+way to know the download is the right one, and it would still leave the
+JavaScript runtime to the user.
+
+yt-dlp stays unbundled, for the reason given above.

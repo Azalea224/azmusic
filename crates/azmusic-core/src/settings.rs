@@ -42,6 +42,9 @@ pub struct General {
     pub minimize_to_tray: bool,
     /// Start when the user logs in.
     pub launch_at_login: bool,
+    /// Look for a newer version at start-up, where azmusic updates
+    /// itself (the AppImage). Nothing is fetched without being asked.
+    pub check_for_updates: bool,
 }
 
 impl Default for General {
@@ -50,6 +53,7 @@ impl Default for General {
             start_minimized: false,
             minimize_to_tray: true,
             launch_at_login: false,
+            check_for_updates: true,
         }
     }
 }
@@ -179,6 +183,10 @@ impl Default for Discord {
 pub struct Plugins {
     /// Ids of enabled plugins.
     pub enabled: Vec<String>,
+    /// What each enabled plugin asked to be allowed when the user switched
+    /// it on, by id. A plugin that has come to ask for more waits to be
+    /// switched on again.
+    pub granted: std::collections::BTreeMap<String, Vec<String>>,
 }
 
 impl Settings {

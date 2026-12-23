@@ -10,7 +10,8 @@ Item {
 
     // One of "play", "pause", "next", "previous", "repeat", "repeat-one",
     // "shuffle", "queue", "volume", "more", "remove", "back", "heart" (an
-    // outline) or "heart-filled".
+    // outline), "heart-filled", "mini" (a small window in the corner of a
+    // large one) or "window".
     property string glyph: "play"
     property color ink: "white"
 
@@ -134,6 +135,20 @@ Item {
                 if (shape.glyph === "heart-filled")
                     context.fill();
                 context.stroke();
+                break;
+            case "mini":
+                // The outline of a window with a small one in its corner.
+                context.lineWidth = width * 0.1;
+                context.lineJoin = "round";
+                context.strokeRect(width * 0.05, height * 0.14, width * 0.9, height * 0.72);
+                context.fillRect(width * 0.48, height * 0.48, width * 0.36, height * 0.27);
+                break;
+            case "window":
+                // The outline of a window with its title bar.
+                context.lineWidth = width * 0.1;
+                context.lineJoin = "round";
+                context.strokeRect(width * 0.05, height * 0.14, width * 0.9, height * 0.72);
+                context.fillRect(width * 0.05, height * 0.14, width * 0.9, height * 0.22);
                 break;
             case "volume":
                 // A loudspeaker and one sound wave.

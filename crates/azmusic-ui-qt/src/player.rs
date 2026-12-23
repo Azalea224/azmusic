@@ -9,6 +9,7 @@
 use std::pin::Pin;
 use std::time::Duration;
 
+use azmusic_core::settings::SPEED_RANGE;
 use azmusic_core::{Command, Event, PlayerSnapshot, PlayerStatus, RepeatMode};
 use azmusic_model::LikeStatus;
 use cxx_qt::{CxxQtType, Threading};
@@ -35,7 +36,8 @@ pub mod qobject {
         /// `status` is one of `stopped`, `loading`, `playing` or `paused`.
         /// `position` and `duration` are in seconds; `duration` is 0 when
         /// unknown. `repeat` is one of `off`, `all` or `one`. `speed` is 1
-        /// at normal speed. `trackId` is the id of the track, `art` the
+        /// at normal speed. `volume` runs from 0 to 1 and `volumePercent`
+        /// is the same as a whole number from 0 to 100. `trackId` is the id of the track, `art` the
         /// address of its picture, and `artistId` and `albumId` the pages
         /// it leads to, each empty when there is none. QML reads these properties and changes them
         /// only through the functions below.
@@ -51,6 +53,7 @@ pub mod qobject {
         #[qproperty(QString, position_text, cxx_name = "positionText")]
         #[qproperty(QString, duration_text, cxx_name = "durationText")]
         #[qproperty(f64, volume)]
+        #[qproperty(f64, volume_percent, cxx_name = "volumePercent")]
         #[qproperty(f64, speed)]
         #[qproperty(QString, art)]
         #[qproperty(QString, track_id, cxx_name = "trackId")]
@@ -82,6 +85,18 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "changeVolume"]
         fn change_volume(self: Pin<&mut Player>, volume: f64);
+
+        /// Sets the volume as a percentage, from 0 to 100. Fractions are
+        /// rounded to the nearest whole one.
+        #[qinvokable]
+        #[cxx_name = "changeVolumePercent"]
+        fn change_volume_percent(self: Pin<&mut Player>, percent: f64);
+
+        /// Sets the playback speed, where 1 is normal. A speed outside
+        /// what the player can do is ignored.
+        #[qinvokable]
+        #[cxx_name = "changeSpeed"]
+        fn change_speed(self: Pin<&mut Player>, speed: f64);
 
         /// Moves to the next repeat mode: off, the whole queue, one track.
         #[qinvokable]
@@ -120,6 +135,7 @@ pub struct PlayerRust {
     position_text: QString,
     duration_text: QString,
     volume: f64,
+    volume_percent: f64,
     speed: f64,
     art: QString,
     track_id: QString,
@@ -146,6 +162,7 @@ impl Default for PlayerRust {
             position_text: QString::from(format::clock(Duration::ZERO)),
             duration_text: QString::default(),
             volume: 1.0,
+            volume_percent: 100.0,
             speed: 1.0,
             art: QString::default(),
             track_id: QString::default(),
@@ -158,6 +175,36 @@ impl Default for PlayerRust {
             error: QString::default(),
         }
     }
+}
+
+/// A volume from 0 to 1 as a whole percentage.
+fn percent_of(volume: f32) -> f64 {
+    (f64::from(volume.clamp(0.0, 1.0)) * 100.0).round()
+}
+
+/// The volume, from 0 to 1, for a percentage; `None` for one that is not
+/// a number. A fraction is rounded to the nearest whole percentage, and
+/// anything outside 0 to 100 is brought inside.
+fn volume_of(percent: f64) -> Option<f32> {
+    if percent.is_nan() {
+        return None;
+    }
+    // Narrowing is fine: the value is a whole number from 0 to 100.
+    #[allow(clippy::cast_possible_truncation)]
+    let whole = percent.round().clamp(0.0, 100.0) as f32;
+    Some(whole / 100.0)
+}
+
+/// The speed to ask the player for, or `None` for one it cannot do.
+/// Rounded to hundredths, so that 1.1 is kept and shown as 1.1.
+fn speed_of(speed: f64) -> Option<f32> {
+    if !speed.is_finite() {
+        return None;
+    }
+    // Narrowing is fine: the range is checked below.
+    #[allow(clippy::cast_possible_truncation)]
+    let speed = ((speed * 100.0).round() / 100.0) as f32;
+    SPEED_RANGE.contains(&speed).then_some(speed)
 }
 
 /// The name QML sees for each repeat mode.
@@ -272,7 +319,12 @@ impl qobject::Player {
             duration.map(format::clock).unwrap_or_default(),
         ));
         self.as_mut().set_volume(f64::from(snapshot.volume));
-        self.as_mut().set_speed(f64::from(snapshot.speed));
+        self.as_mut()
+            .set_volume_percent(percent_of(snapshot.volume));
+        // Through hundredths, so that 1.1 kept as a 32-bit number is not
+        // shown as 1.10000002.
+        let speed = (f64::from(snapshot.speed) * 100.0).round() / 100.0;
+        self.as_mut().set_speed(speed);
         self.as_mut()
             .set_repeat(QString::from(repeat_name(snapshot.repeat)));
         self.as_mut().rust_mut().repeat_mode = snapshot.repeat;
@@ -332,6 +384,24 @@ impl qobject::Player {
         }
     }
 
+    /// Sets the volume as a percentage, from 0 to 100.
+    pub fn change_volume_percent(mut self: Pin<&mut Self>, percent: f64) {
+        if let Some(volume) = volume_of(percent) {
+            // Shown at once, not when the core answers: several wheel
+            // notches in a row each start from the one before.
+            self.as_mut().set_volume(f64::from(volume));
+            self.as_mut().set_volume_percent(percent_of(volume));
+            self.send(Command::SetVolume(volume));
+        }
+    }
+
+    /// Sets the playback speed, where 1 is normal.
+    pub fn change_speed(self: Pin<&mut Self>, speed: f64) {
+        if let Some(speed) = speed_of(speed) {
+            self.send(Command::SetSpeed(speed));
+        }
+    }
+
     /// Moves to the next repeat mode.
     pub fn cycle_repeat(self: Pin<&mut Self>) {
         self.send(Command::SetRepeat(next_repeat(self.repeat_mode)));
@@ -350,5 +420,43 @@ impl qobject::Player {
     /// Clears the last error message.
     pub fn dismiss_error(self: Pin<&mut Self>) {
         self.set_error(QString::default());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_volume_is_shown_and_taken_as_a_whole_percentage() {
+        assert_eq!(percent_of(0.37), 37.0);
+        assert_eq!(percent_of(0.0), 0.0);
+        assert_eq!(percent_of(1.0), 100.0);
+        assert_eq!(percent_of(0.375), 38.0);
+        assert_eq!(percent_of(7.0), 100.0);
+
+        assert_eq!(volume_of(37.0), Some(0.37));
+        assert_eq!(volume_of(36.6), Some(0.37));
+        assert_eq!(volume_of(-3.0), Some(0.0));
+        assert_eq!(volume_of(250.0), Some(1.0));
+        assert_eq!(volume_of(f64::NAN), None);
+        // Every whole percentage comes back as itself, so a step of one
+        // never sticks.
+        for percent in 0..=100 {
+            let volume = volume_of(f64::from(percent)).expect("a number");
+            assert_eq!(percent_of(volume), f64::from(percent));
+        }
+    }
+
+    #[test]
+    fn a_speed_the_player_cannot_do_is_not_asked_for() {
+        assert_eq!(speed_of(1.0), Some(1.0));
+        assert_eq!(speed_of(1.75), Some(1.75));
+        assert_eq!(speed_of(1.004), Some(1.0));
+        assert_eq!(speed_of(0.25), Some(0.25));
+        assert_eq!(speed_of(4.0), Some(4.0));
+        assert_eq!(speed_of(0.1), None);
+        assert_eq!(speed_of(4.5), None);
+        assert_eq!(speed_of(f64::INFINITY), None);
     }
 }

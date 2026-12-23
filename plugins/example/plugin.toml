@@ -1,0 +1,9 @@
+id = "example"
+name = "Example"
+version = "0.1.0"
+description = "Counts the songs played since azmusic started."
+kind = "background"
+api = "0.1"
+
+[permissions]
+player = true

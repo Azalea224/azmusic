@@ -18,6 +18,7 @@ use azmusic_provider::{
 };
 use tokio::sync::broadcast;
 
+use crate::extras::{PluginInfo, PluginSlot, PluginWidget, UpdateState};
 use crate::settings::{Appearance, General};
 use crate::streams::{Kept, Streams};
 use crate::{Queue, RepeatMode, Settings};
@@ -188,6 +189,54 @@ pub enum Command {
     /// Close the application. The interface hears it as
     /// [`Event::QuitRequested`].
     Quit,
+    /// Switch a plugin on or off. Switching one on is the user agreeing to
+    /// what it asks for at that moment, which is kept with the setting.
+    /// The plugin host hears [`Event::SettingsChanged`] and starts or
+    /// stops it.
+    SetPluginEnabled {
+        /// The plugin's id.
+        id: String,
+        /// On or off.
+        enabled: bool,
+    },
+    /// Says which plugins there are and how each is doing. Sent by the
+    /// plugin host; listeners hear [`Event::PluginsChanged`].
+    SetPlugins(Vec<PluginInfo>),
+    /// Replaces what a plugin shows in one slot; an empty list takes it
+    /// away. Sent by the plugin host; the interface hears
+    /// [`Event::PluginWidgetsChanged`].
+    SetPluginWidgets {
+        /// The plugin's id.
+        plugin: String,
+        /// Where.
+        slot: PluginSlot,
+        /// What to draw there.
+        widgets: Vec<PluginWidget>,
+    },
+    /// The user used a widget a plugin had drawn. Sent by the interface;
+    /// the plugin host hears it as [`Event::PluginAction`].
+    PluginAction {
+        /// The plugin's id.
+        plugin: String,
+        /// The widget's id.
+        widget: String,
+        /// The new value of a switch or a slider.
+        value: Option<String>,
+    },
+    /// Look for a newer version now. The updater hears
+    /// [`Event::UpdateCheckRequested`].
+    CheckForUpdate,
+    /// Fetch the newer version that was found and put it in place. The
+    /// updater hears [`Event::UpdateInstallRequested`].
+    InstallUpdate,
+    /// Says how far an update has got. Sent by the updater; listeners hear
+    /// [`Event::UpdateChanged`].
+    SetUpdateState(UpdateState),
+    /// Close the application and start it again, to run a version just
+    /// put in place. The interface hears [`Event::RestartRequested`] and
+    /// closes as it does for [`Command::Quit`]; whoever started the
+    /// application starts it again.
+    Restart,
     /// Sign in to a provider. Listeners hear [`Event::AccountChanged`]; a
     /// failure is returned to whoever asked and to nobody else.
     SignIn {
@@ -264,6 +313,29 @@ pub enum Event {
     },
     /// Tracks were added to or taken out of a playlist.
     PlaylistChanged(PlaylistId),
+    /// The plugins, or how one is doing, changed. Read them with
+    /// [`App::plugins`].
+    PluginsChanged,
+    /// What plugins show in a slot changed. Read it with
+    /// [`App::plugin_widgets`].
+    PluginWidgetsChanged(PluginSlot),
+    /// The user used a widget a plugin had drawn.
+    PluginAction {
+        /// The plugin's id.
+        plugin: String,
+        /// The widget's id.
+        widget: String,
+        /// The new value of a switch or a slider.
+        value: Option<String>,
+    },
+    /// How far an update has got changed. Read it with [`App::update`].
+    UpdateChanged,
+    /// A client asked for a look for a newer version.
+    UpdateCheckRequested,
+    /// A client asked for the newer version to be put in place.
+    UpdateInstallRequested,
+    /// A client asked for the application to close and start again.
+    RestartRequested,
 }
 
 /// Whether more tracks are being fetched for the end of the queue.
@@ -306,6 +378,25 @@ const LOAD_DELAY: Duration = Duration::from_millis(500);
 /// change which track that is, several times in a second.
 const AHEAD_DELAY: Duration = Duration::from_secs(2);
 
+/// The stream the engine was told plays when the current one ends.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct QueuedNext {
+    /// The track it is the stream of.
+    track: TrackId,
+    /// Its address, which is how the engine names it when it moves on.
+    url: String,
+}
+
+impl State {
+    /// Notes that the engine is being stopped, or has stopped by itself:
+    /// it has nothing loaded and nothing queued.
+    fn engine_unloaded(&mut self) {
+        self.queued_next = None;
+        self.taken_back = None;
+        self.unloaded = true;
+    }
+}
+
 #[derive(Debug)]
 struct State {
     queue: Queue,
@@ -316,6 +407,12 @@ struct State {
     speed: f32,
     settings: Settings,
     tray_present: bool,
+    /// The plugins the host last told of.
+    plugins: Vec<PluginInfo>,
+    /// What each plugin shows in each slot.
+    plugin_widgets: BTreeMap<(String, PluginSlot), Vec<PluginWidget>>,
+    /// How far an update has got, as the updater last told.
+    update: UpdateState,
     /// Who is signed in to each provider, as last heard.
     accounts: HashMap<ProviderId, AuthState>,
     /// Counts replacements of the whole queue, so tracks fetched for one
@@ -333,6 +430,22 @@ struct State {
     /// Counts the times the track that follows may have changed. Its
     /// stream is asked for only once the count has stopped moving.
     ahead_generation: u64,
+    /// The count at which the wait before looking ahead last ran out:
+    /// equal to `ahead_generation` while the queue has been left alone.
+    ahead_settled: u64,
+    /// What the engine has been handed to play after the current track,
+    /// without a gap. Whatever changes which track follows takes it back
+    /// ([`App::prepare_next`]), and so does every load and stop.
+    queued_next: Option<QueuedNext>,
+    /// The address of the stream last taken back from the engine since it
+    /// was handed the current one. The engine may have gone on to it a
+    /// moment before it was told not to.
+    taken_back: Option<String>,
+    /// Whether the engine has been stopped, or has never been handed a
+    /// stream, since the core last loaded one. Whatever it then says it
+    /// is doing was true of a stream that is gone: its events arrive a
+    /// moment after the fact.
+    unloaded: bool,
     /// The waits before a stream is asked for: [`LOAD_DELAY`] and
     /// [`AHEAD_DELAY`], apart from in tests.
     load_delay: Duration,
@@ -373,6 +486,9 @@ impl App {
             speed: 1.0,
             settings: Settings::default(),
             tray_present: false,
+            plugins: Vec::new(),
+            plugin_widgets: BTreeMap::new(),
+            update: UpdateState::default(),
             accounts: HashMap::new(),
             queue_epoch: 0,
             load_generation: 0,
@@ -380,6 +496,10 @@ impl App {
             streams: Streams::default(),
             reused_stream: false,
             ahead_generation: 0,
+            ahead_settled: 0,
+            queued_next: None,
+            taken_back: None,
+            unloaded: true,
             load_delay: LOAD_DELAY,
             ahead_delay: AHEAD_DELAY,
         };
@@ -443,6 +563,27 @@ impl App {
     /// Whether a tray icon is on show.
     pub fn tray_present(&self) -> bool {
         self.lock().tray_present
+    }
+
+    /// The plugins the host found, in the order it gave them.
+    pub fn plugins(&self) -> Vec<PluginInfo> {
+        self.lock().plugins.clone()
+    }
+
+    /// What plugins show in a slot: each plugin that shows something
+    /// there, by id, with its widgets.
+    pub fn plugin_widgets(&self, slot: PluginSlot) -> Vec<(String, Vec<PluginWidget>)> {
+        self.lock()
+            .plugin_widgets
+            .iter()
+            .filter(|((_, at), _)| *at == slot)
+            .map(|((plugin, _), widgets)| (plugin.clone(), widgets.clone()))
+            .collect()
+    }
+
+    /// How far an update of the application has got.
+    pub fn update(&self) -> UpdateState {
+        self.lock().update.clone()
     }
 
     /// Starts the task that feeds audio engine events into the core. Call
@@ -665,6 +806,7 @@ impl App {
                     // Drops a track that is still being found.
                     state.load_generation += 1;
                     state.status = PlayerStatus::Stopped;
+                    state.engine_unloaded();
                 }
                 self.emit(Event::QueueChanged);
                 self.emit_player();
@@ -696,6 +838,7 @@ impl App {
                     // otherwise start playing after the stop.
                     state.load_generation += 1;
                     state.status = PlayerStatus::Stopped;
+                    state.engine_unloaded();
                 }
                 self.emit_player();
                 Ok(self.engine.stop()?)
@@ -782,9 +925,19 @@ impl App {
             }
             Command::ImportSettings(imported) => {
                 self.change_settings(|settings| {
-                    let playback = settings.playback.clone();
-                    *settings = *imported;
-                    settings.playback = playback;
+                    let before = std::mem::replace(settings, *imported);
+                    settings.playback = before.playback;
+                    // The old app had no word for this one.
+                    settings.general.check_for_updates = before.general.check_for_updates;
+                    // Plugins that are on stay on, with what was agreed
+                    // for each. The ones the old app had on are added, and
+                    // wait for the user to agree to what they ask.
+                    let wanted = std::mem::replace(&mut settings.plugins, before.plugins);
+                    for id in wanted.enabled {
+                        if !settings.plugins.enabled.contains(&id) {
+                            settings.plugins.enabled.push(id);
+                        }
+                    }
                 });
                 Ok(())
             }
@@ -807,6 +960,108 @@ impl App {
             }
             Command::Quit => {
                 self.emit(Event::QuitRequested);
+                Ok(())
+            }
+            Command::SetPluginEnabled { id, enabled } => {
+                let asks = self
+                    .lock()
+                    .plugins
+                    .iter()
+                    .find(|plugin| plugin.id == id)
+                    .map(|plugin| plugin.permissions.clone())
+                    .unwrap_or_default();
+                self.change_settings(|settings| {
+                    let plugins = &mut settings.plugins;
+                    plugins.enabled.retain(|other| *other != id);
+                    plugins.granted.remove(&id);
+                    if enabled {
+                        plugins.enabled.push(id.clone());
+                        plugins.granted.insert(id, asks);
+                    }
+                });
+                Ok(())
+            }
+            Command::SetPlugins(plugins) => {
+                let gone: Vec<PluginSlot> = {
+                    let mut state = self.lock();
+                    let mut gone = Vec::new();
+                    state.plugin_widgets.retain(|(id, slot), _| {
+                        let running = plugins.iter().any(|p| p.id == *id && p.running);
+                        if !running {
+                            gone.push(*slot);
+                        }
+                        running
+                    });
+                    state.plugins = plugins;
+                    gone
+                };
+                self.emit(Event::PluginsChanged);
+                for slot in gone {
+                    self.emit(Event::PluginWidgetsChanged(slot));
+                }
+                Ok(())
+            }
+            Command::SetPluginWidgets {
+                plugin,
+                slot,
+                widgets,
+            } => {
+                {
+                    let mut state = self.lock();
+                    // Only a running plugin has anything on show. One that
+                    // was stopped a moment ago may still be heard from, and
+                    // nothing would ever take what it sent away again.
+                    let running = state
+                        .plugins
+                        .iter()
+                        .any(|known| known.id == plugin && known.running);
+                    if !running {
+                        tracing::debug!(%plugin, "widgets from a plugin that is not running; ignored");
+                        return Ok(());
+                    }
+                    if widgets.is_empty() {
+                        state.plugin_widgets.remove(&(plugin, slot));
+                    } else {
+                        state.plugin_widgets.insert((plugin, slot), widgets);
+                    }
+                }
+                self.emit(Event::PluginWidgetsChanged(slot));
+                Ok(())
+            }
+            Command::PluginAction {
+                plugin,
+                widget,
+                value,
+            } => {
+                self.emit(Event::PluginAction {
+                    plugin,
+                    widget,
+                    value,
+                });
+                Ok(())
+            }
+            Command::CheckForUpdate => {
+                self.emit(Event::UpdateCheckRequested);
+                Ok(())
+            }
+            Command::InstallUpdate => {
+                self.emit(Event::UpdateInstallRequested);
+                Ok(())
+            }
+            Command::SetUpdateState(update) => {
+                let changed = {
+                    let mut state = self.lock();
+                    let changed = state.update != update;
+                    state.update = update;
+                    changed
+                };
+                if changed {
+                    self.emit(Event::UpdateChanged);
+                }
+                Ok(())
+            }
+            Command::Restart => {
+                self.emit(Event::RestartRequested);
                 Ok(())
             }
             Command::SignIn {
@@ -868,6 +1123,12 @@ impl App {
                     if engine_state == EngineState::Idle && state.status == PlayerStatus::Loading {
                         return;
                     }
+                    // Said of a stream the core has stopped since. Taking
+                    // "buffering" from it would show a track loading that
+                    // nothing will ever load.
+                    if engine_state != EngineState::Idle && state.unloaded {
+                        return;
+                    }
                     state.status = match engine_state {
                         EngineState::Idle => PlayerStatus::Stopped,
                         EngineState::Buffering => PlayerStatus::Loading,
@@ -876,6 +1137,9 @@ impl App {
                     };
                 }
                 self.emit_player();
+                // The track has started, so the engine can now be told
+                // what follows it, if that is known and settled.
+                self.queue_ahead(None);
             }
             AudioEvent::Position(position) => {
                 {
@@ -893,15 +1157,68 @@ impl App {
                 self.lock().duration = Some(duration);
                 self.emit_player();
             }
-            AudioEvent::Finished => {
-                let moved = self.lock().queue.advance().is_some();
-                if moved {
-                    // A failure has already been reported by `load_current`.
-                    let _ = self.after_cursor_move(true).await;
-                } else if self.request_extension(false, Then::AdvanceAndWait) {
-                    // More tracks are on their way; "loading" is shown
-                    // until they arrive.
-                    self.emit_player();
+            AudioEvent::Finished => self.track_ended().await,
+            AudioEvent::Advanced(url) => {
+                /// What the engine moving on by itself means.
+                enum Moved {
+                    /// It went on to the track the core had queued.
+                    AsAsked,
+                    /// It went on to something the core has since taken
+                    /// back, or never queued.
+                    Unasked,
+                    /// It has been stopped, or handed another stream,
+                    /// since.
+                    Stale,
+                }
+                let moved = {
+                    let mut state = self.lock();
+                    let state = &mut *state;
+                    let following = state.queue.following().map(|track| track.id.clone());
+                    // Queued, and not taken back or dropped by a load or
+                    // a stop since: the engine did as it was asked.
+                    let queued = state
+                        .queued_next
+                        .take_if(|queued| queued.url == url)
+                        .map(|queued| queued.track);
+                    let taken_back = state.taken_back.as_deref() == Some(url.as_str());
+                    if queued.is_some() && queued == following {
+                        let length = state.queue.advance().and_then(|track| track.duration);
+                        // As for any other load: an answer on its way for
+                        // the track before is not for this one.
+                        state.load_generation += 1;
+                        state.position = Duration::ZERO;
+                        state.duration = length;
+                        state.taken_back = None;
+                        // The stream was found a while ago. Should it fail
+                        // to open, it is looked for afresh once.
+                        state.reused_stream = true;
+                        Moved::AsAsked
+                    } else if queued.is_some() || (taken_back && !state.unloaded) {
+                        // The engine went on to a stream as it was being
+                        // taken back, and is playing what nobody wants
+                        // played: silence it.
+                        state.engine_unloaded();
+                        let _ = self.engine.stop();
+                        Moved::Unasked
+                    } else {
+                        Moved::Stale
+                    }
+                };
+                match moved {
+                    Moved::AsAsked => {
+                        tracing::debug!("the engine went straight on to the next track");
+                        self.emit(Event::QueueChanged);
+                        self.emit_player();
+                        // As after any load: if this is the last track,
+                        // find what follows, and find the next stream.
+                        self.request_extension(false, Then::Nothing);
+                        self.prepare_next();
+                    }
+                    Moved::Unasked => {
+                        tracing::debug!("the engine moved on to a stream that was taken back");
+                        self.track_ended().await;
+                    }
+                    Moved::Stale => {}
                 }
             }
             AudioEvent::Failed(error) => {
@@ -914,6 +1231,15 @@ impl App {
                         && state.status != PlayerStatus::Stopped
                         && state.position < Duration::from_secs(1);
                     state.reused_stream = false;
+                    // A failure stops playback: it does not skip to what
+                    // the engine had queued. An engine drops that itself
+                    // when a stream fails; this makes sure of it. Done
+                    // while the state is held, so it cannot stop a stream
+                    // loaded since.
+                    if !state.unloaded {
+                        let _ = self.engine.stop();
+                    }
+                    state.engine_unloaded();
                     let current = state.queue.current().map(|track| track.id.clone());
                     match current {
                         Some(id) if stale => {
@@ -932,6 +1258,75 @@ impl App {
                 self.lock().status = PlayerStatus::Stopped;
                 self.emit_player();
                 self.emit(Event::Error(error.to_string()));
+            }
+        }
+    }
+
+    /// The current track played to its end and the engine has nothing
+    /// loaded: moves on to the track that follows, or waits for more.
+    async fn track_ended(&self) {
+        let moved = {
+            let mut state = self.lock();
+            state.queued_next = None;
+            let moved = state.queue.advance().is_some();
+            if !moved && !state.unloaded {
+                // Nothing follows, so nothing may play on, whatever the
+                // engine has in hand. Done while the state is held, so it
+                // cannot stop a stream loaded since.
+                state.engine_unloaded();
+                let _ = self.engine.stop();
+            }
+            moved
+        };
+        if moved {
+            // A failure has already been reported by `load_current`.
+            let _ = self.after_cursor_move(true).await;
+            return;
+        }
+        if self.request_extension(false, Then::AdvanceAndWait) {
+            // More tracks are on their way; "loading" is shown until they
+            // arrive.
+            self.emit_player();
+        }
+    }
+
+    /// Tells the engine which stream plays when the current track ends,
+    /// so that it goes from one to the other without a gap.
+    ///
+    /// This asks nobody for anything: it only hands over a stream that
+    /// [`App::prepare_next`] has already found. It does so once the
+    /// current track has started and the queue has been left alone, which
+    /// is why it is called both when the look ahead is done (with its
+    /// `generation`) and when the engine starts playing.
+    fn queue_ahead(&self, generation: Option<u64>) {
+        let mut state = self.lock();
+        let state = &mut *state;
+        if generation.is_some_and(|generation| generation != state.ahead_generation)
+            || state.ahead_settled != state.ahead_generation
+            || state.queued_next.is_some()
+            || !matches!(state.status, PlayerStatus::Playing | PlayerStatus::Paused)
+        {
+            return;
+        }
+        let Some(track) = state.queue.following() else {
+            return;
+        };
+        let Some(stream) = state.streams.kept(&track.id, track.duration) else {
+            return;
+        };
+        // The engine is told while the state is held, so that what the
+        // core believes is queued and what is queued cannot be swapped
+        // round by a change to the queue made at the same moment.
+        match self.engine.queue_next(Some(&stream)) {
+            Ok(()) => {
+                tracing::debug!(track = %track.id, "queued behind the current track");
+                state.queued_next = Some(QueuedNext {
+                    track: track.id.clone(),
+                    url: stream.url,
+                });
+            }
+            Err(error) => {
+                tracing::debug!(track = %track.id, %error, "could not queue the next stream");
             }
         }
     }
@@ -981,6 +1376,8 @@ impl App {
             state.status = PlayerStatus::Loading;
             state.position = Duration::ZERO;
             state.duration = track.duration;
+            // The engine is stopped below, which drops what it had queued.
+            state.engine_unloaded();
             (track, state.load_generation)
         };
         self.emit_player();
@@ -1011,11 +1408,21 @@ impl App {
             return Ok(());
         }
         let result = found.and_then(|(stream, reused)| {
+            // Held while the engine is told, so that a stop or another
+            // load made at the same moment comes wholly before or after.
+            let mut state = self.lock();
+            if state.load_generation != generation {
+                return Ok(None);
+            }
             self.engine.load(&stream, autoplay)?;
-            Ok(reused)
+            state.unloaded = false;
+            state.taken_back = None;
+            Ok(Some(reused))
         });
         match result {
-            Ok(reused) => {
+            // Something else was asked for at the last moment.
+            Ok(None) => Ok(()),
+            Ok(Some(reused)) => {
                 self.lock().reused_stream = reused;
                 // Now that this track has its stream, find the next one's.
                 self.prepare_next();
@@ -1056,6 +1463,17 @@ impl App {
         let (generation, wait) = {
             let mut state = self.lock();
             state.ahead_generation += 1;
+            // The track that follows may be another now: what the engine
+            // was told to play next is taken back at once, not after the
+            // wait, and handed over again when the queue has settled.
+            if let Some(queued) = state.queued_next.take() {
+                // Remembered, because the engine may have gone on to it a
+                // moment ago and not yet have said so.
+                state.taken_back = Some(queued.url);
+                if let Err(error) = self.engine.queue_next(None) {
+                    tracing::debug!(%error, "could not take back the queued stream");
+                }
+            }
             (state.ahead_generation, state.ahead_delay)
         };
         let app = self.clone();
@@ -1064,18 +1482,26 @@ impl App {
                 tokio::time::sleep(wait).await;
             }
             let next = {
-                let state = app.lock();
-                if state.ahead_generation != generation || state.status == PlayerStatus::Stopped {
+                let mut state = app.lock();
+                if state.ahead_generation != generation {
                     return;
                 }
-                match state.queue.upcoming() {
-                    Some(track) if !state.streams.has(&track.id, track.duration) => track.clone(),
-                    _ => return,
+                state.ahead_settled = generation;
+                if state.status == PlayerStatus::Stopped {
+                    return;
                 }
+                state
+                    .queue
+                    .upcoming()
+                    .filter(|track| !state.streams.has(&track.id, track.duration))
+                    .cloned()
             };
-            if let Err(error) = app.stream_for(&next).await {
+            if let Some(next) = next
+                && let Err(error) = app.stream_for(&next).await
+            {
                 tracing::debug!(track = %next.id, %error, "could not find the next stream ahead of time");
             }
+            app.queue_ahead(Some(generation));
         });
     }
 
@@ -1118,6 +1544,7 @@ impl App {
             } else {
                 state.load_generation += 1;
                 state.status = PlayerStatus::Stopped;
+                state.engine_unloaded();
                 After::Stop
             }
         };
@@ -1662,6 +2089,96 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn switching_a_plugin_on_keeps_what_it_asked_for() {
+        let mut fx = Fixture::new();
+        fx.send(Command::SetPlugins(vec![PluginInfo {
+            id: "lyrics".into(),
+            permissions: vec!["player".into(), "network:lrclib.net".into()],
+            ..PluginInfo::default()
+        }]))
+        .await;
+        fx.send(Command::SetPluginEnabled {
+            id: "lyrics".into(),
+            enabled: true,
+        })
+        .await;
+        let plugins = fx.app.settings().plugins;
+        assert_eq!(plugins.enabled, ["lyrics"]);
+        assert_eq!(plugins.granted["lyrics"], ["player", "network:lrclib.net"]);
+        fx.send(Command::SetPluginEnabled {
+            id: "lyrics".into(),
+            enabled: false,
+        })
+        .await;
+        let plugins = fx.app.settings().plugins;
+        assert!(plugins.enabled.is_empty() && plugins.granted.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_plugin_that_stops_takes_its_widgets_with_it() {
+        let mut fx = Fixture::new();
+        let running = PluginInfo {
+            id: "timer".into(),
+            running: true,
+            ..PluginInfo::default()
+        };
+        fx.send(Command::SetPlugins(vec![running.clone()])).await;
+        fx.send(Command::SetPluginWidgets {
+            plugin: "timer".into(),
+            slot: PluginSlot::Sidebar,
+            widgets: vec![PluginWidget::Text("20 minutes".into())],
+        })
+        .await;
+        assert_eq!(fx.app.plugin_widgets(PluginSlot::Sidebar).len(), 1);
+        assert!(fx.app.plugin_widgets(PluginSlot::Overlay).is_empty());
+
+        let mut events = fx.app.subscribe();
+        fx.send(Command::SetPlugins(vec![PluginInfo {
+            running: false,
+            ..running
+        }]))
+        .await;
+        assert!(fx.app.plugin_widgets(PluginSlot::Sidebar).is_empty());
+        assert_eq!(events.try_recv(), Ok(Event::PluginsChanged));
+        assert_eq!(
+            events.try_recv(),
+            Ok(Event::PluginWidgetsChanged(PluginSlot::Sidebar))
+        );
+
+        // What a stopped plugin still sends, or one nobody has heard of,
+        // is not kept: nothing would take it away again.
+        for plugin in ["timer", "unheard-of"] {
+            fx.send(Command::SetPluginWidgets {
+                plugin: plugin.into(),
+                slot: PluginSlot::Overlay,
+                widgets: vec![PluginWidget::Text("late".into())],
+            })
+            .await;
+        }
+        assert!(fx.app.plugin_widgets(PluginSlot::Overlay).is_empty());
+        assert!(events.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn update_requests_and_progress_are_passed_on() {
+        let mut fx = Fixture::new();
+        let mut events = fx.app.subscribe();
+        assert_eq!(fx.app.update(), UpdateState::Unsupported);
+        fx.send(Command::CheckForUpdate).await;
+        fx.send(Command::SetUpdateState(UpdateState::Checking))
+            .await;
+        fx.send(Command::SetUpdateState(UpdateState::Checking))
+            .await;
+        fx.send(Command::InstallUpdate).await;
+        fx.send(Command::Restart).await;
+        assert_eq!(events.try_recv(), Ok(Event::UpdateCheckRequested));
+        assert_eq!(events.try_recv(), Ok(Event::UpdateChanged));
+        assert_eq!(events.try_recv(), Ok(Event::UpdateInstallRequested));
+        assert_eq!(events.try_recv(), Ok(Event::RestartRequested));
+        assert_eq!(fx.app.update(), UpdateState::Checking);
+    }
+
+    #[tokio::test]
     async fn window_requests_are_passed_on_to_listeners() {
         let mut fx = Fixture::new();
         let mut events = fx.app.subscribe();
@@ -2065,18 +2582,40 @@ mod tests {
             .expect("set");
         assert_eq!(changes(&mut events), 0);
 
-        // An import leaves the playback settings alone.
+        // An import leaves the playback settings alone, and what the old
+        // app knew nothing of: the update setting, and the plugins that
+        // are on with what was agreed for each.
+        let mut general = fx.app.settings().general;
+        general.check_for_updates = false;
+        fx.app
+            .dispatch(Command::SetGeneral(general))
+            .await
+            .expect("set");
+        fx.app
+            .dispatch(Command::SetPluginEnabled {
+                id: "scrobbler".into(),
+                enabled: true,
+            })
+            .await
+            .expect("enabled");
         let mut imported = Settings::default();
         imported.general.start_minimized = true;
         imported.playback.volume = 1.0;
+        imported.plugins.enabled = vec!["sleep-timer".into(), "scrobbler".into()];
         fx.app
             .dispatch(Command::ImportSettings(Box::new(imported)))
             .await
             .expect("imported");
         let settings = fx.app.settings();
         assert!(settings.general.start_minimized);
+        assert!(!settings.general.check_for_updates);
         assert_eq!(settings.playback.volume, 0.4);
         assert_eq!(settings.appearance.theme, "system");
+        assert_eq!(settings.plugins.enabled, ["scrobbler", "sleep-timer"]);
+        // The imported one has not been agreed to, so it does not run yet.
+        assert!(settings.plugins.granted.contains_key("scrobbler"));
+        assert!(!settings.plugins.granted.contains_key("sleep-timer"));
+        while events.try_recv().is_ok() {}
 
         fx.app.dispatch(Command::ShowSettings).await.expect("asked");
         let mut asked = false;
@@ -2373,6 +2912,293 @@ mod tests {
             reported |= matches!(event, Event::Error(_));
         }
         assert!(reported);
+    }
+
+    /// Plays the first `count` tracks from the first, and waits until the
+    /// stream that follows has been found and handed to the engine.
+    async fn playing_ahead(count: usize) -> Fixture {
+        let (mut fx, _gate) = Fixture::awkward(None, false);
+        let tracks = fx.tracks[..count].to_vec();
+        fx.send(Command::PlayTracks { tracks, start: 0 }).await;
+        fx.settle().await;
+        fx
+    }
+
+    #[tokio::test]
+    async fn the_engine_goes_on_to_the_next_track_by_itself() {
+        let mut fx = playing_ahead(3).await;
+        assert_eq!(fx.engine.queued_url().as_deref(), Some("fake://t2"));
+        assert_eq!(fx.asked(), ["t1", "t2"]);
+
+        let mut events = fx.app.subscribe();
+        fx.engine.finish();
+        fx.pump().await;
+        // The cursor moved once, and the engine was not handed the stream
+        // again: it was already playing it.
+        let snapshot = fx.app.snapshot();
+        assert_eq!(snapshot.queue_index, Some(1));
+        assert_eq!(snapshot.status, PlayerStatus::Playing);
+        assert_eq!(snapshot.position, Duration::ZERO);
+        assert_eq!(fx.playing().as_deref(), Some("t2"));
+        assert_eq!(fx.engine.loaded_url().as_deref(), Some("fake://t2"));
+        // Listeners hear of it as of any other change of track, and never
+        // that playback stopped or a track was loading in between.
+        let heard: Vec<Event> = std::iter::from_fn(|| events.try_recv().ok()).collect();
+        assert_eq!(heard.first(), Some(&Event::QueueChanged), "{heard:?}");
+        assert_eq!(
+            heard
+                .iter()
+                .filter(|event| **event == Event::QueueChanged)
+                .count(),
+            1
+        );
+        let players: Vec<&PlayerSnapshot> = heard
+            .iter()
+            .filter_map(|event| match event {
+                Event::Player(snapshot) => Some(&**snapshot),
+                _ => None,
+            })
+            .collect();
+        assert!(!players.is_empty(), "{heard:?}");
+        for snapshot in players {
+            assert_eq!(snapshot.status, PlayerStatus::Playing);
+            assert_eq!(
+                snapshot.track.as_ref().map(|track| track.id.raw()),
+                Some("t2")
+            );
+        }
+
+        // One stream further ahead is found and queued, and no more.
+        fx.settle().await;
+        assert_eq!(fx.asked(), ["t1", "t2", "t3"]);
+        assert_eq!(fx.engine.queued_url().as_deref(), Some("fake://t3"));
+        fx.engine.finish();
+        fx.pump().await;
+        fx.settle().await;
+        assert_eq!(fx.playing().as_deref(), Some("t3"));
+        assert_eq!(fx.asked(), ["t1", "t2", "t3"]);
+    }
+
+    #[tokio::test]
+    async fn the_last_track_has_nothing_queued_behind_it_and_ends() {
+        let mut fx = playing_ahead(2).await;
+        fx.engine.finish();
+        fx.pump().await;
+        fx.settle().await;
+        assert_eq!(fx.playing().as_deref(), Some("t2"));
+        assert_eq!(fx.engine.queued_url(), None);
+
+        fx.engine.finish();
+        fx.pump().await;
+        assert_eq!(fx.app.snapshot().status, PlayerStatus::Stopped);
+        assert_eq!(fx.app.snapshot().queue_index, Some(1));
+        assert_eq!(fx.engine.loaded_url(), None);
+    }
+
+    #[tokio::test]
+    async fn a_change_to_the_queue_replaces_what_the_engine_had_queued() {
+        let mut fx = playing_ahead(3).await;
+        assert_eq!(fx.engine.queued_url().as_deref(), Some("fake://t2"));
+
+        // Taken back at once, before the new track's stream is found.
+        fx.send(Command::PlayNext(fx.tracks[3].clone())).await;
+        assert_eq!(fx.engine.queued_url(), None);
+        fx.settle().await;
+        assert_eq!(fx.engine.queued_url().as_deref(), Some("fake://t4"));
+
+        fx.send(Command::RemoveFromQueue(1)).await;
+        assert_eq!(fx.engine.queued_url(), None);
+        fx.settle().await;
+        assert_eq!(fx.engine.queued_url().as_deref(), Some("fake://t2"));
+
+        fx.send(Command::MoveInQueue { from: 2, to: 1 }).await;
+        fx.settle().await;
+        assert_eq!(fx.engine.queued_url().as_deref(), Some("fake://t3"));
+
+        // Shuffling mixes what follows; whatever comes first is queued.
+        fx.send(Command::SetShuffle(true)).await;
+        assert_eq!(fx.engine.queued_url(), None);
+        fx.settle().await;
+        let next = fx.queue_ids()[1].clone();
+        assert_eq!(fx.engine.queued_url(), Some(format!("fake://{next}")));
+
+        // And the engine goes on to that one.
+        fx.engine.finish();
+        fx.pump().await;
+        assert_eq!(fx.playing(), Some(next.clone()));
+        assert_eq!(fx.engine.loaded_url(), Some(format!("fake://{next}")));
+
+        fx.send(Command::ClearQueue).await;
+        fx.settle().await;
+        assert_eq!(fx.engine.queued_url(), None);
+        assert_eq!(fx.asked().len(), 4, "{:?}", fx.asked());
+    }
+
+    #[tokio::test]
+    async fn tracks_fetched_for_the_end_of_the_queue_are_queued_in_the_engine() {
+        let mut fx = Fixture::new();
+        fx.send(Command::SetAutoplay(true)).await;
+        let tracks = vec![fx.tracks[0].clone()];
+        fx.send(Command::PlayTracks { tracks, start: 0 }).await;
+        fx.settle().await;
+        fx.settle().await;
+        let ids = fx.queue_ids();
+        assert!(ids.len() > 1, "{ids:?}");
+        assert_eq!(fx.engine.queued_url(), Some(format!("fake://{}", ids[1])));
+    }
+
+    #[tokio::test]
+    async fn repeating_one_track_queues_it_behind_itself() {
+        let mut fx = playing_ahead(2).await;
+        fx.send(Command::SetRepeat(RepeatMode::One)).await;
+        assert_eq!(fx.engine.queued_url(), None, "t2 no longer follows");
+        fx.settle().await;
+        assert_eq!(fx.engine.queued_url().as_deref(), Some("fake://t1"));
+
+        for _ in 0..3 {
+            fx.engine.finish();
+            fx.pump().await;
+            assert_eq!(fx.app.snapshot().queue_index, Some(0));
+            assert_eq!(fx.app.snapshot().status, PlayerStatus::Playing);
+            assert_eq!(fx.engine.loaded_url().as_deref(), Some("fake://t1"));
+            fx.settle().await;
+            assert_eq!(fx.engine.queued_url().as_deref(), Some("fake://t1"));
+        }
+        assert_eq!(fx.asked(), ["t1", "t2"]);
+
+        // Repeating the whole queue makes the first track follow the last.
+        fx.send(Command::SetRepeat(RepeatMode::All)).await;
+        fx.settle().await;
+        assert_eq!(fx.engine.queued_url().as_deref(), Some("fake://t2"));
+        fx.engine.finish();
+        fx.pump().await;
+        fx.settle().await;
+        assert_eq!(fx.playing().as_deref(), Some("t2"));
+        assert_eq!(fx.engine.queued_url().as_deref(), Some("fake://t1"));
+    }
+
+    #[tokio::test]
+    async fn a_hand_over_heard_of_after_a_jump_changes_nothing() {
+        let mut fx = playing_ahead(4).await;
+        assert_eq!(fx.engine.queued_url().as_deref(), Some("fake://t2"));
+
+        // The engine went on to t2 just as the user chose t4: its word of
+        // it arrives after t4 was loaded over it.
+        fx.app
+            .dispatch(Command::JumpTo(3))
+            .await
+            .expect("command succeeds");
+        fx.app
+            .on_audio_event(AudioEvent::Advanced("fake://t2".into()))
+            .await;
+        fx.pump().await;
+        assert_eq!(fx.playing().as_deref(), Some("t4"));
+        assert_eq!(fx.app.snapshot().queue_index, Some(3));
+        assert_eq!(fx.app.snapshot().status, PlayerStatus::Playing);
+        assert_eq!(fx.engine.loaded_url().as_deref(), Some("fake://t4"));
+        assert_eq!(fx.engine.queued_url(), None, "t4 is the last track");
+
+        // The same after a stop.
+        fx.send(Command::JumpTo(0)).await;
+        fx.settle().await;
+        assert_eq!(fx.engine.queued_url().as_deref(), Some("fake://t2"));
+        fx.send(Command::Stop).await;
+        fx.app
+            .on_audio_event(AudioEvent::Advanced("fake://t2".into()))
+            .await;
+        fx.pump().await;
+        assert_eq!(fx.app.snapshot().status, PlayerStatus::Stopped);
+        assert_eq!(fx.app.snapshot().queue_index, Some(0));
+        assert_eq!(fx.engine.loaded_url(), None);
+    }
+
+    #[tokio::test]
+    async fn an_engine_that_went_on_to_a_stream_taken_back_is_put_right() {
+        let mut fx = playing_ahead(3).await;
+        // t2 is taken out as t1 ends: the engine was already on its way
+        // into it.
+        fx.send(Command::RemoveFromQueue(1)).await;
+        assert_eq!(fx.queue_ids(), ["t1", "t3"]);
+        fx.app
+            .on_audio_event(AudioEvent::Advanced("fake://t2".into()))
+            .await;
+        fx.pump().await;
+        assert_eq!(fx.playing().as_deref(), Some("t3"));
+        assert_eq!(fx.engine.loaded_url().as_deref(), Some("fake://t3"));
+        assert_eq!(fx.app.snapshot().status, PlayerStatus::Playing);
+
+        // With nothing left to follow, playback ends.
+        let mut fx = playing_ahead(2).await;
+        fx.send(Command::RemoveFromQueue(1)).await;
+        fx.app
+            .on_audio_event(AudioEvent::Advanced("fake://t2".into()))
+            .await;
+        // What the engine said of the unwanted stream before it was
+        // stopped must not show as a track loading.
+        fx.app
+            .on_audio_event(AudioEvent::State(EngineState::Buffering))
+            .await;
+        fx.pump().await;
+        assert_eq!(fx.app.snapshot().status, PlayerStatus::Stopped);
+        assert_eq!(fx.engine.loaded_url(), None);
+    }
+
+    #[tokio::test]
+    async fn a_queued_stream_that_fails_is_looked_for_again_and_never_skipped() {
+        let mut fx = playing_ahead(3).await;
+        fx.engine.finish();
+        fx.pump().await;
+        assert_eq!(fx.playing().as_deref(), Some("t2"));
+        assert_eq!(fx.asked(), ["t1", "t2"]);
+
+        // The stream found ahead of time no longer opens: asked for once
+        // more, for the same track.
+        let mut events = fx.app.subscribe();
+        let refused = || AudioEvent::Failed(AudioError::Stream("refused".into()));
+        fx.app.on_audio_event(refused()).await;
+        fx.pump().await;
+        assert_eq!(fx.asked(), ["t1", "t2", "t2"]);
+        assert_eq!(fx.playing().as_deref(), Some("t2"));
+        assert_eq!(fx.app.snapshot().status, PlayerStatus::Playing);
+        while let Ok(event) = events.try_recv() {
+            assert!(!matches!(event, Event::Error(_)), "{event:?}");
+        }
+
+        // Failing again stops playback on that track.
+        fx.app.on_audio_event(refused()).await;
+        fx.pump().await;
+        fx.settle().await;
+        assert_eq!(fx.app.snapshot().status, PlayerStatus::Stopped);
+        assert_eq!(fx.app.snapshot().queue_index, Some(1));
+        assert_eq!(fx.engine.loaded_url(), None);
+        assert_eq!(fx.engine.queued_url(), None);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn nothing_is_queued_in_the_engine_until_the_queue_is_left_alone() {
+        let (mut fx, _gate) = Fixture::awkward(None, false);
+        fx.app.set_delays(LOAD_DELAY, AHEAD_DELAY);
+        let tracks = fx.tracks[..4].to_vec();
+        fx.send(Command::PlayTracks { tracks, start: 0 }).await;
+        fx.settle().await;
+        assert_eq!(fx.engine.queued_url(), None);
+        tokio::time::sleep(AHEAD_DELAY + LOAD_DELAY).await;
+        fx.settle().await;
+        assert_eq!(fx.engine.queued_url().as_deref(), Some("fake://t2"));
+
+        // Each change takes the queued stream back at once and puts off
+        // handing over the next.
+        fx.send(Command::RemoveFromQueue(1)).await;
+        assert_eq!(fx.engine.queued_url(), None);
+        tokio::time::sleep(AHEAD_DELAY / 2).await;
+        fx.send(Command::Pause).await;
+        fx.send(Command::Play).await;
+        fx.settle().await;
+        assert_eq!(fx.engine.queued_url(), None, "the queue has not settled");
+        tokio::time::sleep(AHEAD_DELAY).await;
+        fx.settle().await;
+        assert_eq!(fx.engine.queued_url().as_deref(), Some("fake://t3"));
+        assert_eq!(fx.asked(), ["t1", "t2", "t3"]);
     }
 
     #[tokio::test]

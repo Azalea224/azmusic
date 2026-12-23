@@ -19,6 +19,14 @@ From the first tagged release this file is generated from commit messages by
 - `install.fish`, which builds and installs azmusic on Arch Linux.
 - An `azmusic-git` `PKGBUILD` that builds the latest commit.
 - An application icon: an azalea blossom.
+- Plugins: sandboxed WebAssembly components with declared permissions,
+  switched on in the settings, which can show controls in the player bar,
+  the sidebar, over the page and in the settings. Lyrics Overlay and
+  Sleep Timer ship with azmusic.
+- A plugin SDK for Rust and a guide to writing a plugin.
+- Playback speed and a percentage volume in the player bar, a mini
+  player (Ctrl+M), and gapless playback.
+- The AppImage looks for newer releases and updates itself when asked.
 
 ### Changed
 

@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Azalea224 and azmusic contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// The settings: how azmusic looks, how its window behaves and what plays
-// when the queue ends.
+// The settings: how azmusic looks, how its window behaves, what plays
+// when the queue ends, which plugins run and how azmusic is updated.
 //
 // Nothing here keeps a setting. Each control shows what `Theme` or
 // `Preferences` says and asks them for a change, which goes to the core
@@ -15,6 +15,15 @@ import io.github.azalea224.azmusic
 
 Item {
     id: page
+
+    // The plugins there are, from the `Plugins` singleton's JSON.
+    readonly property var plugins: {
+        try {
+            return JSON.parse(Plugins.list);
+        } catch (error) {
+            return [];
+        }
+    }
 
     // The name of a group of settings.
     component Heading: Label {
@@ -390,6 +399,82 @@ Item {
             }
 
             Heading {
+                text: qsTr("Plugins")
+            }
+
+            Hint {
+                text: page.plugins.length > 0 ? qsTr("A plugin runs shut in: it cannot read your files, and can do only what is listed under it. Switching one on agrees to that list.") : qsTr("No plugins are installed. A plugin is a folder placed in %1.").arg(App.pluginsFolder)
+            }
+
+            Repeater {
+                model: page.plugins
+
+                ColumnLayout {
+                    id: plugin
+
+                    required property var modelData
+
+                    Layout.fillWidth: true
+                    Layout.topMargin: Theme.spacing
+                    spacing: Theme.spacing / 2
+
+                    ThemedSwitch {
+                        id: pluginSwitch
+
+                        Layout.fillWidth: true
+                        leftPadding: 0
+                        text: qsTr("%1 %2").arg(plugin.modelData.name).arg(plugin.modelData.version)
+                        Accessible.description: plugin.modelData.description
+                        onToggled: Plugins.setEnabled(plugin.modelData.id, checked)
+
+                        Binding {
+                            pluginSwitch.checked: plugin.modelData.enabled === true && plugin.modelData.needsApproval !== true
+                        }
+                    }
+
+                    Hint {
+                        visible: text.length > 0
+                        text: plugin.modelData.description
+                    }
+
+                    Hint {
+                        visible: plugin.modelData.asks.length > 0
+                        text: (plugin.modelData.enabled ? qsTr("Allowed to: %1") : qsTr("Asks to: %1")).arg(plugin.modelData.asks.join("; "))
+                    }
+
+                    Hint {
+                        visible: plugin.modelData.asks.length === 0
+                        text: qsTr("Asks for nothing beyond showing its own controls.")
+                    }
+
+                    Hint {
+                        visible: plugin.modelData.needsApproval === true
+                        text: qsTr("You have not agreed to everything this plugin asks, so it is not running. Switch it on to agree to the list above.")
+                        color: Theme.text
+                    }
+
+                    Hint {
+                        visible: plugin.modelData.error.length > 0
+                        text: plugin.modelData.error
+                        color: Theme.danger
+                    }
+                }
+            }
+
+            // What plugins show in the settings, each under its name.
+            PluginWidgets {
+                Layout.fillWidth: true
+                Layout.topMargin: Theme.spacing
+                json: Plugins.settings
+                named: true
+            }
+
+            Hint {
+                visible: page.plugins.length > 0 && App.pluginsFolder.length > 0
+                text: qsTr("More plugins go in %1").arg(App.pluginsFolder)
+            }
+
+            Heading {
                 visible: Preferences.oldSettingsFound
                 text: qsTr("Coming from the Electron app")
             }
@@ -439,6 +524,85 @@ Item {
             Hint {
                 visible: Preferences.settingsFile.length > 0
                 text: qsTr("Settings are kept in %1").arg(Preferences.settingsFile)
+            }
+
+            Heading {
+                text: qsTr("Updates")
+            }
+
+            Hint {
+                visible: Updates.state === "unsupported"
+                text: qsTr("This azmusic was installed as a package, or built from source, and is updated the same way. Only the AppImage updates itself.")
+            }
+
+            ThemedSwitch {
+                id: automaticUpdates
+
+                Layout.fillWidth: true
+                leftPadding: 0
+                visible: Updates.state !== "unsupported"
+                text: qsTr("Look for a newer version when azmusic starts")
+                onToggled: Updates.chooseAutomatic(checked)
+
+                Binding {
+                    automaticUpdates.checked: Updates.automatic
+                }
+            }
+
+            Hint {
+                visible: Updates.state !== "unsupported"
+                color: Updates.state === "failed" ? Theme.danger : Theme.text
+                text: {
+                    switch (Updates.state) {
+                    case "checking":
+                        return qsTr("Looking for a newer version…");
+                    case "available":
+                        return qsTr("azmusic %1 is out.").arg(Updates.version);
+                    case "downloading":
+                        return qsTr("Fetching azmusic %1: %2%").arg(Updates.version).arg(Math.round(Updates.progress * 100));
+                    case "ready":
+                        return qsTr("azmusic %1 is in place and runs from the next start.").arg(Updates.version);
+                    case "failed":
+                        return Updates.problem;
+                    default:
+                        return Updates.checked ? qsTr("This is the newest version.") : qsTr("Nothing has looked for a newer version since azmusic started.");
+                    }
+                }
+            }
+
+            Hint {
+                visible: Updates.state === "available" && Updates.notes.length > 0
+                text: qsTr("What changed: %1").arg(Updates.notes)
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                visible: Updates.state !== "unsupported"
+                spacing: Theme.spacing
+
+                PageButton {
+                    visible: Updates.state === "available"
+                    primary: true
+                    text: qsTr("Update")
+                    onClicked: Updates.install()
+                }
+
+                PageButton {
+                    visible: Updates.state === "ready"
+                    primary: true
+                    text: qsTr("Restart now")
+                    onClicked: Updates.restart()
+                }
+
+                PageButton {
+                    visible: Updates.state === "idle" || Updates.state === "failed" || Updates.state === "available"
+                    text: qsTr("Check now")
+                    onClicked: Updates.check()
+                }
+
+                Item {
+                    Layout.fillWidth: true
+                }
             }
         }
     }

@@ -15,6 +15,8 @@ use crate::{AudioEngine, AudioError, AudioEvent, EngineState};
 struct Inner {
     state: EngineState,
     loaded: Option<StreamDescriptor>,
+    /// What plays when the loaded stream ends.
+    queued: Option<StreamDescriptor>,
     position: Duration,
     volume: f32,
     speed: f32,
@@ -64,15 +66,41 @@ impl NullEngine {
         self.lock().speed
     }
 
-    /// Pretends the loaded stream played to its end.
+    /// The URL of the stream that plays when the loaded one ends, if one
+    /// was given.
+    pub fn queued_url(&self) -> Option<String> {
+        self.lock().queued.as_ref().map(|s| s.url.clone())
+    }
+
+    /// Pretends the loaded stream played to its end. The engine goes on to
+    /// the stream given with `queue_next`, or to idle when there is none.
     pub fn finish(&self) {
-        {
+        let next = {
             let mut inner = self.lock();
-            inner.state = EngineState::Idle;
-            inner.loaded = None;
+            let next = inner.queued.take();
+            inner.position = Duration::ZERO;
+            match &next {
+                Some(next) => inner.loaded = Some(next.clone()),
+                None => {
+                    inner.state = EngineState::Idle;
+                    inner.loaded = None;
+                }
+            }
+            next
+        };
+        match next {
+            Some(next) => {
+                self.emit(AudioEvent::Advanced(next.url.clone()));
+                if let Some(duration) = next.duration {
+                    self.emit(AudioEvent::Duration(duration));
+                }
+                self.emit(AudioEvent::Position(Duration::ZERO));
+            }
+            None => {
+                self.emit(AudioEvent::Finished);
+                self.emit(AudioEvent::State(EngineState::Idle));
+            }
         }
-        self.emit(AudioEvent::Finished);
-        self.emit(AudioEvent::State(EngineState::Idle));
     }
 
     fn lock(&self) -> MutexGuard<'_, Inner> {
@@ -116,6 +144,7 @@ impl AudioEngine for NullEngine {
         {
             let mut inner = self.lock();
             inner.loaded = Some(stream.clone());
+            inner.queued = None;
             inner.position = Duration::ZERO;
             inner.state = state;
         }
@@ -139,10 +168,20 @@ impl AudioEngine for NullEngine {
         {
             let mut inner = self.lock();
             inner.loaded = None;
+            inner.queued = None;
             inner.position = Duration::ZERO;
             inner.state = EngineState::Idle;
         }
         self.emit(AudioEvent::State(EngineState::Idle));
+        Ok(())
+    }
+
+    fn queue_next(&self, stream: Option<&StreamDescriptor>) -> Result<(), AudioError> {
+        let mut inner = self.lock();
+        if stream.is_some() && inner.loaded.is_none() {
+            return Err(AudioError::NothingLoaded);
+        }
+        inner.queued = stream.cloned();
         Ok(())
     }
 
@@ -206,6 +245,36 @@ mod tests {
         }
         assert!(seen.contains(&AudioEvent::Finished));
         assert!(seen.contains(&AudioEvent::State(EngineState::Paused)));
+    }
+
+    #[test]
+    fn goes_on_to_the_stream_that_was_queued() {
+        let engine = NullEngine::new();
+        let next = StreamDescriptor::from_url("fake://t2");
+        assert_eq!(
+            engine.queue_next(Some(&next)),
+            Err(AudioError::NothingLoaded)
+        );
+
+        engine
+            .load(&StreamDescriptor::from_url("fake://t1"), true)
+            .expect("load");
+        engine.queue_next(Some(&next)).expect("queued");
+        let mut events = engine.subscribe();
+        engine.finish();
+        assert_eq!(
+            events.try_recv(),
+            Ok(AudioEvent::Advanced("fake://t2".into()))
+        );
+        assert_eq!(engine.state(), EngineState::Playing);
+        assert_eq!(engine.loaded_url().as_deref(), Some("fake://t2"));
+        assert_eq!(engine.queued_url(), None);
+
+        // Taken back, or dropped by a load, the stream just ends.
+        engine.queue_next(Some(&next)).expect("queued");
+        engine.queue_next(None).expect("taken back");
+        engine.finish();
+        assert_eq!(engine.state(), EngineState::Idle);
     }
 
     #[test]

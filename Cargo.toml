@@ -1,6 +1,9 @@
 [workspace]
 resolver = "3"
 members = ["crates/*"]
+# The first-party plugins are their own workspace: they build for
+# wasm32-wasip2, with a release profile tuned for size.
+exclude = ["plugins"]
 
 [workspace.package]
 version = "0.1.0-alpha.0"
@@ -19,6 +22,7 @@ azmusic-audio = { path = "crates/azmusic-audio" }
 azmusic-core = { path = "crates/azmusic-core" }
 azmusic-theme = { path = "crates/azmusic-theme" }
 azmusic-plugin-api = { path = "crates/azmusic-plugin-api" }
+azmusic-plugin-host = { path = "crates/azmusic-plugin-host" }
 azmusic-integrations = { path = "crates/azmusic-integrations" }
 azmusic-ui-qt = { path = "crates/azmusic-ui-qt" }
 
@@ -30,14 +34,32 @@ async-trait = "0.1"
 ksni = "0.3"
 # MPRIS over D-Bus, on the application's own Tokio runtime.
 mpris-server = { version = "0.11", features = ["tokio"] }
+# Version order, for the updater.
+semver = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# Checksums of a downloaded update. Pure Rust.
+sha2 = "0.10"
 thiserror = "2"
 tokio = { version = "1", default-features = false }
 toml = "1"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "env-filter"] }
 url = "2"
+# Guest bindings for the plugin API, used by azmusic-plugin-sdk only.
+wit-bindgen = "0.64"
+# The plugin runtime, used by azmusic-plugin-host only. Kept on wasmtime's
+# newest long-term support line (every twelfth major: 24, 36, 48; the next
+# is 60), which gets security fixes for two years: see decision record 5.
+# Cranelift compiles a plugin when it is loaded; nothing else that is on by
+# default is wanted.
+wasmtime = { version = "48", default-features = false, features = ["runtime", "cranelift", "component-model", "parallel-compilation", "std"] }
+# WASI for plugins, which are built for wasm32-wasip2. The host gives them a
+# context with nothing in it: no files, no environment, no network.
+wasmtime-wasi = { version = "48", default-features = false, features = ["p2"] }
+# HTTPS for plugins, through the same system OpenSSL as ytmapi-rs. Never
+# rustls, and no cookie store.
+reqwest = { version = "0.13", default-features = false, features = ["native-tls", "http2"] }
 # D-Bus, for single instance. The same version mpris-server builds on.
 zbus = { version = "6", features = ["tokio"] }
 

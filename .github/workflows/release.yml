@@ -58,9 +58,12 @@ jobs:
           cargo cyclonedx --format json --manifest-path crates/azmusic/Cargo.toml
           cp crates/azmusic/azmusic.cdx.json "dist/azmusic-${TAG#v}.cdx.json"
 
+      # The AppImage's own updater reads this file and looks for the line
+      # naming `azmusic-<version>-<arch>.AppImage`; keep both as they are.
+      # See crates/azmusic-integrations/src/updater.rs.
       - name: Checksums
         working-directory: dist
-        run: sha256sum -- *.AppImage *.cdx.json > SHA256SUMS
+        run: sha256sum -- *.AppImage *.AppImage.zsync *.cdx.json > SHA256SUMS
 
       # Attestations for private repositories need a GitHub Enterprise plan.
       - name: Build provenance
@@ -78,4 +81,4 @@ jobs:
           case "${TAG}" in
             *-*) flags+=(--prerelease) ;;
           esac
-          gh release create "${TAG}" "${flags[@]}" -- dist/*.AppImage dist/*.cdx.json dist/SHA256SUMS
+          gh release create "${TAG}" "${flags[@]}" -- dist/*.AppImage dist/*.AppImage.zsync dist/*.cdx.json dist/SHA256SUMS

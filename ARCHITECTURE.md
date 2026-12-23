@@ -38,8 +38,9 @@ azmusic (binary)
  └─► ...                      ├─► azmusic-audio ────► azmusic-provider
                               └─► azmusic-provider ─► azmusic-model
 azmusic-provider-ytmusic ─► azmusic-provider
-azmusic-plugin-host ─► azmusic-plugin-api
+azmusic-plugin-host ─► azmusic-plugin-api, azmusic-core
 azmusic-plugin-sdk ──► azmusic-plugin-api
+plugins/ (a workspace of its own, built for WebAssembly) ─► azmusic-plugin-sdk
 ```
 
 | Crate | What it is for | Knows about |
@@ -51,9 +52,9 @@ azmusic-plugin-sdk ──► azmusic-plugin-api
 | `azmusic-core` | The `App` API, the queue, player state, settings | model, provider, audio |
 | `azmusic-theme` | Design tokens, theme files, the built-in themes, and turning a desktop's colours (a `.colors` scheme, Qt's palette, the portal's settings) into a theme | Nothing else |
 | `azmusic-plugin-api` | The plugin API as a WIT file | Nothing else |
-| `azmusic-plugin-host` | Plugin manifests and permissions; the WebAssembly runtime from milestone 5 | plugin-api |
-| `azmusic-plugin-sdk` | Helpers for plugin authors | plugin-api |
-| `azmusic-integrations` | Deep links, Discord, MPRIS, tray, shortcuts, the desktop keyring, file chooser and appearance settings | core, provider (for `SecretStore`) |
+| `azmusic-plugin-host` | Finds plugins, reads their manifests, and runs the ones switched on as WebAssembly components (wasmtime), each shut in with only what its manifest asks for. A client of the `App`; only the binary depends on it | plugin-api, core |
+| `azmusic-plugin-sdk` | What a plugin written in Rust is built on: a `Plugin` trait, `export!`, and the host's functions as modules | plugin-api |
+| `azmusic-integrations` | Deep links, Discord, MPRIS, tray, shortcuts, the desktop keyring, file chooser, appearance settings and the AppImage's updater | core, provider (for `SecretStore`) |
 | `azmusic-ui-qt` | The interface. QML files and the Rust types QML can see | theme, core, model, integrations (for the desktop's file chooser and appearance settings) |
 | `azmusic` | The executable: command line, logging, wiring | everything |
 
@@ -103,6 +104,9 @@ cheap.
 - The core runs on a Tokio runtime. Provider calls and the stream resolver
   are async and run there.
 - The audio engine has its own threads and reports through a channel.
+- Each running plugin has a thread of its own, which is the only place
+  its code runs. The plugin host feeds it one call at a time and a
+  plugin that is busy misses position updates rather than queueing them.
 - Results come back to the interface by queuing a closure onto the Qt
   thread. Nothing else crosses the boundary. `search.rs` and `player.rs`
   in `azmusic-ui-qt` are the two places this happens, and the pattern to
@@ -118,6 +122,8 @@ cheap.
 | Add a music service | A new crate implementing `Provider`; run the conformance suite |
 | Add a colour or size the interface can use | A token in `azmusic-theme` (and in every file in `themes/`), then `ThemeTokens` in `theme.rs` (QML sees it as `Theme`) |
 | Add a built-in theme | A file in `themes/` and its id in `azmusic-theme`'s `library.rs` |
-| Let plugins do something new | The WIT file in `azmusic-plugin-api`, then the host |
+| Let plugins do something new | The WIT file in `azmusic-plugin-api`, then the host (`runtime.rs`) and the SDK |
+| Let plugins draw something new | A widget in the WIT file, the host's mapping, `PluginWidget` in the core, then `extensions.rs` and `PluginWidgets.qml` |
+| Ship another plugin with azmusic | A crate in `plugins/`, and its id where `packaging/build-plugins.sh` is called |
 | Add a setting | `azmusic-core::settings`; give it a default. A `Command` changes it, and `Preferences` (or `Theme`) and `SettingsPage.qml` show it |
 | Add a desktop integration | A module in `azmusic-integrations` that listens to `App` events |

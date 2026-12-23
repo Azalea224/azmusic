@@ -1,20 +1,11 @@
 # The manifest
 
 `plugin.toml` tells azmusic what a plugin is and what it may use. It is read
-before any of the plugin's code runs.
+before any of the plugin's code runs. This is the one of the Lyrics Overlay
+plugin that ships with azmusic:
 
 ```toml
-id = "lyrics-overlay"
-name = "Lyrics Overlay"
-version = "1.0.0"
-description = "Synced lyrics from LRCLIB and NetEase."
-kind = "background"
-api = "0.1"
-provides = ["lyrics"]
-
-[permissions]
-network = ["lrclib.net"]
-player = true
+{{#include ../../../plugins/lyrics-overlay/plugin.toml}}
 ```
 
 ## Keys
@@ -25,10 +16,10 @@ player = true
 | `name` | yes | Shown in Settings |
 | `version` | yes | The plugin's own version |
 | `description` | no | One line shown under the name |
-| `kind` | yes | `background` or `provider` |
+| `kind` | yes | `background`. `provider`, for a plugin that adds a music service, is reserved: such a plugin is not run yet |
 | `api` | yes | The plugin API version it was built for, as `major.minor` |
 | `component` | no | The WebAssembly file. Defaults to `plugin.wasm` |
-| `provides` | no | Extra roles. `lyrics` makes the plugin a lyrics source |
+| `provides` | no | Reserved for extra roles. Nothing in API 0.1 asks a plugin for anything through it, so leave it out: a lyrics plugin shows its lines with the `overlay` slot |
 
 ## `[permissions]`
 
@@ -37,8 +28,18 @@ Everything is off unless listed.
 | Key | Meaning |
 |---|---|
 | `network` | Hosts the plugin may send HTTPS requests to. Bare host names only: `"lrclib.net"`, not a URL |
-| `player` | May read what is playing |
-| `player_control` | May control playback |
+| `player` | May read what is playing, and is told when the player changes and where playback is |
+| `player_control` | May control playback: play, pause, skip, seek, volume, speed |
+
+A plugin that uses something it has no permission for is not stopped, and
+the call does not fail: without `player` it is told that nothing is
+playing, without `player_control` the controls do nothing, and a request
+to a host that is not listed comes back as `not-allowed`. Each is noted in
+the log once.
+
+Requests go over HTTPS only, to the standard port, and redirects are not
+followed. A subdomain is a different host: `"api.example.org"` has to be
+listed as such.
 
 Users see these before enabling a plugin. An update that asks for more
 permissions has to be approved again.

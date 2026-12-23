@@ -1,0 +1,181 @@
+// SPDX-FileCopyrightText: 2026 Azalea224 and azmusic contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// The volume: a slider, and the same as a percentage that can be typed.
+//
+// The percentage is the finer of the two. A wheel notch anywhere over the
+// control is two of them, or one with Shift held; the arrow keys move the
+// slider by one; and typing a number sets it outright.
+import QtQuick
+import QtQuick.Controls.Basic
+import QtQuick.Layouts
+import io.github.azalea224.azmusic
+
+RowLayout {
+    id: control
+
+    // Whether there is room for the slider, and for the loudspeaker. With
+    // neither, the percentage is still there to turn the wheel over and
+    // to type into.
+    property bool showSlider: true
+    property bool showIcon: true
+
+    // Gives the keyboard to the slider, or to nothing when it is hidden.
+    function leaveField() {
+        if (slider.visible)
+            slider.forceActiveFocus();
+        else
+            field.focus = false;
+    }
+
+    // How far one notch of a mouse wheel moves the volume, in percent,
+    // and how far with Shift held.
+    property real notch: 2
+    property real fineNotch: 1
+
+    // How far the fingers travel on a touchpad for one percent.
+    property real touchpadTravel: 12
+
+    // Movement that has not yet added up to a whole percent: a wheel that
+    // reports parts of a notch, or fingers on a touchpad.
+    property real pending: 0
+
+    // Moves the volume by a number of percent, which need not be whole.
+    function turn(percent) {
+        control.pending += percent;
+        const whole = control.pending > 0 ? Math.floor(control.pending) : Math.ceil(control.pending);
+        if (whole === 0)
+            return;
+        control.pending -= whole;
+        Player.changeVolumePercent(Player.volumePercent + whole);
+    }
+
+    spacing: Theme.spacing
+
+    // A wheel is told from a touchpad by the scroll phase, as in
+    // WheelScroll: under Wayland a wheel notch carries a distance in
+    // pixels too.
+    WheelHandler {
+        target: null
+        orientation: Qt.Vertical
+        acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+
+        onWheel: event => {
+            const fine = (event.modifiers & Qt.ShiftModifier) !== 0;
+            switch (event.phase) {
+            case Qt.NoScrollPhase:
+                control.turn(event.angleDelta.y / 120 * (fine ? control.fineNotch : control.notch));
+                break;
+            case Qt.ScrollBegin:
+            case Qt.ScrollEnd:
+                control.pending = 0;
+                break;
+            default:
+                // An update. A touchpad that gives no distance in pixels
+                // gives an angle, eight to the pixel.
+                const travel = event.pixelDelta.y !== 0 ? event.pixelDelta.y : event.angleDelta.y / 8;
+                control.turn(travel / control.touchpadTravel / (fine ? 2 : 1));
+            }
+        }
+    }
+
+    TransportIcon {
+        Layout.preferredWidth: Theme.baseSize * 2
+        Layout.preferredHeight: Theme.baseSize * 2
+        visible: control.showIcon
+        glyph: "volume"
+        ink: Theme.textMuted
+    }
+
+    ThemedSlider {
+        id: slider
+
+        Layout.preferredWidth: Theme.baseSize * 6
+        visible: control.showSlider
+        from: 0
+        to: 1
+        // Left and Right move it by one percent; so do Up and Down,
+        // which a slider lying flat does not take by itself.
+        stepSize: 0.01
+        Keys.onUpPressed: Player.changeVolumePercent(Player.volumePercent + 1)
+        Keys.onDownPressed: Player.changeVolumePercent(Player.volumePercent - 1)
+        // The wheel is handled above, for the whole control.
+        wheelEnabled: false
+        Accessible.name: qsTr("Volume")
+        onMoved: Player.changeVolumePercent(slider.value * 100)
+
+        // Follow the player, except while the user is dragging.
+        Binding {
+            slider.value: Player.volumePercent / 100
+            when: !slider.pressed
+        }
+    }
+
+    // The percentage. Pressing it selects the number, to type another.
+    TextInput {
+        id: field
+
+        // Set when Escape leaves the field, so that what was typed is
+        // dropped rather than used.
+        property bool dropped: false
+
+        function use() {
+            const digits = field.text.replace(/[^0-9]/g, "");
+            if (!field.dropped && digits.length > 0)
+                Player.changeVolumePercent(parseInt(digits, 10));
+            field.dropped = false;
+        }
+
+        Layout.preferredWidth: widest.advanceWidth + Theme.spacing
+        horizontalAlignment: Text.AlignRight
+        color: field.activeFocus ? Theme.text : Theme.textMuted
+        font.pixelSize: Theme.baseSize * 0.85
+        selectByMouse: true
+        selectionColor: Theme.accent
+        selectedTextColor: Theme.accentText
+        inputMethodHints: Qt.ImhDigitsOnly
+        maximumLength: 4
+        activeFocusOnTab: true
+        Accessible.role: Accessible.EditableText
+        Accessible.name: qsTr("Volume, as a percentage")
+
+        // Follow the player, except while the user is typing.
+        Binding {
+            field.text: qsTr("%1%").arg(Player.volumePercent)
+            when: !field.activeFocus
+            restoreMode: Binding.RestoreNone
+        }
+
+        onActiveFocusChanged: {
+            if (field.activeFocus)
+                field.selectAll();
+        }
+        onEditingFinished: field.use()
+        // Leaving the field is what uses the number, or drops it.
+        onAccepted: control.leaveField()
+        Keys.onEscapePressed: {
+            field.dropped = true;
+            control.leaveField();
+        }
+
+        TextMetrics {
+            id: widest
+
+            font: field.font
+            text: qsTr("%1%").arg(100)
+        }
+
+        HoverHandler {
+            cursorShape: Qt.IBeamCursor
+        }
+
+        Rectangle {
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.top: parent.bottom
+            height: 1
+            visible: field.activeFocus
+            color: Theme.accent
+        }
+    }
+}

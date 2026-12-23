@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // The bar along the bottom: what is playing, the transport buttons, the
-// position slider, the volume and the way to the queue.
+// position slider, the speed, the volume, and the ways to the mini player
+// and the queue.
 
 import QtQuick
 import QtQuick.Controls.Basic
@@ -17,6 +18,9 @@ Rectangle {
 
     // Sent when the user presses the queue button.
     signal queueToggled
+
+    // Sent when the user asks for the mini player.
+    signal miniRequested
 
     // Sent when the user asks for the album or the artist of what is
     // playing: `kind` and `id` are what `PageModel.open` takes.
@@ -236,61 +240,80 @@ Rectangle {
                 }
             }
 
-            // Speed, shown only when it is not normal; volume; the queue.
+            // What plugins show in the player bar: a switch for the
+            // lyrics, a sleep timer that is running.
+            PluginWidgets {
+                json: Plugins.playerBar
+                inRow: true
+            }
+
+            // Speed, volume, the mini player and the queue.
             RowLayout {
                 spacing: Theme.spacing
 
                 Button {
                     id: speed
 
-                    visible: Math.abs(Player.speed - 1) > 0.001
+                    readonly property bool changed: Math.abs(Player.speed - 1) > 0.001
+
                     implicitHeight: Theme.baseSize * 2
+                    implicitWidth: Math.max(implicitContentWidth + leftPadding + rightPadding, Theme.baseSize * 2.6)
                     leftPadding: Theme.spacing
                     rightPadding: Theme.spacing
-                    // The multiplication sign, as in "1.25 times".
-                    text: qsTr("%L1\u00d7").arg(Player.speed)
-                    Accessible.name: qsTr("Playback speed %L1. Press to go back to normal speed").arg(Player.speed)
-                    onClicked: Player.resetSpeed()
+                    text: speedMenu.written(Player.speed)
+                    Accessible.name: qsTr("Playback speed: %1").arg(speed.text)
+                    ToolTip.visible: hovered && !speedMenu.visible
+                    ToolTip.delay: 600
+                    ToolTip.text: qsTr("Playback speed")
+                    onClicked: {
+                        if (speedMenu.visible)
+                            speedMenu.close();
+                        else
+                            speedMenu.open();
+                    }
 
+                    // Drawn in the accent colour, and heavier, while the
+                    // speed is not the normal one.
                     contentItem: Label {
                         text: speed.text
-                        color: Theme.accent
+                        color: speed.changed ? Theme.accent : Theme.textMuted
                         font.pixelSize: Theme.baseSize * 0.85
+                        font.weight: speed.changed ? Font.DemiBold : Font.Normal
                         horizontalAlignment: Text.AlignHCenter
                         verticalAlignment: Text.AlignVCenter
                     }
 
                     background: Rectangle {
                         radius: Theme.radius
-                        color: speed.down || speed.hovered ? Theme.surfaceRaised : "transparent"
+                        color: speed.down || speed.hovered || speedMenu.visible ? Theme.surfaceRaised : "transparent"
                         border.width: speed.visualFocus ? 2 : 1
                         border.color: speed.visualFocus ? Theme.text : Theme.border
                     }
-                }
 
-                TransportIcon {
-                    Layout.preferredWidth: Theme.baseSize * 2
-                    Layout.preferredHeight: Theme.baseSize * 2
-                    glyph: "volume"
-                    ink: Theme.textMuted
-                }
+                    // Opens upwards: the bar is at the bottom of the window.
+                    SpeedMenu {
+                        id: speedMenu
 
-                ThemedSlider {
-                    id: volume
-
-                    Layout.preferredWidth: Theme.baseSize * 6.5
-                    from: 0
-                    to: 1
-                    stepSize: 0.05
-                    wheelEnabled: true
-                    Accessible.name: qsTr("Volume")
-                    onMoved: Player.changeVolume(value)
-
-                    // Follow the player, except while the user is dragging.
-                    Binding {
-                        volume.value: Player.volume
-                        when: !volume.pressed
+                        x: speed.width - width
+                        y: -height - Theme.spacing / 2
                     }
+                }
+
+                // In a narrow window the slider goes first, then the
+                // loudspeaker: the percentage does everything they do.
+                VolumeControl {
+                    showSlider: bar.width >= Theme.baseSize * 66
+                    showIcon: bar.width >= Theme.baseSize * 54
+                }
+
+                TransportButton {
+                    glyph: "mini"
+                    subtle: true
+                    onClicked: bar.miniRequested()
+                    Accessible.name: qsTr("Mini player")
+                    ToolTip.visible: hovered
+                    ToolTip.delay: 600
+                    ToolTip.text: qsTr("Mini player (Ctrl+M)")
                 }
 
                 TransportButton {

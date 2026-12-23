@@ -1,0 +1,33 @@
+# The first-party plugins. This is its own workspace, apart from the one at
+# the root of the repository: everything here is built for wasm32-wasip2
+# (see .cargo/config.toml) and tuned for a small file.
+
+[workspace]
+resolver = "3"
+members = ["example", "lyrics-overlay", "sleep-timer"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+repository = "https://github.com/Azalea224/azmusic"
+authors = ["Azalea224 and azmusic contributors"]
+publish = false
+
+[workspace.dependencies]
+azmusic-plugin-sdk = { path = "../crates/azmusic-plugin-sdk" }
+serde_json = "1"
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+unwrap_used = "warn"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"

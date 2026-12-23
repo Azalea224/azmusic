@@ -1,8 +1,8 @@
 # 7. GPL-3.0-or-later
 
 **Status:** Accepted, December 2026. Decided by the project owner.
-The plugin permission below is **proposed** and awaits the owner's
-confirmation.
+The plugin permission below was proposed with this record and **accepted
+by the owner on 23 December 2026**: see the amendment at the end.
 
 ## Context
 
@@ -47,3 +47,32 @@ before the first outside contribution is merged.
   LLVM exception) and MIT, Apache-2.0 and MPL-2.0 crates are all compatible.
 - Without a contributor licence agreement, the licence cannot be changed
   again without every contributor's consent. That is intended.
+
+## Amendment, December 2026: the plugin permission is accepted
+
+The owner accepted the permission proposed above on 23 December 2026,
+while still the only copyright holder. Its text is in `LICENSE-PLUGINS.md`
+at the top of the repository, worded as it is above, and the README's
+licence section points to it.
+
+The permission speaks of plugins that *interact* with azmusic through
+the API. A plugin written in Rust also *contains* a part of azmusic: it
+is built with `azmusic-plugin-sdk` and with bindings made from the WIT
+file in `azmusic-plugin-api`. Had those stayed GPL-3.0-or-later, the
+permission might not have reached a plugin built with the SDK. So on the
+same day the owner put **those two crates under `MIT OR Apache-2.0`**,
+the pair most Rust libraries use, in preference to widening the
+permission's wording. Everything else stays GPL-3.0-or-later.
+
+What follows from that:
+
+- A contribution to either crate, or to the example plugin, is accepted
+  under `MIT OR Apache-2.0`, and new files there carry that in their
+  header.
+- Code may move from those crates into the rest of azmusic, not the
+  other way: nothing GPL may be copied into them, and neither may depend
+  on a GPL crate of the workspace.
+- The example plugin the guide builds (`plugins/example`) is under
+  `MIT OR Apache-2.0` too, decided the same day: it is there to be
+  copied from. The plugins that ship with azmusic (`lyrics-overlay`,
+  `sleep-timer`) stay GPL-3.0-or-later.

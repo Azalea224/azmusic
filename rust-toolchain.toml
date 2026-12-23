@@ -1,6 +1,8 @@
 # azmusic builds with the current stable Rust. With rustup, this file also
-# makes sure rustfmt and clippy are there. Distribution packages of Rust
+# makes sure rustfmt, clippy and the WebAssembly target are there. Distribution packages of Rust
 # (Arch's `rust`, for one) ignore this file, which is fine: they are stable.
 [toolchain]
 channel = "stable"
 components = ["rustfmt", "clippy"]
+# What the plugins are built for (plugins/, and the plugin host's tests).
+targets = ["wasm32-wasip2"]

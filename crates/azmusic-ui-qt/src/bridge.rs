@@ -35,7 +35,8 @@ pub mod qobject {
         ///
         /// `trayPresent` says whether a tray icon is on show, which is what
         /// makes hiding the window safe. `closeToTray` and `startMinimized`
-        /// are the user's settings of those names.
+        /// are the user's settings of those names. `pluginsFolder` is
+        /// where the user puts plugins, or empty when there is nowhere.
         #[qobject]
         #[qml_element = "App"]
         #[qml_singleton]
@@ -45,6 +46,7 @@ pub mod qobject {
         #[qproperty(bool, tray_present, cxx_name = "trayPresent")]
         #[qproperty(bool, close_to_tray, cxx_name = "closeToTray")]
         #[qproperty(bool, start_minimized, cxx_name = "startMinimized")]
+        #[qproperty(QString, plugins_folder, cxx_name = "pluginsFolder")]
         type AppInfo = super::AppInfoRust;
 
         /// Another part of the application, such as MPRIS, asked for the
@@ -94,6 +96,7 @@ pub struct AppInfoRust {
     tray_present: bool,
     close_to_tray: bool,
     start_minimized: bool,
+    plugins_folder: QString,
 }
 
 impl Default for AppInfoRust {
@@ -111,6 +114,10 @@ impl Default for AppInfoRust {
             close_to_tray: general.minimize_to_tray,
             // A start-up check has to see the window.
             start_minimized: general.start_minimized && !quit_after_start,
+            plugins_folder: context::get()
+                .and_then(|context| context.plugins_folder.as_deref())
+                .map(|folder| QString::from(folder.to_string_lossy().as_ref()))
+                .unwrap_or_default(),
         }
     }
 }
@@ -137,7 +144,11 @@ impl cxx_qt::Initialize for qobject::AppInfo {
                     Ok(Event::ShowSettingsRequested) => {
                         qt_thread.queue(|app| app.settings_requested())
                     }
-                    Ok(Event::QuitRequested) => qt_thread.queue(|app| app.quit_requested()),
+                    // A restart closes the window as a quit does; the binary
+                    // is what starts azmusic again.
+                    Ok(Event::QuitRequested | Event::RestartRequested) => {
+                        qt_thread.queue(|app| app.quit_requested())
+                    }
                     Ok(Event::OpenPageRequested(page)) => {
                         let (kind, id) = match page {
                             PageRef::Album(id) => ("album", id.to_string()),

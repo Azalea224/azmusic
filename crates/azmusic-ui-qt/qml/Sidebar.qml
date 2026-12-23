@@ -16,6 +16,10 @@ Rectangle {
     // or "settings".
     property string page: "home"
 
+    // The name of the plugin that has something to show over the pages,
+    // or nothing when none has. `page` is "overlay" while it is on show.
+    property string overlayName: ""
+
     // Sent when the user picks a page.
     signal pageRequested(string name)
     // Sent when the user asks to sign in.
@@ -123,8 +127,51 @@ Rectangle {
             text: qsTr("Queue")
         }
 
-        Item {
+        // What a plugin shows over the pages, lyrics for one, while it
+        // shows anything: the way back to it from a page.
+        PageEntry {
+            name: "overlay"
+            text: sidebar.overlayName
+            visible: sidebar.overlayName.length > 0
+        }
+
+        // What plugins show here, each under its name, in the room left
+        // between the pages and the account. It scrolls when plugins ask
+        // for more than that, so the entries under it stay in reach.
+        Flickable {
+            id: pluginPanel
+
+            Layout.fillWidth: true
             Layout.fillHeight: true
+            Layout.topMargin: Theme.spacing
+            contentWidth: width
+            contentHeight: pluginWidgets.implicitHeight
+            clip: true
+            boundsBehavior: Flickable.StopAtBounds
+            interactive: contentHeight > height
+
+            ScrollBar.vertical: ScrollBar {
+                policy: ScrollBar.AsNeeded
+            }
+
+            WheelScroll {
+                view: pluginPanel
+            }
+
+            PluginWidgets {
+                id: pluginWidgets
+
+                width: pluginPanel.width
+                json: Plugins.sidebar
+                named: true
+            }
+        }
+
+        // A newer azmusic is out, or in place and waiting for a restart.
+        WideButton {
+            visible: Updates.state === "available" || Updates.state === "ready"
+            text: Updates.state === "ready" ? qsTr("Restart to update") : qsTr("Update to %1").arg(Updates.version)
+            onClicked: sidebar.pageRequested("settings")
         }
 
         // Who is signed in. Left out for a service without accounts.

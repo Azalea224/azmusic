@@ -7,8 +7,8 @@ commit, and Dependabot keeps the pins current.
 
 | File | Runs on | Does |
 |---|---|---|
-| `ci.yml` | Pull requests, pushes to `main` | Formatting, Clippy, tests, QML lint, a start-up check of the interface, dependency licences and advisories, spelling, licence headers, workflow lint, docs build |
-| `build-appimage.yml` | Called by the two below; can be run by hand | Builds the AppImage for x86_64 and, optionally, aarch64, and checks that it starts |
+| `ci.yml` | Pull requests, pushes to `main` | Formatting, Clippy, tests, the plugins (lint, tests and a WebAssembly build), QML lint, a start-up check of the interface, dependency licences and advisories, spelling, licence headers, workflow lint, docs build |
+| `build-appimage.yml` | Called by the two below; can be run by hand | Builds the AppImage for x86_64 and, optionally, aarch64, with the plugins it carries and its `.zsync` file, and checks that it starts |
 | `release-plz.yml` | Pushes to `main` | Keeps the release pull request up to date; tags when it is merged |
 | `release.yml` | Tags `v*` | Builds the AppImages; creates a draft release with checksums, a bill of materials and, on a public repository, build provenance |
 | `nightly.yml` | Every night | Builds `main` if it changed and replaces the `nightly` pre-release |

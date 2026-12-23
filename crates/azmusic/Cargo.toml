@@ -15,6 +15,8 @@ workspace = true
 azmusic-audio = { workspace = true, features = ["mpv"] }
 azmusic-core.workspace = true
 azmusic-integrations.workspace = true
+# Runs plugins. The only crate that brings in the WebAssembly runtime.
+azmusic-plugin-host.workspace = true
 # `testkit` provides the made-up catalogue behind `--demo`.
 azmusic-provider = { workspace = true, features = ["testkit"] }
 azmusic-provider-ytmusic.workspace = true

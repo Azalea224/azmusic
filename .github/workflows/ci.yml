@@ -33,11 +33,17 @@ jobs:
         with:
           persist-credentials: false
 
+      # The WebAssembly target is for the plugins, and for the plugin
+      # host's tests, which build a plugin of their own to run.
       - name: Install stable Rust
-        run: rustup toolchain install
+        run: |
+          rustup toolchain install
+          rustup target add wasm32-wasip2
 
       - name: Check formatting
-        run: cargo fmt --all --check
+        run: |
+          cargo fmt --all --check
+          cd plugins && cargo fmt --all --check
 
       - name: Install libmpv
         run: sudo apt-get update && sudo apt-get install --yes --no-install-recommends libmpv-dev
@@ -60,11 +66,22 @@ jobs:
       - name: Build
         run: cargo build --workspace --locked
 
+      # Without the variable the plugin host's tests pass over a missing
+      # WebAssembly target instead of failing.
       - name: Test
+        env:
+          AZMUSIC_REQUIRE_PLUGINS: "1"
         run: cargo nextest run --workspace --locked
 
       - name: Doc tests
         run: cargo test --workspace --doc --locked
+
+      - name: Lint, test and build the plugins
+        run: |
+          cd plugins
+          cargo clippy --all-targets --locked -- -D warnings
+          cargo test --locked --target "$(rustc -vV | sed -n 's/host: //p')"
+          ../packaging/build-plugins.sh
 
       - name: Lint QML
         run: qmllint -I target/cxxqt/qml_modules crates/azmusic-ui-qt/qml/*.qml
@@ -92,8 +109,12 @@ jobs:
         with:
           tool: cargo-deny,typos,mdbook,zizmor
 
+      # The plugins are a workspace of their own, and what they depend on
+      # ships inside them.
       - name: Dependency licences, advisories and sources
-        run: cargo deny check
+        run: |
+          cargo deny check
+          cd plugins && cargo deny check
 
       - name: Spelling
         run: typos

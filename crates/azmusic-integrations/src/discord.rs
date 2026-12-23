@@ -4,7 +4,7 @@
 //! Discord Rich Presence: what to show.
 //!
 //! This module decides the content of the presence. Sending it to Discord
-//! (over the desktop client's socket, or to arRPC) is added in milestone 6
+//! (over the desktop client's socket, or to arRPC) is added in milestone 9
 //! and will use the constants defined here.
 
 use std::time::Duration;

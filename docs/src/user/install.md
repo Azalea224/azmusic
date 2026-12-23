@@ -1,6 +1,6 @@
 # Installing
 
-> **Status:** no release exists yet. Packages are published from milestone 7.
+> **Status:** no release exists yet. The first, `v0.2.0`, comes with milestone 6.
 > Until then, [build from source](../contributing/index.md).
 
 ## AppImage
@@ -19,6 +19,15 @@ on your system, or it will offer to download it on first start. yt-dlp in
 turn needs a JavaScript runtime for YouTube; [Deno](https://deno.com) is
 the one it looks for by default.
 
+Keep the AppImage somewhere you own, such as `~/Applications`. It can then
+[update itself](updating.md): it tells you when a newer release is out and
+replaces its own file when you ask it to. Each release also lists
+`SHA256SUMS` for checking a download by hand:
+
+```bash
+sha256sum --check --ignore-missing SHA256SUMS
+```
+
 ## Arch Linux
 
 Until there is a release, build from a checkout. With the fish shell:
@@ -35,7 +44,9 @@ launcher entry. `./install.fish --uninstall` removes it again, and
 `./install.fish --help` lists the options.
 
 To have pacman manage it instead, build the development package. It tracks
-the latest commit and replaces itself with `azmusic` once releases exist:
+the latest commit and replaces itself with `azmusic` once releases exist.
+A package is updated by pacman or by building it again, never by azmusic
+itself:
 
 ```bash
 cd azmusic/packaging/arch/azmusic-git

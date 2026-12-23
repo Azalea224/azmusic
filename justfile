@@ -36,7 +36,9 @@ smoke:
     AZMUSIC_QUIT_AFTER_START=1 QT_QPA_PLATFORM=offscreen timeout 60 target/debug/azmusic
     AZMUSIC_QUIT_AFTER_START=1 QT_QPA_PLATFORM=offscreen timeout 60 target/debug/azmusic --demo
 
-# All tests.
+# All tests. The plugin host's tests build a plugin to run, which needs
+# the WebAssembly target (rustup target add wasm32-wasip2); without it
+# they are passed over, unless AZMUSIC_REQUIRE_PLUGINS=1 says to fail.
 test:
     cargo test --workspace
 
@@ -63,3 +65,17 @@ docs:
 # Serve the documentation site with live reload.
 docs-serve:
     mdbook serve docs --open
+
+# Build the first-party plugins into target/plugins/<id>/, each a folder
+# with plugin.toml and plugin.wasm, as azmusic loads them. Needs the
+# WebAssembly target: rustup target add wasm32-wasip2. To run a development
+# build with them: AZMUSIC_PLUGINS=$PWD/target/plugins just run
+plugins:
+    packaging/build-plugins.sh
+
+# Format, lint and test the plugins themselves. Needs the WebAssembly
+# target, as `plugins` does.
+check-plugins:
+    cd plugins && cargo fmt --all --check
+    cd plugins && cargo clippy --all-targets --locked -- -D warnings
+    cd plugins && cargo test --locked --target {{ `rustc -vV | sed -n 's/host: //p'` }}

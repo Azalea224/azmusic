@@ -53,6 +53,27 @@ Options considered:
 - The `provider` world is drafted only after the YouTube Music provider has
   proven the Rust trait it must mirror.
 
+## Amendment, December 2026: the API after 1.0, and what ships switched on
+
+Decided by the owner on 23 December 2026.
+
+- **The plugin API stays `0.x` after azmusic 1.0**, as the consequences
+  above already say, and while it does a change to it is **not a breaking
+  change of azmusic**. A plugin built for API `0.1` does not load on a
+  host that speaks `0.2`, and azmusic's own version does not go to 2.0
+  because of it. The maintainer handbook's rule that "a plugin that
+  worked stops loading" is breaking holds from API 1.0 on.
+- **Snapshots of released API versions are kept from API 1.0 on.** The
+  decision above promised them for "each released API version"; for the
+  `0.x` drafts there are none, and an older plugin is rebuilt.
+- **The API is frozen when third-party plugins exist to learn from.** No
+  date and no count is set.
+- **The plugins that ship with azmusic are off until the user switches
+  them on**, like any other, so that switching a plugin on stays the one
+  moment its permissions are agreed to. The Electron app had its lyrics
+  plugin on from the start; azmusic offers its own with one click
+  instead, in the settings and where the lyrics would be.
+
 ## Amendment, December 2026: files, signing and untrusted plugins
 
 The decision above gives plugins no filesystem access at all. Planning what

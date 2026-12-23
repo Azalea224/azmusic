@@ -3,7 +3,7 @@
 | Folder | What it holds |
 |---|---|
 | `linux/` | The desktop entry, AppStream metadata and icon every package installs |
-| `appimage/` | `build.sh`, which turns a release build into an AppImage |
+| `appimage/` | `build.sh`, which turns a release build into an AppImage and, with `zsyncmake` installed, the `.zsync` file other update tools read |
 | `arch/azmusic/` | The Arch `PKGBUILD` for tagged releases |
 | `arch/azmusic-git/` | The Arch `PKGBUILD` that builds the latest commit. Its twin: keep the two in step |
 

@@ -12,7 +12,22 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+azmusic-core.workspace = true
+azmusic-model.workspace = true
 azmusic-plugin-api.workspace = true
+reqwest.workspace = true
 serde.workspace = true
+serde_json.workspace = true
 thiserror.workspace = true
+tokio = { workspace = true, features = ["macros", "sync", "rt", "time"] }
 toml.workspace = true
+tracing.workspace = true
+url.workspace = true
+# Pinned to an LTS line in the workspace manifest; see the note there.
+wasmtime.workspace = true
+wasmtime-wasi.workspace = true
+
+[dev-dependencies]
+azmusic-audio.workspace = true
+azmusic-provider = { workspace = true, features = ["testkit"] }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }
