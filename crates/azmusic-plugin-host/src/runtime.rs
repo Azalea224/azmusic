@@ -1,0 +1,780 @@
+// SPDX-FileCopyrightText: 2026 Azalea224 and azmusic contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! Running one plugin: the WebAssembly engine, the functions a plugin may
+//! call, and the thread its code runs on.
+//!
+//! Each running plugin has an OS thread of its own. Its code is entered
+//! only from there, one call at a time, with a ration of fuel for each
+//! call, so a plugin that never returns is stopped instead of hanging
+//! anything. Whatever goes wrong in a plugin ends that plugin and nothing
+//! else.
+
+use std::collections::VecDeque;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::Receiver;
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::time::{Duration, Instant};
+
+use azmusic_core::{App, Command, PlayerSnapshot, PlayerStatus, PluginSlot, PluginWidget};
+use tokio::runtime::Handle;
+use tokio::sync::{mpsc, oneshot};
+use wasmtime::component::{Component, HasSelf, Linker, ResourceTable};
+use wasmtime::{Config, Engine, Store, StoreLimits, StoreLimitsBuilder, Trap};
+use wasmtime_wasi::{WasiCtx, WasiCtxBuilder, WasiCtxView, WasiView};
+
+use crate::http;
+use crate::manifest::Permissions;
+use crate::storage::Storage;
+
+/// The Rust side of the plugin API, generated from the same WIT file
+/// plugins are built against.
+#[allow(missing_debug_implementations, unreachable_pub)]
+mod bindings {
+    wasmtime::component::bindgen!({
+        path: "../azmusic-plugin-api/wit",
+        world: "background",
+    });
+}
+
+use bindings::azmusic::plugin::{http as wit_http, log as wit_log, player, storage, types, ui};
+
+/// What one call into a plugin may burn before it is stopped. A unit is
+/// roughly one WebAssembly instruction: enough to read a few megabytes of
+/// JSON, and used up by an endless loop in about a second.
+const FUEL_PER_CALL: u64 = 1_000_000_000;
+/// The most memory a plugin may have.
+const MAX_MEMORY_BYTES: usize = 64 * 1024 * 1024;
+/// The largest component file that is looked at.
+const MAX_COMPONENT_BYTES: u64 = 32 * 1024 * 1024;
+/// How long a loaded plugin waits to be told it may start.
+const GO_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// What a plugin may put on show, so that it cannot flood the interface.
+const MAX_WIDGETS: usize = 64;
+const MAX_LINES: usize = 2000;
+const MAX_TEXT_CHARS: usize = 2000;
+const MAX_LABEL_CHARS: usize = 200;
+const MAX_ID_CHARS: usize = 128;
+/// The longest message a plugin may write to the log at once.
+const MAX_LOG_CHARS: usize = 4000;
+
+/// Something for the plugin to do. The player's state and the position are
+/// not carried here but waiting in the [`Inbox`], so that only the newest
+/// of each is ever handed over.
+#[derive(Debug)]
+pub(crate) enum Call {
+    /// `on-player-changed`, with the state waiting in the inbox.
+    Player,
+    /// `on-position`, with the position waiting in the inbox.
+    Position,
+    /// `on-ui-action`.
+    Action {
+        widget: String,
+        value: Option<String>,
+    },
+    /// `stop`, after which the thread ends.
+    Stop,
+}
+
+/// The newest player state and position a plugin has not been told yet.
+/// A plugin that is slow to return finds one of each when it does, not
+/// everything it missed.
+#[derive(Debug, Default)]
+pub(crate) struct Inbox {
+    player: Mutex<Option<PlayerSnapshot>>,
+    position: Mutex<Option<u64>>,
+}
+
+impl Inbox {
+    /// Leaves a player state for the plugin. Says whether none was waiting,
+    /// which is when a [`Call::Player`] has to be sent for it.
+    pub(crate) fn put_player(&self, snapshot: PlayerSnapshot) -> bool {
+        lock(&self.player).replace(snapshot).is_none()
+    }
+
+    /// Leaves a position for the plugin; as [`Inbox::put_player`].
+    pub(crate) fn put_position(&self, position_ms: u64) -> bool {
+        lock(&self.position).replace(position_ms).is_none()
+    }
+
+    /// Takes back what was left when the call for it could not be sent.
+    pub(crate) fn clear_player(&self) {
+        lock(&self.player).take();
+    }
+
+    /// As [`Inbox::clear_player`].
+    pub(crate) fn clear_position(&self) {
+        lock(&self.position).take();
+    }
+}
+
+/// When the call a plugin is in began, for the host to see one that never
+/// comes back. The ration of work does not catch a plugin that waits:
+/// sleeping costs it nothing.
+#[derive(Debug, Default)]
+pub(crate) struct Busy(Mutex<Option<Instant>>);
+
+impl Busy {
+    fn begin(&self) {
+        *lock(&self.0) = Some(Instant::now());
+    }
+
+    fn end(&self) {
+        *lock(&self.0) = None;
+    }
+
+    /// How long the plugin has been in its present call, if it is in one.
+    pub(crate) fn since(&self, now: Instant) -> Option<Duration> {
+        lock(&self.0).map(|began| now.saturating_duration_since(began))
+    }
+}
+
+/// What a plugin's thread tells the host.
+#[derive(Debug)]
+pub(crate) enum Report {
+    /// The plugin is loaded and about to be started. It waits for `go`, so
+    /// that the core has been told it is running before it shows anything.
+    Loaded {
+        id: String,
+        instance: u64,
+        go: oneshot::Sender<()>,
+    },
+    /// The thread is ending. `error` says why, in words for the user, when
+    /// that was not because it was asked to.
+    Exited {
+        id: String,
+        instance: u64,
+        error: Option<String>,
+    },
+}
+
+/// Everything a plugin's thread is given.
+#[derive(Debug)]
+pub(crate) struct Launch {
+    pub(crate) id: String,
+    /// Tells this run of the plugin from an earlier one in reports.
+    pub(crate) instance: u64,
+    pub(crate) component: PathBuf,
+    pub(crate) permissions: Permissions,
+    /// The folder that holds this plugin's storage.
+    pub(crate) state: PathBuf,
+    pub(crate) app: App,
+    pub(crate) handle: Handle,
+    /// Cleared when the plugin is told to stop; from then on it can change
+    /// nothing in the application.
+    pub(crate) alive: Arc<AtomicBool>,
+    pub(crate) inbox: Arc<Inbox>,
+    pub(crate) busy: Arc<Busy>,
+    pub(crate) calls: Receiver<Call>,
+    pub(crate) reports: mpsc::UnboundedSender<Report>,
+}
+
+/// Starts the thread a plugin runs on.
+pub(crate) fn spawn(launch: Launch) -> std::io::Result<()> {
+    std::thread::Builder::new()
+        .name(format!("plugin {}", launch.id))
+        .spawn(move || {
+            let (id, instance, reports) =
+                (launch.id.clone(), launch.instance, launch.reports.clone());
+            let error = run(launch).err();
+            if let Some(error) = &error {
+                tracing::warn!(plugin = %id, %error, "a plugin stopped");
+            }
+            let _ = reports.send(Report::Exited {
+                id,
+                instance,
+                error,
+            });
+        })
+        .map(drop)
+}
+
+/// Loads the plugin and serves its calls until it is stopped. An error is
+/// why it ended early, in words for the user.
+fn run(launch: Launch) -> Result<(), String> {
+    let Launch {
+        id,
+        instance,
+        component,
+        permissions,
+        state,
+        app,
+        handle,
+        alive,
+        inbox,
+        busy,
+        calls,
+        reports,
+    } = launch;
+
+    // WASI's synchronous functions and the host functions below wait on
+    // the application's runtime rather than one of their own.
+    let _runtime = handle.enter();
+
+    let engine = engine()?;
+    let component = compiled(engine, &component)?;
+    let mut linker: Linker<PluginState> = Linker::new(engine);
+    wasmtime_wasi::p2::add_to_linker_sync(&mut linker).map_err(|e| internal(&e))?;
+    bindings::Background::add_to_linker::<_, HasSelf<_>>(&mut linker, |state| state)
+        .map_err(|e| internal(&e))?;
+
+    let host = HostCtx {
+        allowed_hosts: permissions.network.clone(),
+        permissions,
+        storage: Storage::open(&state),
+        app,
+        handle: handle.clone(),
+        alive,
+        warned: Warned::default(),
+        id: id.clone(),
+    };
+    let mut store = Store::new(engine, PluginState::new(host));
+    store.limiter(|state| &mut state.limits);
+
+    refuel(&mut store)?;
+    let plugin = bindings::Background::instantiate(&mut store, &component, &linker)
+        .map_err(|error| failure("could not be loaded", &error))?;
+    let events = plugin.azmusic_plugin_events();
+
+    // Wait until the core knows the plugin is running: what it shows from
+    // `start` on is kept only for a running plugin.
+    let (go, gone) = oneshot::channel();
+    let loaded = Report::Loaded {
+        id: id.clone(),
+        instance,
+        go,
+    };
+    if reports.send(loaded).is_err() {
+        return Ok(());
+    }
+    match handle.block_on(tokio::time::timeout(GO_TIMEOUT, gone)) {
+        Ok(Ok(())) => {}
+        // The host changed its mind while the plugin was loading.
+        Ok(Err(_)) => return Ok(()),
+        Err(_) => return Err("It was not started in time.".to_owned()),
+    }
+
+    refuel(&mut store)?;
+    busy.begin();
+    let started = events.call_start(&mut store);
+    busy.end();
+    started.map_err(|error| failure("stopped while starting", &error))?;
+    tracing::info!(plugin = %id, "plugin started");
+
+    // Ends when the plugin is told to stop or the host goes away.
+    while let Ok(call) = calls.recv() {
+        refuel(&mut store)?;
+        let stopping = matches!(call, Call::Stop);
+        // A plugin that has been told to stop hears nothing more but that.
+        if !stopping && !store.data().host.alive.load(Ordering::Relaxed) {
+            continue;
+        }
+        busy.begin();
+        let result = match call {
+            Call::Player => match lock(&inbox.player).take() {
+                Some(snapshot) => {
+                    events.call_on_player_changed(&mut store, &player_state(&snapshot))
+                }
+                None => Ok(()),
+            },
+            Call::Position => match lock(&inbox.position).take() {
+                Some(position) => events.call_on_position(&mut store, position),
+                None => Ok(()),
+            },
+            Call::Action { widget, value } => {
+                events.call_on_ui_action(&mut store, &widget, value.as_deref())
+            }
+            Call::Stop => events.call_stop(&mut store),
+        };
+        busy.end();
+        match result {
+            Ok(()) if stopping => break,
+            Ok(()) => {}
+            // It was going anyway; how `stop` went is not the user's concern.
+            Err(error) if stopping => {
+                tracing::warn!(plugin = %id, error = %failure("stopped", &error), "a plugin failed while stopping");
+                break;
+            }
+            Err(error) => return Err(failure("stopped", &error)),
+        }
+    }
+    tracing::info!(plugin = %id, "plugin stopped");
+    Ok(())
+}
+
+fn refuel(store: &mut Store<PluginState>) -> Result<(), String> {
+    store.set_fuel(FUEL_PER_CALL).map_err(|e| internal(&e))
+}
+
+/// The engine every plugin is compiled for. Fuel is what stops a plugin
+/// that does not return.
+fn engine() -> Result<&'static Engine, String> {
+    static ENGINE: OnceLock<Result<Engine, String>> = OnceLock::new();
+    ENGINE
+        .get_or_init(|| {
+            let mut config = Config::new();
+            config.wasm_component_model(true);
+            config.consume_fuel(true);
+            Engine::new(&config).map_err(|error| internal(&error))
+        })
+        .as_ref()
+        .map_err(Clone::clone)
+}
+
+/// Reads and compiles a component. Compiling takes a moment, so the last
+/// few are kept by their contents: switching a plugin off and on again, or
+/// starting it once more after a rescan, compiles nothing.
+fn compiled(engine: &Engine, path: &Path) -> Result<Component, String> {
+    const KEPT: usize = 8;
+    static CACHE: Mutex<VecDeque<(Arc<[u8]>, Component)>> = Mutex::new(VecDeque::new());
+
+    let name = path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let size = std::fs::metadata(path)
+        .map_err(|error| format!("Its file {name} could not be read: {error}."))?
+        .len();
+    if size > MAX_COMPONENT_BYTES {
+        return Err(format!("Its file {name} is too large to be a plugin."));
+    }
+    let bytes: Arc<[u8]> = std::fs::read(path)
+        .map_err(|error| format!("Its file {name} could not be read: {error}."))?
+        .into();
+
+    // Held while compiling, so that the same component asked for twice at
+    // once is compiled once.
+    let mut cache = lock(&CACHE);
+    if let Some((_, component)) = cache.iter().find(|(kept, _)| *kept == bytes) {
+        return Ok(component.clone());
+    }
+    let component = Component::new(engine, &bytes).map_err(|error| {
+        tracing::warn!(file = %path.display(), error = %format!("{error:#}"), "a plugin's component could not be compiled");
+        format!(
+            "Its file {name} is not a plugin this azmusic can run. It has to be a WebAssembly component built for plugin API {}.",
+            azmusic_plugin_api::API_VERSION
+        )
+    })?;
+    if cache.len() == KEPT {
+        cache.pop_front();
+    }
+    cache.push_back((bytes, component.clone()));
+    Ok(component)
+}
+
+/// Puts why a call into a plugin failed into words for the user. `what`
+/// finishes the sentence "It ...".
+fn failure(what: &str, error: &wasmtime::Error) -> String {
+    let text = format!("{error:#}");
+    if matches!(error.downcast_ref::<Trap>(), Some(Trap::OutOfFuel)) {
+        return format!("It {what}: it ran for too long without finishing.");
+    }
+    if text.contains("growing memory") || text.contains("memory limit") {
+        return format!(
+            "It {what}: it asked for more memory than a plugin may use ({} MiB).",
+            MAX_MEMORY_BYTES / (1024 * 1024)
+        );
+    }
+    if let Some(trap) = error.downcast_ref::<Trap>() {
+        return format!("It {what}: it crashed ({trap}).");
+    }
+    // The first line says what; the rest is a backtrace of the plugin.
+    let line = error.root_cause().to_string();
+    let line = line.lines().next().unwrap_or_default().trim().to_owned();
+    format!("It {what}: {}.", line.trim_end_matches('.'))
+}
+
+/// A failure of the host's own, which a user can do nothing about.
+fn internal(error: &wasmtime::Error) -> String {
+    format!("The plugin runtime could not be set up: {error:#}.")
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// What a plugin's store holds: a WASI context with nothing in it, the
+/// limits on its memory, and what the host functions need.
+struct PluginState {
+    wasi: WasiCtx,
+    table: ResourceTable,
+    limits: StoreLimits,
+    host: HostCtx,
+}
+
+impl PluginState {
+    fn new(host: HostCtx) -> Self {
+        // Plugins are built for wasm32-wasip2 and so import WASI, but get
+        // nothing through it: no folders, no environment, no arguments, no
+        // sockets, no name lookups, and standard streams that lead nowhere
+        // (the builder's defaults, with the network spelt out). Clocks and
+        // random numbers are all that works.
+        let wasi = WasiCtxBuilder::new()
+            .allow_tcp(false)
+            .allow_udp(false)
+            .allow_ip_name_lookup(false)
+            .allow_blocking_current_thread(false)
+            .build();
+        let limits = StoreLimitsBuilder::new()
+            .memory_size(MAX_MEMORY_BYTES)
+            .table_elements(100_000)
+            .instances(64)
+            .memories(16)
+            .tables(64)
+            .trap_on_grow_failure(true)
+            .build();
+        Self {
+            wasi,
+            table: ResourceTable::new(),
+            limits,
+            host,
+        }
+    }
+}
+
+impl WasiView for PluginState {
+    fn ctx(&mut self) -> WasiCtxView<'_> {
+        WasiCtxView {
+            ctx: &mut self.wasi,
+            table: &mut self.table,
+        }
+    }
+}
+
+/// What the host functions work with.
+struct HostCtx {
+    id: String,
+    permissions: Permissions,
+    allowed_hosts: Vec<String>,
+    storage: Storage,
+    app: App,
+    handle: Handle,
+    alive: Arc<AtomicBool>,
+    warned: Warned,
+}
+
+/// Which refusals have been logged, so that each is logged once.
+#[derive(Default)]
+struct Warned {
+    state: bool,
+    control: bool,
+    storage: bool,
+}
+
+impl HostCtx {
+    /// Sends a command to the core and waits for it, unless the plugin has
+    /// been told to stop.
+    fn tell(&self, command: Command) {
+        if !self.alive.load(Ordering::Relaxed) {
+            return;
+        }
+        if let Err(error) = self.handle.block_on(self.app.dispatch(command)) {
+            tracing::debug!(plugin = %self.id, %error, "the core refused what a plugin asked");
+        }
+    }
+
+    /// Sends a playback command if the plugin may control the player.
+    fn control(&mut self, command: Command) {
+        if self.permissions.player_control {
+            self.tell(command);
+        } else if !std::mem::replace(&mut self.warned.control, true) {
+            tracing::warn!(
+                plugin = %self.id,
+                "the plugin tried to control playback without the player_control permission; ignoring it"
+            );
+        }
+    }
+}
+
+impl types::Host for PluginState {}
+
+impl player::Host for PluginState {
+    fn state(&mut self) -> types::PlayerState {
+        let host = &mut self.host;
+        if host.permissions.player {
+            player_state(&host.app.snapshot())
+        } else {
+            if !std::mem::replace(&mut host.warned.state, true) {
+                tracing::warn!(
+                    plugin = %host.id,
+                    "the plugin asked what is playing without the player permission; telling it nothing"
+                );
+            }
+            // The same as when nothing is loaded; the volume and speed are
+            // not the plugin's to know either.
+            types::PlayerState {
+                status: types::PlayerStatus::Stopped,
+                track: None,
+                position_ms: 0,
+                duration_ms: None,
+                volume: 1.0,
+                speed: 1.0,
+            }
+        }
+    }
+
+    fn play(&mut self) {
+        self.host.control(Command::Play);
+    }
+
+    fn pause(&mut self) {
+        self.host.control(Command::Pause);
+    }
+
+    fn next(&mut self) {
+        self.host.control(Command::Next);
+    }
+
+    fn previous(&mut self) {
+        self.host.control(Command::Previous);
+    }
+
+    fn seek(&mut self, position_ms: u64) {
+        self.host
+            .control(Command::Seek(Duration::from_millis(position_ms)));
+    }
+
+    fn set_volume(&mut self, volume: f32) {
+        if volume.is_finite() {
+            self.host
+                .control(Command::SetVolume(volume.clamp(0.0, 1.0)));
+        }
+    }
+
+    fn set_speed(&mut self, speed: f32) {
+        // The core refuses a speed outside what the engine can play.
+        if speed.is_finite() {
+            self.host.control(Command::SetSpeed(speed));
+        }
+    }
+}
+
+impl wit_http::Host for PluginState {
+    fn fetch(&mut self, req: wit_http::Request) -> Result<wit_http::Response, wit_http::HttpError> {
+        let host = &self.host;
+        let request = http::Request {
+            method: req.method,
+            url: req.url,
+            headers: req.headers,
+            body: req.body,
+        };
+        match host
+            .handle
+            .block_on(http::fetch(request, &host.allowed_hosts))
+        {
+            Ok(response) => Ok(wit_http::Response {
+                status: response.status,
+                headers: response.headers,
+                body: response.body,
+            }),
+            Err(http::Error::NotAllowed(why)) => {
+                tracing::warn!(plugin = %host.id, why, "refused a plugin's request");
+                Err(wit_http::HttpError::NotAllowed(why))
+            }
+            Err(http::Error::Timeout) => Err(wit_http::HttpError::Timeout),
+            Err(http::Error::Failed(why)) => Err(wit_http::HttpError::Failed(why)),
+        }
+    }
+}
+
+impl storage::Host for PluginState {
+    fn get(&mut self, key: String) -> Option<String> {
+        self.host.storage.get(&key)
+    }
+
+    fn set(&mut self, key: String, value: String) {
+        let host = &mut self.host;
+        if let Err(error) = host.storage.set(&key, &value)
+            && !std::mem::replace(&mut host.warned.storage, true)
+        {
+            tracing::warn!(plugin = %host.id, %error, "a plugin's value was not stored");
+        }
+    }
+
+    fn remove(&mut self, key: String) {
+        let host = &mut self.host;
+        if let Err(error) = host.storage.remove(&key) {
+            tracing::warn!(plugin = %host.id, %error, "a plugin's value was not removed");
+        }
+    }
+}
+
+impl wit_log::Host for PluginState {
+    fn write(&mut self, level: wit_log::Level, message: String) {
+        let plugin = self.host.id.as_str();
+        let message = clip(message, MAX_LOG_CHARS);
+        match level {
+            wit_log::Level::Debug => tracing::debug!(plugin, "{message}"),
+            wit_log::Level::Info => tracing::info!(plugin, "{message}"),
+            wit_log::Level::Warn => tracing::warn!(plugin, "{message}"),
+            wit_log::Level::Error => tracing::error!(plugin, "{message}"),
+        }
+    }
+}
+
+impl ui::Host for PluginState {
+    fn render(&mut self, slot: ui::Slot, widgets: Vec<ui::Widget>) {
+        let slot = match slot {
+            ui::Slot::PlayerBar => PluginSlot::PlayerBar,
+            ui::Slot::Sidebar => PluginSlot::Sidebar,
+            ui::Slot::Overlay => PluginSlot::Overlay,
+            ui::Slot::Settings => PluginSlot::Settings,
+        };
+        if widgets.len() > MAX_WIDGETS {
+            tracing::warn!(
+                plugin = %self.host.id,
+                asked = widgets.len(),
+                "a plugin rendered more widgets than are shown; leaving out the rest"
+            );
+        }
+        let widgets = widgets
+            .into_iter()
+            .take(MAX_WIDGETS)
+            .filter_map(widget)
+            .collect();
+        self.host.tell(Command::SetPluginWidgets {
+            plugin: self.host.id.clone(),
+            slot,
+            widgets,
+        });
+    }
+}
+
+/// Turns a plugin's widget into the core's, cut down to what may be shown.
+/// A slider whose numbers make no sense is left out.
+fn widget(widget: ui::Widget) -> Option<PluginWidget> {
+    Some(match widget {
+        ui::Widget::Text(text) => PluginWidget::Text(clip(text, MAX_TEXT_CHARS)),
+        ui::Widget::Button(button) => PluginWidget::Button {
+            id: clip(button.id, MAX_ID_CHARS),
+            label: clip(button.label, MAX_LABEL_CHARS),
+            icon: button.icon.map(|icon| clip(icon, MAX_ID_CHARS)),
+        },
+        ui::Widget::Toggle(toggle) => PluginWidget::Toggle {
+            id: clip(toggle.id, MAX_ID_CHARS),
+            label: clip(toggle.label, MAX_LABEL_CHARS),
+            on: toggle.on,
+        },
+        ui::Widget::Slider(slider) => {
+            let (min, max, value) = (slider.min, slider.max, slider.value);
+            if !(min.is_finite() && max.is_finite() && value.is_finite() && min < max) {
+                return None;
+            }
+            PluginWidget::Slider {
+                id: clip(slider.id, MAX_ID_CHARS),
+                label: clip(slider.label, MAX_LABEL_CHARS),
+                min,
+                max,
+                value: value.clamp(min, max),
+            }
+        }
+        ui::Widget::Lines(lines) => {
+            let items: Vec<String> = lines
+                .items
+                .into_iter()
+                .take(MAX_LINES)
+                .map(|line| clip(line, MAX_TEXT_CHARS))
+                .collect();
+            let highlighted = lines
+                .highlighted
+                .filter(|line| (*line as usize) < items.len());
+            PluginWidget::Lines { items, highlighted }
+        }
+    })
+}
+
+/// Cuts `text` to at most `max` characters.
+fn clip(mut text: String, max: usize) -> String {
+    if let Some((at, _)) = text.char_indices().nth(max) {
+        text.truncate(at);
+    }
+    text
+}
+
+/// The player's state as the plugin API has it.
+fn player_state(snapshot: &PlayerSnapshot) -> types::PlayerState {
+    let millis = |time: Duration| u64::try_from(time.as_millis()).unwrap_or(u64::MAX);
+    types::PlayerState {
+        status: match snapshot.status {
+            PlayerStatus::Stopped => types::PlayerStatus::Stopped,
+            PlayerStatus::Loading => types::PlayerStatus::Loading,
+            PlayerStatus::Playing => types::PlayerStatus::Playing,
+            PlayerStatus::Paused => types::PlayerStatus::Paused,
+        },
+        track: snapshot.track.as_ref().map(|track| types::Track {
+            id: track.id.to_string(),
+            title: track.title.clone(),
+            artists: track
+                .artists
+                .iter()
+                .map(|artist| types::ArtistRef {
+                    id: artist.id.as_ref().map(ToString::to_string),
+                    name: artist.name.clone(),
+                })
+                .collect(),
+            album: track.album.as_ref().map(|album| album.title.clone()),
+            duration_ms: track.duration.map(millis),
+            artwork: track
+                .artwork
+                .0
+                .iter()
+                .map(|picture| types::Thumbnail {
+                    url: picture.url.clone(),
+                    width: picture.width,
+                    height: picture.height,
+                })
+                .collect(),
+            explicit: track.explicit,
+        }),
+        position_ms: millis(snapshot.position),
+        duration_ms: snapshot.duration.map(millis),
+        volume: snapshot.volume,
+        speed: snapshot.speed,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clips_by_characters() {
+        assert_eq!(clip("häagen".into(), 2), "hä");
+        assert_eq!(clip("short".into(), 20), "short");
+        assert_eq!(clip("日本語".into(), 0), "");
+    }
+
+    #[test]
+    fn widgets_are_cut_down_to_size() {
+        let text = widget(ui::Widget::Text("x".repeat(MAX_TEXT_CHARS * 2)));
+        assert!(matches!(text, Some(PluginWidget::Text(t)) if t.len() == MAX_TEXT_CHARS));
+
+        let lines = widget(ui::Widget::Lines(ui::Lines {
+            items: vec!["line".into(); MAX_LINES + 5],
+            highlighted: Some(u32::MAX),
+        }));
+        assert!(matches!(
+            lines,
+            Some(PluginWidget::Lines { items, highlighted: None }) if items.len() == MAX_LINES
+        ));
+
+        let slider = |min, max, value| {
+            widget(ui::Widget::Slider(ui::Slider {
+                id: "s".into(),
+                label: "S".into(),
+                min,
+                max,
+                value,
+            }))
+        };
+        assert!(slider(0.0, 1.0, f32::NAN).is_none());
+        assert!(slider(1.0, 1.0, 1.0).is_none());
+        assert!(slider(0.0, f32::INFINITY, 1.0).is_none());
+        assert!(matches!(
+            slider(0.0, 10.0, 99.0),
+            Some(PluginWidget::Slider { value, .. }) if value == 10.0
+        ));
+    }
+}

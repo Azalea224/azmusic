@@ -26,6 +26,21 @@ precedence = "aggregate"
 SPDX-FileCopyrightText = "2026 Azalea224 and azmusic contributors"
 SPDX-License-Identifier = "GPL-3.0-or-later"
 
+# The plugin API and the SDK end up inside every plugin, and a plugin may be
+# under any licence (LICENSE-PLUGINS.md), so these two crates are permissive.
+# So is the example plugin, which the plugin guide tells authors to start
+# from. Their Rust and WIT files say so in their own headers; this covers
+# the rest.
+[[annotations]]
+path = [
+    "crates/azmusic-plugin-api/**",
+    "crates/azmusic-plugin-sdk/**",
+    "plugins/example/**",
+]
+precedence = "override"
+SPDX-FileCopyrightText = "2026 Azalea224 and azmusic contributors"
+SPDX-License-Identifier = "MIT OR Apache-2.0"
+
 [[annotations]]
 path = "CODE_OF_CONDUCT.md"
 precedence = "override"

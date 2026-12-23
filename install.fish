@@ -63,6 +63,8 @@ set -g bin $prefix/bin/azmusic
 set -g desktop $prefix/share/applications/$app_id.desktop
 set -g icon $prefix/share/icons/hicolor/scalable/apps/$app_id.svg
 set -g metainfo $prefix/share/metainfo/$app_id.metainfo.xml
+# The plugins that ship with azmusic; it looks for them beside itself.
+set -g plugins $prefix/lib/azmusic/plugins
 
 # Launchers and icon themes keep caches; refresh them where the tools exist.
 function refresh_caches
@@ -82,6 +84,11 @@ if set -q _flag_uninstall
             rm -- $file
             echo "removed $file"
         end
+    end
+    if test -d $plugins
+        rm -r -- $plugins
+        rmdir --ignore-fail-on-non-empty -- (path dirname $plugins)
+        echo "removed $plugins"
     end
     refresh_caches
     echo "Settings and sign-in data, if any, are left in ~/.config/azmusic."
@@ -103,6 +110,11 @@ if not set -q _flag_no_deps
     # it is used instead (the two packages cannot both be installed).
     if not command -q cargo
         set -a wanted rust
+    end
+    # The plugins are WebAssembly. Arch's Rust gets that target from a
+    # package; rustup is asked for it further down.
+    if not command -q rustup
+        set -a wanted rust-wasm
     end
 
     set -l missing
@@ -163,12 +175,32 @@ end
 test -x $target/release/azmusic
 or fail "the build finished but $target/release/azmusic is missing"
 
+# The plugins that ship with azmusic. It runs without them, so a build
+# that cannot make them is not a failed install.
+set -l built_plugins $target/plugins-install
+if command -q rustup
+    and not test -d (rustc --print target-libdir --target wasm32-wasip2 2>/dev/null; or echo /nonexistent)
+    say "Adding Rust's WebAssembly target with rustup"
+    rustup target add wasm32-wasip2
+end
+say "Building the plugins"
+rm -rf $built_plugins
+if not $repo/packaging/build-plugins.sh $built_plugins lyrics-overlay sleep-timer
+    echo "The plugins could not be built; azmusic is installed without them." >&2
+    set built_plugins
+end
+
 # --- install ---------------------------------------------------------------
 
 say "Installing to $prefix"
 install -Dm755 $target/release/azmusic $bin
 install -Dm644 $repo/packaging/linux/$app_id.svg $icon
 install -Dm644 $repo/packaging/linux/$app_id.metainfo.xml $metainfo
+rm -rf $plugins
+for plugin in $built_plugins/*/
+    set -l name (path basename $plugin)
+    install -Dm644 -t $plugins/$name $plugin/plugin.toml $plugin/plugin.wasm
+end
 # The launcher must work even when the prefix's bin is not on PATH.
 mkdir -p (path dirname $desktop)
 sed "s|^Exec=azmusic|Exec=$bin|" $repo/packaging/linux/$app_id.desktop >$desktop

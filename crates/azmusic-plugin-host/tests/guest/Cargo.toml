@@ -1,0 +1,24 @@
+# The plugin the host's tests run. It is its own workspace because it builds
+# for wasm32-wasip2 only; the tests build it themselves (see src/tests.rs in
+# the host crate).
+[workspace]
+
+[package]
+name = "azmusic-test-guest"
+description = "A plugin that does what the plugin host's tests tell it to"
+version = "0.0.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+wit-bindgen = "0.64"
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true
+panic = "abort"

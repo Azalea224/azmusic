@@ -4,10 +4,17 @@
 #   packaging/appimage/build.sh [output-directory]
 #
 # Expects a release build to exist already (`cargo build --release -p
-# azmusic`), and Qt's qmake on PATH or in $QMAKE. Bundles Qt and the QML
+# azmusic`), Qt's qmake on PATH or in $QMAKE, and Rust's wasm32-wasip2
+# target for the plugins that ship inside (packaging/build-plugins.sh). Bundles Qt and the QML
 # modules the interface imports. The result runs on distributions at least
 # as new as the one it was built on, so release builds are made on the
 # oldest Ubuntu LTS still supported.
+#
+# With `zsyncmake` on PATH (the `zsync` package) the AppImage also says
+# where its updates are, and a `.zsync` file is written beside it, so that
+# AppImageUpdate, Gear Lever and the like can update it. azmusic's own
+# updater needs neither. $AZMUSIC_UPDATE_CHANNEL names the release such
+# tools follow: `latest` (the default) or a tag such as `nightly`.
 
 set -euo pipefail
 
@@ -47,6 +54,7 @@ export QMAKE
 version=$("$binary" --version | awk '{print $2}')
 
 mkdir -p "$work/tools" "$out"
+out=$(cd "$out" && pwd)
 fetch() { # url sha256 destination
   if [[ ! -f $3 ]] || ! echo "$2  $3" | sha256sum --check --quiet 2>/dev/null; then
     curl --fail --location --silent --show-error --output "$3" "$1"
@@ -75,18 +83,54 @@ export QML_SOURCES_PATHS=$root/crates/azmusic-ui-qt/qml
 # Runners and containers have no FUSE, so the tools unpack themselves.
 export APPIMAGE_EXTRACT_AND_RUN=1
 export LINUXDEPLOY_OUTPUT_VERSION=$version
-export LDAI_OUTPUT=$out/azmusic-$version-$arch.AppImage
+name=azmusic-$version-$arch.AppImage
+export LDAI_OUTPUT=$out/$name
+
+# Update information for other programs: which GitHub release to look at
+# and what its zsync file is called. The owner and name here must stay the
+# ones the updater in crates/azmusic-integrations/src/updater.rs asks about.
+# Without zsyncmake there would be no zsync file for it to point at, so it
+# is left out.
+channel=${AZMUSIC_UPDATE_CHANNEL:-latest}
+if [[ ! $channel =~ ^[A-Za-z0-9._-]+$ ]]; then
+  echo "AZMUSIC_UPDATE_CHANNEL is not a release name: $channel" >&2
+  exit 1
+fi
+if command -v zsyncmake >/dev/null; then
+  export LDAI_UPDATE_INFORMATION="gh-releases-zsync|Azalea224|azmusic|$channel|azmusic-*-$arch.AppImage.zsync"
+else
+  echo "zsyncmake not found: building without update information for other programs" >&2
+fi
 export PATH=$work/tools:$PATH
 
 rm -rf "$work/AppDir"
 install -Dm644 "$root/packaging/linux/$id.metainfo.xml" \
   "$work/AppDir/usr/share/metainfo/$id.metainfo.xml"
-"$work/tools/linuxdeploy-$arch.AppImage" \
-  --appdir "$work/AppDir" \
-  --executable "$binary" \
-  --desktop-file "$root/packaging/linux/$id.desktop" \
-  --icon-file "$root/packaging/linux/$id.svg" \
-  --plugin qt \
-  --output appimage
+# The plugins that ship with azmusic, where it looks for them: beside the
+# program, in ../lib/azmusic/plugins.
+"$root/packaging/build-plugins.sh" "$work/AppDir/usr/lib/azmusic/plugins" \
+  lyrics-overlay sleep-timer
+rm -f "$out/$name.zsync"
+# Run from the output folder: appimagetool writes the zsync file into the
+# folder it is run from.
+(
+  cd "$out"
+  "$work/tools/linuxdeploy-$arch.AppImage" \
+    --appdir "$work/AppDir" \
+    --executable "$binary" \
+    --desktop-file "$root/packaging/linux/$id.desktop" \
+    --icon-file "$root/packaging/linux/$id.svg" \
+    --plugin qt \
+    --output appimage
+)
 
 echo "built $LDAI_OUTPUT"
+if [[ -n ${LDAI_UPDATE_INFORMATION:-} ]]; then
+  # appimagetool makes the zsync file only when it finds zsyncmake itself,
+  # and says nothing when it does not. An AppImage that points at a zsync
+  # file nobody made would fail in every tool that reads it, so make sure.
+  if [[ ! -f $out/$name.zsync ]]; then
+    (cd "$out" && zsyncmake -u "$name" -o "$name.zsync" "$name")
+  fi
+  echo "built $out/$name.zsync"
+fi

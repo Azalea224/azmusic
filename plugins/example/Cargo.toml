@@ -1,0 +1,20 @@
+[package]
+name = "azmusic-plugin-example"
+description = "The smallest useful azmusic plugin, the one the plugin guide builds"
+version.workspace = true
+edition.workspace = true
+# Not the GPL of the plugins beside it: this one is there to be copied from.
+# See LICENSE-PLUGINS.md.
+license = "MIT OR Apache-2.0"
+repository.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+
+[lints]
+workspace = true
+
+[dependencies]
+azmusic-plugin-sdk.workspace = true

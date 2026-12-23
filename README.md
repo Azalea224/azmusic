@@ -22,7 +22,8 @@ azmusic is not affiliated with or endorsed by YouTube or Google.
   scrobblers and, later, whole music services
 - Desktop integration: MPRIS media keys, tray icon, Discord Rich Presence,
   KDE accent colour, deep links
-- Packages: AppImage for x86_64 and aarch64, and an Arch `PKGBUILD`
+- Packages: an AppImage for x86_64 and aarch64 that keeps itself up to
+  date, and an Arch `PKGBUILD`
 
 The full list, and how each feature of the old app maps to the new one, is in
 the [parity checklist](docs/src/contributing/parity.md).
@@ -74,6 +75,12 @@ CI runs.
 
 azmusic is free software under the
 [GNU General Public License, version 3 or later](LICENSE).
+
+A plugin that uses azmusic only through its published plugin API may be
+under any licence: see the [additional permission](LICENSE-PLUGINS.md).
+The two crates a plugin is built with, `azmusic-plugin-api` and
+`azmusic-plugin-sdk`, and the example plugin are under MIT or Apache-2.0
+for the same reason.
 
 The Electron app this project grew out of was released under the MIT licence
 up to version 0.4.0-beta. Those releases stay MIT. Everything from the native

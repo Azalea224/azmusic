@@ -1,0 +1,18 @@
+[package]
+name = "azmusic-plugin-sleep-timer"
+description = "Pauses playback after a while"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+
+[lints]
+workspace = true
+
+[dependencies]
+azmusic-plugin-sdk.workspace = true

@@ -38,8 +38,15 @@ ApplicationWindow {
     // What the queue was opened over, to return to when it is closed.
     property string pageBeforeQueue: "search"
 
+    // Whether the user has gone to a page since a plugin put its layer
+    // over them (lyrics, say). The layer then stays out of the way, with
+    // an entry in the sidebar to come back to it, until the plugin takes
+    // it away and shows it anew.
+    property bool overlayAway: false
+
     // Shows an album, an artist or a playlist.
     function browse(kind, id) {
+        window.overlayAway = true;
         // With no page open yet, this is the first: remember where from.
         if (PageModel.kind.length === 0)
             window.pageBeforeBrowsing = window.page === "browse" ? "search" : window.page;
@@ -49,6 +56,7 @@ ApplicationWindow {
 
     // Shows the queue over whatever is open, or puts that back.
     function toggleQueue() {
+        window.overlayAway = true;
         if (window.page !== "queue") {
             window.pageBeforeQueue = window.page;
             window.page = "queue";
@@ -67,6 +75,7 @@ ApplicationWindow {
     function goBack() {
         if (window.page !== "browse" || !window.canGoBack)
             return;
+        window.overlayAway = true;
         if (PageModel.canGoBack) {
             PageModel.back();
         } else {
@@ -78,6 +87,12 @@ ApplicationWindow {
     // What a press in the sidebar does. Every entry starts afresh, except
     // the queue, which only covers what is open.
     function showMainPage(name) {
+        // Back to what a plugin shows over the pages.
+        if (name === "overlay") {
+            window.overlayAway = false;
+            return;
+        }
+        window.overlayAway = true;
         if (name === "queue") {
             if (window.page !== "queue")
                 window.toggleQueue();
@@ -147,8 +162,47 @@ ApplicationWindow {
     // rather than leave the application running out of sight.
     Timer {
         interval: 4000
-        running: !window.visible && !App.trayPresent
-        onTriggered: window.show()
+        running: !window.visible && !mini.visible && !App.trayPresent
+        onTriggered: window.front.show()
+    }
+
+    // Whether the mini player stands in for this window, which is hidden
+    // meanwhile.
+    property bool miniMode: false
+
+    // The window the user has chosen to see: the mini player or this one.
+    readonly property Window front: window.miniMode ? mini : window
+
+    function enterMini() {
+        if (window.miniMode)
+            return;
+        window.miniMode = true;
+        // Shown before this window is hidden, so that there is never a
+        // moment with no window, which Qt takes for the last one closing.
+        mini.show();
+        mini.raise();
+        mini.requestActivate();
+        window.hide();
+    }
+
+    function leaveMini() {
+        if (!window.miniMode)
+            return;
+        window.miniMode = false;
+        window.bringToFront();
+        mini.hide();
+    }
+
+    MiniPlayer {
+        id: mini
+
+        quitting: window.quitting
+        onRestoreRequested: window.leaveMini()
+    }
+
+    Shortcut {
+        sequence: "Ctrl+M"
+        onActivated: window.enterMini()
     }
     title: Player.hasTrack ? qsTr("%1 - %2").arg(Player.title).arg(App.name) : App.name
     color: Theme.background
@@ -161,9 +215,9 @@ ApplicationWindow {
     }
 
     function bringToFront() {
-        window.show();
-        window.raise();
-        window.requestActivate();
+        window.front.show();
+        window.front.raise();
+        window.front.requestActivate();
     }
 
     // Requests from clients with no window of their own, such as MPRIS and
@@ -178,20 +232,23 @@ ApplicationWindow {
         // A click on the tray icon: out of the way if the window is what
         // the user is looking at, to the front if it is not.
         function onToggleRequested() {
-            if (window.visible && window.active && App.trayPresent)
-                window.hide();
+            if (window.front.visible && window.front.active && App.trayPresent)
+                window.front.hide();
             else
                 window.bringToFront();
         }
 
         // A link to an album, an artist or a playlist.
         function onPageRequested(kind, id) {
+            // A page needs the full window.
+            window.leaveMini();
             window.browse(kind, id);
             window.bringToFront();
         }
 
         // "Settings" in the tray icon's menu.
         function onSettingsRequested() {
+            window.leaveMini();
             window.showMainPage("settings");
             window.bringToFront();
         }
@@ -226,7 +283,8 @@ ApplicationWindow {
             Sidebar {
                 Layout.fillHeight: true
                 Layout.preferredWidth: 220
-                page: window.page === "queue" ? "queue" : window.root
+                page: pluginOverlay.visible ? "overlay" : window.page === "queue" ? "queue" : window.root
+                overlayName: pluginOverlay.showing ? pluginOverlay.name : ""
                 onPageRequested: name => window.showMainPage(name)
                 onSignInRequested: signIn.open()
             }
@@ -237,9 +295,15 @@ ApplicationWindow {
                 color: Theme.border
             }
 
-            StackLayout {
+            Item {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
+
+            StackLayout {
+                anchors.fill: parent
+                // Under what a plugin shows over the page, the page is
+                // out of reach of the keyboard as well as of the eye.
+                visible: !pluginOverlay.visible
                 currentIndex: window.page === "queue" ? 1 : window.page === "browse" ? 2 : window.page === "settings" ? 3 : 0
 
                 SearchPage {
@@ -256,6 +320,21 @@ ApplicationWindow {
 
                 SettingsPage {}
             }
+
+                // What plugins show over the page, such as lyrics. The
+                // settings stay in reach, to switch such a plugin off.
+                PluginOverlay {
+                    id: pluginOverlay
+
+                    anchors.fill: parent
+                    visible: pluginOverlay.showing && !window.overlayAway
+                    // Shown anew by its plugin, it comes back over the page.
+                    onShowingChanged: {
+                        if (pluginOverlay.showing)
+                            window.overlayAway = false;
+                    }
+                }
+            }
         }
 
         Rectangle {
@@ -268,6 +347,7 @@ ApplicationWindow {
             Layout.fillWidth: true
             queueOpen: window.page === "queue"
             onQueueToggled: window.toggleQueue()
+            onMiniRequested: window.enterMini()
             onPageRequested: (kind, id) => window.browse(kind, id)
         }
     }

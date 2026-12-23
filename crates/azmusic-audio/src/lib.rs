@@ -63,8 +63,12 @@ pub enum AudioEvent {
     Position(Duration),
     /// The length of the loaded stream became known.
     Duration(Duration),
-    /// The stream played to its end.
+    /// The stream played to its end and nothing was waiting to follow it.
     Finished,
+    /// The stream played to its end and the engine went straight on to the
+    /// one it was given with [`AudioEngine::queue_next`], whose address
+    /// this is. Nothing was unloaded in between.
+    Advanced(String),
     /// Playback stopped because of an error.
     Failed(AudioError),
 }
@@ -95,6 +99,20 @@ pub trait AudioEngine: Send + Sync {
 
     /// Sets playback speed, where 1.0 is normal. Must be between 0.25 and 4.0.
     fn set_speed(&self, speed: f32) -> Result<(), AudioError>;
+
+    /// Says which stream plays when the loaded one ends, so the engine can
+    /// open it ahead of time and go from one to the other without a gap.
+    /// `None` takes back what was said. Loading or stopping takes it back
+    /// too.
+    ///
+    /// An engine that goes on by itself reports [`AudioEvent::Advanced`]
+    /// in place of [`AudioEvent::Finished`]. One that cannot may ignore
+    /// this, which is what happens by default: it reports `Finished` and is
+    /// handed the next stream with [`AudioEngine::load`] as before.
+    fn queue_next(&self, stream: Option<&StreamDescriptor>) -> Result<(), AudioError> {
+        let _ = stream;
+        Ok(())
+    }
 
     /// A new receiver of engine events.
     fn subscribe(&self) -> broadcast::Receiver<AudioEvent>;

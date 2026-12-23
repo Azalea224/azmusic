@@ -1,8 +1,9 @@
 # User guide
 
 > **Status:** searching, playing, the queue, radio, media keys, the tray
-> icon, album, artist and playlist pages, signing in, themes and the
-> settings are built, in development builds only. This guide describes how
+> icon, album, artist and playlist pages, signing in, themes, the
+> settings, plugins and the mini player are built, in development builds
+> only. This guide describes how
 > azmusic will work at 1.0 and is filled in as each milestone lands.
 
 azmusic is a music player for YouTube Music that runs as a normal desktop
@@ -18,8 +19,10 @@ application, and audio is played by its own player.
 | Album, artist and playlist pages; home and explore | Milestone 3 (built) |
 | Sign in; your library, likes and playlists | Milestone 3 (built) |
 | Themes and the settings | Milestone 4 (built) |
-| Plugins: lyrics overlay, sleep timer | Milestone 5 |
-| Discord Rich Presence, global shortcut, start at login | Milestone 6 |
+| Plugins: lyrics overlay, sleep timer; playback speed, the mini player, gapless playback | Milestone 5 (built) |
+| Disliking, making and deleting playlists, search suggestions, the service's lyrics, comments, podcasts and uploads | Milestone 7 |
+| Dragging songs in the queue, keyboard shortcuts, a diagnostics page | Milestone 8 |
+| Discord Rich Presence, start at login | Milestone 9 |
 
 ## Searching and browsing
 
@@ -50,6 +53,45 @@ playing. Switching it off puts them back in their order.
 With **Autoplay** on, azmusic adds similar songs when the last song in the
 queue starts, so the music does not stop. Switch it off on the queue page
 to stop at the end.
+
+## Speed, volume and the mini player
+
+The button marked **1×** in the player bar sets the playback speed, from
+half to double; the pitch stays as it was.
+
+The volume is shown as a percentage. Turn the mouse wheel over it for
+steps of 2% (1% with Shift held), use the arrow keys on the slider for 1%,
+or click the number and type one.
+
+The button beside the volume, or **Ctrl+M**, swaps the window for a mini
+player: a small window with the cover, the title, previous, play and next,
+which asks your desktop to keep it above other windows. Its own button,
+Ctrl+M again, or closing it brings the full window back. On Wayland it is
+the compositor that decides whether a window may stay on top; if yours
+does not, add a rule for the window in its configuration.
+
+Songs follow each other without a gap where they have the same audio
+format, as the songs of one album usually do: azmusic hands the next
+song to the player before the current one ends.
+
+## Plugins
+
+Plugins add to azmusic. Two come with it, both off until you switch them
+on in *Settings → Plugins*:
+
+- **Lyrics Overlay** shows a song's lyrics over the page, in time with the
+  music, from [LRCLIB](https://lrclib.net). Switch them on and off with
+  *Lyrics* in the player bar. The song's title, artist, album and length
+  are sent to LRCLIB to find them, and nothing is sent while they are
+  switched off.
+- **Sleep Timer** pauses the music after 15, 30, 45 or 60 minutes, or at
+  the end of the song, from a panel in the sidebar.
+
+Under each plugin the settings list what it asks to be allowed, and
+switching it on agrees to that list. A plugin cannot read your files or
+reach anything on the network but the hosts listed. To add one, put its
+folder in `~/.local/share/azmusic/plugins/` and restart azmusic. See
+[Plugins](../plugins/index.md) for more, and for writing your own.
 
 ## The tray icon and the window
 
@@ -83,6 +125,8 @@ of opening another.
   your cookies to yt-dlp for each song. See
   [signing in](signing-in.md#fetching-audio-with-your-sign-in) for when
   you need it and what it involves.
+- **Plugins**: a switch for each, with what it asks to be allowed.
+- **Updates**, for an AppImage: see [updating](updating.md).
 - **Import** of the old Electron app's settings, when they are on the
   computer: see [coming from the Electron app](migrating.md).
 

@@ -9,7 +9,7 @@
 //! why mpv.
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
@@ -33,6 +33,14 @@ pub struct MpvOptions {
     pub audio_output: Option<String>,
 }
 
+/// A stream in mpv's playlist behind the one that is playing.
+#[derive(Debug)]
+struct Queued {
+    url: String,
+    /// The number mpv gave the playlist entry, which no other entry has.
+    id: i64,
+}
+
 /// An [`AudioEngine`] backed by libmpv.
 pub struct MpvEngine {
     mpv: Arc<Mpv>,
@@ -40,6 +48,9 @@ pub struct MpvEngine {
     /// Whether a stream has been handed to mpv and not stopped since.
     loaded: Arc<AtomicBool>,
     stopping: Arc<AtomicBool>,
+    /// The stream appended to mpv's playlist to follow the loaded one, if
+    /// there is one. The event thread takes it when it says mpv moved on.
+    queued: Arc<Mutex<Option<Queued>>>,
     thread: Mutex<Option<JoinHandle<()>>>,
 }
 
@@ -73,6 +84,14 @@ impl MpvEngine {
             init.set_option("ytdl", false)?;
             init.set_option("audio-client-name", "azmusic".to_owned())?;
             init.set_option("volume-max", 100.0)?;
+            // A speed other than normal keeps the pitch. That is mpv's
+            // default; said here so nothing changes it by accident.
+            init.set_option("audio-pitch-correction", true)?;
+            // Going from one track to the one queued behind it: open the
+            // next one while this one plays, and keep the output open
+            // across the change when the two have the same format.
+            init.set_option("prefetch-playlist", true)?;
+            init.set_option("gapless-audio", "weak".to_owned())?;
             if let Some(output) = &options.audio_output {
                 init.set_option("ao", output.clone())?;
             }
@@ -94,13 +113,15 @@ impl MpvEngine {
         let (events, _) = broadcast::channel(256);
         let loaded = Arc::new(AtomicBool::new(false));
         let stopping = Arc::new(AtomicBool::new(false));
+        let queued = Arc::new(Mutex::new(None));
 
         let thread = std::thread::Builder::new()
             .name("azmusic-mpv".into())
             .spawn({
                 let (mpv, events) = (Arc::clone(&mpv), events.clone());
                 let (loaded, stopping) = (Arc::clone(&loaded), Arc::clone(&stopping));
-                move || event_loop(&mpv, &events, &loaded, &stopping)
+                let queued = Arc::clone(&queued);
+                move || event_loop(&mpv, &events, &loaded, &stopping, &queued)
             })
             .map_err(|error| AudioError::Device(error.to_string()))?;
 
@@ -109,6 +130,7 @@ impl MpvEngine {
             events,
             loaded,
             stopping,
+            queued,
             thread: Mutex::new(Some(thread)),
         })
     }
@@ -120,6 +142,46 @@ impl MpvEngine {
             Err(AudioError::NothingLoaded)
         }
     }
+
+    fn queued(&self) -> MutexGuard<'_, Option<Queued>> {
+        lock(&self.queued)
+    }
+
+    /// Makes the next file mpv opens send this stream's headers, and no
+    /// other stream's.
+    ///
+    /// These are mpv's global options, read when a file is opened. mpv
+    /// has options for one playlist entry too, but opening an entry ahead
+    /// of time does not use them.
+    fn set_headers(&self, stream: &StreamDescriptor) -> Result<(), libmpv2::Error> {
+        self.mpv
+            .command("change-list", &["http-header-fields", "clr", ""])?;
+        self.mpv.set_property("user-agent", String::new())?;
+        self.mpv.set_property("referrer", String::new())?;
+        for (name, value) in &stream.headers {
+            // mpv has dedicated options for these two and ignores them in
+            // the generic list.
+            if name.eq_ignore_ascii_case("user-agent") {
+                self.mpv.set_property("user-agent", value.clone())?;
+            } else if name.eq_ignore_ascii_case("referer") {
+                self.mpv.set_property("referrer", value.clone())?;
+            } else {
+                // `append` takes one item verbatim, so values containing
+                // commas are safe.
+                let field = format!("{name}: {value}");
+                self.mpv
+                    .command("change-list", &["http-header-fields", "append", &field])?;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// The guarded value is plain data, so a poisoned lock is still usable.
+fn lock(queued: &Mutex<Option<Queued>>) -> MutexGuard<'_, Option<Queued>> {
+    queued
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 impl Drop for MpvEngine {
@@ -142,34 +204,12 @@ impl AudioEngine for MpvEngine {
     fn load(&self, stream: &StreamDescriptor, autoplay: bool) -> Result<(), AudioError> {
         let stream_error = |error: libmpv2::Error| AudioError::Stream(describe(&error));
 
-        // Headers apply to the next file opened, so set them first. The
-        // list is cleared so one stream's headers never reach another.
-        self.mpv
-            .command("change-list", &["http-header-fields", "clr", ""])
-            .map_err(stream_error)?;
-        self.mpv
-            .set_property("user-agent", String::new())
-            .map_err(stream_error)?;
-        self.mpv
-            .set_property("referrer", String::new())
-            .map_err(stream_error)?;
-        for (name, value) in &stream.headers {
-            // mpv has dedicated options for these two and ignores them in
-            // the generic list.
-            if name.eq_ignore_ascii_case("user-agent") {
-                self.mpv.set_property("user-agent", value.clone())
-            } else if name.eq_ignore_ascii_case("referer") {
-                self.mpv.set_property("referrer", value.clone())
-            } else {
-                // `append` takes one item verbatim, so values containing
-                // commas are safe.
-                let field = format!("{name}: {value}");
-                self.mpv
-                    .command("change-list", &["http-header-fields", "append", &field])
-            }
-            .map_err(stream_error)?;
-        }
+        // Headers apply to the next file opened, so set them first.
+        self.set_headers(stream).map_err(stream_error)?;
 
+        // Replacing the file empties mpv's playlist, the queued stream
+        // with it.
+        *self.queued() = None;
         self.mpv
             .set_property("pause", !autoplay)
             .map_err(stream_error)?;
@@ -196,6 +236,8 @@ impl AudioEngine for MpvEngine {
 
     fn stop(&self) -> Result<(), AudioError> {
         self.loaded.store(false, Ordering::Release);
+        // Stopping empties mpv's playlist.
+        *self.queued() = None;
         self.mpv
             .command("stop", &[])
             .map_err(|error| AudioError::Stream(describe(&error)))
@@ -230,6 +272,65 @@ impl AudioEngine for MpvEngine {
             .map_err(|error| AudioError::InvalidValue(describe(&error)))
     }
 
+    fn queue_next(&self, stream: Option<&StreamDescriptor>) -> Result<(), AudioError> {
+        let stream_error = |error: libmpv2::Error| AudioError::Stream(describe(&error));
+        let entry_id = |index: usize| {
+            self.mpv
+                .get_property::<i64>(&format!("playlist/{index}/id"))
+                .ok()
+        };
+        // Held throughout, so the event thread, which says when mpv moved
+        // on, sees the playlist and the note of it change together.
+        let mut queued = self.queued();
+        let had = queued.take();
+        // Takes out everything but the file mpv is on: the stream queued
+        // before, and the files already played.
+        self.mpv
+            .command("playlist-clear", &[])
+            .map_err(stream_error)?;
+        if let Some(had) = had
+            && entry_id(0) == Some(had.id)
+        {
+            // Too late: the loaded stream ended a moment ago and mpv is
+            // on the queued one, which the event thread has yet to say.
+            // It still must, so the note stays, and nothing can be put
+            // behind a stream the caller does not know is playing.
+            *queued = Some(had);
+            return Err(AudioError::Stream(
+                "the stream before had already ended".into(),
+            ));
+        }
+        let Some(stream) = stream else {
+            return Ok(());
+        };
+        self.require_loaded()?;
+        // The loaded stream is open and keeps the headers it was opened
+        // with; these are for the one mpv opens next.
+        self.set_headers(stream).map_err(stream_error)?;
+        self.mpv
+            .command("loadfile", &[&stream.url, "append"])
+            .map_err(stream_error)?;
+        // With nothing current, the loaded stream ended before the new
+        // one was behind it, and mpv will not go on to it.
+        let playing = self
+            .mpv
+            .get_property::<i64>("playlist-pos")
+            .is_ok_and(|at| at >= 0);
+        match entry_id(1) {
+            Some(id) if playing => {
+                *queued = Some(Queued {
+                    url: stream.url.clone(),
+                    id,
+                });
+                Ok(())
+            }
+            _ => {
+                let _ = self.mpv.command("playlist-clear", &[]);
+                Err(AudioError::NothingLoaded)
+            }
+        }
+    }
+
     fn subscribe(&self) -> broadcast::Receiver<AudioEvent> {
         self.events.subscribe()
     }
@@ -251,6 +352,10 @@ struct Tracker {
     /// The last position sent, in half seconds, to keep position events to
     /// about two a second.
     position_bucket: Option<u64>,
+    /// mpv went from one stream straight on to the next, whose length has
+    /// yet to be said. mpv only reports a length that differs from the
+    /// last, and two tracks can be as long as each other.
+    length_owed: bool,
 }
 
 impl Tracker {
@@ -287,6 +392,7 @@ fn event_loop(
     events: &broadcast::Sender<AudioEvent>,
     loaded: &AtomicBool,
     stopping: &AtomicBool,
+    queued: &Mutex<Option<Queued>>,
 ) {
     let mut tracker = Tracker {
         idle: true,
@@ -305,18 +411,42 @@ fn event_loop(
                 tracker.position_bucket = None;
             }
             // Sent when audio starts after loading, and again after a seek.
-            Ok(Event::PlaybackRestart) => tracker.started = true,
+            Ok(Event::PlaybackRestart) => {
+                tracker.started = true;
+                if std::mem::take(&mut tracker.length_owed)
+                    && let Ok(seconds) = mpv.get_property::<f64>("duration")
+                    && seconds > 0.0
+                {
+                    emit(
+                        events,
+                        AudioEvent::Duration(Duration::from_secs_f64(seconds)),
+                    );
+                }
+            }
             Ok(Event::EndFile(reason)) => {
                 tracker.started = false;
-                // Nothing is loaded from here until the next `StartFile`.
-                // mpv only says it is idle a moment later, and reporting
-                // "buffering" in between would look like a track loading.
-                tracker.idle = true;
                 // Stopping, or replacing one stream with another, is not
                 // the stream finishing.
-                if reason == mpv_end_file_reason::Eof {
-                    loaded.store(false, Ordering::Release);
-                    emit(events, AudioEvent::Finished);
+                let next = if reason == mpv_end_file_reason::Eof {
+                    lock(queued).take()
+                } else {
+                    None
+                };
+                if let Some(next) = next {
+                    // mpv is already on its way into the stream queued
+                    // behind this one: something is loaded throughout.
+                    emit(events, AudioEvent::Advanced(next.url));
+                    tracker.length_owed = true;
+                } else {
+                    // Nothing is loaded from here until the next
+                    // `StartFile`. mpv only says it is idle a moment later,
+                    // and reporting "buffering" in between would look like
+                    // a track loading.
+                    tracker.idle = true;
+                    if reason == mpv_end_file_reason::Eof {
+                        loaded.store(false, Ordering::Release);
+                        emit(events, AudioEvent::Finished);
+                    }
                 }
             }
             Ok(Event::PropertyChange { name, change, .. }) => match (name, change) {
@@ -350,6 +480,12 @@ fn event_loop(
             Err(error) => {
                 tracker.started = false;
                 loaded.store(false, Ordering::Release);
+                // After a file that failed mpv goes on to the next in its
+                // playlist. A stream that broke must stop playback, not
+                // skip to the one queued behind it.
+                if lock(queued).take().is_some() {
+                    let _ = mpv.command("stop", &[]);
+                }
                 emit(events, AudioEvent::Failed(failure(&error)));
             }
         }
@@ -693,5 +829,147 @@ mod tests {
         // And the engine still plays afterwards.
         engine.load(&tone.stream(), true).unwrap();
         collect_until(&mut events, |e| *e == AudioEvent::Finished);
+    }
+
+    #[test]
+    fn goes_straight_on_to_the_queued_stream() {
+        let (first, second) = (Tone::new("first"), Tone::new("second"));
+        let engine = silent_engine();
+        let mut events = engine.subscribe();
+
+        engine.load(&first.stream(), true).unwrap();
+        collect_until(&mut events, |e| {
+            *e == AudioEvent::State(EngineState::Playing)
+        });
+        engine.queue_next(Some(&second.stream())).unwrap();
+
+        let seen = collect_until(&mut events, |e| *e == AudioEvent::Finished);
+        let moved = seen
+            .iter()
+            .position(|e| *e == AudioEvent::Advanced(second.stream().url))
+            .unwrap_or_else(|| panic!("no hand-over in {seen:?}"));
+        // The first stream's end is the hand-over, and nothing else: the
+        // engine is never idle on the way, and only the second finishes.
+        assert_eq!(
+            seen.iter().filter(|e| **e == AudioEvent::Finished).count(),
+            1,
+            "{seen:?}"
+        );
+        assert!(
+            !seen.contains(&AudioEvent::State(EngineState::Idle)),
+            "{seen:?}"
+        );
+        // The second stream reports where it is from its own start.
+        assert!(
+            seen[moved..]
+                .iter()
+                .any(|e| matches!(e, AudioEvent::Position(p) if p.as_secs_f64() < 0.5)),
+            "{seen:?}"
+        );
+        assert!(
+            seen[moved..].contains(&AudioEvent::State(EngineState::Playing)),
+            "{seen:?}"
+        );
+        // Its length is said again, though it is the same as the first's.
+        assert!(
+            seen[moved..].iter().any(
+                |e| matches!(e, AudioEvent::Duration(d) if (d.as_secs_f64() - 1.0).abs() < 0.05)
+            ),
+            "{seen:?}"
+        );
+        collect_until(&mut events, |e| *e == AudioEvent::State(EngineState::Idle));
+        assert_eq!(engine.play(), Err(AudioError::NothingLoaded));
+    }
+
+    #[test]
+    fn a_queued_stream_can_be_replaced_or_taken_back() {
+        let (first, second, third) = (Tone::new("one"), Tone::new("two"), Tone::new("three"));
+        let engine = silent_engine();
+        let mut events = engine.subscribe();
+        let advanced = |e: &AudioEvent| matches!(e, AudioEvent::Advanced(_));
+
+        engine.load(&first.stream(), true).unwrap();
+        engine.queue_next(Some(&second.stream())).unwrap();
+        engine.queue_next(Some(&third.stream())).unwrap();
+        let seen = collect_until(&mut events, |e| *e == AudioEvent::Finished);
+        let moves: Vec<&AudioEvent> = seen.iter().filter(|e| advanced(e)).collect();
+        assert_eq!(moves, [&AudioEvent::Advanced(third.stream().url)]);
+
+        engine.load(&first.stream(), true).unwrap();
+        engine.queue_next(Some(&second.stream())).unwrap();
+        engine.queue_next(None).unwrap();
+        let seen = collect_until(&mut events, |e| *e == AudioEvent::Finished);
+        assert!(!seen.iter().any(advanced), "{seen:?}");
+
+        // Loading drops what was queued behind the stream before.
+        engine.load(&first.stream(), true).unwrap();
+        engine.queue_next(Some(&second.stream())).unwrap();
+        engine.load(&third.stream(), true).unwrap();
+        let seen = collect_until(&mut events, |e| *e == AudioEvent::Finished);
+        assert!(!seen.iter().any(advanced), "{seen:?}");
+    }
+
+    #[test]
+    fn a_queued_stream_that_cannot_be_opened_fails_after_the_hand_over() {
+        let first = Tone::new("before-missing");
+        let engine = silent_engine();
+        let mut events = engine.subscribe();
+        let missing = StreamDescriptor::from_url("/nonexistent/azmusic-test.wav");
+
+        engine.load(&first.stream(), true).unwrap();
+        engine.queue_next(Some(&missing)).unwrap();
+        let seen = collect_until(&mut events, |e| matches!(e, AudioEvent::Failed(_)));
+        assert!(
+            seen.contains(&AudioEvent::Advanced(missing.url.clone())),
+            "{seen:?}"
+        );
+        assert!(!seen.contains(&AudioEvent::Finished), "{seen:?}");
+        collect_until(&mut events, |e| *e == AudioEvent::State(EngineState::Idle));
+    }
+
+    #[test]
+    fn a_queued_stream_is_asked_for_with_its_own_headers() {
+        let tone = Tone::new("queued-http");
+        let (url, requests) = serve(std::fs::read(&tone.0).unwrap());
+        let engine = silent_engine();
+        let mut events = engine.subscribe();
+
+        let mut first = StreamDescriptor::from_url(url.clone());
+        first.headers.insert("X-First".into(), "one".into());
+        let mut second = StreamDescriptor::from_url(format!("{url}?second"));
+        second.headers.insert("X-Second".into(), "two".into());
+
+        engine.load(&first, true).unwrap();
+        // The first stream is open once it plays; only then are the
+        // options the next file is opened with changed.
+        collect_until(&mut events, |e| {
+            *e == AudioEvent::State(EngineState::Playing)
+        });
+        engine.queue_next(Some(&second)).unwrap();
+        let seen = collect_until(&mut events, |e| *e == AudioEvent::Finished);
+        assert!(
+            seen.contains(&AudioEvent::Advanced(second.url.clone())),
+            "{seen:?}"
+        );
+
+        let wait = Duration::from_secs(5);
+        let head = requests.recv_timeout(wait).expect("a first request");
+        assert!(head.contains("x-first: one"), "{head}");
+        assert!(!head.contains("x-second"), "{head}");
+        let head = requests.recv_timeout(wait).expect("a second request");
+        assert!(head.contains("?second"), "{head}");
+        assert!(head.contains("x-second: two"), "{head}");
+        assert!(!head.contains("x-first"), "{head}");
+    }
+
+    #[test]
+    fn nothing_is_queued_behind_nothing() {
+        let tone = Tone::new("behind-nothing");
+        let engine = silent_engine();
+        assert_eq!(
+            engine.queue_next(Some(&tone.stream())),
+            Err(AudioError::NothingLoaded)
+        );
+        engine.queue_next(None).unwrap();
     }
 }

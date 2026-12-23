@@ -1,11 +1,12 @@
 # Plugins
 
-> **Status:** draft. The API is written down and manifests are parsed and
-> validated, but the host that runs plugins arrives in milestone 5 and the
-> API will change before then. Do not build on it yet. Feedback on the
-> design is very welcome.
+> **Status:** the API is draft 0.1. Plugins run, and the ones that ship
+> with azmusic are built on it, but it will change as real plugins show
+> what is missing. While it is `0.x`, a plugin built for one version does
+> not load on the next and has to be rebuilt. Feedback on the design is
+> very welcome.
 
-A plugin adds behaviour to azmusic: a lyrics source, a sleep timer, a
+A plugin adds behaviour to azmusic: lyrics over the page, a sleep timer, a
 scrobbler, and later a whole music service.
 
 ## How plugins work
@@ -23,8 +24,14 @@ files, open network connections or see other plugins. It can only call the
 functions azmusic gives it, and only those its manifest asks for and you
 agreed to.
 
+**It reacts; it does not run by itself.** azmusic calls a plugin when
+something happens: it was switched on, the player changed, playback moved
+on a second, the user pressed one of its buttons. Each call has to return.
+There are no threads and no timers, and a call that runs too long ends the
+plugin.
+
 **It can be written in any language** that compiles to a WebAssembly
-component. Rust is supported first, through `azmusic-plugin-sdk`.
+component. Rust is supported first, through the `azmusic-plugin-sdk` crate.
 
 **It does not draw anything itself.** A plugin describes what it wants shown
 (a button, a toggle, a list of lines) in one of a fixed set of places, and
@@ -38,13 +45,49 @@ redesigned.
 |---|---|
 | Keep small settings of its own | None |
 | Write to the log | None |
-| Show widgets in the player bar, sidebar, an overlay, or Settings | None |
-| See what is playing | `player` |
+| Show widgets in the player bar, the sidebar, an overlay, or Settings | None |
+| See what is playing, and be told when it changes | `player` |
 | Play, pause, skip, seek, change volume or speed | `player_control` |
-| Make HTTPS requests | The host listed under `network` |
-| Supply lyrics when asked | `provides = ["lyrics"]` |
+| Make HTTPS requests | The host listed under `network`, and only where that name leads to a public address, not to the user's own computer or network |
+
+The places a plugin can show widgets:
+
+| Slot | What it is for |
+|---|---|
+| `player-bar` | Small controls beside the transport buttons |
+| `sidebar` | A panel in the sidebar |
+| `overlay` | A layer over the page, such as lyrics |
+| `settings` | The plugin's own part of the settings page |
+
+The widgets are a line of text, a button, a toggle, a slider, and a list of
+lines with one picked out.
+
+## Installing a plugin
+
+Put the plugin's folder, named after its id, in
+`~/.local/share/azmusic/plugins/` (`$XDG_DATA_HOME/azmusic/plugins/` if
+that variable is set), then switch it on in Settings. azmusic shows what
+the plugin asks to be allowed before it runs for the first time. Plugins
+that ship with azmusic are listed there too and are off until switched on.
+
+Only install plugins you trust as far as their permissions go: the sandbox
+keeps a plugin away from your files, but a plugin allowed to control the
+player can pause your music, and one allowed a network host can send that
+host what you are listening to.
+
+## The plugins that ship with azmusic
+
+| Plugin | What it does | Permissions |
+|---|---|---|
+| Lyrics Overlay | Shows lyrics from [LRCLIB](https://lrclib.net) over the page, in time with the music | `player`, network: `lrclib.net` |
+| Sleep Timer | Pauses playback after a chosen time, or when the song ends | `player`, `player_control` |
+
+Their source is in `plugins/` in the repository, beside the example the
+guide builds. They use nothing but the public API.
 
 ## Next
 
+- [Write your first plugin](guide.md): from nothing to a plugin running in
+  azmusic.
 - [The manifest](manifest.md): every key in `plugin.toml`.
 - [API reference](api.md): the full interface.

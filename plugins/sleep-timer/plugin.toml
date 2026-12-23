@@ -1,0 +1,10 @@
+id = "sleep-timer"
+name = "Sleep Timer"
+version = "0.1.0"
+description = "Pauses playback after a while, or when the song ends."
+kind = "background"
+api = "0.1"
+
+[permissions]
+player = true
+player_control = true

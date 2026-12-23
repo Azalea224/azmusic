@@ -80,6 +80,14 @@ the same licence. New source files start with:
 // SPDX-License-Identifier: GPL-3.0-or-later
 ```
 
+Three places are the exception: `crates/azmusic-plugin-api` and
+`crates/azmusic-plugin-sdk` are `MIT OR Apache-2.0`, because their code
+ends up inside plugins, which may be under any licence
+([LICENSE-PLUGINS.md](LICENSE-PLUGINS.md)), and so is `plugins/example`,
+which plugin authors start from. A contribution to them is
+accepted under that pair, their files carry it in the second header
+line, and nothing may be copied into them from the GPL parts of azmusic.
+
 ## Review
 
 A maintainer will review your pull request. CI must be green. Expect

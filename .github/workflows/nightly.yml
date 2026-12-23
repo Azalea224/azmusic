@@ -44,6 +44,9 @@ jobs:
     uses: ./.github/workflows/build-appimage.yml
     with:
       aarch64: true
+      # Other update tools take a nightly build to the next nightly. The
+      # AppImage's own updater only ever offers a tagged release.
+      channel: nightly
 
   publish:
     name: Replace the nightly pre-release
@@ -65,11 +68,11 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           cd dist
-          sha256sum -- *.AppImage > SHA256SUMS
+          sha256sum -- *.AppImage *.AppImage.zsync > SHA256SUMS
           gh release delete nightly --cleanup-tag --yes || true
           gh release create nightly \
             --prerelease \
             --target "${GITHUB_SHA}" \
             --title "Nightly build" \
             --notes "Built automatically from ${GITHUB_SHA}. Untested; use a tagged release unless you are trying a specific fix." \
-            -- *.AppImage SHA256SUMS
+            -- *.AppImage *.AppImage.zsync SHA256SUMS

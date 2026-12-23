@@ -22,6 +22,8 @@ just run -- --demo  # the interface against a made-up catalogue, no network
 just run            # against live YouTube Music (needs yt-dlp and a JS runtime such as deno)
 just test-core      # crates that need neither Qt nor libmpv
 just probe "a song" # live check: search YouTube Music and resolve the first result
+just plugins        # the plugins in plugins/, as WebAssembly, into target/plugins
+just check-plugins  # fmt, clippy and tests for the plugins workspace
 ```
 
 Without `just`:
@@ -49,6 +51,22 @@ Environment notes:
   a build while another azmusic is open, pass `--new-instance`; it runs
   without MPRIS or a tray icon so it does not take the media keys. `AZMUSIC_QUIT_AFTER_START`
   implies it, so the start-up check always tests the build it was given.
+- **The plugins are a workspace of their own** (`plugins/`, built for
+  `wasm32-wasip2`, which `rust-toolchain.toml` asks rustup for), so
+  `cargo` at the root never builds them and `just check` does not cover
+  them. `AZMUSIC_PLUGINS=$PWD/target/plugins` makes a development build
+  load what `just plugins` built. The plugin host's tests build a guest
+  of their own (`crates/azmusic-plugin-host/tests/guest`) and are passed
+  over when the target is missing unless `AZMUSIC_REQUIRE_PLUGINS=1`.
+  In a headless run a plugin must be listed in the scratch
+  `settings.toml` under `[plugins] enabled` and `[plugins.granted]` to
+  run without clicking.
+- **A full debug build can run out of memory** compiling the Qt glue on
+  every core at once (`cc1plus` is killed); `CARGO_BUILD_JOBS=10` gets
+  through.
+- `AZMUSIC_NO_UPDATE=1` keeps an AppImage from looking for updates; the
+  updater does nothing at all outside an AppImage, and is not started
+  under `--demo`.
 - Run-time switches: `AZMUSIC_LOG` (tracing filter, default `info`),
   `AZMUSIC_AUDIO_OUTPUT` (mpv `ao`; `null` for no sound device),
   `AZMUSIC_DEMO_AUDIO` (with `--demo`: a file every track plays; a short
@@ -119,6 +137,38 @@ choice was made. The shape to keep in mind:
   `Event::ShowWindowRequested` and `Event::QuitRequested`. A track that
   cannot be loaded is sent as `Event::Error` whoever asked, so a failed
   media-key press still shows in the window. The WIT file in `azmusic-plugin-api/wit/` is a draft.
+- **The plugin host and the updater are clients of the App too, and the
+  core keeps what they say.** Neither is known to the interface. The
+  plugin host (`azmusic-plugin-host`) tells the core which plugins there
+  are (`Command::SetPlugins`) and what each wants drawn
+  (`SetPluginWidgets`); the updater (`azmusic_integrations::updater`)
+  tells it how far an update has got (`SetUpdateState`). The interface
+  reads `App::plugins`, `App::plugin_widgets` and `App::update`, and its
+  answers go back as `SetPluginEnabled`, `PluginAction`,
+  `CheckForUpdate`, `InstallUpdate` and `Restart`, which the two hear as
+  events. The types are in `extras.rs` of the core. Only `azmusic` (the
+  binary) depends on the plugin host, so wasmtime stays out of every
+  other crate.
+- **Switching a plugin on is agreeing to what it asks for.** The core
+  writes the plugin's permissions at that moment into
+  `settings.plugins.granted`; the host runs a plugin only while what its
+  manifest asks for is covered by that, and otherwise reports
+  `needs_approval`. Keep that when adding a permission.
+- **Plugins do not draw.** They describe widgets for four slots
+  (`PluginSlot`); `extensions.rs` hands them to QML as JSON text and
+  `PluginWidgets.qml` draws them, with `PluginOverlay.qml` for lines of
+  lyrics. A new widget kind goes into the WIT file, the host's mapping,
+  `PluginWidget`, `widget_json` and `PluginWidgets.qml`, in that order.
+  The core keeps widgets only for a plugin it lists as running, so the
+  host says a plugin runs before it starts it. `PluginWidgets.qml`
+  builds every control afresh on each render and so holds a render back
+  while one is pressed; keep that, or clicks are lost under a plugin
+  that renders every second. The overlay is put away by any navigation
+  (`overlayAway` in `Main.qml`) and has a sidebar entry to come back by.
+- **A plugin's call is limited twice**: by a ration of work (fuel), which
+  ends one that loops, and by a minute on the clock, after which the
+  host switches off one that waits. The second cannot end the thread,
+  only leave it unable to change anything.
 - **The tray decides what closing the window means.** The tray task tells
   the core whether a tray host is there (`Command::SetTrayPresent`); the
   window only hides on close, or starts hidden, while one is. `Qt.quit()`
@@ -135,6 +185,16 @@ choice was made. The shape to keep in mind:
   track's while the current one plays. Call `prepare_next` wherever a
   command changes which track follows. A kept stream that fails to open is
   looked for afresh once (`reused_stream`).
+- **The next stream is handed to the engine, and taken back.** Once
+  `prepare_next` has the following track's stream and the current one
+  has started, `queue_ahead` gives it to the engine
+  (`AudioEngine::queue_next`), which goes on to it by itself and says so
+  with `AudioEvent::Advanced`; the core then moves the cursor without a
+  load. Every `prepare_next` call takes the handed-over stream back at
+  once, so calling it wherever the following track changes is what
+  keeps the engine from playing the wrong one. It asks the provider
+  nothing. Engine state events are ignored while the core holds the
+  engine unloaded (`State::unloaded`).
 - **Asking for a stream waits until the user has settled.** Every request
   to yt-dlp is one to YouTube, and a burst of them gets the address
   refused as a bot. A track whose stream is not at hand is asked about
@@ -293,12 +353,13 @@ without notice, and none of it can be exercised from CI.
 Things that cost time once and are not obvious from the code:
 
 - Bridge objects are exposed to QML as **singletons** (`App`, `Theme`,
-  `Preferences`, `Player`, `SearchModel`), and numeric properties as `f64`.
+  `Preferences`, `Player`, `SearchModel`, `Plugins`, `Updates`), and numeric properties as `f64`.
   `qmllint` cannot check `i32` properties or CXX-Qt types used as child
   objects.
 - **`qmllint` can fail with exit code 255 and print nothing.** It did for
   a `property list<string>` bound to the result of `split()`; a
-  `property var` was fine. When that happens, lint the files one at a
+  `property var` was fine. It also does for any file that starts with
+  `pragma ComponentBehavior: Bound`. When that happens, lint the files one at a
   time to find which, then take parts out of a copy.
 - An attribute such as `#[allow(...)]` is not accepted on an item inside
   the bridge; put the allowance at the top of the file.
@@ -342,6 +403,12 @@ Things that cost time once and are not obvious from the code:
 - **Licensing is checked by `reuse lint`.** New source files need the two-line
   SPDX header used everywhere else (GPL-3.0-or-later). `cargo deny` has an
   allow-list of dependency licences in `deny.toml`.
+- **`azmusic-plugin-api` and `azmusic-plugin-sdk` are `MIT OR Apache-2.0`,
+  not GPL**, because their code ends up inside plugins and a plugin may be
+  under any licence (`LICENSE-PLUGINS.md`, decision record 7). So is
+  `plugins/example`, which authors copy from; the other plugins in
+  `plugins/` are GPL. New files in those three places take that header. Never copy code into them from the rest of
+  azmusic, and never make them depend on a GPL crate of the workspace.
 - **Lints:** `unsafe_code` is denied workspace-wide and `unwrap_used` is a
   warning (so an error in CI) outside tests.
 - **Commits** follow Conventional Commits (release notes are generated from

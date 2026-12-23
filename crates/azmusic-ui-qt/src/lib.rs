@@ -16,6 +16,7 @@
 pub mod account;
 pub mod bridge;
 mod context;
+pub mod extensions;
 mod format;
 mod items;
 pub mod pages;

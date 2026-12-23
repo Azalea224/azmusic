@@ -3,7 +3,9 @@ name = "azmusic-plugin-api"
 description = "The azmusic plugin API, defined in WIT"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+# Not the workspace's GPL: this crate's code ends up inside every plugin, and
+# a plugin may be under any licence. See LICENSE-PLUGINS.md.
+license = "MIT OR Apache-2.0"
 repository.workspace = true
 authors.workspace = true
 publish.workspace = true

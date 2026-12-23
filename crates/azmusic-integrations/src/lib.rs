@@ -15,8 +15,13 @@
 //!
 //! | Integration | Milestone | Planned crate |
 //! |---|---|---|
-//! | Discord transports | 6 | `discord-rich-presence`, a WebSocket client |
-//! | Global shortcut, autostart | 6 | `ashpd` |
+//! | Discord over the local socket | 9 | `discord-rich-presence` |
+//! | Autostart | 9 | none: a file in `~/.config/autostart` |
+//! | Discord over arRPC's WebSocket ports | after 1.0 | a WebSocket client |
+//! | Global shortcut | after 1.0 | `ashpd` |
+//!
+//! [`updater`] is how an AppImage replaces itself with a newer release; it
+//! talks to GitHub, and only when azmusic is an AppImage.
 //!
 //! [`secrets`] is the odd one out: it serves providers, not the App API. It
 //! is where a provider's sign-in is kept, in the desktop keyring (through
@@ -30,3 +35,4 @@ pub mod mpris;
 pub mod secrets;
 pub mod single_instance;
 pub mod tray;
+pub mod updater;

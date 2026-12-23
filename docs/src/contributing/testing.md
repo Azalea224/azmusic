@@ -16,7 +16,9 @@ no display and no audio device, so they run anywhere in seconds.
 | The live service still answers the way we expect | `just probe "a song"` searches YouTube Music and resolves the first result. Not part of `just check`: it needs the network | `azmusic-provider-ytmusic/examples/probe.rs` |
 | The interface loads at all | `just smoke`: starts the app with no display and closes it | `azmusic-ui-qt` |
 | The interface's behaviour | Qt Quick Test, run headless | From milestone 1 |
-| The plugin host | Small fixture components | From milestone 5 |
+| The plugin host | Runs a real plugin, built for the tests from `tests/guest/`, against the fake provider and the silent engine: permissions, storage, the fuel and memory limits, what it may fetch. Needs Rust's `wasm32-wasip2` target; without it these tests are passed over, and `AZMUSIC_REQUIRE_PLUGINS=1` (set in CI) makes that a failure | `azmusic-plugin-host/src/tests.rs` |
+| The plugins that ship | Their own unit tests (the timer, the lyrics format), run for the machine's own target | `just check-plugins`, in `plugins/` |
+| The updater | A stand-in for GitHub on 127.0.0.1: finding a release, a download that is cut short or does not match its checksum, replacing the file | `azmusic-integrations/src/updater.rs` |
 
 ## The fake provider and the silent engine
 

@@ -5,7 +5,9 @@ was, what was chosen, and what follows from it. They are short on purpose.
 
 Records are not edited after they are accepted, except to fix typos. To
 change a decision, write a new record that supersedes the old one, so the
-history of *why* stays readable.
+history of *why* stays readable. A decision that is filled in or narrowed,
+not overturned, is added to its record as a dated amendment (records 5,
+6, 7 and 8 have them).
 
 | # | Decision | Status |
 |---|---|---|
@@ -15,9 +17,10 @@ history of *why* stays readable.
 | [4](0004-audio-engine.md) | libmpv for audio | Accepted |
 | [5](0005-plugins.md) | Sandboxed WebAssembly plugins with a declarative interface | Accepted |
 | [6](0006-themes.md) | Themes are token files with no code | Accepted |
-| [7](0007-licence.md) | GPL-3.0-or-later, DCO; plugin permission | Accepted; one part proposed |
+| [7](0007-licence.md) | GPL-3.0-or-later, DCO; plugin permission | Accepted |
 | [8](0008-packaging.md) | Linux only for now; one pinned toolchain | Accepted |
 | [9](0009-app-api.md) | One App API for every client | Accepted |
+| [10](0010-signed-releases.md) | Releases are signed, and the updater checks | Accepted; not built yet |
 
 ## Writing a new record
 

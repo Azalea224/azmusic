@@ -3,8 +3,18 @@
 azmusic replaces an Electron wrapper around the YouTube Music website with a
 native application. **Version 1.0 is the release that can do everything the
 Electron app could**, tracked row by row in the
-[parity checklist](docs/src/contributing/parity.md). Versions before that are
-`0.x` alphas.
+[parity checklist](docs/src/contributing/parity.md). The Electron app showed
+the service's web app, so that includes what the web app itself does; the
+checklist says which of it, and how a row comes to be ticked. Versions
+before that are `0.x`. They are plain versions (`v0.2.0`), not marked as
+pre-releases, so that an AppImage of one updates itself to the next and
+the updater has been used for real before 1.0.
+
+What azmusic asks the service follows the web app's own pattern:
+suggestions as a search is typed, a little after each keystroke; a long
+list a part at a time. That is what an ordinary session looks like to the
+service. The care taken over audio streams, which are asked for through
+yt-dlp (see milestone 2 below), stays as it is.
 
 There are no dates here on purpose. Milestones finish when their exit check
 passes. ✅ is done, 🟨 is in progress, ⬜ is not started.
@@ -64,8 +74,8 @@ brought the window to the front.
   and the next one's once the queue has been left alone for two, so
   skipping through a queue or reordering it does not send YouTube a
   request per step; never more than the one song ahead. Only the
-  address is kept; opening the next song's audio before the current one
-  ends (gapless playback) is milestone 5.
+  address is kept here; handing it to the player before the current
+  song ends (gapless playback) came with milestone 5.
 - **MPRIS.** The desktop sees what is playing and can play, pause, skip,
   seek, set the volume, speed, repeat mode and shuffle, hand over a link to
   open, raise the window and quit.
@@ -128,22 +138,98 @@ tab.
 - **Library.** Playlists, songs, albums, artists, liked songs and history,
   each a list, with Play and Shuffle where there are songs.
 - **Likes.** A heart on every song row and in the player bar, and Like in a
-  song's menu; the change shows everywhere the song is listed, and a song
-  whose like is taken back leaves the Liked tab at once and stays out,
-  though the service goes on listing it for a while (seen against the
-  real service, 2026-12-22). A song just liked may take as long to appear
-  there; nothing is done about that yet.
+  song's menu; the change shows everywhere the song is listed. The
+  service goes on listing a song on the Liked tab for a while after its
+  like is taken back (seen against the real service, 2026-12-22); azmusic
+  now takes the song off the tab at once and keeps it off, which has not
+  been tried by hand since it was built. A song just liked may take as
+  long to appear there; nothing is done about that yet.
 - **Playlist editing.** Add to playlist in a song's menu, and Remove from
   playlist on a playlist of the user's own.
-- **Not built:** reading the cookies straight from a browser; creating,
-  renaming and deleting playlists; disliking; telling the service what was
-  played, so its history and suggestions follow; choosing Premium's
-  higher audio quality.
+- **Not built**, and all of it now part of milestone 7: reading the
+  cookies straight from a browser; creating, renaming and deleting
+  playlists; disliking; telling the service what was played, so its
+  history and suggestions follow; choosing the audio quality, Premium's
+  higher one included; suggestions as a search is typed; the service's
+  own lyrics; comments; the "moods and genres" pages, podcasts and
+  uploads.
 - **Fetching audio as the account.** A switch in the settings, off by
   default, gives the sign-in to yt-dlp for each song: for what only
   Premium members may hear, and for when YouTube asks an address for
   proof that it is not a bot. Built and tested against a stand-in for
   yt-dlp; **not yet tried against the real service.**
+
+**Where milestone 5 stands** (23 December 2026): built, and checked in
+headless runs only. Nothing in it has been tried by hand on a real
+desktop yet, and none of it has made a sound: the runs used the made-up
+catalogue and no audio device.
+
+- **Plugins run.** A plugin is a folder with a `plugin.toml` and a
+  WebAssembly component, in `~/.local/share/azmusic/plugins` or shipped
+  beside the program. The plugin host runs the ones switched on in the
+  settings with wasmtime, each on a thread of its own with no files, no
+  environment and no sockets; what a plugin may do beyond that is what
+  its manifest asks for and the user agreed to by switching it on (see
+  what is playing, control playback, send HTTPS requests to named hosts,
+  and only where those names lead to public addresses). A plugin that
+  loops, crashes, takes more than 64 MiB or stops answering is stopped and listed with
+  the reason; one that comes to ask for more than was agreed to waits to
+  be switched on again. Tested by running a real plugin built for the
+  tests.
+- **Plugins show things** in four places, drawn by azmusic in the user's
+  theme: the player bar, a panel in the sidebar, a layer over the page,
+  and the settings. Seen in a headless window: text, buttons, switches,
+  and lines of lyrics with the one being sung picked out and kept in the
+  middle. A slider was not looked at.
+- **Lyrics Overlay** and **Sleep Timer** ship with azmusic, switched off
+  until the user switches them on. The sleep timer was seen to arm and
+  count; it was not left to run out. The lyrics plugin was seen to ask
+  LRCLIB (for a made-up song, and be told there are none) and its
+  reading of synced lyrics is covered by tests; **real lyrics following
+  a real song have not been seen.** LRCLIB is its only source; NetEase,
+  which the Electron app's plugin also asked, is not built.
+- **The plugin guide** walks from nothing to the example plugin, whose
+  code it includes from `plugins/example`. It was followed in a scratch
+  folder with the SDK taken from this checkout; the guide's own line
+  takes it from the repository's address, which works once this is
+  pushed (the repository is public, checked 23 December 2026).
+- **Playback speed**: a button in the player bar with presets from 0.5×
+  to 2×; pitch is kept.
+- **Fine volume**: the volume as a percentage that can be typed; a wheel
+  notch over it is 2% (1% with Shift) and the arrow keys 1%. The wheel
+  was tried under X11 only, where there is no touchpad.
+- **Mini player**: a small window with the cover, title, controls and
+  progress that asks to stay on top; Ctrl+M or its button in the player
+  bar switches to it and back, and closing it returns to the main
+  window. Whether it stays on top under Wayland is the compositor's
+  call and was not tried.
+- **Gapless playback**: the stream found ahead for the next song is
+  handed to mpv before the current one ends, and mpv goes from one to
+  the other by itself. It asks the service nothing more than before:
+  still one song ahead, after the queue has settled. A change to what
+  follows takes the handed-over stream back. Seen in the log of a
+  headless run with no audio device; **whether it is gapless to the ear
+  is not known**, and mpv only keeps the output open when both songs
+  have the same audio format.
+- **Not built:** a way to install or update a plugin from inside
+  azmusic (a folder is copied by hand), a plugin index, and provider
+  plugins, which were always for after 1.0.
+
+**The AppImage updates itself** (built 23 December 2026, outside any
+milestone). An azmusic running from an AppImage it can write to looks
+for a newer release on GitHub shortly after it starts, unless that is
+switched off in the settings, and says so in the sidebar and the
+settings. Nothing is fetched until the user presses *Update*; the file
+is then checked against the release's `SHA256SUMS`, put in the old
+one's place, and *Restart now* starts it. The AppImage also carries
+update information for AppImageUpdate and Gear Lever, and each release
+a `.zsync` file. Tested against a stand-in for GitHub. **Not tried for
+real:** the repository is public (checked 23 December 2026) but has no
+release yet, so there is nothing for it to find; no AppImage has
+replaced itself and restarted; the changed workflows have not run. A
+packaged azmusic is left to the system. Milestone 6 is where it first
+meets a real release, and before 1.0 it is to check a signature too
+([decision record 10](docs/src/adr/0010-signed-releases.md)).
 
 | | Milestone | What you get | Done when |
 |---|---|---|---|
@@ -152,9 +238,47 @@ tab.
 | ✅ | **2. Player core** | Queue, radio, MPRIS, tray, settings on disk, single instance, deep links | Media keys and lock-screen controls work |
 | 🟨 | **3. Account and library** | Sign in with browser cookies; home, explore, library, album, artist and playlist pages; likes; history; playlist editing | It is usable as a daily player when signed in |
 | 🟨 | **4. Theming and settings** | User themes with live reload; a *System* theme that follows the desktop's Qt colours as they change; a *Portal* theme; a set of built-in themes; KDE accent; font size; the full settings window; import of Electron settings. See [theming in milestone 4](#theming-in-milestone-4) | A theme file edited on disk restyles the running app, and so does a change to the desktop's colours |
-| ⬜ | **5. Plugins** | The plugin host and permissions, interface contributions, first-party lyrics overlay and sleep timer; built-in playback speed, fine volume, gapless playback and mini player | The example plugin can be built from the plugin guide alone |
-| ⬜ | **6. Integrations** | Discord Rich Presence (desktop client and arRPC), global shortcut, autostart, start minimised | Every row of the parity checklist passes |
-| ⬜ | **7. Release** | AppImage for x86_64 and aarch64, Arch `PKGBUILD`, release automation, complete docs | **1.0.0** is tagged |
+| 🟨 | **5. Plugins** | The plugin host and permissions, interface contributions, first-party lyrics overlay and sleep timer; built-in playback speed, fine volume, gapless playback and mini player | The example plugin can be built from the plugin guide alone |
+| ⬜ | **6. Rehearsal release** | `v0.2.0` cut through the release automation for x86_64 and aarch64, to find what is wrong with it while nobody depends on it; the plugin licence permission where the licence is stated; this roadmap and the parity checklist agreeing on what was tried | A published AppImage starts and plays on a second distribution, and `gh attestation verify` passes on it |
+| ⬜ | **7. Web app parity** | What the web app does and azmusic does not yet: disliking; creating, renaming and deleting playlists; search suggestions; telling the service what was played; the service's own lyrics; comments; moods and genres, podcasts and uploads; a choice of audio quality; reading the cookies straight from a browser; NetEase as the lyrics plugin's first source | Each has a row in the parity checklist that was tried by hand while signed in, and each signed-in page it reads has a recorded reply among the fixtures |
+| ⬜ | **8. Daily use** | Reordering the queue by dragging; shortcuts in the window; every control reachable from the keyboard; saying at start-up what is missing when yt-dlp or its JavaScript runtime is not there or is too old; a log and diagnostics page; an offer to switch on the plugins that ship with azmusic | Search, the lists and the transport can be worked without a mouse, and a machine without yt-dlp is told what to install |
+| ⬜ | **9. Integrations** | Discord Rich Presence over the local socket, published as azmusic and off until switched on; launch at login; a second launch raising the window on desktops that ask for an activation token | Discord's own client and Vesktop show the song and clear it on quit; azmusic is running again after logging out and in; a second launch raises the window on Plasma |
+| ⬜ | **10. Release** | Releases signed, and an updater that checks the signature; an AppImage built for the oldest distribution it is meant to run on, for x86_64 and aarch64; the Arch `PKGBUILD`; complete docs | Every row of the parity checklist is ticked on the release candidate's AppImage, and a `0.x` AppImage updates itself to **1.0.0** |
+
+**What was decided on 23 December 2026**, and where it is written:
+
+- *What 1.0 covers*: the parity checklist, with what was put off in its
+  last table. Milestones 7 and 8 are what that added.
+- *The order*: a release is rehearsed first (milestone 6), since no part
+  of the release automation has run; the features follow, then the
+  integrations.
+- *Lyrics*: the lyrics plugin asks NetEase first and LRCLIB second, as the
+  Electron app's did. Which NetEase address it is to trust is **still
+  open**: the Electron app used somebody's own deployment of an
+  unofficial interface.
+- *Plugins that ship with azmusic* stay off until switched on, and the
+  settings and the empty lyrics layer offer them with one click.
+- *Discord*: off on a fresh install, and kept as it was for someone who
+  imports the Electron app's settings. It is published under a Discord
+  application of azmusic's own, with the song's cover, not under the
+  Electron app's. Over the local socket (Discord's client, Vesktop and
+  arRPC all offer it), sent again every 25 seconds; arRPC's WebSocket
+  ports come after 1.0.
+- *Launch at login*: azmusic writes the desktop's autostart file itself.
+  The portal is not used for it.
+- *yt-dlp*: azmusic says what is missing and how to get it. It does not
+  download it ([decision record 8](docs/src/adr/0008-packaging.md)).
+- *The plugin API* stays `0.x` past 1.0
+  ([decision record 5](docs/src/adr/0005-plugins.md)); *plugins may carry
+  any licence* ([decision record 7](docs/src/adr/0007-licence.md));
+  *releases are signed* ([decision record 10](docs/src/adr/0010-signed-releases.md)).
+- **Documents that still say otherwise** and are to be brought in line in
+  milestone 6: `docs/src/maintainers/releasing.md` (what counts as a
+  breaking change, and "while the repository is private"),
+  `docs/src/user/install.md` and `docs/src/maintainers/playback-broke.md`
+  (both promise that azmusic downloads or updates yt-dlp),
+  `docs/src/maintainers/ci.md` and `docs/src/plugins/manifest.md`.
+- **Not decided:** when the AUR packages are published.
 
 ### Theming in milestone 4
 
@@ -162,7 +286,7 @@ tab.
 with qtengine (2026-12-22):** the window taking the desktop's colours and
 following them as they were regenerated, the built-in themes, the accent
 and text size, a theme file of the user's own reloading as it was saved,
-the Portal theme, *Settings* in the tray menu, and the window switches
+the Portal theme, and the window switches
 being kept across a restart. What was seen working in the headless runs: choosing each kind of theme
 in the settings; a theme file edited on disk restyling the running window,
 a mistake in it being reported and mending it putting the theme back; the
@@ -171,14 +295,16 @@ qtengine configuration, and following that file as it was rewritten; the
 Portal theme following the desktop's light or dark setting as it changed;
 a custom accent, the text sizes, the window and autoplay switches, and
 the import of the Electron app's settings. Still
-to be tried: a Plasma or qt6ct desktop under the System theme, KDE's
-accent, a portal that offers an accent colour or asks for contrast, and
-the import against a real settings file.
+to be tried: *Settings* in the tray menu, a Plasma or qt6ct desktop under
+the System theme, KDE's accent, a portal that offers an accent colour or
+asks for contrast, and the import against a real settings file.
 
-Not built: the Discord and plugin pages of the settings, which arrive
-with what they configure (milestones 5 and 6), and launch at login
-(milestone 6). The settings are a page of the main window, not a second
-window.
+Not built: the Discord part of the settings, which arrives with what it
+configures (milestone 9), as does launch at login; and the log and
+diagnostics page (milestone 8). A title bar drawn by azmusic, with the
+Electron app's File and View menus, is put off until after 1.0: the
+system's title bar is used. The settings are a page of the main window,
+not a second window.
 
 azmusic draws its own controls from design tokens
 ([decision record 6](docs/src/adr/0006-themes.md)), so a desktop's Qt theme
@@ -224,6 +350,12 @@ Roughly in this order. Each will get its own milestone when it starts.
 6. Scrobbling, equaliser, offline cache
 7. Translations
 8. AUR package, Flatpak, then Windows
+
+Put off until after 1.0 on 23 December 2026, in no order yet: arRPC's
+WebSocket ports for Discord; a global shortcut through the desktop portal
+(a shortcut in the window stands in for it); a title bar drawn by
+azmusic; YouTube's captions as a source for the lyrics layer; azmusic
+downloading and updating yt-dlp itself.
 
 ## Not planned
 

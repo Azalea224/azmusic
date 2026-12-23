@@ -1,11 +1,11 @@
 // SPDX-FileCopyrightText: 2026 Azalea224 and azmusic contributors
-// SPDX-License-Identifier: GPL-3.0-or-later
+// SPDX-License-Identifier: MIT OR Apache-2.0
 
 /// The azmusic plugin API.
 ///
-/// STATUS: draft 0.1. Nothing here is stable yet. The host that loads
-/// plugins arrives in milestone 5, and this file will change before then.
-/// Once third-party plugins exist, every released version of this package is
+/// STATUS: draft 0.1. Nothing here is stable yet: the host implements this
+/// file as it stands, and it will change as real plugins show what is
+/// missing. Once third-party plugins exist, every released version of this package is
 /// kept as a snapshot so older plugins keep loading.
 ///
 /// A plugin is a WebAssembly component that targets one of the worlds at the
@@ -54,22 +54,6 @@ interface types {
         duration-ms: option<u64>,
         volume: f32,
         speed: f32,
-    }
-
-    record lyric-line {
-        start-ms: u64,
-        text: string,
-    }
-
-    variant lyrics-body {
-        plain(string),
-        synced(list<lyric-line>),
-    }
-
-    record lyrics {
-        body: lyrics-body,
-        /// Shown to the user as attribution.
-        source: string,
     }
 }
 
@@ -171,20 +155,12 @@ interface events {
     start: func();
     /// Called when the track, status, volume or speed changes.
     on-player-changed: func(state: player-state);
-    /// Called about once a second while playing, and after every seek.
+    /// Called about twice a second while playing, and after every seek.
     on-position: func(position-ms: u64);
     /// Called when the user uses a widget the plugin rendered.
     on-ui-action: func(widget-id: string, value: option<string>);
     /// Called before the plugin is disabled or the app quits.
     stop: func();
-}
-
-/// Lyrics lookup, for plugins that declare `provides = ["lyrics"]`.
-interface lyrics-source {
-    use types.{track, lyrics};
-
-    /// Returns lyrics for the track, or none when this source has nothing.
-    find: func(track: track) -> option<lyrics>;
 }
 
 /// A plugin that runs in the background and may contribute interface
@@ -198,11 +174,9 @@ world background {
     export events;
 }
 
-/// A background plugin that can also be asked for lyrics.
-world lyrics {
-    include background;
-    export lyrics-source;
-}
+// A way for the host to ask a plugin for lyrics (`provides = ["lyrics"]`)
+// was drafted here and taken out again: nothing in the host asks yet, and a
+// lyrics plugin shows its lines through `ui` without it.
 
 // The `provider` world, which lets a plugin add a whole music service, is
 // drafted after the first-party YouTube Music provider has proven the Rust

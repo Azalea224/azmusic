@@ -102,6 +102,19 @@ impl Streams {
         })
     }
 
+    /// The stream kept for this track, if one is here and still usable.
+    /// Unlike [`Streams::place`] this neither waits nor counts as wanting
+    /// the stream.
+    pub(crate) fn kept(&self, id: &TrackId, length: Option<Duration>) -> Option<StreamDescriptor> {
+        let now = SystemTime::now();
+        self.places
+            .iter()
+            .filter(|(known, _)| known == id)
+            .find_map(|(_, place)| place.get())
+            .filter(|kept| kept.usable(length, now))
+            .map(|kept| kept.stream.clone())
+    }
+
     /// Drops everything kept, because streams are now to be asked for in
     /// another way.
     pub(crate) fn clear(&mut self) {

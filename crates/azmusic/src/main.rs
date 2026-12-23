@@ -4,15 +4,18 @@
 //! The azmusic executable: reads the command line, sets up logging, and
 //! starts the interface.
 
+use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Duration;
 
 use azmusic_audio::{AudioEngine, MpvEngine, MpvOptions, NullEngine};
-use azmusic_core::{App, SettingsFile};
+use azmusic_core::{App, Event, SettingsFile};
 use azmusic_integrations::mpris::{self, MprisOptions};
 use azmusic_integrations::single_instance::{self, Activation, Claim};
 use azmusic_integrations::tray::{self, TrayOptions};
+use azmusic_integrations::updater;
+use azmusic_plugin_host::{PluginDirs, PluginHost};
 use azmusic_provider::testkit::FakeProvider;
 use azmusic_provider::{Provider, SecretError, SecretStore};
 use azmusic_provider_ytmusic::{YtDlpResolver, YtMusicProvider};
@@ -45,9 +48,14 @@ Environment:
                             track plays
   AZMUSIC_QUIT_AFTER_START  Close the window once it has shown. For testing
                             that the interface starts
+  AZMUSIC_PLUGINS           More folders of plugins, separated by `:`, read
+                            as the ones that ship with azmusic are
+  AZMUSIC_NO_UPDATE         Set to 1 to stop an AppImage looking for and
+                            fetching newer versions of itself
 
 Settings are kept in $XDG_CONFIG_HOME/azmusic/settings.toml (usually
-~/.config/azmusic/settings.toml).
+~/.config/azmusic/settings.toml). Plugins go in
+$XDG_DATA_HOME/azmusic/plugins (usually ~/.local/share/azmusic/plugins).
 ";
 
 /// How long the settings must stay unchanged before they are written, so a
@@ -151,6 +159,21 @@ fn main() -> ExitCode {
         runtime.spawn(primary.run(app.clone()));
     }
 
+    // Plugins: found, told to the core, and the ones switched on run.
+    let plugin_dirs = plugin_dirs();
+    let plugins_folder = plugin_dirs.as_ref().map(|dirs| dirs.user.clone());
+    let plugins = plugin_dirs.map(|dirs| {
+        let _inside_runtime = runtime.enter();
+        PluginHost::start(app.clone(), dirs)
+    });
+
+    // An AppImage keeps itself up to date; anything else is left to the
+    // system. `--demo` promises no network, so it never looks.
+    let updater = (!demo).then(|| updater::spawn(runtime.handle(), app.clone()));
+    // Heard again after the window has closed, to tell a restart from a
+    // quit without depending on which task woke first.
+    let mut heard = app.subscribe();
+
     // Keeps the Qt registration code generated in the UI crate from being
     // dropped by the linker.
     cxx_qt::init_crate!(azmusic_ui_qt);
@@ -159,7 +182,13 @@ fn main() -> ExitCode {
         app: app.clone(),
         runtime: runtime.handle().clone(),
         provider: provider_id,
+        plugins_folder,
     });
+
+    // Plugins are told they are stopping, and given a moment to answer.
+    if let Some(plugins) = plugins {
+        runtime.block_on(plugins.shutdown());
+    }
 
     // A change made in the last moments may still be waiting to be written.
     if let Some(file) = &settings_file {
@@ -170,9 +199,69 @@ fn main() -> ExitCode {
             tracing::warn!(%error, "could not save the settings");
         }
     }
+    let restart = updater.is_some_and(|updater| {
+        updater.supported() && (updater.restart_requested() || restart_was_asked(&mut heard))
+    });
     // Do not wait for requests still in flight when the window has closed.
     runtime.shutdown_background();
+    if restart {
+        // Returns only if the new version could not be started.
+        let error = updater::restart();
+        tracing::error!(%error, "could not start the new version");
+        return ExitCode::FAILURE;
+    }
     ExitCode::from(u8::try_from(code).unwrap_or(1))
+}
+
+/// Whether a restart was among what the core sent while the window was
+/// open. Only the latest few hundred events are still there to read, and
+/// a restart is the last thing anyone asks for.
+fn restart_was_asked(events: &mut tokio::sync::broadcast::Receiver<Event>) -> bool {
+    use tokio::sync::broadcast::error::TryRecvError;
+    loop {
+        match events.try_recv() {
+            Ok(Event::RestartRequested) => return true,
+            Ok(_) | Err(TryRecvError::Lagged(_)) => {}
+            Err(TryRecvError::Empty | TryRecvError::Closed) => return false,
+        }
+    }
+}
+
+/// Where plugins are looked for and where they keep what they store, or
+/// `None` when the user has no home directory to hold either.
+///
+/// The plugins that ship with azmusic are beside the program, in
+/// `../lib/azmusic/plugins` from where it is, which is where a package
+/// and the AppImage put them; `AZMUSIC_PLUGINS` names more such folders,
+/// for a development build. The user's own are under `XDG_DATA_HOME`.
+fn plugin_dirs() -> Option<PluginDirs> {
+    let home = std::env::var_os("HOME")
+        .filter(|home| !home.is_empty())
+        .map(PathBuf::from);
+    let base = |variable: &str, fallback: &str| {
+        std::env::var_os(variable)
+            .map(PathBuf::from)
+            .filter(|dir| dir.is_absolute())
+            .or_else(|| home.as_ref().map(|home| home.join(fallback)))
+            .map(|dir| dir.join("azmusic").join("plugins"))
+    };
+    let user = base("XDG_DATA_HOME", ".local/share")?;
+    let state = base("XDG_STATE_HOME", ".local/state")?;
+
+    let mut bundled: Vec<PathBuf> = std::env::var_os("AZMUSIC_PLUGINS")
+        .map(|folders| std::env::split_paths(&folders).collect())
+        .unwrap_or_default();
+    bundled.retain(|dir| dir.is_absolute());
+    let beside = std::env::current_exe().ok().and_then(|exe| {
+        let prefix = exe.canonicalize().ok()?.parent()?.parent()?.to_path_buf();
+        Some(prefix.join("lib").join("azmusic").join("plugins"))
+    });
+    bundled.extend(beside);
+    Some(PluginDirs {
+        bundled,
+        user,
+        state,
+    })
 }
 
 /// Media keys and the desktop's player controls, for as long as the
