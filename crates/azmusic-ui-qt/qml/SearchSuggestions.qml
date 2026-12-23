@@ -28,6 +28,11 @@ Item {
     // search and leaving the field say otherwise.
     property bool wanted: false
 
+    // Whether the list was put away with Escape and nothing has happened
+    // since: only then does Down bring it back. After a search Down is
+    // the way from the field to what was found.
+    property bool putAway: false
+
     // The row the mark is on, or -1 while it is on none and Enter means
     // what was typed.
     property int current: -1
@@ -52,6 +57,7 @@ Item {
     function close() {
         pause.stop();
         list.wanted = false;
+        list.putAway = false;
         list.current = -1;
     }
 
@@ -88,16 +94,19 @@ Item {
 
     Keys.onPressed: event => {
         if (list.wants(event)) {
-            if (event.key === Qt.Key_Escape)
+            if (event.key === Qt.Key_Escape) {
                 list.close();
+                list.putAway = true;
+            }
             else if (event.key === Qt.Key_Down || event.key === Qt.Key_Up)
                 list.move(event.key === Qt.Key_Down ? 1 : -1);
             else
                 list.choose(list.current);
             event.accepted = true;
-        } else if (!list.open && event.key === Qt.Key_Down && event.modifiers === Qt.NoModifier && list.input.text.trim().length > 0) {
+        } else if (list.putAway && !list.open && event.key === Qt.Key_Down && event.modifiers === Qt.NoModifier && list.input.text.trim().length > 0) {
             // Down brings back a list that was put away, asking afresh if
             // the text has changed since.
+            list.putAway = false;
             list.wanted = true;
             if (Suggestions.prefix !== list.input.text)
                 pause.restart();
@@ -118,6 +127,7 @@ Item {
         target: list.input
 
         function onTextEdited() {
+            list.putAway = false;
             list.wanted = true;
             list.current = -1;
             pause.restart();
