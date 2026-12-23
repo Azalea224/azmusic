@@ -295,7 +295,11 @@ and **neither exit check is met**. Nothing signed-in in it has met the
 service, no signed-in reply is recorded among the fixtures, and none of
 it has been tried by hand. What was read from the service was read from
 signed-out recordings made on 23 December; the rest was written from what
-the web app is known to send.
+the web app is known to send. All of it was tried together against the
+made-up catalogue in a headless window (24 December): suggestions and a
+search from the keyboard, the moods grid, lyrics from the made-up service
+through the lyrics offer, comments, the podcast search, signing in from
+the made-up browser, the signed-in library and the dislike buttons.
 
 - **Search suggestions.** The searches the service offers are listed
   under the search field a fifth of a second after typing pauses, with

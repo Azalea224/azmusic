@@ -431,13 +431,24 @@ pub(crate) mod testing {
 
     use std::path::{Path, PathBuf};
 
+    /// The longest temporary folder a test's sockets still fit under: a
+    /// Unix socket's path may be 107 bytes, and the folders Discord's
+    /// packaged builds use take most of that.
+    const LONGEST_BASE: usize = 24;
+
     /// A directory under the system's temporary one, removed on drop.
     #[derive(Debug)]
     pub(crate) struct Scratch(PathBuf);
 
     impl Scratch {
         pub(crate) fn new(name: &str) -> Self {
-            let path = std::env::temp_dir().join(format!("azd-{}-{name}", std::process::id()));
+            // A long `TMPDIR` (a sandbox's, a CI runner's) would make every
+            // socket path too long to bind, so `/tmp` stands in for it.
+            let mut base = std::env::temp_dir();
+            if base.as_os_str().len() > LONGEST_BASE {
+                base = PathBuf::from("/tmp");
+            }
+            let path = base.join(format!("azd-{}-{name}", std::process::id()));
             let _ = std::fs::remove_dir_all(&path);
             std::fs::create_dir_all(&path).expect("creates the scratch folder");
             Self(path)

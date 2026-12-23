@@ -121,10 +121,10 @@ Environment notes:
   tests then fail fourteen at a time with "waited a minute for the plugin
   to run". Give a copied build folder its own `CACHEDIR.TAG`, or remove
   `target/plugin-test-guest/wasm32-wasip2` and run again.
-- **A Unix socket's path is at most 107 bytes**, so the Discord socket
-  test fails with "path must be shorter than SUN_LEN" under a long
-  `TMPDIR`. Leave `TMPDIR` alone for the test run, or point it at a short
-  path.
+- **A Unix socket's path is at most 107 bytes.** The Discord tests put
+  their sockets under `/tmp` when `TMPDIR` is too long for that
+  (`Scratch` in `discord/ipc.rs`); a new test that binds a socket should
+  use it too.
 - Xvfb has no window manager: `xdotool windowfocus <id>` before sending
   keys, and again for a second window such as the mini player.
 - `HTTPS_PROXY=http://127.0.0.1:9` keeps a headless run's plugins off the
@@ -376,7 +376,9 @@ choice was made. The shape to keep in mind:
   keyboard stays in the field, which forwards its keys to the list
   (`Keys.forwardTo`) and answers a shortcut's claim to a key with
   `suggestions.wants`; keep both when adding a window shortcut on
-  Escape, Up, Down or Enter.
+  Escape, Up, Down or Enter. Down brings the list back only after Escape
+  put it away (`putAway`): after a search Down is the way from the field
+  to the results.
 - **Comments are asked for only when the user opens them.**
   `App::comments(track, more)` passes through to the provider and nothing
   in the core calls it. `CommentsModel` (`comments.rs` in the interface)
