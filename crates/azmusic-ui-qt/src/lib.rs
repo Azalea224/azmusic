@@ -16,6 +16,7 @@
 pub mod account;
 mod activation;
 pub mod bridge;
+pub mod comments;
 mod context;
 pub mod diagnostics;
 pub mod extensions;

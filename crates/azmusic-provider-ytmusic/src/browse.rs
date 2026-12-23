@@ -11,7 +11,7 @@
 
 use azmusic_model::{
     Album, AlbumId, AlbumRef, Artist, ArtistId, ArtistRef, Artwork, Item, LikeStatus, Page,
-    Playlist, PlaylistId, ProviderId, SearchResults, Shelf, Track, TrackId,
+    Playlist, PlaylistId, Podcast, PodcastId, ProviderId, SearchResults, Shelf, Track, TrackId,
 };
 use azmusic_provider::{ProviderError, Result};
 use serde_json::Value;
@@ -19,6 +19,7 @@ use serde_json::Value;
 use crate::catalog::{artwork, read_byline, reply_error, run_text, track_from_item};
 use crate::is_video_id;
 use crate::listing::{More, more_in};
+use crate::podcasts;
 
 /// Where a link says what kind of page it leads to.
 const PAGE_TYPE: &str =
@@ -44,6 +45,8 @@ enum PageKind {
     Album,
     Artist,
     Playlist,
+    /// A podcast: the show's page.
+    Podcast,
 }
 
 /// The page a navigation endpoint leads to, and its id.
@@ -60,6 +63,7 @@ fn page_of(endpoint: Option<&Value>) -> Option<(PageKind, &str)> {
             return Some((PageKind::Artist, id.strip_prefix("MPLA").unwrap_or(id)));
         }
         "MUSIC_PAGE_TYPE_PLAYLIST" => PageKind::Playlist,
+        podcasts::SHOW_PAGE => PageKind::Podcast,
         _ => return None,
     };
     Some((kind, id))
@@ -128,7 +132,15 @@ fn is_figure(text: &str) -> bool {
 fn is_kind_word(text: &str) -> bool {
     matches!(
         text,
-        "Album" | "Single" | "EP" | "Playlist" | "Artist" | "Song" | "Video" | "Episode"
+        "Album"
+            | "Single"
+            | "EP"
+            | "Playlist"
+            | "Artist"
+            | "Song"
+            | "Video"
+            | "Episode"
+            | "Podcast"
     )
 }
 
@@ -189,12 +201,25 @@ fn page_item(
             artwork,
             editable: false,
         }),
+        // `Podcast • Whoever makes it`, or the maker's name alone.
+        PageKind::Podcast => Item::Podcast(Podcast {
+            id: PodcastId::new(provider.clone(), raw_id).ok()?,
+            title,
+            author: texts.iter().find(|text| !is_kind_word(text)).cloned(),
+            description: None,
+            artwork,
+        }),
     })
 }
 
 /// One row of a list: a track, or something that opens a page.
 pub(crate) fn item_from_row(provider: &ProviderId, row: &Value) -> Option<Item> {
     let Some((kind, raw_id)) = page_of(row.get("navigationEndpoint")) else {
+        // An episode of a podcast plays as a song does, and the line
+        // under its title is laid out differently.
+        if let Some(episode) = podcasts::episode_from_list_row(provider, row) {
+            return Some(Item::Episode(episode));
+        }
         let mut track = track_from_item(provider, row)?;
         // A row can say `Song` where the artist would be. That is what it
         // is, not who made it.
@@ -287,13 +312,20 @@ fn items_in(provider: &ProviderId, contents: Option<&Value>) -> (Vec<Item>, usiz
 fn tracks_in(provider: &ProviderId, contents: Option<&Value>) -> (Vec<Track>, usize) {
     let mut tracks = Vec::new();
     let mut skipped = 0;
-    for row in contents
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(|entry| entry.get("musicResponsiveListItemRenderer"))
-    {
-        match track_from_item(provider, row) {
+    for entry in contents.and_then(Value::as_array).into_iter().flatten() {
+        let track = if let Some(row) = entry.get("musicResponsiveListItemRenderer") {
+            // A playlist can hold episodes of podcasts among its songs.
+            podcasts::episode_from_list_row(provider, row)
+                .map(|episode| episode.track)
+                .or_else(|| track_from_item(provider, row))
+        } else if let Some(row) = entry.get(podcasts::EPISODE_ROW) {
+            // A list of nothing but episodes, such as the ones saved for
+            // later, may use the rows a show's page has. Never seen.
+            podcasts::episode_from_row(provider, row).map(|episode| episode.track)
+        } else {
+            continue;
+        };
+        match track {
             Some(track) => tracks.push(track),
             None => skipped += 1,
         }
@@ -690,9 +722,67 @@ mod tests {
                 Item::Album(_) => 'a',
                 Item::Artist(_) => 'r',
                 Item::Playlist(_) => 'p',
-                Item::Category(_) => 'c',
+                Item::Category(_) => 'g',
+                Item::Podcast(_) => 'c',
+                Item::Episode(_) => 'e',
             })
             .collect()
+    }
+
+    #[test]
+    fn reads_recorded_searches_for_podcasts_and_for_episodes() {
+        let shows =
+            parse_search(&provider(), include_str!("fixtures/search_podcasts.json")).unwrap();
+        assert_eq!(shows.top, None);
+        assert_eq!(shows.shelves[0].title, "Podcasts");
+        assert_eq!(kinds(&shows.shelves[0].items), "ccc");
+        let Item::Podcast(show) = &shows.shelves[0].items[0] else {
+            unreachable!()
+        };
+        assert_eq!(show.title, "The Rest Is Science");
+        assert_eq!(show.id.raw(), "MPSPPLdgCQwmpVIWA");
+        assert_eq!(show.author.as_deref(), Some("The Rest Is Science"));
+        assert_eq!(show.description, None, "only its own page says");
+        assert!(!show.artwork.0.is_empty());
+
+        let episodes =
+            parse_search(&provider(), include_str!("fixtures/search_episodes.json")).unwrap();
+        assert_eq!(episodes.shelves[0].title, "Episodes");
+        assert_eq!(kinds(&episodes.shelves[0].items), "eee");
+        let Item::Episode(episode) = &episodes.shelves[0].items[0] else {
+            unreachable!()
+        };
+        assert_eq!(episode.track.id.raw(), "f4cdu-QiKHo");
+        assert!(
+            episode
+                .track
+                .title
+                .starts_with("Lose Fat With Science-Based Tools")
+        );
+        // The date is the date, and the show stands where a song has its
+        // artist and its album.
+        assert_eq!(episode.published.as_deref(), Some("Apr 3, 2025"));
+        assert_eq!(episode.track.artist_line(), "Huberman Lab");
+        let album = episode.track.album.as_ref().unwrap();
+        assert_eq!((album.title.as_str(), &album.id), ("Huberman Lab", &None));
+        assert_eq!(episode.track.duration, None, "a search does not say");
+        // Every one of them plays.
+        assert_eq!(episodes.tracks().count(), 3);
+    }
+
+    #[test]
+    fn an_episode_among_a_playlists_songs_keeps_its_show() {
+        let episodes: Value =
+            serde_json::from_str(include_str!("fixtures/search_episodes.json")).unwrap();
+        let rows = episodes
+            .pointer(
+                "/contents/tabbedSearchResultsRenderer/tabs/0/tabRenderer/content\
+                 /sectionListRenderer/contents/0/musicShelfRenderer/contents",
+            )
+            .unwrap();
+        let (tracks, skipped) = tracks_in(&provider(), Some(rows));
+        assert_eq!((tracks.len(), skipped), (3, 0));
+        assert_eq!(tracks[0].artist_line(), "Huberman Lab");
     }
 
     #[test]

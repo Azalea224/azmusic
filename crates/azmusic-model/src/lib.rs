@@ -7,15 +7,18 @@
 //! Providers translate their own responses into these types, and everything
 //! above the provider layer (core, UI, plugins) only ever sees these.
 
+mod comments;
 mod id;
 mod lyrics;
 mod media;
 mod page;
 
-pub use id::{AlbumId, ArtistId, CategoryId, IdError, PlaylistId, ProviderId, TrackId};
+pub use comments::{Comment, Comments};
+pub use id::{AlbumId, ArtistId, CategoryId, IdError, PlaylistId, PodcastId, ProviderId, TrackId};
 pub use lyrics::{LyricLine, Lyrics, LyricsBody};
 pub use media::{
-    Album, AlbumRef, Artist, ArtistRef, Artwork, LikeStatus, Playlist, Thumbnail, Track,
+    Album, AlbumRef, Artist, ArtistRef, Artwork, Episode, LikeStatus, Playlist, Podcast, Thumbnail,
+    Track,
 };
 pub use page::{
     Category, Item, Page, SearchFilter, SearchQuery, SearchResults, SearchSuggestion, Shelf,

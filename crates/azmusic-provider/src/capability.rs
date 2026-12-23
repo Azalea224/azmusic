@@ -43,6 +43,14 @@ pub enum Capability {
     /// Telling the service that a track was played, so the account's
     /// history and the service's suggestions follow.
     PlayReporting,
+    /// Reading what listeners wrote under a track.
+    Comments,
+    /// Podcasts: searching for shows and episodes, a show's page and,
+    /// with a library, the shows the user saved.
+    Podcasts,
+    /// The music the user uploaded to the service, as a part of the
+    /// library.
+    Uploads,
 }
 
 /// The set of optional features a provider supports.

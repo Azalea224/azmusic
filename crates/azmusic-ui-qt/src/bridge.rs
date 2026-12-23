@@ -158,6 +158,7 @@ impl cxx_qt::Initialize for qobject::AppInfo {
                             PageRef::Album(id) => ("album", id.to_string()),
                             PageRef::Artist(id) => ("artist", id.to_string()),
                             PageRef::Playlist(id) => ("playlist", id.to_string()),
+                            PageRef::Podcast(id) => ("podcast", id.to_string()),
                         };
                         qt_thread.queue(move |app| {
                             app.page_requested(QString::from(kind), QString::from(id));

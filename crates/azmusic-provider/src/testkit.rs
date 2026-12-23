@@ -14,9 +14,9 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use azmusic_model::{
-    Album, AlbumId, AlbumRef, Artist, ArtistId, ArtistRef, Artwork, Category, CategoryId, Item,
-    LikeStatus, Page, Playlist, PlaylistId, ProviderId, SearchFilter, SearchQuery, SearchResults,
-    SearchSuggestion, Shelf, Track, TrackId,
+    Album, AlbumId, AlbumRef, Artist, ArtistId, ArtistRef, Artwork, Category, CategoryId, Comment,
+    Comments, Episode, Item, LikeStatus, Page, Playlist, PlaylistId, Podcast, PodcastId,
+    ProviderId, SearchFilter, SearchQuery, SearchResults, SearchSuggestion, Shelf, Track, TrackId,
 };
 use azmusic_model::{LyricLine, Lyrics, LyricsBody};
 
@@ -53,8 +53,10 @@ struct OwnList {
 
 /// An in-memory provider with a handful of made-up tracks, the albums they
 /// are on, the artists who made them, one playlist of the service's and
-/// one of the listener's own, who can make more. Signing in takes
-/// [`FakeProvider::SIGN_IN`]. It keeps what it was told was played
+/// one of the listener's own, who can make more, and one podcast with its
+/// episodes. Two of the tracks have made-up comments under them. Signing
+/// in takes [`FakeProvider::SIGN_IN`]; the listener has saved the podcast
+/// and uploaded two songs. It keeps what it was told was played
 /// ([`FakeProvider::played`]).
 #[derive(Debug, Clone)]
 pub struct FakeProvider {
@@ -63,6 +65,12 @@ pub struct FakeProvider {
     albums: Vec<Album>,
     artists: Vec<Artist>,
     playlist: Playlist,
+    /// The one podcast, and its episodes, newest first.
+    podcast: Podcast,
+    episodes: Vec<Episode>,
+    /// The songs the listener uploaded. They are in no search and on no
+    /// album.
+    uploads: Vec<Track>,
     /// Shared by every copy of the provider, as an account is. The
     /// listener's own playlists are here too ([`Listener::lists`]).
     listener: Arc<Mutex<Listener>>,
@@ -195,12 +203,80 @@ impl FakeProvider {
             lists_made: 2,
             ..Listener::default()
         };
+        let podcast = Podcast {
+            id: PodcastId::new(id.clone(), "pc1").expect("static id is valid"),
+            title: "Signal and Noise".to_owned(),
+            author: Some("Vale & Finch".to_owned()),
+            description: Some(
+                "Two friends take one made-up record apart each week: how it was \
+                 recorded, what went wrong, and why it sounds the way it does.\n\n\
+                 New episodes when they are ready."
+                    .to_owned(),
+            ),
+            artwork: Artwork::default(),
+        };
+        // An episode's artist is whoever makes the show, and its album is
+        // the show, by title alone.
+        let episodes: Vec<Episode> = [
+            ("e6", "The Tape That Ate Itself", 44, "2d ago"),
+            ("e5", "Forty Takes of One Chord", 63, "Dec 13"),
+            ("e4", "A Room With Bad Corners", 38, "Dec 6"),
+            ("e3", "The Drummer Was a Metronome", 121, "Nov 29"),
+            ("e2", "Who Left the Hum In", 52, "Nov 22"),
+            ("e1", "Signal, Meet Noise", 29, "Nov 15"),
+        ]
+        .into_iter()
+        .map(|(raw, title, minutes, published)| Episode {
+            track: Track {
+                id: TrackId::new(id.clone(), raw).expect("static id is valid"),
+                title: title.to_owned(),
+                artists: vec![ArtistRef {
+                    id: None,
+                    name: "Vale & Finch".to_owned(),
+                }],
+                album: Some(AlbumRef {
+                    id: None,
+                    title: podcast.title.clone(),
+                }),
+                duration: Some(Duration::from_secs(minutes * 60)),
+                artwork: Artwork::default(),
+                explicit: false,
+                like: LikeStatus::Indifferent,
+            },
+            published: Some(published.to_owned()),
+            description: Some(format!(
+                "In which \"{title}\" is taken apart, slowly.\nNotes and corrections at the end."
+            )),
+        })
+        .collect();
+        let uploads: Vec<Track> = [
+            ("u1", "Kitchen Demo, Take 3", 131),
+            ("u2", "Rehearsal Room, March", 418),
+        ]
+        .into_iter()
+        .map(|(raw, title, secs)| Track {
+            id: TrackId::new(id.clone(), raw).expect("static id is valid"),
+            title: title.to_owned(),
+            artists: vec![ArtistRef {
+                id: None,
+                name: Self::LISTENER.to_owned(),
+            }],
+            album: None,
+            duration: Some(Duration::from_secs(secs)),
+            artwork: Artwork::default(),
+            explicit: false,
+            like: LikeStatus::Indifferent,
+        })
+        .collect();
         Self {
             id,
             tracks,
             albums,
             artists,
             playlist,
+            podcast,
+            episodes,
+            uploads,
             listener: Arc::new(Mutex::new(listener)),
             stream_url: None,
             needs: None,
@@ -422,6 +498,74 @@ impl FakeProvider {
     pub fn tracks(&self) -> &[Track] {
         &self.tracks
     }
+
+    /// Everything that plays: the catalogue, the podcast's episodes and
+    /// what the listener uploaded.
+    fn playable(&self) -> impl Iterator<Item = &Track> {
+        self.tracks
+            .iter()
+            .chain(self.episodes.iter().map(|episode| &episode.track))
+            .chain(&self.uploads)
+    }
+
+    /// How many comments are under a track. The first track has enough
+    /// for three parts, the second fewer than one part, the rest none.
+    fn comment_count(&self, track: &TrackId) -> usize {
+        match self.tracks.iter().position(|known| &known.id == track) {
+            Some(0) => 2 * Self::COMMENTS_AT_A_TIME + 7,
+            Some(1) => 3,
+            _ => 0,
+        }
+    }
+
+    /// How many comments one answer holds.
+    pub const COMMENTS_AT_A_TIME: usize = 20;
+
+    /// The made-up comment at a place in the list under a track.
+    fn comment(track: &TrackId, at: usize) -> Comment {
+        const AUTHORS: [&str; 6] = [
+            "@tape-hiss",
+            "@lanternkeeper",
+            "@mornings_only",
+            "@fourtrack",
+            "@quietcorner",
+            "@static.and.sons",
+        ];
+        const WORDS: [&str; 7] = [
+            "Found this on a late drive and had to pull over.",
+            "The second verse is the whole song for me.",
+            "Whoever mixed the drums deserves a holiday.",
+            "Came back after years. It still sounds like the first time.\nNothing else to add.",
+            "<b>Not bold</b>, and https://example.invalid/not-a-link is not a link.",
+            "My dad played this on Sundays. I play it on Sundays now.",
+            "Three minutes in, when everything drops out. That.",
+        ];
+        const AGES: [&str; 5] = [
+            "2 days ago",
+            "3 weeks ago",
+            "10 months ago",
+            "2 years ago (edited)",
+            "7 years ago",
+        ];
+        let likes = (at * 37 + 11) % 700;
+        Comment {
+            id: format!("{}-c{}", track.raw(), at + 1),
+            author: AUTHORS[at % AUTHORS.len()].to_owned(),
+            author_avatar: None,
+            by_artist: at == 3,
+            text: WORDS[at % WORDS.len()].to_owned(),
+            published: AGES[at % AGES.len()].to_owned(),
+            likes: if at % 6 == 5 {
+                String::new()
+            } else {
+                likes.to_string()
+            },
+            replies: match (at * 5) % 4 {
+                0 => String::new(),
+                replies => replies.to_string(),
+            },
+        }
+    }
 }
 
 /// One of the listener's own playlists, to change. Any other playlist is
@@ -467,6 +611,9 @@ impl Provider for FakeProvider {
             .with(Capability::Radio)
             .with(Capability::Lyrics)
             .with(Capability::PlayReporting)
+            .with(Capability::Comments)
+            .with(Capability::Podcasts)
+            .with(Capability::Uploads)
     }
 
     async fn auth_state(&self) -> AuthState {
@@ -677,6 +824,8 @@ impl Provider for FakeProvider {
                 }
                 tracks(heard)
             }
+            LibrarySection::Podcasts => vec![Item::Podcast(self.podcast.clone())],
+            LibrarySection::Uploads => tracks(self.uploads.clone()),
         })
     }
 
@@ -772,7 +921,7 @@ impl Provider for FakeProvider {
     }
 
     /// `https://fake.example/track/<id>` points at a track, and likewise
-    /// `album`, `artist` and `playlist`.
+    /// `album`, `artist`, `playlist` and `podcast`.
     fn link_target(&self, url: &str) -> Option<LinkTarget> {
         let (kind, raw) = url.strip_prefix("https://fake.example/")?.split_once('/')?;
         let id = self.id.clone();
@@ -781,6 +930,7 @@ impl Provider for FakeProvider {
             "album" => AlbumId::new(id, raw).ok().map(LinkTarget::Album),
             "artist" => ArtistId::new(id, raw).ok().map(LinkTarget::Artist),
             "playlist" => PlaylistId::new(id, raw).ok().map(LinkTarget::Playlist),
+            "podcast" => PodcastId::new(id, raw).ok().map(LinkTarget::Podcast),
             _ => None,
         }
     }
@@ -838,6 +988,19 @@ impl Provider for FakeProvider {
                 .chain(self.own_playlists())
                 .filter(|item| matches!(item, Item::Playlist(p) if has(&p.title)))
         };
+        let podcasts = || {
+            [self.podcast.clone()]
+                .into_iter()
+                .filter(|p| has(&p.title) || p.author.as_deref().is_some_and(has))
+                .map(Item::Podcast)
+        };
+        let episodes = || {
+            self.episodes
+                .iter()
+                .filter(|e| has(&e.track.title) || has(&self.podcast.title))
+                .cloned()
+                .map(Item::Episode)
+        };
         let shelf = |title: &str, items: Vec<Item>| Shelf {
             title: title.into(),
             items,
@@ -853,8 +1016,17 @@ impl Provider for FakeProvider {
                         .chain(albums())
                         .chain(artists())
                         .chain(playlists())
+                        .chain(podcasts())
                         .collect(),
                 )],
+            },
+            Some(SearchFilter::Podcasts) => SearchResults {
+                top: None,
+                shelves: vec![shelf("Podcasts", podcasts().collect())],
+            },
+            Some(SearchFilter::Episodes) => SearchResults {
+                top: None,
+                shelves: vec![shelf("Episodes", episodes().collect())],
             },
             Some(SearchFilter::Tracks) => SearchResults {
                 top: None,
@@ -973,8 +1145,7 @@ impl Provider for FakeProvider {
 
     async fn track(&self, id: &TrackId) -> Result<Track> {
         let track = self
-            .tracks
-            .iter()
+            .playable()
             .find(|t| &t.id == id)
             .cloned()
             .ok_or_else(|| ProviderError::NotFound(id.to_string()))?;
@@ -1029,6 +1200,34 @@ impl Provider for FakeProvider {
         }))
     }
 
+    async fn podcast(&self, id: &PodcastId) -> Result<(Podcast, Vec<Episode>)> {
+        if id != &self.podcast.id {
+            return Err(ProviderError::NotFound(id.to_string()));
+        }
+        Ok((self.podcast.clone(), self.episodes.clone()))
+    }
+
+    /// What to hand back for more is the place to carry on from, as a
+    /// number.
+    async fn comments(&self, track: &TrackId, more: Option<&str>) -> Result<Comments> {
+        self.track(track).await?;
+        let count = self.comment_count(track);
+        let from = match more {
+            None => 0,
+            Some(token) => token
+                .parse::<usize>()
+                .ok()
+                .filter(|from| *from < count)
+                .ok_or_else(|| ProviderError::Other("those comments are gone".into()))?,
+        };
+        let to = count.min(from + Self::COMMENTS_AT_A_TIME);
+        Ok(Comments {
+            total: (from == 0 && count > 0).then(|| count.to_string()),
+            comments: (from..to).map(|at| Self::comment(track, at)).collect(),
+            more: (to < count).then(|| to.to_string()),
+        })
+    }
+
     async fn radio(&self, seed: &TrackId) -> Result<Vec<Track>> {
         self.track(seed).await?;
         Ok(self
@@ -1080,6 +1279,13 @@ impl Provider for FakeProvider {
 ///     on that page opens. One with another provider's id is `NotFound`.
 /// 12. Lyrics that are advertised can be asked for: a track that has none
 ///     is `Ok(None)`, not an error.
+/// 13. With comments advertised, the comments of a known track can be
+///     read (there may be none), each has an id, an author and words, and
+///     what an answer gives for more brings further comments and none of
+///     the same again. Another provider's track is `NotFound`.
+/// 14. With podcasts advertised, a search for podcasts and one for
+///     episodes work, a podcast that is found opens under the id it was
+///     asked for, and its episodes are the provider's own.
 ///
 /// Nobody must be signed in when this is called. [`check_account`] has the
 /// rules for a provider that can be signed in to.
@@ -1213,6 +1419,10 @@ pub async fn check_conformance(provider: &dyn Provider, known_track: &TrackId) {
             provider.library(LibrarySection::History).await.map(|_| ()),
         ),
         (
+            Capability::Uploads,
+            provider.library(LibrarySection::Uploads).await.map(|_| ()),
+        ),
+        (
             Capability::Rating,
             provider.rate(known_track, LikeStatus::Liked).await,
         ),
@@ -1251,9 +1461,10 @@ pub async fn check_conformance(provider: &dyn Provider, known_track: &TrackId) {
     ];
     for (capability, result) in needs_account {
         if !caps.has(capability) {
-            // A provider with a library but no history still refuses the
-            // history, in its own way.
-            if capability != Capability::History || !caps.has(Capability::Library) {
+            // A provider with a library but no history, or no uploads,
+            // still refuses that part, in its own way.
+            let part = matches!(capability, Capability::History | Capability::Uploads);
+            if !part || !caps.has(Capability::Library) {
                 assert_unsupported(result, capability);
             }
         } else if caps.has(Capability::Auth) {
@@ -1263,6 +1474,14 @@ pub async fn check_conformance(provider: &dyn Provider, known_track: &TrackId) {
             );
         }
     }
+    if caps.has(Capability::Library) && caps.has(Capability::Podcasts) && caps.has(Capability::Auth)
+    {
+        let saved = provider.library(LibrarySection::Podcasts).await;
+        assert!(
+            matches!(saved, Err(ProviderError::AuthRequired)),
+            "the saved podcasts with nobody signed in must be AuthRequired, got {saved:?}"
+        );
+    }
     if caps.has(Capability::Lyrics) {
         // Having none is an answer; refusing to say is not.
         if let Err(error) = provider.lyrics(known_track).await {
@@ -1271,6 +1490,7 @@ pub async fn check_conformance(provider: &dyn Provider, known_track: &TrackId) {
     } else {
         assert_unsupported(provider.lyrics(known_track).await, Capability::Lyrics);
     }
+    check_comments(provider, known_track).await;
     if !caps.has(Capability::Auth) {
         assert_unsupported(provider.sign_out().await, Capability::Auth);
     }
@@ -1370,21 +1590,78 @@ pub fn check_requirements(requirements: &[Requirement]) {
     }
 }
 
-/// Fails unless every item is the provider's own.
-fn assert_own(id: &ProviderId, items: &[Item], what: &str) {
-    for item in items {
-        let provider = match item {
-            Item::Track(track) => track.id.provider(),
-            Item::Album(album) => album.id.provider(),
-            Item::Artist(artist) => artist.id.provider(),
-            Item::Playlist(playlist) => playlist.id.provider(),
-            Item::Category(category) => category.id.provider(),
-        };
-        assert_eq!(provider, id, "{what} holds a foreign id");
+/// The provider an item says it is from.
+fn provider_of(item: &Item) -> &ProviderId {
+    match item {
+        Item::Track(track) => track.id.provider(),
+        Item::Album(album) => album.id.provider(),
+        Item::Artist(artist) => artist.id.provider(),
+        Item::Playlist(playlist) => playlist.id.provider(),
+        Item::Category(category) => category.id.provider(),
+        Item::Podcast(podcast) => podcast.id.provider(),
+        Item::Episode(episode) => episode.track.id.provider(),
     }
 }
 
-/// Rule 9 of [`check_conformance`]: the moods and genres.
+/// Fails unless every item is the provider's own.
+fn assert_own(id: &ProviderId, items: &[Item], what: &str) {
+    for item in items {
+        assert_eq!(provider_of(item), id, "{what} holds a foreign id");
+    }
+}
+
+/// Rule 13 of [`check_conformance`]: comments.
+async fn check_comments(provider: &dyn Provider, known_track: &TrackId) {
+    if !provider.capabilities().has(Capability::Comments) {
+        assert_unsupported(
+            provider.comments(known_track, None).await,
+            Capability::Comments,
+        );
+        return;
+    }
+    let first = provider
+        .comments(known_track, None)
+        .await
+        .expect("comments are advertised, so a known track's can be read");
+    let whole = |comments: &azmusic_model::Comments| {
+        for comment in &comments.comments {
+            assert!(!comment.id.trim().is_empty(), "a comment has no id");
+            assert!(!comment.author.trim().is_empty(), "a comment has no author");
+            assert!(!comment.text.trim().is_empty(), "a comment has no words");
+        }
+    };
+    whole(&first);
+    if let Some(more) = &first.more {
+        assert!(
+            !first.comments.is_empty(),
+            "an answer with no comments offers more"
+        );
+        let next = provider
+            .comments(known_track, Some(more))
+            .await
+            .expect("what an answer gives for more can be asked with");
+        whole(&next);
+        assert!(!next.comments.is_empty(), "more comments held none");
+        for comment in &next.comments {
+            assert!(
+                first.comments.iter().all(|seen| seen.id != comment.id),
+                "more comments repeated {}",
+                comment.id
+            );
+        }
+    }
+    let foreign = TrackId::new(
+        ProviderId::new("someone-else").expect("static id is valid"),
+        known_track.raw(),
+    )
+    .expect("static id is valid");
+    match provider.comments(&foreign, None).await {
+        Err(ProviderError::NotFound(_)) => {}
+        other => panic!("comments on a foreign track must be NotFound, got {other:?}"),
+    }
+}
+
+/// Rule 11 of [`check_conformance`]: the moods and genres.
 async fn check_moods(provider: &dyn Provider) {
     let id = provider.id().clone();
     let caps = provider.capabilities();
@@ -1468,7 +1745,8 @@ async fn check_moods(provider: &dyn Provider) {
 /// 1. Signing in says whose account it is, and [`Provider::auth_state`]
 ///    agrees until signing out.
 /// 2. Every advertised part of the library opens and holds only the
-///    provider's own ids.
+///    provider's own ids: the saved podcasts and the uploads too, where
+///    the provider has them.
 /// 3. A track that is liked is among the liked tracks, and is not once its
 ///    rating is cleared, nor once it is disliked instead.
 /// 4. A track added to a playlist the account may edit is on it, and is
@@ -1510,6 +1788,12 @@ pub async fn check_account(
     }
     if caps.has(Capability::History) {
         sections.push(LibrarySection::History);
+    }
+    if caps.has(Capability::Library) && caps.has(Capability::Podcasts) {
+        sections.push(LibrarySection::Podcasts);
+    }
+    if caps.has(Capability::Uploads) {
+        sections.push(LibrarySection::Uploads);
     }
     for section in sections {
         let items = provider
@@ -1733,18 +2017,8 @@ async fn check_catalog(provider: &dyn Provider) {
             );
         }
     };
-    let own_items = |items: &[Item], what: &str| {
-        for item in items {
-            let provider = match item {
-                Item::Track(track) => track.id.provider(),
-                Item::Album(album) => album.id.provider(),
-                Item::Artist(artist) => artist.id.provider(),
-                Item::Playlist(playlist) => playlist.id.provider(),
-                Item::Category(category) => category.id.provider(),
-            };
-            assert_eq!(provider, &id, "{what} holds a foreign id");
-        }
-    };
+    let own_items = |items: &[Item], what: &str| assert_own(&id, items, what);
+    check_podcasts(provider).await;
     for filter in [
         None,
         Some(SearchFilter::Albums),
@@ -1791,6 +2065,47 @@ async fn check_catalog(provider: &dyn Provider) {
             let (playlist, tracks) = provider.playlist(wanted).await.expect("a playlist opens");
             assert_eq!(&playlist.id, wanted, "a different playlist came back");
             own(&tracks, "a playlist");
+        }
+    }
+}
+
+/// Rule 14 of [`check_conformance`]: podcasts.
+async fn check_podcasts(provider: &dyn Provider) {
+    let id = provider.id().clone();
+    if !provider.capabilities().has(Capability::Podcasts) {
+        let podcast = PodcastId::new(id, "anything").expect("static id is valid");
+        assert_unsupported(provider.podcast(&podcast).await, Capability::Podcasts);
+        return;
+    }
+    for filter in [SearchFilter::Podcasts, SearchFilter::Episodes] {
+        let query = SearchQuery {
+            text: "a".into(),
+            filter: Some(filter),
+        };
+        let results = provider
+            .search(&query)
+            .await
+            .expect("podcasts are advertised, so both searches for them must work");
+        let found: Vec<Item> = results
+            .top
+            .into_iter()
+            .chain(results.shelves.into_iter().flat_map(|shelf| shelf.items))
+            .collect();
+        assert_own(&id, &found, "a search for podcasts");
+        if let Some(wanted) = found.iter().find_map(|item| match item {
+            Item::Podcast(podcast) => Some(&podcast.id),
+            _ => None,
+        }) {
+            let (podcast, episodes) = provider.podcast(wanted).await.expect("a podcast opens");
+            assert_eq!(&podcast.id, wanted, "a different podcast came back");
+            for episode in &episodes {
+                assert_eq!(
+                    episode.track.id.provider(),
+                    &id,
+                    "a podcast holds a foreign id: {}",
+                    episode.track.id
+                );
+            }
         }
     }
 }
@@ -2098,6 +2413,97 @@ mod tests {
             provider.lyrics(&unknown).await,
             Err(ProviderError::NotFound(_))
         ));
+    }
+
+    #[tokio::test]
+    async fn comments_come_a_part_at_a_time_and_some_tracks_have_none() {
+        let provider = FakeProvider::new();
+        let busy = provider.tracks()[0].id.clone();
+        let first = provider.comments(&busy, None).await.unwrap();
+        assert_eq!(first.total.as_deref(), Some("47"));
+        assert_eq!(first.comments.len(), FakeProvider::COMMENTS_AT_A_TIME);
+        let second = provider
+            .comments(&busy, first.more.as_deref())
+            .await
+            .unwrap();
+        assert_eq!(second.total, None, "only the first part counts them");
+        let third = provider
+            .comments(&busy, second.more.as_deref())
+            .await
+            .unwrap();
+        assert_eq!(third.comments.len(), 7);
+        assert_eq!(third.more, None);
+        assert!(provider.comments(&busy, Some("nonsense")).await.is_err());
+
+        let few = provider.tracks()[1].id.clone();
+        let all = provider.comments(&few, None).await.unwrap();
+        assert_eq!((all.comments.len(), all.more), (3, None));
+
+        let none = provider.tracks()[2].id.clone();
+        assert_eq!(
+            provider.comments(&none, None).await.unwrap(),
+            Comments::default()
+        );
+    }
+
+    #[tokio::test]
+    async fn the_podcast_is_found_opened_and_played() {
+        let provider = FakeProvider::new();
+        let shows = SearchQuery {
+            text: "signal".into(),
+            filter: Some(SearchFilter::Podcasts),
+        };
+        let found = provider.search(&shows).await.unwrap();
+        let [Item::Podcast(show)] = found.shelves[0].items.as_slice() else {
+            panic!("one podcast: {found:?}");
+        };
+        let (opened, episodes) = provider.podcast(&show.id).await.unwrap();
+        assert_eq!(opened.title, "Signal and Noise");
+        assert!(opened.description.is_some());
+        assert_eq!(episodes.len(), 6);
+        // An episode is a track to everything that plays.
+        let episode = &episodes[3];
+        assert_eq!(episode.track.duration, Some(Duration::from_secs(121 * 60)));
+        assert_eq!(
+            provider.track(&episode.track.id).await.unwrap(),
+            episode.track
+        );
+        provider
+            .playback(&episode.track.id, &ResolveOptions::default())
+            .await
+            .unwrap();
+
+        let named = SearchQuery {
+            text: "chord".into(),
+            filter: Some(SearchFilter::Episodes),
+        };
+        let found = provider.search(&named).await.unwrap();
+        assert_eq!(found.tracks().count(), 1);
+        assert!(matches!(found.shelves[0].items[0], Item::Episode(_)));
+    }
+
+    #[tokio::test]
+    async fn uploads_and_saved_podcasts_are_the_listeners_own() {
+        let provider = FakeProvider::new();
+        assert!(matches!(
+            provider.library(LibrarySection::Uploads).await,
+            Err(ProviderError::AuthRequired)
+        ));
+        provider.sign_in(FakeProvider::credentials()).await.unwrap();
+        let uploads = provider.library(LibrarySection::Uploads).await.unwrap();
+        assert_eq!(uploads.len(), 2);
+        // An upload plays, and no search finds it.
+        let Item::Track(upload) = &uploads[0] else {
+            panic!("a track");
+        };
+        provider
+            .playback(&upload.id, &ResolveOptions::default())
+            .await
+            .unwrap();
+        let search = provider.search(&SearchQuery::new("kitchen")).await.unwrap();
+        assert_eq!(search.tracks().count(), 0);
+        let saved = provider.library(LibrarySection::Podcasts).await.unwrap();
+        assert!(matches!(saved.as_slice(), [Item::Podcast(_)]));
     }
 
     #[tokio::test]

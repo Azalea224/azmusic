@@ -332,7 +332,9 @@ mod tests {
                 Item::Album(_) => 'a',
                 Item::Artist(_) => 'r',
                 Item::Playlist(_) => 'p',
-                Item::Category(_) => 'c',
+                Item::Category(_) => 'g',
+                Item::Podcast(_) => 'c',
+                Item::Episode(_) => 'e',
             })
             .collect()
     }
@@ -497,6 +499,52 @@ mod tests {
         };
         assert_eq!(artist.name, "Nadia Rowe");
         assert_eq!(artist.id.raw(), "UCabcdefghijklmnopqrstuv");
+    }
+
+    /// The saved podcasts could not be recorded: this is the shape the
+    /// other parts of the library come in, with a show for a tile.
+    #[test]
+    fn a_saved_podcast_in_the_library_opens_the_shows_page() {
+        let tile = |title: &str, id: &str, kind: &str| {
+            json!({ "musicTwoRowItemRenderer": {
+                "title": { "runs": [{ "text": title }] },
+                "subtitle": { "runs": [{ "text": "Vale & Finch" }] },
+                "navigationEndpoint": { "browseEndpoint": {
+                    "browseId": id,
+                    "browseEndpointContextSupportedConfigs": { "browseEndpointContextMusicConfig": {
+                        "pageType": kind } },
+                }},
+            }})
+        };
+        let reply = json!({ "gridRenderer": { "items": [
+            // The list of new episodes is a playlist.
+            tile("New Episodes", "VLRDPN", "MUSIC_PAGE_TYPE_PLAYLIST"),
+            tile("Signal and Noise", "MPSPPLabc", "MUSIC_PAGE_TYPE_PODCAST_SHOW_DETAIL_PAGE"),
+        ]}});
+        let page = parse_listing(&provider(), &reply.to_string(), "library").unwrap();
+        assert_eq!(kinds(&page.shelves[0]), "pc");
+        let Item::Podcast(show) = &page.shelves[0].items[1] else {
+            panic!("a podcast");
+        };
+        assert_eq!(show.id.raw(), "MPSPPLabc");
+        assert_eq!(show.title, "Signal and Noise");
+        assert_eq!(show.author.as_deref(), Some("Vale & Finch"));
+    }
+
+    /// Nor could the uploads: a part of the library like the saved songs,
+    /// rows that play by their video id.
+    #[test]
+    fn uploaded_songs_are_rows_like_any_other() {
+        let reply = json!({ "contents": { "singleColumnBrowseResultsRenderer": { "tabs": [{
+            "tabRenderer": { "content": { "sectionListRenderer": { "contents": [
+                { "musicShelfRenderer": { "contents": [
+                    row("Kitchen Demo", "aaaaaaaaaaa"),
+                    row("Rehearsal", "bbbbbbbbbbb"),
+                ]}},
+            ]}}}
+        }]}}});
+        let page = parse_listing(&provider(), &reply.to_string(), "library").unwrap();
+        assert_eq!(kinds(&page.shelves[0]), "tt");
     }
 
     #[test]

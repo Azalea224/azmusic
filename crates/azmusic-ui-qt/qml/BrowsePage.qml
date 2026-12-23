@@ -1,11 +1,11 @@
 // SPDX-FileCopyrightText: 2026 Azalea224 and azmusic contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// An album, an artist or a playlist: what it is at the top, then what it
-// holds. The page itself is the `PageModel` singleton; this draws it.
-// Home, explore, the library and a mood or genre are drawn the same way
-// under a plain heading; the list of moods and genres is a grid of buttons
-// (`CategoryGrid`) in place of the rows.
+// An album, an artist, a playlist or a podcast: what it is at the top,
+// then what it holds. The page itself is the `PageModel` singleton; this
+// draws it. Home, explore, the library and a mood or genre are drawn the
+// same way under a plain heading; the list of moods and genres is a grid
+// of buttons (`CategoryGrid`) in place of the rows.
 import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
@@ -44,13 +44,13 @@ Item {
     // delete. A playlist nobody said is theirs is left alone.
     readonly property bool ownPlaylist: PageModel.kind === "playlist" && PageModel.editable && Account.state === "in"
 
-    // The parts of the library, by the names `PageModel.open` takes.
     // Gives the keyboard to the rows, or to the list to hand on to them
     // when they arrive.
     function takeFocus() {
         scroller.takeKeyboard();
     }
 
+    // The parts of the library, by the names `PageModel.open` takes.
     readonly property var librarySections: [
         {
             "name": "playlists",
@@ -75,8 +75,25 @@ Item {
         {
             "name": "history",
             "text": qsTr("History")
+        },
+        {
+            "name": "podcasts",
+            "text": qsTr("Podcasts")
+        },
+        {
+            "name": "uploads",
+            "text": qsTr("Uploads")
         }
     ]
+
+    // Whether a part of the library is offered. One the service does not
+    // have is not, and the listener's own uploads are there only for a
+    // listener: signed out there is nobody whose they could be.
+    function offered(name) {
+        if (!PageModel.offers(name))
+            return false;
+        return name !== "uploads" || Account.state === "in";
+    }
 
     // The "back" button some mice have.
     TapHandler {
@@ -157,6 +174,7 @@ Item {
                             required property var modelData
 
                             text: modelData.text
+                            visible: page.offered(modelData.name)
                             primary: PageModel.section === modelData.name
                             onClicked: PageModel.open("library", modelData.name)
                             Accessible.role: Accessible.PageTab
@@ -238,6 +256,21 @@ Item {
                         wrapMode: Text.WordWrap
                     }
 
+                    // What a podcast says about itself, in its own words:
+                    // drawn as plain text, and cut after a few lines.
+                    Label {
+                        Layout.fillWidth: true
+                        visible: text.length > 0
+                        text: PageModel.description
+                        textFormat: Text.PlainText
+                        color: Theme.textMuted
+                        wrapMode: Text.WordWrap
+                        maximumLineCount: 4
+                        elide: Text.ElideRight
+                        font.pixelSize: Theme.baseSize * 0.9
+                        Accessible.name: PageModel.description
+                    }
+
                     RowLayout {
                         Layout.topMargin: Theme.spacing
                         visible: PageModel.playable
@@ -250,6 +283,8 @@ Item {
                         }
 
                         PageButton {
+                            // Episodes are heard in order.
+                            visible: PageModel.kind !== "podcast"
                             text: qsTr("Shuffle")
                             onClicked: PageModel.playAll(true)
                         }

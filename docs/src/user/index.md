@@ -55,6 +55,52 @@ other. On the list, Tab and the arrow keys move from button to button and
 Enter or Space opens one; coming back with Alt+Left returns to the button
 you opened.
 
+## Podcasts
+
+The search has two more buttons, **Podcasts** and **Episodes**. A podcast
+opens its page: what the show says about itself, and its episodes, newest
+first, each with the day it came out and how long it runs. An episode
+plays, queues and can be liked as a song is, and **Play** at the top starts
+from the newest. azmusic lists a show's most recent hundred or so
+episodes, not every one a long-running show has.
+
+A link to a show's page (`music.youtube.com/browse/MPSP...`) opens it, and
+one to an episode plays it. The link YouTube Music gives out with *Share*
+for a show is a playlist's, and opens as a playlist of its episodes.
+
+Signed in, **Library → Podcasts** lists the shows you saved. Saving and
+removing a show is done on YouTube Music itself. That part of the library
+was written from what is known of the service's replies, without an
+account to try it against: it has never met the service, and may show
+nothing or less than is there. Please report what you see.
+
+## Comments
+
+The speech bubble at the right of the player bar opens what listeners
+wrote under the song that is playing: how many comments there are, then
+each with its author, its age, and how many liked and answered it.
+**More** at the end fetches the next twenty. *Close*, Escape or the bubble
+again goes back to the page underneath.
+
+The comments stay those of the song you opened them for. When another
+song starts, a line at the top offers **Show its comments**: azmusic asks
+YouTube for comments only when you ask for them, never for every song
+that plays. Comments are shown as plain text, so nothing in one is a link.
+Replies are counted and not shown, and azmusic cannot write, like or
+report a comment.
+
+## Uploads
+
+Signed in, **Library → Uploads** lists the songs you uploaded to YouTube
+Music yourself, to play and queue like any others. Uploading, deleting,
+and the albums and artists of your uploads are not there. It is not shown
+while signed out.
+
+This part was written from what is known of the service's replies,
+without an account to try it against: **it has never met the service**. If
+it shows nothing, or the wrong things, that is a bug to report, with what
+*Settings → About → Log and diagnostics* says.
+
 ## The queue, radio and autoplay
 
 The **⋯** button on a song (or a right click) opens its menu: *Play next*,

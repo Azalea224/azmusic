@@ -68,6 +68,14 @@ impl Post {
         Self::new("music/get_search_suggestions", json!({ "input": typed }))
     }
 
+    /// Some of a song's comments: the first of them with the token made
+    /// from the song's id, later ones with the token the reply before
+    /// gave. Either way the token goes in the body, to the address that
+    /// also answers what follows a song.
+    pub(crate) fn comments(token: &str) -> Self {
+        Self::new("next", json!({ "continuation": token }))
+    }
+
     /// Who is signed in.
     pub(crate) fn account() -> Self {
         Self::new("account/account_menu", json!({}))
@@ -313,6 +321,14 @@ mod tests {
         assert_eq!(post.path(), "music/get_search_suggestions");
         assert_eq!(post.header()["input"], "daft pu ");
         assert_eq!(post.header().len(), 1);
+        assert!(post.params().is_empty());
+    }
+
+    #[test]
+    fn comments_are_asked_for_with_a_token_in_the_body() {
+        let post = Post::comments("abc");
+        assert_eq!(post.path(), "next");
+        assert_eq!(post.header()["continuation"], "abc");
         assert!(post.params().is_empty());
     }
 

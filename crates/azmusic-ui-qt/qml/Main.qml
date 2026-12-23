@@ -23,9 +23,9 @@ ApplicationWindow {
     // from the tray, a media player control or a second launch.
     visible: !App.startMinimized
 
-    // The page on show: "search", "queue", "settings", "diagnostics", or
-    // "browse" for anything `PageModel` holds: home, explore, the library,
-    // an album, an artist or a playlist.
+    // The page on show: "search", "queue", "comments", "settings",
+    // "diagnostics", or "browse" for anything `PageModel` holds: home,
+    // explore, the library, an album, an artist, a playlist or a podcast.
     property string page: "search"
 
     // The sidebar entry the user is under: "home", "explore", "search",
@@ -36,6 +36,9 @@ ApplicationWindow {
     property string pageBeforeBrowsing: "search"
 
     // What the queue was opened over, to return to when it is closed.
+    // The comments cover a page as the queue does, and the two share
+    // this: either gives way to the other, and closes to what is under
+    // both.
     property string pageBeforeQueue: "search"
 
     // Whether the user has gone to a page since a plugin put its layer
@@ -78,8 +81,26 @@ ApplicationWindow {
     function toggleQueue() {
         window.overlayAway = true;
         if (window.page !== "queue") {
-            window.pageBeforeQueue = window.page;
+            if (window.page !== "comments")
+                window.pageBeforeQueue = window.page;
             window.page = "queue";
+        } else if (window.pageBeforeQueue === "browse" && PageModel.kind.length === 0) {
+            window.page = "search";
+        } else {
+            window.page = window.pageBeforeQueue;
+        }
+    }
+
+    // Shows what listeners wrote under the track that is playing, over
+    // whatever is open, or puts that back. This press is what asks the
+    // service: nothing is fetched for a track nobody opened them for.
+    function toggleComments() {
+        window.overlayAway = true;
+        if (window.page !== "comments") {
+            if (window.page !== "queue")
+                window.pageBeforeQueue = window.page;
+            window.page = "comments";
+            commentsPage.showPlaying();
         } else if (window.pageBeforeQueue === "browse" && PageModel.kind.length === 0) {
             window.page = "search";
         } else {
@@ -156,7 +177,7 @@ ApplicationWindow {
     Shortcuts {
         canReload: window.page === "browse"
         canGoBack: window.page === "browse" && window.canGoBack
-        canClose: pluginOverlay.visible || pluginOffer.visible || window.page === "queue"
+        canClose: pluginOverlay.visible || pluginOffer.visible || window.page === "queue" || window.page === "comments"
         onPageRequested: name => {
             window.showMainPage(name);
             window.focusPage();
@@ -172,6 +193,8 @@ ApplicationWindow {
         onCloseRequested: {
             if (pluginOverlay.visible || pluginOffer.visible)
                 window.overlayAway = true;
+            else if (window.page === "comments")
+                window.toggleComments();
             else
                 window.toggleQueue();
         }
@@ -191,6 +214,8 @@ ApplicationWindow {
             browsePage.takeFocus();
         else if (window.page === "diagnostics")
             diagnosticsPage.nextItemInFocusChain(true).forceActiveFocus(Qt.TabFocusReason);
+        else if (window.page === "comments")
+            commentsPage.nextItemInFocusChain(true).forceActiveFocus(Qt.TabFocusReason);
         else
             settingsPage.nextItemInFocusChain(true).forceActiveFocus(Qt.TabFocusReason);
     }
@@ -202,7 +227,9 @@ ApplicationWindow {
     }
 
     // Whether what last had the keyboard was gone to with the keyboard,
-    // not clicked: a row of a list always is.
+    // not clicked: a row of a list always is, and so is anything that
+    // says so of itself with a `keyboardLed` of its own, as a comment
+    // does.
     property bool keyboardLed: false
 
     // Whether nothing in sight has the keyboard: nothing at all, the
@@ -221,7 +248,7 @@ ApplicationWindow {
         if (window.keyboardAdrift())
             Qt.callLater(window.settleKeyboard);
         else if (window.activeFocusItem.focusReason !== Qt.PopupFocusReason)
-            window.keyboardLed = window.activeFocusItem instanceof TrackRow || window.activeFocusItem.visualFocus === true;
+            window.keyboardLed = window.activeFocusItem instanceof TrackRow || window.activeFocusItem.visualFocus === true || window.activeFocusItem.keyboardLed === true;
     }
 
     // Qt leaves the keyboard with a control that goes out of sight, and
@@ -367,7 +394,7 @@ ApplicationWindow {
                 window.bringToFront();
         }
 
-        // A link to an album, an artist or a playlist.
+        // A link to an album, an artist, a playlist or a podcast.
         function onPageRequested(kind, id) {
             // A page needs the full window.
             window.leaveMini();
@@ -455,7 +482,7 @@ ApplicationWindow {
                 // Under what a plugin shows over the page, the page is
                 // out of reach of the keyboard as well as of the eye.
                 visible: !pluginOverlay.visible && !pluginOffer.visible
-                currentIndex: window.page === "queue" ? 1 : window.page === "browse" ? 2 : window.page === "settings" ? 3 : window.page === "diagnostics" ? 4 : 0
+                currentIndex: window.page === "queue" ? 1 : window.page === "browse" ? 2 : window.page === "settings" ? 3 : window.page === "diagnostics" ? 4 : window.page === "comments" ? 5 : 0
 
                 SearchPage {
                     id: searchPage
@@ -487,6 +514,12 @@ ApplicationWindow {
 
                 DiagnosticsPage {
                     id: diagnosticsPage
+                }
+
+                CommentsPage {
+                    id: commentsPage
+
+                    onCloseRequested: window.toggleComments()
                 }
             }
 
@@ -534,6 +567,8 @@ ApplicationWindow {
             Layout.fillWidth: true
             queueOpen: window.page === "queue"
             onQueueToggled: window.toggleQueue()
+            commentsOpen: window.page === "comments"
+            onCommentsToggled: window.toggleComments()
             offerOpen: pluginOffer.visible
             onOfferToggled: window.toggleOffer()
             onMiniRequested: window.enterMini()

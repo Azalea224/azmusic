@@ -1,16 +1,17 @@
 // SPDX-FileCopyrightText: 2026 Azalea224 and azmusic contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// A row of a list that mixes kinds: a track, an album, an artist or a
-// playlist, as the search results and the catalogue pages hold them. It is
-// a track row that also takes the roles those lists have.
+// A row of a list that mixes kinds: a track, an album, an artist, a
+// playlist or a podcast, as the search results and the catalogue pages
+// hold them. It is a track row that also takes the roles those lists have.
+// An episode of a podcast is a track here, with a line more.
 import QtQuick
 import io.github.azalea224.azmusic
 
 TrackRow {
     id: row
 
-    // "track", "album", "artist" or "playlist".
+    // "track", "album", "artist", "playlist", "podcast" or "category".
     required property string kind
     // The address of the row's picture.
     required property string art
@@ -26,6 +27,10 @@ TrackRow {
     // Whether the signed-in user has liked the track, or disliked it.
     required property bool liked
     required property bool disliked
+    // What an episode of a podcast is about; empty for anything else.
+    required property string detail
+
+    detailLine: row.detail
 
     artSource: row.art
     // Only a track has things to do besides opening it.

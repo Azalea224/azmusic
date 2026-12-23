@@ -157,6 +157,11 @@ item_id!(
     /// its playlists under.
     CategoryId
 );
+item_id!(
+    /// Identifies a podcast: a show, not one of its episodes. An episode
+    /// plays as a track does and has a [`TrackId`].
+    PodcastId
+);
 
 #[cfg(test)]
 mod tests {

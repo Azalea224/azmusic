@@ -5,7 +5,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Album, Artist, CategoryId, Playlist, Track};
+use crate::{Album, Artist, CategoryId, Episode, Playlist, Podcast, Track};
 
 /// A mood or a genre: a heading the service sorts playlists under, which
 /// opens a page of them.
@@ -34,6 +34,31 @@ pub enum Item {
     Playlist(Playlist),
     /// A mood or a genre.
     Category(Category),
+    /// A podcast: a show.
+    Podcast(Podcast),
+    /// An episode of a podcast, which plays as a track does.
+    Episode(Episode),
+}
+
+impl Item {
+    /// What plays when the item is chosen: a track, or the track that an
+    /// episode is. `None` for anything that opens a page instead.
+    pub fn track(&self) -> Option<&Track> {
+        match self {
+            Self::Track(track) => Some(track),
+            Self::Episode(episode) => Some(&episode.track),
+            _ => None,
+        }
+    }
+
+    /// The same, to change the track where it is.
+    pub fn track_mut(&mut self) -> Option<&mut Track> {
+        match self {
+            Self::Track(track) => Some(track),
+            Self::Episode(episode) => Some(&mut episode.track),
+            _ => None,
+        }
+    }
 }
 
 /// A titled row of items, such as "Quick picks" on a home page.
@@ -66,6 +91,10 @@ pub enum SearchFilter {
     Artists,
     /// Playlists only.
     Playlists,
+    /// Podcasts only: the shows.
+    Podcasts,
+    /// Episodes of podcasts only.
+    Episodes,
 }
 
 /// What the user typed, plus an optional filter.
@@ -97,15 +126,13 @@ pub struct SearchResults {
 }
 
 impl SearchResults {
-    /// Every track in the results, in display order.
+    /// Every track in the results, in display order. An episode of a
+    /// podcast counts: it plays as a track does.
     pub fn tracks(&self) -> impl Iterator<Item = &Track> {
         self.top
             .iter()
             .chain(self.shelves.iter().flat_map(|s| &s.items))
-            .filter_map(|item| match item {
-                Item::Track(track) => Some(track),
-                _ => None,
-            })
+            .filter_map(Item::track)
     }
 }
 

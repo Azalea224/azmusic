@@ -13,11 +13,17 @@ Rectangle {
     // The picture's address. Empty for no picture.
     property string source: ""
 
+    // Whether the picture is there to see, for whoever puts something in
+    // its place until then.
+    readonly property bool loaded: picture.status === Image.Ready
+
     radius: Theme.radius / 2
     color: Theme.surfaceRaised
     clip: true
 
     Image {
+        id: picture
+
         anchors.fill: parent
         visible: status === Image.Ready
         source: cover.source

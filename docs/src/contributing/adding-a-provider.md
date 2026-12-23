@@ -62,6 +62,16 @@ nothing else.
    interface: check it as you would anything from outside before it goes
    into a request. Its colour is decoration, and may be left out.
 
+   Three capabilities are for what only some services have. `Comments`
+   (`comments`) is what listeners wrote under a track, a part at a time:
+   whatever an answer holds as `more` must fetch further comments when
+   handed back, and none that came before. `Podcasts` is the two search
+   filters for shows and episodes and `podcast`, a show with its
+   episodes; an episode is a `Track` with the day it came out and what it
+   is about, so it plays and queues like any other. `Uploads` is the
+   `LibrarySection::Uploads` part of the library. The suite checks each
+   one you advertise, and that the ones you do not answer `Unsupported`.
+
    A provider with accounts also runs `check_account`, with credentials
    your test configuration accepts:
 

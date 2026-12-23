@@ -9,8 +9,9 @@ use std::time::Duration;
 
 use azmusic_audio::{AudioEngine, AudioError, AudioEvent, EngineState};
 use azmusic_model::{
-    Album, AlbumId, Artist, ArtistId, CategoryId, Item, LikeStatus, Page, Playlist, PlaylistId,
-    ProviderId, SearchQuery, SearchResults, SearchSuggestion, Track, TrackId,
+    Album, AlbumId, Artist, ArtistId, CategoryId, Comments, Episode, Item, LikeStatus, Page,
+    Playlist, PlaylistId, Podcast, PodcastId, ProviderId, SearchQuery, SearchResults,
+    SearchSuggestion, Track, TrackId,
 };
 use azmusic_provider::{
     Account, AudioQuality, AuthState, Browser, Capability, Credentials, LibrarySection, LinkTarget,
@@ -57,6 +58,8 @@ pub enum PageRef {
     Artist(ArtistId),
     /// A playlist and its tracks.
     Playlist(PlaylistId),
+    /// A podcast: the show and its episodes.
+    Podcast(PodcastId),
 }
 
 /// What the player is doing, as shown to the user.
@@ -1003,6 +1006,28 @@ impl App {
     pub async fn playlist(&self, id: &PlaylistId) -> Result<(Playlist, Vec<Track>), CoreError> {
         let answer = self.provider(id.provider())?.playlist(id).await;
         self.heard(id.provider(), answer)
+    }
+
+    /// A podcast and its episodes, newest first.
+    pub async fn podcast(&self, id: &PodcastId) -> Result<(Podcast, Vec<Episode>), CoreError> {
+        let answer = self.provider(id.provider())?.podcast(id).await;
+        self.heard(id.provider(), answer)
+    }
+
+    /// Some of what listeners wrote under a track: the first of it, or,
+    /// given what an earlier answer held as `more`, what comes after.
+    ///
+    /// Nothing in the core asks for this. It is for whoever shows the
+    /// comments, when the user opens them: asking for every track that
+    /// plays would be a request to the service per track for something
+    /// few look at.
+    pub async fn comments(
+        &self,
+        track: &TrackId,
+        more: Option<&str>,
+    ) -> Result<Comments, CoreError> {
+        let answer = self.provider(track.provider())?.comments(track, more).await;
+        self.heard(track.provider(), answer)
     }
 
     /// Carries out a command.
@@ -2028,6 +2053,7 @@ impl App {
             LinkTarget::Album(id) => self.show_page(PageRef::Album(id)),
             LinkTarget::Artist(id) => self.show_page(PageRef::Artist(id)),
             LinkTarget::Playlist(id) => self.show_page(PageRef::Playlist(id)),
+            LinkTarget::Podcast(id) => self.show_page(PageRef::Podcast(id)),
         }
     }
 
@@ -4175,6 +4201,70 @@ mod tests {
             panic!("the playlist was asked for");
         };
         assert_eq!(fx.app.playlist(&id).await.expect("opens").1.len(), 5);
+    }
+
+    #[tokio::test]
+    async fn a_podcast_is_a_page_and_its_episodes_play_as_tracks_do() {
+        let mut fx = Fixture::new();
+        let mut events = fx.app.subscribe();
+        fx.send(Command::OpenLink("https://fake.example/podcast/pc1".into()))
+            .await;
+        let Ok(Event::OpenPageRequested(PageRef::Podcast(id))) = events.try_recv() else {
+            panic!("the podcast was asked for");
+        };
+        assert_eq!(fx.app.snapshot().status, PlayerStatus::Stopped);
+
+        let (podcast, episodes) = fx.app.podcast(&id).await.expect("the podcast opens");
+        assert_eq!(podcast.title, "Signal and Noise");
+        assert!(episodes.len() > 1);
+        // An episode is a track to the queue: a long one, with whoever
+        // makes the show where a song has its artist.
+        let tracks: Vec<Track> = episodes.iter().map(|e| e.track.clone()).collect();
+        let first = tracks[0].clone();
+        assert!(
+            first
+                .duration
+                .is_some_and(|length| length.as_secs() > 30 * 60)
+        );
+        fx.send(Command::PlayTracks { tracks, start: 0 }).await;
+        fx.settle().await;
+        let snapshot = fx.app.snapshot();
+        assert_eq!(snapshot.track.as_ref().map(|t| &t.id), Some(&first.id));
+        assert_eq!(snapshot.queue_len, episodes.len());
+
+        let other = PodcastId::new(ProviderId::new("nobody").unwrap(), "pc1").unwrap();
+        assert!(matches!(
+            fx.app.podcast(&other).await,
+            Err(CoreError::UnknownProvider(_))
+        ));
+    }
+
+    #[tokio::test]
+    async fn comments_are_read_through_the_app_a_part_at_a_time() {
+        let fx = Fixture::new();
+        let fake = ProviderId::new("fake").unwrap();
+        assert!(fx.app.can(&fake, Capability::Comments));
+        let track = TrackId::new(fake.clone(), "t1").unwrap();
+
+        let first = fx.app.comments(&track, None).await.expect("comments");
+        assert_eq!(first.total.as_deref(), Some("47"));
+        assert_eq!(first.comments.len(), 20);
+        let more = first.more.as_deref().expect("there are more");
+        let next = fx.app.comments(&track, Some(more)).await.expect("more");
+        assert_eq!(next.comments.len(), 20);
+        assert_ne!(next.comments[0].id, first.comments[0].id);
+
+        // A track nobody wrote under has none, which is not a failure.
+        let quiet = TrackId::new(fake, "t3").unwrap();
+        let none = fx.app.comments(&quiet, None).await.expect("no comments");
+        assert!(none.comments.is_empty());
+        assert_eq!(none.more, None);
+
+        let other = TrackId::new(ProviderId::new("nobody").unwrap(), "t1").unwrap();
+        assert!(matches!(
+            fx.app.comments(&other, None).await,
+            Err(CoreError::UnknownProvider(_))
+        ));
     }
     #[tokio::test]
     async fn signing_in_and_out_is_heard_by_everyone() {

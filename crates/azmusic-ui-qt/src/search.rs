@@ -221,6 +221,8 @@ fn filter_named(name: &str) -> Option<SearchFilter> {
         "albums" => Some(SearchFilter::Albums),
         "artists" => Some(SearchFilter::Artists),
         "playlists" => Some(SearchFilter::Playlists),
+        "podcasts" => Some(SearchFilter::Podcasts),
+        "episodes" => Some(SearchFilter::Episodes),
         _ => None,
     }
 }
@@ -372,6 +374,8 @@ mod tests {
         assert_eq!(filter_named("albums"), Some(SearchFilter::Albums));
         assert_eq!(filter_named("artists"), Some(SearchFilter::Artists));
         assert_eq!(filter_named("playlists"), Some(SearchFilter::Playlists));
+        assert_eq!(filter_named("podcasts"), Some(SearchFilter::Podcasts));
+        assert_eq!(filter_named("episodes"), Some(SearchFilter::Episodes));
         assert_eq!(filter_named("anything else"), None);
     }
 }

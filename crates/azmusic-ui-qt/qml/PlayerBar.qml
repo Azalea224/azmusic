@@ -22,6 +22,12 @@ Rectangle {
     // Sent when the user asks for the mini player.
     signal miniRequested
 
+    // Whether the comments are on show, which their button reflects.
+    property bool commentsOpen: false
+
+    // Sent when the user presses the comments button.
+    signal commentsToggled
+
     // Whether the lyrics layer is open with its offer of the lyrics
     // plugin, which the switch standing in for that plugin's own reflects.
     property bool offerOpen: false
@@ -403,6 +409,20 @@ Rectangle {
                     ToolTip.visible: hovered
                     ToolTip.delay: 600
                     ToolTip.text: qsTr("Mini player (Ctrl+M)")
+                }
+
+                // What listeners wrote under the track that is playing.
+                // Not there for a service that has no comments.
+                TransportButton {
+                    visible: CommentsModel.available && (Player.hasTrack || bar.commentsOpen)
+                    glyph: "comments"
+                    toggle: true
+                    active: bar.commentsOpen
+                    onClicked: bar.commentsToggled()
+                    Accessible.name: bar.commentsOpen ? qsTr("Hide the comments") : qsTr("Show the comments")
+                    ToolTip.visible: hovered
+                    ToolTip.delay: 600
+                    ToolTip.text: qsTr("Comments")
                 }
 
                 TransportButton {

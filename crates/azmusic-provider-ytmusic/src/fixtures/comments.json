@@ -1,0 +1,559 @@
+{
+ "onResponseReceivedEndpoints": [
+  {
+   "reloadContinuationItemsCommand": {
+    "targetId": "comments-section",
+    "continuationItems": [
+     {
+      "commentsHeaderRenderer": {
+       "countText": {
+        "runs": [
+         {
+          "text": "318"
+         },
+         {
+          "text": " Comments"
+         }
+        ]
+       },
+       "createRenderer": {
+        "commentSimpleboxRenderer": {
+         "placeholderText": {
+          "runs": [
+           {
+            "text": "Add a comment..."
+           }
+          ]
+         },
+         "prepareAccountEndpoint": {
+          "clickTrackingParams": "CJ8BEMF1IhMI2rXCw67qmAMVouNJBx3siiJ-ygEE8zt7Zg==",
+          "signInEndpoint": {
+           "nextEndpoint": {
+            "clickTrackingParams": "CJ8BEMF1IhMI2rXCw67qmAMVouNJBx3siiJ-ygEE8zt7Zg==",
+            "watchEndpoint": {
+             "videoId": "pzH_HcUfuiI"
+            }
+           }
+          }
+         }
+        }
+       },
+       "sortMenu": {
+        "sortFilterSubMenuRenderer": {
+         "subMenuItems": [
+          {
+           "title": "Top",
+           "selected": true,
+           "continuation": {
+            "reloadContinuationData": {
+             "continuation": "MadeUpTopOrderToken"
+            }
+           }
+          },
+          {
+           "title": "Newest",
+           "selected": false,
+           "continuation": {
+            "reloadContinuationData": {
+             "continuation": "MadeUpNewestOrderToken"
+            }
+           }
+          }
+         ]
+        }
+       },
+       "titleText": {
+        "runs": [
+         {
+          "text": "Comments"
+         }
+        ]
+       },
+       "commentsCount": {
+        "runs": [
+         {
+          "text": "318"
+         }
+        ]
+       }
+      }
+     }
+    ],
+    "slot": "RELOAD_CONTINUATION_SLOT_HEADER"
+   }
+  },
+  {
+   "reloadContinuationItemsCommand": {
+    "targetId": "comments-section",
+    "continuationItems": [
+     {
+      "commentThreadRenderer": {
+       "replies": {
+        "commentRepliesRenderer": {
+         "viewReplies": {
+          "buttonRenderer": {
+           "text": {
+            "runs": [
+             {
+              "text": "13 replies"
+             }
+            ]
+           }
+          }
+         },
+         "targetId": "comment-replies-item-UgxMADEUP000000000000001AaABAg",
+         "subThreads": [
+          {
+           "continuationItemRenderer": {
+            "trigger": "CONTINUATION_TRIGGER_ON_ITEM_SHOWN",
+            "continuationEndpoint": {
+             "continuationCommand": {
+              "token": "MadeUpRepliesToken1"
+             }
+            }
+           }
+          }
+         ]
+        }
+       },
+       "renderingPriority": "RENDERING_PRIORITY_UNKNOWN",
+       "isModeratedElqComment": false,
+       "commentViewModel": {
+        "commentViewModel": {
+         "commentKey": "Eh5VZ3hNQURFVVAwMDAwMDAwMDAwMDAwMDFBYUFCQWcgKCgB",
+         "sharedKey": "EgAgKygB",
+         "toolbarStateKey": "Eh5VZ3hNQURFVVAwMDAwMDAwMDAwMDAwMDFBYUFCQWcgLCgB",
+         "commentId": "UgxMADEUP000000000000001AaABAg",
+         "inlineRepliesKey": "empty_inline_replies"
+        }
+       }
+      }
+     },
+     {
+      "commentThreadRenderer": {
+       "replies": {
+        "commentRepliesRenderer": {
+         "viewReplies": {
+          "buttonRenderer": {
+           "text": {
+            "runs": [
+             {
+              "text": "1 reply"
+             }
+            ]
+           }
+          }
+         },
+         "targetId": "comment-replies-item-UgxMADEUP000000000000002AaABAg",
+         "subThreads": [
+          {
+           "continuationItemRenderer": {
+            "trigger": "CONTINUATION_TRIGGER_ON_ITEM_SHOWN",
+            "continuationEndpoint": {
+             "continuationCommand": {
+              "token": "MadeUpRepliesToken2"
+             }
+            }
+           }
+          }
+         ]
+        }
+       },
+       "renderingPriority": "RENDERING_PRIORITY_UNKNOWN",
+       "isModeratedElqComment": false,
+       "commentViewModel": {
+        "commentViewModel": {
+         "commentKey": "Eh5VZ3hNQURFVVAwMDAwMDAwMDAwMDAwMDJBYUFCQWcgKCgB",
+         "sharedKey": "EgAgKygB",
+         "toolbarStateKey": "Eh5VZ3hNQURFVVAwMDAwMDAwMDAwMDAwMDJBYUFCQWcgLCgB",
+         "commentId": "UgxMADEUP000000000000002AaABAg",
+         "inlineRepliesKey": "empty_inline_replies"
+        }
+       }
+      }
+     },
+     {
+      "commentThreadRenderer": {
+       "renderingPriority": "RENDERING_PRIORITY_UNKNOWN",
+       "isModeratedElqComment": false,
+       "commentViewModel": {
+        "commentViewModel": {
+         "commentKey": "Eh5VZ3hNQURFVVAwMDAwMDAwMDAwMDAwMDNBYUFCQWcgKCgB",
+         "sharedKey": "EgAgKygB",
+         "toolbarStateKey": "Eh5VZ3hNQURFVVAwMDAwMDAwMDAwMDAwMDNBYUFCQWcgLCgB",
+         "commentId": "UgxMADEUP000000000000003AaABAg",
+         "inlineRepliesKey": "empty_inline_replies"
+        }
+       }
+      }
+     },
+     {
+      "commentThreadRenderer": {
+       "replies": {
+        "commentRepliesRenderer": {
+         "viewReplies": {
+          "buttonRenderer": {
+           "text": {
+            "runs": [
+             {
+              "text": "1 reply"
+             }
+            ]
+           }
+          }
+         },
+         "targetId": "comment-replies-item-UgxMADEUP000000000000004AaABAg",
+         "subThreads": [
+          {
+           "continuationItemRenderer": {
+            "trigger": "CONTINUATION_TRIGGER_ON_ITEM_SHOWN",
+            "continuationEndpoint": {
+             "continuationCommand": {
+              "token": "MadeUpRepliesToken4"
+             }
+            }
+           }
+          }
+         ]
+        }
+       },
+       "renderingPriority": "RENDERING_PRIORITY_UNKNOWN",
+       "isModeratedElqComment": false,
+       "commentViewModel": {
+        "commentViewModel": {
+         "commentKey": "Eh5VZ3hNQURFVVAwMDAwMDAwMDAwMDAwMDRBYUFCQWcgKCgB",
+         "sharedKey": "EgAgKygB",
+         "toolbarStateKey": "Eh5VZ3hNQURFVVAwMDAwMDAwMDAwMDAwMDRBYUFCQWcgLCgB",
+         "commentId": "UgxMADEUP000000000000004AaABAg",
+         "inlineRepliesKey": "empty_inline_replies"
+        }
+       }
+      }
+     },
+     {
+      "commentThreadRenderer": {
+       "renderingPriority": "RENDERING_PRIORITY_UNKNOWN",
+       "isModeratedElqComment": false,
+       "commentViewModel": {
+        "commentViewModel": {
+         "commentKey": "Eh5VZ3hNQURFVVAwMDAwMDAwMDAwMDAwMDVBYUFCQWcgKCgB",
+         "sharedKey": "EgAgKygB",
+         "toolbarStateKey": "Eh5VZ3hNQURFVVAwMDAwMDAwMDAwMDAwMDVBYUFCQWcgLCgB",
+         "commentId": "UgxMADEUP000000000000005AaABAg",
+         "inlineRepliesKey": "empty_inline_replies"
+        }
+       }
+      }
+     },
+     {
+      "continuationItemRenderer": {
+       "trigger": "CONTINUATION_TRIGGER_ON_ITEM_SHOWN",
+       "continuationEndpoint": {
+        "continuationCommand": {
+         "token": "MadeUpNextCommentsToken%3D%3D"
+        }
+       }
+      }
+     }
+    ],
+    "slot": "RELOAD_CONTINUATION_SLOT_BODY"
+   }
+  }
+ ],
+ "frameworkUpdates": {
+  "entityBatchUpdate": {
+   "mutations": [
+    {
+     "entityKey": "EgAgKygB",
+     "type": "ENTITY_MUTATION_TYPE_REPLACE",
+     "payload": {
+      "commentSharedEntityPayload": {
+       "key": "EgAgKygB",
+       "strings": {
+        "expandText": "Read more",
+        "collapseText": "Show less"
+       }
+      }
+     }
+    },
+    {
+     "entityKey": "Eh5VZ3hNQURFVVAwMDAwMDAwMDAwMDAwMDFBYUFCQWcgKCgB",
+     "type": "ENTITY_MUTATION_TYPE_REPLACE",
+     "payload": {
+      "commentEntityPayload": {
+       "key": "Eh5VZ3hNQURFVVAwMDAwMDAwMDAwMDAwMDFBYUFCQWcgKCgB",
+       "properties": {
+        "commentId": "UgxMADEUP000000000000001AaABAg",
+        "content": {
+         "content": "Found this on a late drive and had to pull over."
+        },
+        "publishedTime": "7 years ago",
+        "replyLevel": 0,
+        "authorButtonA11y": "@tape-hiss",
+        "toolbarStateKey": "Eh5VZ3hNQURFVVAwMDAwMDAwMDAwMDAwMDFBYUFCQWcgLCgB"
+       },
+       "author": {
+        "channelId": "UCmadeup0000000000000001",
+        "displayName": "@tape-hiss",
+        "avatarThumbnailUrl": "https://yt3.ggpht.example/made-up-avatar-1=s88-c-k-c0x00ffffff-no-rj",
+        "isVerified": false,
+        "isCurrentUser": false,
+        "isCreator": false,
+        "channelCommand": {
+         "innertubeCommand": {
+          "browseEndpoint": {
+           "browseId": "UCmadeup0000000000000001",
+           "canonicalBaseUrl": "/@tape-hiss"
+          }
+         }
+        },
+        "isArtist": false
+       },
+       "toolbar": {
+        "likeCountLiked": "601",
+        "likeCountNotliked": "600",
+        "replyCount": "13",
+        "likeCountA11y": "600 likes",
+        "replyCountA11y": "13 replies"
+       }
+      }
+     }
+    },
+    {
+     "entityKey": "Eh5VZ3hNQURFVVAwMDAwMDAwMDAwMDAwMDFBYUFCQWcgLCgB",
+     "type": "ENTITY_MUTATION_TYPE_REPLACE",
+     "payload": {
+      "engagementToolbarStateEntityPayload": {
+       "key": "Eh5VZ3hNQURFVVAwMDAwMDAwMDAwMDAwMDFBYUFCQWcgLCgB",
+       "likeState": "TOOLBAR_LIKE_STATE_INDIFFERENT",
+       "heartState": "TOOLBAR_HEART_STATE_UNHEARTED"
+      }
+     }
+    },
+    {
+     "entityKey": "Eh5VZ3hNQURFVVAwMDAwMDAwMDAwMDAwMDJBYUFCQWcgKCgB",
+     "type": "ENTITY_MUTATION_TYPE_REPLACE",
+     "payload": {
+      "commentEntityPayload": {
+       "key": "Eh5VZ3hNQURFVVAwMDAwMDAwMDAwMDAwMDJBYUFCQWcgKCgB",
+       "properties": {
+        "commentId": "UgxMADEUP000000000000002AaABAg",
+        "content": {
+         "content": "The second verse is the whole song for me.\n\nStill is."
+        },
+        "publishedTime": "2 years ago (edited)",
+        "replyLevel": 0,
+        "authorButtonA11y": "@lanternkeeper",
+        "toolbarStateKey": "Eh5VZ3hNQURFVVAwMDAwMDAwMDAwMDAwMDJBYUFCQWcgLCgB"
+       },
+       "author": {
+        "channelId": "UCmadeup0000000000000002",
+        "displayName": "@lanternkeeper",
+        "avatarThumbnailUrl": "https://yt3.ggpht.example/made-up-avatar-2=s88-c-k-c0x00ffffff-no-rj",
+        "isVerified": false,
+        "isCurrentUser": false,
+        "isCreator": false,
+        "channelCommand": {
+         "innertubeCommand": {
+          "browseEndpoint": {
+           "browseId": "UCmadeup0000000000000002",
+           "canonicalBaseUrl": "/@lanternkeeper"
+          }
+         }
+        },
+        "isArtist": false
+       },
+       "toolbar": {
+        "likeCountLiked": "125",
+        "likeCountNotliked": "124",
+        "replyCount": "1",
+        "likeCountA11y": "124 likes",
+        "replyCountA11y": "1 replies"
+       }
+      }
+     }
+    },
+    {
+     "entityKey": "Eh5VZ3hNQURFVVAwMDAwMDAwMDAwMDAwMDJBYUFCQWcgLCgB",
+     "type": "ENTITY_MUTATION_TYPE_REPLACE",
+     "payload": {
+      "engagementToolbarStateEntityPayload": {
+       "key": "Eh5VZ3hNQURFVVAwMDAwMDAwMDAwMDAwMDJBYUFCQWcgLCgB",
+       "likeState": "TOOLBAR_LIKE_STATE_INDIFFERENT",
+       "heartState": "TOOLBAR_HEART_STATE_UNHEARTED"
+      }
+     }
+    },
+    {
+     "entityKey": "Eh5VZ3hNQURFVVAwMDAwMDAwMDAwMDAwMDNBYUFCQWcgKCgB",
+     "type": "ENTITY_MUTATION_TYPE_REPLACE",
+     "payload": {
+      "commentEntityPayload": {
+       "key": "Eh5VZ3hNQURFVVAwMDAwMDAwMDAwMDAwMDNBYUFCQWcgKCgB",
+       "properties": {
+        "commentId": "UgxMADEUP000000000000003AaABAg",
+        "content": {
+         "content": "Whoever mixed the drums deserves a holiday."
+        },
+        "publishedTime": "10 months ago (edited)",
+        "replyLevel": 0,
+        "authorButtonA11y": "@mornings_only",
+        "toolbarStateKey": "Eh5VZ3hNQURFVVAwMDAwMDAwMDAwMDAwMDNBYUFCQWcgLCgB"
+       },
+       "author": {
+        "channelId": "UCmadeup0000000000000003",
+        "displayName": "@mornings_only",
+        "avatarThumbnailUrl": "https://yt3.ggpht.example/made-up-avatar-3=s88-c-k-c0x00ffffff-no-rj",
+        "isVerified": false,
+        "isCurrentUser": false,
+        "isCreator": false,
+        "channelCommand": {
+         "innertubeCommand": {
+          "browseEndpoint": {
+           "browseId": "UCmadeup0000000000000003",
+           "canonicalBaseUrl": "/@mornings_only"
+          }
+         }
+        },
+        "isArtist": false
+       },
+       "toolbar": {
+        "likeCountLiked": "37",
+        "likeCountNotliked": "36",
+        "replyCount": "",
+        "likeCountA11y": "36 likes",
+        "replyCountA11y": "0 replies"
+       }
+      }
+     }
+    },
+    {
+     "entityKey": "Eh5VZ3hNQURFVVAwMDAwMDAwMDAwMDAwMDNBYUFCQWcgLCgB",
+     "type": "ENTITY_MUTATION_TYPE_REPLACE",
+     "payload": {
+      "engagementToolbarStateEntityPayload": {
+       "key": "Eh5VZ3hNQURFVVAwMDAwMDAwMDAwMDAwMDNBYUFCQWcgLCgB",
+       "likeState": "TOOLBAR_LIKE_STATE_INDIFFERENT",
+       "heartState": "TOOLBAR_HEART_STATE_UNHEARTED"
+      }
+     }
+    },
+    {
+     "entityKey": "Eh5VZ3hNQURFVVAwMDAwMDAwMDAwMDAwMDRBYUFCQWcgKCgB",
+     "type": "ENTITY_MUTATION_TYPE_REPLACE",
+     "payload": {
+      "commentEntityPayload": {
+       "key": "Eh5VZ3hNQURFVVAwMDAwMDAwMDAwMDAwMDRBYUFCQWcgKCgB",
+       "properties": {
+        "commentId": "UgxMADEUP000000000000004AaABAg",
+        "content": {
+         "content": "We were in the room when this was taped. Thank you for listening."
+        },
+        "publishedTime": "6 years ago",
+        "replyLevel": 0,
+        "authorButtonA11y": "@fourtrack",
+        "toolbarStateKey": "Eh5VZ3hNQURFVVAwMDAwMDAwMDAwMDAwMDRBYUFCQWcgLCgB"
+       },
+       "author": {
+        "channelId": "UCmadeup0000000000000004",
+        "displayName": "@fourtrack",
+        "avatarThumbnailUrl": "https://yt3.ggpht.example/made-up-avatar-4=s88-c-k-c0x00ffffff-no-rj",
+        "isVerified": false,
+        "isCurrentUser": false,
+        "isCreator": false,
+        "channelCommand": {
+         "innertubeCommand": {
+          "browseEndpoint": {
+           "browseId": "UCmadeup0000000000000004",
+           "canonicalBaseUrl": "/@fourtrack"
+          }
+         }
+        },
+        "isArtist": true
+       },
+       "toolbar": {
+        "likeCountLiked": "21",
+        "likeCountNotliked": "20",
+        "replyCount": "1",
+        "likeCountA11y": "20 likes",
+        "replyCountA11y": "1 replies"
+       }
+      }
+     }
+    },
+    {
+     "entityKey": "Eh5VZ3hNQURFVVAwMDAwMDAwMDAwMDAwMDRBYUFCQWcgLCgB",
+     "type": "ENTITY_MUTATION_TYPE_REPLACE",
+     "payload": {
+      "engagementToolbarStateEntityPayload": {
+       "key": "Eh5VZ3hNQURFVVAwMDAwMDAwMDAwMDAwMDRBYUFCQWcgLCgB",
+       "likeState": "TOOLBAR_LIKE_STATE_INDIFFERENT",
+       "heartState": "TOOLBAR_HEART_STATE_UNHEARTED"
+      }
+     }
+    },
+    {
+     "entityKey": "Eh5VZ3hNQURFVVAwMDAwMDAwMDAwMDAwMDVBYUFCQWcgKCgB",
+     "type": "ENTITY_MUTATION_TYPE_REPLACE",
+     "payload": {
+      "commentEntityPayload": {
+       "key": "Eh5VZ3hNQURFVVAwMDAwMDAwMDAwMDAwMDVBYUFCQWcgKCgB",
+       "properties": {
+        "commentId": "UgxMADEUP000000000000005AaABAg",
+        "content": {
+         "content": "My dad played this on Sundays.",
+         "styleRuns": [
+          {
+           "startIndex": 0,
+           "length": 30,
+           "fontName": "Roboto-Medium"
+          }
+         ]
+        },
+        "publishedTime": "6 years ago",
+        "replyLevel": 0,
+        "authorButtonA11y": "@quietcorner",
+        "toolbarStateKey": "Eh5VZ3hNQURFVVAwMDAwMDAwMDAwMDAwMDVBYUFCQWcgLCgB"
+       },
+       "author": {
+        "channelId": "UCmadeup0000000000000005",
+        "displayName": "@quietcorner",
+        "avatarThumbnailUrl": "https://yt3.ggpht.example/made-up-avatar-5=s88-c-k-c0x00ffffff-no-rj",
+        "isVerified": false,
+        "isCurrentUser": false,
+        "isCreator": false,
+        "channelCommand": {
+         "innertubeCommand": {
+          "browseEndpoint": {
+           "browseId": "UCmadeup0000000000000005",
+           "canonicalBaseUrl": "/@quietcorner"
+          }
+         }
+        },
+        "isArtist": false
+       },
+       "toolbar": {
+        "likeCountLiked": "11",
+        "likeCountNotliked": "10",
+        "replyCount": "",
+        "likeCountA11y": "10 likes",
+        "replyCountA11y": "0 replies"
+       }
+      }
+     }
+    },
+    {
+     "entityKey": "Eh5VZ3hNQURFVVAwMDAwMDAwMDAwMDAwMDVBYUFCQWcgLCgB",
+     "type": "ENTITY_MUTATION_TYPE_REPLACE",
+     "payload": {
+      "engagementToolbarStateEntityPayload": {
+       "key": "Eh5VZ3hNQURFVVAwMDAwMDAwMDAwMDAwMDVBYUFCQWcgLCgB",
+       "likeState": "TOOLBAR_LIKE_STATE_INDIFFERENT",
+       "heartState": "TOOLBAR_HEART_STATE_UNHEARTED"
+      }
+     }
+    }
+   ]
+  }
+ }
+}
