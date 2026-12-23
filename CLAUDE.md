@@ -72,12 +72,29 @@ Environment notes:
   `AZMUSIC_DEMO_AUDIO` (with `--demo`: a file every track plays; a short
   one makes tracks end, which is how to watch the queue advance),
   `AZMUSIC_SECRETS` (`keyring`, `file` or `memory`: where a sign-in is
-  kept).
+  kept), `AZMUSIC_DEMO_REQUIREMENTS` (with `--demo`: the real check for
+  yt-dlp and its runtime, so a `PATH` without them shows the notice),
+  `AZMUSIC_DISCORD_APP_ID` (a Discord application to publish under in
+  place of the built-in one, which is empty until the owner makes it).
 - **A test of the real provider must set `AZMUSIC_SECRETS=memory`.**
   Without it azmusic asks the Secret Service for a kept sign-in at
   start-up, and a private bus starts a keyring daemon on demand, which
   then opens the developer's real keyring files. `--demo` has no secrets
   and needs nothing. In `--demo` the word to sign in with is `demo`.
+- **A headless run must point `XDG_RUNTIME_DIR`, `TMPDIR`, `TMP` and
+  `TEMP` at scratch as well** (the runtime folder mode 700): Discord's
+  socket is looked for there, and a portal the private bus starts would
+  otherwise try to mount over the developer's real runtime folder. Keep
+  the scratch path short: a Unix socket's path may be 108 bytes.
+- **An ordinary run (no `--demo`) can be tried without reaching YouTube**
+  inside `unshare --map-current-user -n`, which has no network at all.
+  Only an ordinary run keeps the login entry, so that is how to try it;
+  point `XDG_CONFIG_HOME` at scratch or it writes the real one.
+- **A target folder copied from another carries cxx-qt include links
+  that point back at the original** (`debug/build/*/out/cxxqtbuild/include/*`).
+  When the interface's build script runs again, cxx-qt-build panics with
+  "Conflicting include_prefixes for cxx-qt!". Repoint those links into
+  the copy.
 - To drive the window without a display: `xvfb-run` with
   `QT_QPA_PLATFORM=xcb QT_QUICK_BACKEND=software`, and `xdotool` for input
   (click a field before typing; Xvfb gives nothing focus).
@@ -130,13 +147,67 @@ choice was made. The shape to keep in mind:
   and `--demo`.
 - Several crates are still mostly groundwork for later milestones
   (`azmusic-plugin-*`, parts of `azmusic-theme`). In `azmusic-integrations`
-  MPRIS, the tray and single instance are live, started by the binary; the
-  rest is logic waiting for its transport.
+  MPRIS, the tray, single instance, Discord presence and the login entry
+  are live, started by the binary.
 - **Integrations reach the window through the App API too.** MPRIS and a
   second launch ask for `Command::ShowWindow` and `Command::Quit`; the interface hears
   `Event::ShowWindowRequested` and `Event::QuitRequested`. A track that
   cannot be loaded is sent as `Event::Error` whoever asked, so a failed
   media-key press still shows in the window. The WIT file in `azmusic-plugin-api/wit/` is a draft.
+  `Command::ShowWindow` and `Event::ShowWindowRequested` carry an
+  `Option<ActivationToken>`: a second launch passes on the one its
+  launcher gave it, MPRIS and the tray pass `None`. The interface puts it
+  in `XDG_ACTIVATION_TOKEN` for the length of the signal (`activation.rs`
+  in `azmusic-ui-qt`, the one place that changes the environment), which
+  is where Qt's Wayland plugin looks. A token is never logged. An
+  integration that has to tell the user something in words sends
+  `Command::ReportError`.
+- **What playback needs is reported as data, and the core does not know
+  yt-dlp by name.** A `StreamResolver` or `Provider` answers
+  `requirements()` (default: nothing); `requirements.rs` in the YouTube
+  Music provider is the only place that knows yt-dlp and its JavaScript
+  runtime. It asks yt-dlp itself which runtime it found (`--verbose` with
+  no address, plus `--no-cookies-from-browser --no-cookies` so the user's
+  yt-dlp configuration cannot make that read a browser's cookies), with a
+  time limit on every program and no request to the network. The core
+  asks once at start-up (`App::check_requirements`, spawned like
+  `refresh_accounts`) and on `Command::CheckRequirements`, and sends
+  `Event::RequirementsChanged` only when the answer differs. The notice
+  (`RequirementsNotice.qml`) is part of the window's layout: it covers
+  nothing and takes no focus. Raise `OLDEST_YT_DLP` when a playback break
+  needs a newer yt-dlp.
+- **The log is kept in a `LogBuffer` of the core**, which the binary's
+  tracing layer writes to and the interface reads through `Context`; it
+  is not part of `App`. Lines reach QML in batches (`Diagnostics`, at
+  most one queued call each quarter second, and only while the page is
+  on show). Qt's own messages go into the same buffer through
+  `cpp/qtmessages.cpp`. The diagnostics page says nothing about the
+  account beyond signed in or not and writes the home folder as `~`. Do
+  not log a request body, a header, a cookie or a whole reply: *Copy
+  everything* is what people paste into bug reports.
+- **Discord presence is a client of the App, and never meets a real
+  Discord in a test.** `azmusic_integrations::discord` builds what is
+  shown (`discord.rs`), speaks the local socket (`discord/ipc.rs`) and
+  follows the player (`discord/presence.rs`); it tells the core how it
+  stands with `Command::SetDiscordState`, read through `App::discord`.
+  The socket search takes its folders as a parameter; only
+  `ipc::socket_dirs` reads the real environment. With no application id
+  (`discord::APPLICATION_ID`, empty until the owner makes the
+  application, or `AZMUSIC_DISCORD_APP_ID`) nothing is started;
+  `--new-instance` and plain `--demo` leave Discord alone. The link
+  comes from `Provider::track_url`. Keep the activity free of a `name`
+  and of anything about the account.
+- **The login entry is kept by a task, and only in an ordinary run.**
+  `azmusic_integrations::autostart` writes
+  `$XDG_CONFIG_HOME/autostart/<app id>.desktop` while
+  `general.launch_at_login` is on and removes it when off, at start-up
+  and when that setting changes. It only ever touches a file with
+  `X-Azmusic-Managed=true`; on failure it tells the user and puts the
+  setting back. `--demo` and `--new-instance` do not start it
+  (`keeps_login_entry` in `main.rs`). `Exec` is the running program's
+  full path; a path with `%`, `\`, `=` or a control character is
+  refused, because GLib and systemd do not read the specification's
+  spelling of the first two. Keep that.
 - **The plugin host and the updater are clients of the App too, and the
   core keeps what they say.** Neither is known to the interface. The
   plugin host (`azmusic-plugin-host`) tells the core which plugins there
@@ -154,6 +225,20 @@ choice was made. The shape to keep in mind:
   `settings.plugins.granted`; the host runs a plugin only while what its
   manifest asks for is covered by that, and otherwise reports
   `needs_approval`. Keep that when adding a permission.
+- **A shipped plugin is offered where what it shows would be, and only
+  a shipped one.** A manifest's `provides = ["lyrics"]` is carried in
+  `PluginInfo`; `App::plugin_offer` (the rule is `offered` in
+  `extras.rs`) answers only for a first-party plugin that is not running
+  and whose role the user has not declined
+  (`settings.plugins.declined_offers`, `Command::SetOfferDeclined`).
+  `PlayerBar.qml` puts a "Lyrics" switch where the plugin's own will be,
+  and `PluginOffer.qml` is the layer, which shows the permissions
+  through `PluginAsks.qml`, the same sentence the settings use.
+  `Plugins.acceptOffer` then flips the first switch the plugin draws in
+  the player bar, so keep that plugin's "Lyrics" switch first. Opening
+  the offer clears `overlayAway`, which is how every navigation closes
+  it. An older `target/plugins` without the key shows no offer: run
+  `just plugins` again.
 - **Plugins do not draw.** They describe widgets for four slots
   (`PluginSlot`); `extensions.rs` hands them to QML as JSON text and
   `PluginWidgets.qml` draws them, with `PluginOverlay.qml` for lines of
@@ -353,7 +438,7 @@ without notice, and none of it can be exercised from CI.
 Things that cost time once and are not obvious from the code:
 
 - Bridge objects are exposed to QML as **singletons** (`App`, `Theme`,
-  `Preferences`, `Player`, `SearchModel`, `Plugins`, `Updates`), and numeric properties as `f64`.
+  `Preferences`, `Player`, `SearchModel`, `Plugins`, `Updates`, `Diagnostics`), and numeric properties as `f64`.
   `qmllint` cannot check `i32` properties or CXX-Qt types used as child
   objects.
 - **`qmllint` can fail with exit code 255 and print nothing.** It did for
