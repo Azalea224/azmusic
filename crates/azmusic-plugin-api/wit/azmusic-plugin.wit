@@ -97,6 +97,48 @@ interface http {
     fetch: func(req: request) -> result<response, http-error>;
 }
 
+/// The lyrics the music service itself has for a song. Needs the
+/// `service_lyrics` permission.
+///
+/// A plugin that shows lyrics can fall back on these when its own sources
+/// have none. Most services give the words without times.
+interface lyrics {
+    use types.{item-id};
+
+    /// One line. `at-ms` is when it is sung, from the start of the track,
+    /// and is there for every line or for none. An empty line is a gap
+    /// between two verses.
+    record line {
+        at-ms: option<u64>,
+        text: string,
+    }
+
+    record service-lyrics {
+        lines: list<line>,
+        /// The line that says where the words come from, as the service
+        /// puts it: `Source: Musixmatch`. Show it with them.
+        source: string,
+    }
+
+    variant lyrics-error {
+        /// The plugin's manifest does not ask for `service_lyrics`.
+        not-allowed,
+        /// `track` is not the track that is loaded. Lyrics are given for
+        /// that one only.
+        not-current,
+        /// The service could not be asked. The text says why.
+        failed(string),
+    }
+
+    /// The service's lyrics for the track that is loaded, which the plugin
+    /// names so that it is never handed those of the next one. `none` when
+    /// the service has none for it.
+    ///
+    /// This asks the service, and waits for it: call it when somebody
+    /// wants to see the lyrics, not for every track that plays.
+    service: func(track: item-id) -> result<option<service-lyrics>, lyrics-error>;
+}
+
 /// A small key-value store private to the plugin. Needs no permission.
 interface storage {
     get: func(key: string) -> option<string>;
@@ -168,6 +210,7 @@ interface events {
 world background {
     import player;
     import http;
+    import lyrics;
     import storage;
     import log;
     import ui;
@@ -176,7 +219,8 @@ world background {
 
 // A way for the host to ask a plugin for lyrics (`provides = ["lyrics"]`)
 // was drafted here and taken out again: nothing in the host asks yet, and a
-// lyrics plugin shows its lines through `ui` without it.
+// lyrics plugin shows its lines through `ui` without it. The `lyrics`
+// interface above goes the other way: the plugin asks the host.
 
 // The `provider` world, which lets a plugin add a whole music service, is
 // drafted after the first-party YouTube Music provider has proven the Rust

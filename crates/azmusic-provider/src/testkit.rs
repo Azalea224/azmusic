@@ -18,6 +18,7 @@ use azmusic_model::{
     Playlist, PlaylistId, ProviderId, SearchFilter, SearchQuery, SearchResults, Shelf, Track,
     TrackId,
 };
+use azmusic_model::{LyricLine, Lyrics, LyricsBody};
 
 use crate::{
     Account, AuthState, Capabilities, Capability, Credentials, LibrarySection, LinkTarget,
@@ -315,6 +316,7 @@ impl Provider for FakeProvider {
             .with(Capability::Rating)
             .with(Capability::PlaylistEditing)
             .with(Capability::Radio)
+            .with(Capability::Lyrics)
     }
 
     async fn auth_state(&self) -> AuthState {
@@ -630,6 +632,54 @@ impl Provider for FakeProvider {
         Ok(self.rated([track]).remove(0))
     }
 
+    /// Made-up words for three of the five tracks, one of them with the
+    /// time each line is sung at, and none for the rest.
+    async fn lyrics(&self, track: &TrackId) -> Result<Option<Lyrics>> {
+        self.track(track).await?;
+        let lines: &[&str] = match track.raw() {
+            "t1" => &[
+                "Static on the kitchen radio",
+                "Somebody is tuning in the day",
+                "",
+                "Every station says good morning",
+                "In a slightly different way",
+            ],
+            "t2" => &[
+                "Paper lanterns on the water",
+                "One for every word unsaid",
+                "",
+                "Watch them drifting to the harbour",
+                "Little lights and little threads",
+                "",
+                "Paper lanterns, paper lanterns",
+                "Carry on ahead",
+            ],
+            "t4" => &["The afternoon is made of static", "And nobody minds"],
+            _ => return Ok(None),
+        };
+        // The second track's lines come four seconds apart, the first
+        // after two, so that lyrics kept in time can be seen without a
+        // service that has any.
+        let body = if track.raw() == "t2" {
+            LyricsBody::Synced(
+                lines
+                    .iter()
+                    .zip(0_u64..)
+                    .map(|(text, n)| LyricLine {
+                        start: Duration::from_secs(2 + 4 * n),
+                        text: (*text).to_owned(),
+                    })
+                    .collect(),
+            )
+        } else {
+            LyricsBody::Plain(lines.join("\n"))
+        };
+        Ok(Some(Lyrics {
+            body,
+            source: "Source: Fake Music".to_owned(),
+        }))
+    }
+
     async fn radio(&self, seed: &TrackId) -> Result<Vec<Track>> {
         self.track(seed).await?;
         Ok(self
@@ -665,6 +715,8 @@ impl Provider for FakeProvider {
 ///    ([`Provider::requirements`]) can be shown to a user as it is: see
 ///    [`check_requirements`]. A provider that needs nothing says nothing,
 ///    which passes.
+/// 9. Lyrics that are advertised can be asked for: a track that has none
+///    is `Ok(None)`, not an error.
 ///
 /// Nobody must be signed in when this is called. [`check_account`] has the
 /// rules for a provider that can be signed in to.
@@ -792,7 +844,12 @@ pub async fn check_conformance(provider: &dyn Provider, known_track: &TrackId) {
             );
         }
     }
-    if !caps.has(Capability::Lyrics) {
+    if caps.has(Capability::Lyrics) {
+        // Having none is an answer; refusing to say is not.
+        if let Err(error) = provider.lyrics(known_track).await {
+            panic!("lyrics are advertised, but asking for them failed: {error:?}");
+        }
+    } else {
         assert_unsupported(provider.lyrics(known_track).await, Capability::Lyrics);
     }
     if !caps.has(Capability::Auth) {
@@ -1169,6 +1226,28 @@ mod tests {
             panic!("a track");
         };
         assert_eq!(first.like, LikeStatus::Liked);
+    }
+
+    #[tokio::test]
+    async fn some_tracks_have_lyrics_and_some_have_none() {
+        let provider = FakeProvider::new();
+        let lyrics_of = async |n: usize| provider.lyrics(&provider.tracks()[n].id).await.unwrap();
+        let plain = lyrics_of(0).await.expect("the first track has lyrics");
+        assert!(matches!(&plain.body, LyricsBody::Plain(text) if text.lines().count() == 5));
+        assert_eq!(plain.source, "Source: Fake Music");
+        let timed = lyrics_of(1).await.expect("the second track has lyrics");
+        let LyricsBody::Synced(lines) = &timed.body else {
+            panic!("the second track's lyrics are timed");
+        };
+        assert_eq!(lines[1].start, Duration::from_secs(6));
+        assert_eq!(timed.line_at(Duration::from_secs(7)), Some(1));
+        assert_eq!(lyrics_of(2).await, None);
+
+        let unknown = TrackId::new(provider.id().clone(), "nope").unwrap();
+        assert!(matches!(
+            provider.lyrics(&unknown).await,
+            Err(ProviderError::NotFound(_))
+        ));
     }
 
     #[tokio::test]

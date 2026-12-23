@@ -17,7 +17,10 @@ use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
-use azmusic_core::{App, Command, PlayerSnapshot, PlayerStatus, PluginSlot, PluginWidget};
+use azmusic_core::{
+    App, Capability, Command, PlayerSnapshot, PlayerStatus, PluginSlot, PluginWidget,
+};
+use azmusic_model::{Lyrics, LyricsBody, TrackId};
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, oneshot};
 use wasmtime::component::{Component, HasSelf, Linker, ResourceTable};
@@ -38,6 +41,7 @@ mod bindings {
     });
 }
 
+use bindings::azmusic::plugin::lyrics as wit_lyrics;
 use bindings::azmusic::plugin::{http as wit_http, log as wit_log, player, storage, types, ui};
 
 /// What one call into a plugin may burn before it is stopped. A unit is
@@ -59,6 +63,17 @@ const MAX_LABEL_CHARS: usize = 200;
 const MAX_ID_CHARS: usize = 128;
 /// The longest message a plugin may write to the log at once.
 const MAX_LOG_CHARS: usize = 4000;
+
+/// How long the music service is waited for when a plugin asks for its
+/// lyrics. The plugin answers nothing else meanwhile.
+const LYRICS_TIMEOUT: Duration = Duration::from_secs(10);
+/// How long a failure to get a track's lyrics stands before the service
+/// is asked again, whatever the plugin does: a plugin may call twice a
+/// second, and every asking is a request to the service.
+const LYRICS_RETRY: Duration = Duration::from_secs(30);
+/// How many tracks' lyrics a plugin's host keeps, so that asking again
+/// about a track asks the service nothing.
+const LYRICS_KEPT: usize = 8;
 
 /// Something for the plugin to do. The player's state and the position are
 /// not carried here but waiting in the [`Inbox`], so that only the newest
@@ -228,6 +243,7 @@ fn run(launch: Launch) -> Result<(), String> {
         handle: handle.clone(),
         alive,
         warned: Warned::default(),
+        lyrics: VecDeque::new(),
         id: id.clone(),
     };
     let mut store = Store::new(engine, PluginState::new(host));
@@ -453,7 +469,13 @@ struct HostCtx {
     handle: Handle,
     alive: Arc<AtomicBool>,
     warned: Warned,
+    /// What the service said about the lyrics of the tracks last asked
+    /// about, oldest first, and when it said so.
+    lyrics: VecDeque<(TrackId, Instant, LyricsAnswer)>,
 }
+
+/// What asking the service for a track's lyrics came to.
+type LyricsAnswer = Result<Option<Lyrics>, String>;
 
 /// Which refusals have been logged, so that each is logged once.
 #[derive(Default)]
@@ -461,6 +483,7 @@ struct Warned {
     state: bool,
     control: bool,
     storage: bool,
+    lyrics: bool,
 }
 
 impl HostCtx {
@@ -485,6 +508,65 @@ impl HostCtx {
                 "the plugin tried to control playback without the player_control permission; ignoring it"
             );
         }
+    }
+}
+
+impl HostCtx {
+    /// The service's lyrics for `track`, from what was heard a moment ago
+    /// when it was, and from the service otherwise.
+    fn service_lyrics(&mut self, track: &TrackId) -> LyricsAnswer {
+        let now = Instant::now();
+        if let Some((_, heard, answer)) = self.lyrics.iter().find(|(kept, ..)| kept == track)
+            && (answer.is_ok() || now.duration_since(*heard) < LYRICS_RETRY)
+        {
+            return answer.clone();
+        }
+        let answer = if !self.alive.load(Ordering::Relaxed) {
+            Err("the plugin is being stopped".to_owned())
+        } else if !self.app.can(track.provider(), Capability::Lyrics) {
+            // A service that keeps no lyrics has none for this track.
+            Ok(None)
+        } else {
+            let asked = tokio::time::timeout(LYRICS_TIMEOUT, self.app.lyrics(track));
+            match self.handle.block_on(asked) {
+                Ok(Ok(lyrics)) => Ok(lyrics),
+                Ok(Err(error)) => Err(error.to_string()),
+                Err(_) => Err("the music service took too long to answer".to_owned()),
+            }
+        };
+        self.lyrics.retain(|(kept, ..)| kept != track);
+        if self.lyrics.len() >= LYRICS_KEPT {
+            self.lyrics.pop_front();
+        }
+        self.lyrics.push_back((track.clone(), now, answer.clone()));
+        answer
+    }
+}
+
+/// The service's lyrics as the plugin API has them, cut down to what may
+/// be shown.
+fn service_lyrics(lyrics: &Lyrics) -> wit_lyrics::ServiceLyrics {
+    let lines = match &lyrics.body {
+        LyricsBody::Plain(text) => text
+            .lines()
+            .take(MAX_LINES)
+            .map(|line| wit_lyrics::Line {
+                at_ms: None,
+                text: clip(line.trim().to_owned(), MAX_TEXT_CHARS),
+            })
+            .collect(),
+        LyricsBody::Synced(lines) => lines
+            .iter()
+            .take(MAX_LINES)
+            .map(|line| wit_lyrics::Line {
+                at_ms: Some(u64::try_from(line.start.as_millis()).unwrap_or(u64::MAX)),
+                text: clip(line.text.trim().to_owned(), MAX_TEXT_CHARS),
+            })
+            .collect(),
+    };
+    wit_lyrics::ServiceLyrics {
+        lines,
+        source: clip(lyrics.source.clone(), MAX_LABEL_CHARS),
     }
 }
 
@@ -576,6 +658,38 @@ impl wit_http::Host for PluginState {
             Err(http::Error::Timeout) => Err(wit_http::HttpError::Timeout),
             Err(http::Error::Failed(why)) => Err(wit_http::HttpError::Failed(why)),
         }
+    }
+}
+
+impl wit_lyrics::Host for PluginState {
+    fn service(
+        &mut self,
+        track: String,
+    ) -> Result<Option<wit_lyrics::ServiceLyrics>, wit_lyrics::LyricsError> {
+        let host = &mut self.host;
+        if !host.permissions.service_lyrics {
+            if !std::mem::replace(&mut host.warned.lyrics, true) {
+                tracing::warn!(
+                    plugin = %host.id,
+                    "the plugin asked for the service's lyrics without the service_lyrics permission; refusing"
+                );
+            }
+            return Err(wit_lyrics::LyricsError::NotAllowed);
+        }
+        // Only for the track that is loaded: a plugin is not to go through
+        // the catalogue asking the service about one song after another.
+        let Some(loaded) = host
+            .app
+            .snapshot()
+            .track
+            .map(|loaded| loaded.id)
+            .filter(|loaded| loaded.to_string() == track)
+        else {
+            return Err(wit_lyrics::LyricsError::NotCurrent);
+        };
+        host.service_lyrics(&loaded)
+            .map(|lyrics| lyrics.map(|lyrics| service_lyrics(&lyrics)))
+            .map_err(wit_lyrics::LyricsError::Failed)
     }
 }
 
