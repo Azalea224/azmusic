@@ -27,6 +27,12 @@ Item {
     readonly property bool plain: PageModel.kind === "home" || PageModel.kind === "explore" || PageModel.kind === "library"
 
     // The parts of the library, by the names `PageModel.open` takes.
+    // Gives the keyboard to the rows, or to the list to hand on to them
+    // when they arrive.
+    function takeFocus() {
+        scroller.takeKeyboard();
+    }
+
     readonly property var librarySections: [
         {
             "name": "playlists",
@@ -72,6 +78,17 @@ Item {
         flickDeceleration: 3500
         Accessible.role: Accessible.List
         Accessible.name: PageModel.title
+        // The row the keyboard is on is brought into view at once.
+        highlightMoveDuration: 0
+        // Another page starts at its first row: `WheelScroll` puts the
+        // list on it once there is one.
+        Connections {
+            target: PageModel
+
+            function onModelReset() {
+                rows.currentIndex = -1;
+            }
+        }
 
         header: ColumnLayout {
             width: rows.width
@@ -249,6 +266,8 @@ Item {
         section.delegate: SectionHeading {}
 
         delegate: ItemRow {
+            id: listed
+
             width: ListView.view.width
             showArt: !page.numbered
             current: kind === "track" && Player.hasTrack && Player.trackId === trackId
@@ -258,7 +277,7 @@ Item {
                 else
                     PageModel.open(kind, pageId);
             }
-            onMenuRequested: rowMenu.openFor(index, trackId, artistId, albumId, liked)
+            onMenuRequested: byKey => rowMenu.openFor(index, trackId, artistId, albumId, liked, byKey ? listed : null)
         }
 
         ScrollBar.vertical: ScrollBar {
@@ -266,6 +285,8 @@ Item {
         }
 
         WheelScroll {
+            id: scroller
+
             view: rows
         }
     }

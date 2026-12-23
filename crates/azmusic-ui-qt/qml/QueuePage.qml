@@ -3,6 +3,12 @@
 
 // The play queue: what is playing, what comes after it, and whether the
 // queue carries on with similar tracks when it runs out.
+//
+// A song is moved by dragging its row with the mouse, or with Alt+Up and
+// Alt+Down, or from its menu. Which row is being dragged is the model's
+// to know (`QueueModel.dragRow`): the queue changes while music plays, and
+// the model keeps the drag on the song it began with, or ends it if that
+// song has gone. This page only works out where the pointer is.
 import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
@@ -10,6 +16,13 @@ import io.github.azalea224.azmusic
 
 Item {
     id: page
+
+    // Gives the keyboard to the list, on the song that is playing.
+    function takeFocus() {
+        if (QueueModel.currentRow >= 0)
+            list.currentIndex = QueueModel.currentRow;
+        scroller.takeKeyboard();
+    }
 
     ColumnLayout {
         anchors.fill: parent
@@ -72,6 +85,8 @@ Item {
                 text: qsTr("Clear")
                 Accessible.name: qsTr("Clear the queue")
                 onClicked: QueueModel.clear()
+                Keys.onReturnPressed: clear.click()
+                Keys.onEnterPressed: clear.click()
 
                 contentItem: Label {
                     text: clear.text
@@ -102,23 +117,197 @@ Item {
             flickDeceleration: 3500
             Accessible.role: Accessible.List
             Accessible.name: qsTr("Queue")
+            // The row the keyboard is on is brought into view at once.
+            highlightMoveDuration: 0
+            // The mouse drags a row, so it does not drag the list as
+            // well. A wheel, a touchpad and a finger on a screen move the
+            // list as before. The arrow keys would otherwise go the way
+            // of `interactive`.
+            interactive: !press.active
+            keyNavigationEnabled: true
+
+            // The title of the song being dragged.
+            property string dragTitle: ""
+
+            // The row the dragged song would go in front of if it were
+            // let go now, or the number of rows for the end.
+            property int gap: -1
+
+            // Whether letting go there would move the song at all.
+            readonly property bool wouldMove: QueueModel.dragRow >= 0 && list.gap >= 0 && list.gap !== QueueModel.dragRow && list.gap !== QueueModel.dragRow + 1
+
+            // Set when a drag was taken away rather than let go: the
+            // page went out of sight under it, say.
+            property bool dragLost: false
+
+            // Where the pointer of the drag is, or was pressed, in the
+            // list as it is on the screen. The handler itself counts in
+            // the list's contents, which scroll under a pointer that is
+            // keeping still.
+            function pointer() {
+                return list.mapFromItem(null, reorder.centroid.scenePosition);
+            }
+
+            function pressed() {
+                return list.mapFromItem(null, reorder.centroid.scenePressPosition);
+            }
+
+            // Works out `gap` from where the pointer is.
+            function aim() {
+                if (!reorder.active)
+                    return;
+                const y = Math.max(0, Math.min(list.height, list.pointer().y)) + list.contentY;
+                const row = list.indexAt(list.width / 2, y);
+                const item = row >= 0 ? list.itemAtIndex(row) : null;
+                if (!item)
+                    list.gap = y <= list.originY ? 0 : list.count;
+                else
+                    list.gap = y > item.y + item.height / 2 ? row + 1 : row;
+            }
+
+            // The drag is over: move the song, unless the drag was lost.
+            function settle() {
+                if (list.dragLost)
+                    QueueModel.cancelDrag();
+                else
+                    QueueModel.dropBefore(list.gap);
+                list.dragLost = false;
+                list.gap = -1;
+            }
 
             delegate: TrackRow {
+                id: queued
+
                 width: ListView.view.width
                 current: index === QueueModel.currentRow
+                movable: true
+                opacity: index === QueueModel.dragRow ? 0.4 : 1
                 onActivated: QueueModel.play(index)
-                onMenuRequested: {
+                onMenuRequested: byKey => {
                     rowMenu.row = index;
-                    rowMenu.popup();
+                    rowMenu.popupFor(byKey ? queued : null);
                 }
+                onMoveRequested: by => QueueModel.moveRow(index, index + by)
+                onRemoveRequested: QueueModel.remove(index)
             }
 
             ScrollBar.vertical: ScrollBar {
+                id: bar
+
                 policy: ScrollBar.AsNeeded
             }
 
             WheelScroll {
+                id: scroller
+
                 view: list
+            }
+
+            // Whether a mouse button is down over the list.
+            PointHandler {
+                id: press
+
+                target: null
+                acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+                acceptedButtons: Qt.LeftButton
+            }
+
+            // Dragging a row. Until the pointer has travelled a little
+            // this only watches, so a click on a row is still a click;
+            // then it takes the press away from the row.
+            DragHandler {
+                id: reorder
+
+                target: null
+                acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+                acceptedButtons: Qt.LeftButton
+                grabPermissions: PointerHandler.CanTakeOverFromAnything
+                // The scroll bar is dragged too, and is not a row.
+                enabled: !bar.hovered && !bar.pressed
+
+                onActiveChanged: {
+                    if (reorder.active) {
+                        const at = list.pressed();
+                        const row = list.indexAt(at.x + list.contentX, at.y + list.contentY);
+                        const item = row >= 0 ? list.itemAtIndex(row) : null;
+                        list.dragTitle = item ? item.title : "";
+                        list.dragLost = false;
+                        QueueModel.beginDrag(row);
+                        list.aim();
+                    } else {
+                        // Once Qt has said whether the drag was let go or
+                        // taken away, which it does around this moment.
+                        Qt.callLater(list.settle);
+                    }
+                }
+                onCentroidChanged: list.aim()
+                onGrabChanged: (transition, point) => {
+                    if (transition === PointerDevice.CancelGrabExclusive)
+                        list.dragLost = true;
+                }
+            }
+
+            // Near the top or the bottom edge a drag scrolls the list,
+            // faster the nearer the edge.
+            Timer {
+                interval: 16
+                repeat: true
+                running: reorder.active && QueueModel.dragRow >= 0
+                onTriggered: {
+                    const edge = Theme.baseSize * 3;
+                    const y = list.pointer().y;
+                    const over = y < edge ? y - edge : y > list.height - edge ? y - (list.height - edge) : 0;
+                    if (over === 0)
+                        return;
+                    const to = scroller.clamped(list.contentY + Math.max(-1, Math.min(1, over / edge)) * Theme.baseSize * 1.5);
+                    if (to !== list.contentY) {
+                        list.contentY = to;
+                        list.aim();
+                    }
+                }
+            }
+
+            // Where the dragged song will land: a line between two rows,
+            // which scrolls with them.
+            Rectangle {
+                readonly property Item under: list.wouldMove ? list.itemAtIndex(Math.min(list.gap, list.count - 1)) : null
+
+                parent: list.contentItem
+                visible: under !== null
+                z: 3
+                x: Theme.spacing * 2
+                y: under ? (list.gap < list.count ? under.y : under.y + under.height) - height / 2 : 0
+                width: list.width - Theme.spacing * 4
+                height: 3
+                radius: height / 2
+                color: Theme.accent
+            }
+
+            // The song being dragged, beside the pointer.
+            Rectangle {
+                parent: list
+                visible: reorder.active && QueueModel.dragRow >= 0
+                z: 4
+                x: Math.max(0, Math.min(list.width - width, list.pointer().x + Theme.spacing * 2))
+                y: Math.max(0, Math.min(list.height - height, list.pointer().y - height / 2))
+                width: Math.min(carried.implicitWidth, list.width / 2)
+                height: Theme.baseSize * 2.4
+                radius: Theme.radius
+                color: Theme.surfaceRaised
+                border.width: 1
+                border.color: Theme.accent
+
+                Label {
+                    id: carried
+
+                    anchors.fill: parent
+                    leftPadding: Theme.spacing * 1.5
+                    rightPadding: Theme.spacing * 1.5
+                    text: list.dragTitle
+                    color: Theme.text
+                    elide: Text.ElideRight
+                    verticalAlignment: Text.AlignVCenter
+                }
             }
 
             // Keep the track that is playing in view as the queue moves on.
@@ -126,8 +315,24 @@ Item {
                 target: QueueModel
 
                 function onCurrentRowChanged() {
-                    if (QueueModel.currentRow >= 0)
+                    // Not under a drag: the list would move away from
+                    // the pointer.
+                    if (QueueModel.currentRow >= 0 && !reorder.active)
                         list.positionViewAtIndex(QueueModel.currentRow, ListView.Contain);
+                }
+
+                // The rows changed places under a drag: the gap the
+                // pointer is over has another number now.
+                function onRowsMoved() {
+                    Qt.callLater(list.aim);
+                }
+
+                function onRowsInserted() {
+                    Qt.callLater(list.aim);
+                }
+
+                function onRowsRemoved() {
+                    Qt.callLater(list.aim);
                 }
             }
 
@@ -161,6 +366,7 @@ Item {
             onTriggered: QueueModel.moveRow(rowMenu.row, rowMenu.row > QueueModel.currentRow ? QueueModel.currentRow + 1 : QueueModel.currentRow)
         }
 
+        // These two are also Alt+Up and Alt+Down on the row.
         Action {
             text: qsTr("Move up")
             enabled: rowMenu.row > 0

@@ -10,6 +10,24 @@ import io.github.azalea224.azmusic
 Menu {
     id: menu
 
+    // Whether the menu was last opened from the keyboard.
+    property bool byKey: false
+
+    // Opens the menu at the pointer or, given the item it was asked for
+    // from the keyboard, under that item with its first entry marked.
+    function popupFor(item) {
+        menu.byKey = item !== null && item !== undefined;
+        if (!menu.byKey) {
+            menu.popup();
+            return;
+        }
+        // Placed in the menu's own parent, not in the item: a row of a
+        // list can go away while its menu is open.
+        const at = item.mapToItem(menu.parent, Theme.spacing * 3, item.height);
+        menu.popup(menu.parent, at.x, at.y);
+        menu.currentIndex = 0;
+    }
+
     padding: Theme.spacing / 2
 
     background: Rectangle {

@@ -62,6 +62,122 @@ WheelHandler {
         return Math.max(wheel.top, Math.min(wheel.bottom, y));
     }
 
+    // What has the keyboard. When Tab or an arrow key takes it to
+    // something in the list that is out of sight, the list moves just far
+    // enough to show it, as a page in a browser does.
+    readonly property Item focused: wheel.view.Window.activeFocusItem
+
+    // A moment later: a row made for the occasion is not yet in its
+    // place when the keyboard reaches it.
+    onFocusedChanged: {
+        Qt.callLater(wheel.reveal);
+        wheel.placed.restart();
+        Qt.callLater(wheel.handOn);
+    }
+
+    // And once more a little after that, for a control built this
+    // instant and given the keyboard its forerunner had: its layout has
+    // yet to put it in its place.
+    property Timer placed: Timer {
+        interval: 60
+        onTriggered: wheel.reveal()
+    }
+
+    // The view, when it is a list of rows; and the row the arrow keys
+    // are on, and how many rows there are.
+    readonly property ListView list: wheel.view as ListView
+    readonly property Item row: wheel.list ? wheel.list.currentItem : null
+    readonly property int rows: wheel.list ? wheel.list.count : 0
+
+    onRowChanged: Qt.callLater(wheel.handOn)
+    onRowsChanged: Qt.callLater(wheel.handOn)
+
+    // Page Up, Page Down, Home and End for a page that is not a list of
+    // rows, whose view hands its key presses here: such a page can end in
+    // words with no control among them for Tab to bring into sight.
+    function key(event) {
+        let to = wheel.view.contentY;
+        if (event.key === Qt.Key_PageDown)
+            to += wheel.view.height * 0.9;
+        else if (event.key === Qt.Key_PageUp)
+            to -= wheel.view.height * 0.9;
+        else if (event.key === Qt.Key_Home)
+            to = wheel.top;
+        else if (event.key === Qt.Key_End)
+            to = wheel.bottom;
+        else
+            return;
+        event.accepted = true;
+        glide.stop();
+        wheel.view.cancelFlick();
+        wheel.view.contentY = wheel.clamped(to);
+    }
+
+    // Gives the keyboard to the list: to the row the arrow keys are on,
+    // or to the list itself, to hand on when it has a row.
+    function takeKeyboard() {
+        const list = wheel.list;
+        if (!list)
+            return;
+        if (list.currentItem) {
+            list.currentItem.forceActiveFocus(Qt.TabFocusReason);
+            return;
+        }
+        list.forceActiveFocus(Qt.TabFocusReason);
+        // A list passes the keyboard to whatever in it had it last, which
+        // may be a button of its heading that is not shown on this page.
+        const got = list.Window.activeFocusItem;
+        if (got && got !== list && !got.visible)
+            got.focus = false;
+    }
+
+    // Keeps a list that has rows on one of them, and the keyboard on
+    // that row. A list filled anew keeps the number of the row it was
+    // on, which it may no longer have, and one filled for the first time
+    // is on none; Tab then passes the whole list by. And a list holds the
+    // keyboard itself only while it has no row to hold it: a page opened
+    // with Enter is given the keyboard before the service has said what
+    // is on it.
+    function handOn() {
+        const list = wheel.list;
+        if (!list)
+            return;
+        if (list.count > 0 && !list.currentItem) {
+            list.currentIndex = -1;
+            list.currentIndex = 0;
+        }
+        if (list.currentItem && wheel.focused === list && list.visible)
+            list.currentItem.forceActiveFocus(Qt.TabFocusReason);
+    }
+
+    function reveal() {
+        const item = wheel.focused;
+        if (!item || !wheel.view.visible)
+            return;
+        let inside = false;
+        for (let up = item.parent; up && !inside; up = up.parent)
+            inside = up === wheel.view.contentItem;
+        if (!inside)
+            return;
+        const margin = Theme.spacing;
+        const at = item.mapToItem(wheel.view.contentItem, 0, 0);
+        const y = at.y;
+        // Not put in its place yet: `placed` comes back for it. The
+        // first row of a list does belong in that corner.
+        if (!wheel.list && at.x === 0 && at.y === 0)
+            return;
+        let to = wheel.view.contentY;
+        if (y - margin < to)
+            to = y - margin;
+        else if (y + item.height + margin > to + wheel.view.height)
+            to = y + item.height + margin - wheel.view.height;
+        else
+            return;
+        glide.stop();
+        wheel.view.cancelFlick();
+        wheel.view.contentY = wheel.clamped(to);
+    }
+
     // A mouse wheel: `notches` is 1 for one notch away from the user.
     function turn(notches) {
         view.cancelFlick();

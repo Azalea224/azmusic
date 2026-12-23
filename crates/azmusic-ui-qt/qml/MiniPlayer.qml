@@ -22,6 +22,8 @@ ApplicationWindow {
     // Sent when the user wants the main window back: from the button, the
     // shortcut, or by closing this window.
     signal restoreRequested
+    // Sent when the user asks to quit, with Ctrl+Q.
+    signal quitRequested
 
     width: Theme.baseSize * 27
     height: Theme.baseSize * 7.5
@@ -49,16 +51,12 @@ ApplicationWindow {
         }
     }
 
-    // The same key that opens the mini player leaves it.
-    Shortcut {
-        sequence: "Ctrl+M"
-        onActivated: mini.restoreRequested()
-    }
-
-    Shortcut {
-        sequence: "Space"
-        enabled: Player.hasTrack
-        onActivated: Player.toggle()
+    // The player's keys, as in the main window. The key that opens the
+    // mini player leaves it.
+    Shortcuts {
+        pages: false
+        onMiniRequested: mini.restoreRequested()
+        onQuitRequested: mini.quitRequested()
     }
 
     RowLayout {

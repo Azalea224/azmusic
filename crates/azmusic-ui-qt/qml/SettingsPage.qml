@@ -28,6 +28,9 @@ Item {
         }
     }
 
+    // The plugin whose switch the keyboard is on, if it is on one.
+    property string pluginKeyboard: ""
+
     // The name of a group of settings.
     component Heading: Label {
         Layout.fillWidth: true
@@ -67,8 +70,12 @@ Item {
         }
 
         WheelScroll {
+            id: paging
+
             view: scroll
         }
+
+        Keys.onPressed: event => paging.key(event)
 
         ColumnLayout {
             id: content
@@ -126,12 +133,26 @@ Item {
                         Accessible.role: Accessible.RadioButton
                         Accessible.checked: card.chosen
                         onClicked: Theme.chooseTheme(card.modelData)
+                        Keys.onReturnPressed: card.click()
+                        Keys.onEnterPressed: card.click()
 
                         background: Rectangle {
                             radius: Theme.radius
                             color: card.usable ? card.look[0] : Theme.surface
-                            border.width: card.chosen || card.visualFocus ? 3 : 1
-                            border.color: card.chosen ? Theme.accent : card.visualFocus ? Theme.text : Theme.border
+                            border.width: card.chosen ? 3 : 1
+                            border.color: card.chosen ? Theme.accent : Theme.border
+
+                            // A ring outside the card while the keyboard
+                            // is on it, so it shows on the chosen one too.
+                            Rectangle {
+                                anchors.fill: parent
+                                anchors.margins: -3
+                                visible: card.visualFocus
+                                radius: parent.radius + 3
+                                color: "transparent"
+                                border.width: 2
+                                border.color: Theme.text
+                            }
                         }
 
                         contentItem: Item {
@@ -249,14 +270,27 @@ Item {
                         ToolTip.delay: 600
                         ToolTip.text: swatch.text
                         onClicked: Theme.chooseAccent("custom", swatch.modelData)
+                        Keys.onReturnPressed: swatch.click()
+                        Keys.onEnterPressed: swatch.click()
 
                         contentItem: Item {}
 
                         background: Rectangle {
                             radius: width / 2
                             color: swatch.modelData
-                            border.width: swatch.chosen || swatch.visualFocus ? 3 : 0
+                            border.width: swatch.chosen ? 3 : 0
                             border.color: Theme.text
+
+                            // As on a theme's card.
+                            Rectangle {
+                                anchors.fill: parent
+                                anchors.margins: -3
+                                visible: swatch.visualFocus
+                                radius: width / 2
+                                color: "transparent"
+                                border.width: 2
+                                border.color: Theme.text
+                            }
                         }
                     }
                 }
@@ -449,6 +483,21 @@ Item {
                         text: qsTr("%1 %2").arg(plugin.modelData.name).arg(plugin.modelData.version)
                         Accessible.description: plugin.modelData.description
                         onToggled: Plugins.setEnabled(plugin.modelData.id, checked)
+                        // The list is built afresh when a plugin is
+                        // switched: the new switch takes the keyboard its
+                        // forerunner had. The keyboard going to another
+                        // control is what ends that, not its being lost.
+                        onActiveFocusChanged: {
+                            const now = pluginSwitch.Window.activeFocusItem;
+                            if (pluginSwitch.activeFocus)
+                                page.pluginKeyboard = plugin.modelData.id;
+                            else if (now && now.parent && page.pluginKeyboard === plugin.modelData.id)
+                                page.pluginKeyboard = "";
+                        }
+                        Component.onCompleted: {
+                            if (page.pluginKeyboard === plugin.modelData.id)
+                                pluginSwitch.forceActiveFocus(Qt.TabFocusReason);
+                        }
 
                         Binding {
                             pluginSwitch.checked: plugin.modelData.enabled === true && plugin.modelData.needsApproval !== true
@@ -630,6 +679,18 @@ Item {
                 Item {
                     Layout.fillWidth: true
                 }
+            }
+
+            Heading {
+                text: qsTr("Keyboard")
+            }
+
+            Hint {
+                text: qsTr("These work while the window has the keyboard, and are left alone while you type in a field. Space presses a button you went to with Tab.")
+            }
+
+            ShortcutList {
+                Layout.fillWidth: true
             }
         }
     }

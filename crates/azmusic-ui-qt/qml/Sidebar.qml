@@ -31,6 +31,8 @@ Rectangle {
 
         Layout.fillWidth: true
         implicitHeight: Theme.baseSize * 2.6
+        Keys.onReturnPressed: wide.click()
+        Keys.onEnterPressed: wide.click()
 
         contentItem: Label {
             text: wide.text
@@ -62,8 +64,12 @@ Rectangle {
         leftPadding: Theme.spacing * 1.5
         rightPadding: Theme.spacing * 1.5
         highlighted: sidebar.page === entry.name
+        // A stop for Tab, which a list's row is not by itself.
+        focusPolicy: Qt.TabFocus
         Accessible.role: Accessible.PageTab
         onClicked: sidebar.pageRequested(entry.name)
+        Keys.onReturnPressed: entry.click()
+        Keys.onEnterPressed: entry.click()
 
         contentItem: Label {
             text: entry.text
