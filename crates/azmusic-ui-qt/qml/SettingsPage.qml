@@ -643,6 +643,14 @@ Item {
                 color: Theme.text
             }
 
+            // The licence is stated where the version is: the GPL for
+            // azmusic, and the permission that lets a plugin carry any
+            // licence (LICENSE-PLUGINS.md). Not affiliated with the
+            // service it plays from.
+            Hint {
+                text: qsTr("Free software under the GNU General Public License, version 3 or later, with no warranty. Plugins that use only the plugin API may be under any licence. azmusic is not affiliated with YouTube or Google.")
+            }
+
             Hint {
                 visible: Preferences.settingsFile.length > 0
                 text: qsTr("Settings are kept in %1").arg(Preferences.settingsFile)
