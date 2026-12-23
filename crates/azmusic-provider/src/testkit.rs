@@ -457,6 +457,10 @@ impl Provider for FakeProvider {
         }
     }
 
+    fn track_url(&self, track: &TrackId) -> Option<String> {
+        Some(format!("https://fake.example/track/{}", track.raw()))
+    }
+
     async fn playback(&self, track: &TrackId, _: &ResolveOptions) -> Result<Playback> {
         self.track(track).await?;
         let url = match &self.stream_url {

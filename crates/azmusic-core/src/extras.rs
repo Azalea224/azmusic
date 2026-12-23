@@ -2,12 +2,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! What the core keeps on behalf of clients that have no window: the
-//! plugins the plugin host found and what they want shown, and how far an
-//! update of the application has got.
+//! plugins the plugin host found and what they want shown, how far an
+//! update of the application has got, and how showing the song on Discord
+//! stands.
 //!
-//! The core runs no plugin and downloads nothing. The plugin host and the
-//! updater are clients of the [`App`](crate::App) like any other; they tell
-//! the core what is so, and the interface reads it from there.
+//! The core runs no plugin, downloads nothing and talks to no Discord. The
+//! plugin host, the updater and the Discord presence are clients of the
+//! [`App`](crate::App) like any other; they tell the core what is so, and
+//! the interface reads it from there.
 
 /// A place in the window where a plugin may have widgets drawn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -144,4 +146,32 @@ pub enum UpdateState {
     },
     /// Looking or fetching failed. The words are for the user.
     Failed(String),
+}
+
+/// How showing the song on Discord stands. The presence task says; the
+/// core only keeps it for the settings to show.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DiscordState {
+    /// This azmusic cannot show anything on Discord, whatever the
+    /// settings say. The words say why, for the user; they are empty
+    /// until the presence task has said anything.
+    Unavailable(String),
+    /// Switched off.
+    Off,
+    /// Switched on, with nothing playing yet. Discord is looked for once
+    /// something plays.
+    Waiting,
+    /// Looking for a running Discord.
+    Searching,
+    /// Talking to Discord.
+    Connected,
+    /// Discord was found and would not have it. The words are for the
+    /// user.
+    Failed(String),
+}
+
+impl Default for DiscordState {
+    fn default() -> Self {
+        Self::Unavailable(String::new())
+    }
 }

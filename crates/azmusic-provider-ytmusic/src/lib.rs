@@ -462,6 +462,11 @@ impl Provider for YtMusicProvider {
         self.catalog.playlist_remove(playlist, &ids).await
     }
 
+    fn track_url(&self, track: &TrackId) -> Option<String> {
+        // An id that is not the service's own shape goes into no address.
+        is_video_id(track.raw()).then(|| watch_url(track))
+    }
+
     fn link_target(&self, url: &str) -> Option<LinkTarget> {
         link_target(&self.id, url)
     }

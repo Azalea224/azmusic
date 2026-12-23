@@ -18,8 +18,8 @@ use azmusic_provider::{
 };
 use tokio::sync::broadcast;
 
-use crate::extras::{PluginInfo, PluginSlot, PluginWidget, UpdateState};
-use crate::settings::{Appearance, General};
+use crate::extras::{DiscordState, PluginInfo, PluginSlot, PluginWidget, UpdateState};
+use crate::settings::{Appearance, Discord, General};
 use crate::streams::{Kept, Streams};
 use crate::{Queue, RepeatMode, Settings};
 
@@ -168,6 +168,9 @@ pub enum Command {
     /// Change the theme, the accent or the text size. The core only keeps
     /// these; the interface is what draws with them.
     SetAppearance(Appearance),
+    /// Change whether and how the song is shown on Discord. The presence
+    /// task hears [`Event::SettingsChanged`] and follows.
+    SetDiscord(Discord),
     /// Take up settings read from somewhere else, such as the application
     /// this one replaces: everything but the playback settings, which stay
     /// as they are.
@@ -232,6 +235,9 @@ pub enum Command {
     /// Says how far an update has got. Sent by the updater; listeners hear
     /// [`Event::UpdateChanged`].
     SetUpdateState(UpdateState),
+    /// Says how showing the song on Discord stands. Sent by the presence
+    /// task; listeners hear [`Event::DiscordChanged`].
+    SetDiscordState(DiscordState),
     /// Close the application and start it again, to run a version just
     /// put in place. The interface hears [`Event::RestartRequested`] and
     /// closes as it does for [`Command::Quit`]; whoever started the
@@ -330,6 +336,9 @@ pub enum Event {
     },
     /// How far an update has got changed. Read it with [`App::update`].
     UpdateChanged,
+    /// How showing the song on Discord stands changed. Read it with
+    /// [`App::discord`].
+    DiscordChanged,
     /// A client asked for a look for a newer version.
     UpdateCheckRequested,
     /// A client asked for the newer version to be put in place.
@@ -413,6 +422,9 @@ struct State {
     plugin_widgets: BTreeMap<(String, PluginSlot), Vec<PluginWidget>>,
     /// How far an update has got, as the updater last told.
     update: UpdateState,
+    /// How showing the song on Discord stands, as the presence task last
+    /// told.
+    discord: DiscordState,
     /// Who is signed in to each provider, as last heard.
     accounts: HashMap<ProviderId, AuthState>,
     /// Counts replacements of the whole queue, so tracks fetched for one
@@ -489,6 +501,7 @@ impl App {
             plugins: Vec::new(),
             plugin_widgets: BTreeMap::new(),
             update: UpdateState::default(),
+            discord: DiscordState::default(),
             accounts: HashMap::new(),
             queue_epoch: 0,
             load_generation: 0,
@@ -584,6 +597,18 @@ impl App {
     /// How far an update of the application has got.
     pub fn update(&self) -> UpdateState {
         self.lock().update.clone()
+    }
+
+    /// How showing the song on Discord stands.
+    pub fn discord(&self) -> DiscordState {
+        self.lock().discord.clone()
+    }
+
+    /// The web address of a track's own page, when its provider has one
+    /// to give. Worked out from the id alone; nothing is asked of the
+    /// service.
+    pub fn track_url(&self, track: &TrackId) -> Option<String> {
+        self.providers.get(track.provider())?.track_url(track)
     }
 
     /// Starts the task that feeds audio engine events into the core. Call
@@ -923,6 +948,10 @@ impl App {
                 self.change_settings(|settings| settings.appearance = appearance);
                 Ok(())
             }
+            Command::SetDiscord(discord) => {
+                self.change_settings(|settings| settings.discord = discord);
+                Ok(())
+            }
             Command::ImportSettings(imported) => {
                 self.change_settings(|settings| {
                     let before = std::mem::replace(settings, *imported);
@@ -1057,6 +1086,18 @@ impl App {
                 };
                 if changed {
                     self.emit(Event::UpdateChanged);
+                }
+                Ok(())
+            }
+            Command::SetDiscordState(discord) => {
+                let changed = {
+                    let mut state = self.lock();
+                    let changed = state.discord != discord;
+                    state.discord = discord;
+                    changed
+                };
+                if changed {
+                    self.emit(Event::DiscordChanged);
                 }
                 Ok(())
             }
@@ -2157,6 +2198,52 @@ mod tests {
         }
         assert!(fx.app.plugin_widgets(PluginSlot::Overlay).is_empty());
         assert!(events.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn the_discord_settings_and_how_it_stands_are_kept() {
+        let mut fx = Fixture::new();
+        let mut events = fx.app.subscribe();
+        assert_eq!(fx.app.discord(), DiscordState::Unavailable(String::new()));
+        assert!(!fx.app.settings().discord.enabled);
+
+        let mut discord = fx.app.settings().discord;
+        discord.enabled = true;
+        discord.show_buttons = false;
+        fx.send(Command::SetDiscord(discord.clone())).await;
+        assert_eq!(fx.app.settings().discord, discord);
+        assert_eq!(events.try_recv(), Ok(Event::SettingsChanged));
+        // Telling it what it already has is not a change.
+        fx.send(Command::SetDiscord(discord)).await;
+        assert!(events.try_recv().is_err());
+
+        fx.send(Command::SetDiscordState(DiscordState::Searching))
+            .await;
+        fx.send(Command::SetDiscordState(DiscordState::Searching))
+            .await;
+        assert_eq!(events.try_recv(), Ok(Event::DiscordChanged));
+        assert!(events.try_recv().is_err(), "the same again is not news");
+        assert_eq!(fx.app.discord(), DiscordState::Searching);
+
+        // An import brings the old application's choice with it.
+        let mut imported = Settings::default();
+        imported.discord.enabled = false;
+        imported.discord.hide_listening = true;
+        fx.send(Command::ImportSettings(Box::new(imported))).await;
+        let kept = fx.app.settings().discord;
+        assert!(!kept.enabled && kept.hide_listening);
+    }
+
+    #[tokio::test]
+    async fn a_tracks_web_address_comes_from_its_provider() {
+        let fx = Fixture::new();
+        let known: TrackId = "fake:t1".parse().expect("valid id");
+        assert_eq!(
+            fx.app.track_url(&known).as_deref(),
+            Some("https://fake.example/track/t1")
+        );
+        let elsewhere: TrackId = "nowhere:t1".parse().expect("valid id");
+        assert_eq!(fx.app.track_url(&elsewhere), None);
     }
 
     #[tokio::test]

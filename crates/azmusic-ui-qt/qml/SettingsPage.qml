@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // The settings: how azmusic looks, how its window behaves, what plays
-// when the queue ends, which plugins run and how azmusic is updated.
+// when the queue ends, whether the song is shown on Discord, which
+// plugins run and how azmusic is updated.
 //
 // Nothing here keeps a setting. Each control shows what `Theme` or
 // `Preferences` says and asks them for a change, which goes to the core
@@ -396,6 +397,86 @@ Item {
 
             Hint {
                 text: Account.state === "in" ? qsTr("Gives your YouTube Music cookies to yt-dlp for each song. Needed for what only Premium members may hear, and when YouTube asks for proof that you are not a bot.") : qsTr("Gives your YouTube Music cookies to yt-dlp for each song, once you are signed in. Needed for what only Premium members may hear, and when YouTube asks for proof that you are not a bot.")
+            }
+
+            // Showing the song on Discord. The switches go to the core by
+            // way of `Preferences`, and the last line is how the part of
+            // azmusic that talks to Discord says it stands.
+            Heading {
+                text: qsTr("Discord")
+            }
+
+            Hint {
+                visible: Preferences.discordState === "unavailable"
+                text: Preferences.discordNote.length > 0 ? Preferences.discordNote : qsTr("This azmusic cannot show what plays on Discord.")
+            }
+
+            ThemedSwitch {
+                id: discordEnabled
+
+                Layout.fillWidth: true
+                leftPadding: 0
+                visible: Preferences.discordState !== "unavailable"
+                text: qsTr("Show what I am listening to on my Discord profile")
+                onToggled: Preferences.chooseDiscordEnabled(checked)
+
+                Binding {
+                    discordEnabled.checked: Preferences.discordEnabled
+                }
+            }
+
+            ThemedSwitch {
+                id: discordLink
+
+                Layout.fillWidth: true
+                leftPadding: 0
+                visible: Preferences.discordState !== "unavailable"
+                enabled: Preferences.discordEnabled
+                text: qsTr("Add a link to the song")
+                onToggled: Preferences.chooseDiscordLink(checked)
+
+                Binding {
+                    discordLink.checked: Preferences.discordLink
+                }
+            }
+
+            ThemedSwitch {
+                id: discordHidden
+
+                Layout.fillWidth: true
+                leftPadding: 0
+                visible: Preferences.discordState !== "unavailable"
+                enabled: Preferences.discordEnabled
+                text: qsTr("Hide what I am listening to for now")
+                onToggled: Preferences.chooseDiscordHidden(checked)
+
+                Binding {
+                    discordHidden.checked: Preferences.discordHidden
+                }
+            }
+
+            Hint {
+                visible: Preferences.discordState !== "unavailable"
+                color: Preferences.discordState === "failed" ? Theme.danger : Theme.text
+                text: {
+                    switch (Preferences.discordState) {
+                    case "waiting":
+                        return Preferences.discordHidden ? qsTr("Hidden: nothing is shown on Discord.") : qsTr("Discord is told once something plays.");
+                    case "searching":
+                        return qsTr("Looking for a running Discord…");
+                    case "connected":
+                        return Preferences.discordHidden ? qsTr("Connected to Discord, and showing nothing while hidden.") : qsTr("Connected to Discord.");
+                    case "failed":
+                        return Preferences.discordNote;
+                    default:
+                        return qsTr("Nothing is shown on Discord.");
+                    }
+                }
+            }
+
+            Hint {
+                visible: Preferences.discordState !== "unavailable"
+                text: qsTr("What is shown is the song: its title, artists, album and cover, and how far through it is. Nothing of your account is. It works with Discord's own app, Vesktop and arRPC.")
             }
 
             Heading {

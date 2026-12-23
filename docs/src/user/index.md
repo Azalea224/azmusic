@@ -22,7 +22,8 @@ application, and audio is played by its own player.
 | Plugins: lyrics overlay, sleep timer; playback speed, the mini player, gapless playback | Milestone 5 (built) |
 | Disliking, making and deleting playlists, search suggestions, the service's lyrics, comments, podcasts and uploads | Milestone 7 |
 | Dragging songs in the queue, keyboard shortcuts, a diagnostics page | Milestone 8 |
-| Discord Rich Presence, start at login | Milestone 9 |
+| Discord Rich Presence | Milestone 9 (built; needs a build with a Discord application of its own) |
+| Start at login | Milestone 9 |
 
 ## Searching and browsing
 
@@ -125,6 +126,8 @@ of opening another.
   your cookies to yt-dlp for each song. See
   [signing in](signing-in.md#fetching-audio-with-your-sign-in) for when
   you need it and what it involves.
+- **Discord**: show the song you are listening to on your Discord
+  profile. Off unless you switch it on; see [Discord](#discord).
 - **Plugins**: a switch for each, with what it asks to be allowed.
 - **Updates**, for an AppImage: see [updating](updating.md).
 - **Import** of the old Electron app's settings, when they are on the
@@ -132,6 +135,34 @@ of opening another.
 
 Everything is saved as you change it, in `~/.config/azmusic/settings.toml`
 (or under `XDG_CONFIG_HOME`), together with the volume and the speed.
+
+## Discord
+
+*Settings* has **Show what I am listening to on my Discord profile**, off
+until you switch it on. With it on, and a Discord running on the same
+computer, your profile says *Listening to azmusic* with the song's title,
+its artists, its album and cover, and how far through it is. Pausing takes
+the time away and keeps the song; stopping, switching it off and closing
+azmusic take the song away.
+
+- **Add a link to the song** puts a button on it that opens the song on
+  the music service.
+- **Hide what I am listening to for now** shows nothing and stays
+  connected, for when one album is nobody's business.
+
+What is sent is only that: nothing of your account on the music service,
+and nothing while the switch is off, when azmusic does not look for
+Discord at all. The line under the switches says how things stand:
+whether Discord was found, and what it said if it would not take the
+song.
+
+It works with Discord's own app, with Vesktop and with anything else that
+runs [arRPC](https://github.com/OpenAsar/arrpc), over the socket they keep in
+your session's runtime folder. A Discord that only offers arRPC's network
+port is not reached yet. Discord in a web browser offers neither.
+
+A second azmusic started beside the first (`--new-instance`) leaves
+Discord to the first.
 
 ## Links
 

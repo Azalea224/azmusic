@@ -10,12 +10,12 @@
 //! anywhere: deep-link parsing, building the Discord activity, and working
 //! out what MPRIS and the tray show. Three integrations also talk to the
 //! session bus: MPRIS, through `mpris-server`; single instance, through
-//! `zbus`; and the tray icon, through `ksni`. The other parts that talk to
-//! the desktop arrive with their milestones:
+//! `zbus`; and the tray icon, through `ksni`. [`discord`] talks to a running
+//! Discord over its local socket, with nothing but Tokio. The other parts
+//! that talk to the desktop arrive with their milestones:
 //!
 //! | Integration | Milestone | Planned crate |
 //! |---|---|---|
-//! | Discord over the local socket | 9 | `discord-rich-presence` |
 //! | Autostart | 9 | none: a file in `~/.config/autostart` |
 //! | Discord over arRPC's WebSocket ports | after 1.0 | a WebSocket client |
 //! | Global shortcut | after 1.0 | `ashpd` |

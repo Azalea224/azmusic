@@ -11,6 +11,7 @@ use std::time::Duration;
 
 use azmusic_audio::{AudioEngine, MpvEngine, MpvOptions, NullEngine};
 use azmusic_core::{App, Event, SettingsFile};
+use azmusic_integrations::discord;
 use azmusic_integrations::mpris::{self, MprisOptions};
 use azmusic_integrations::single_instance::{self, Activation, Claim};
 use azmusic_integrations::tray::{self, TrayOptions};
@@ -52,6 +53,8 @@ Environment:
                             as the ones that ship with azmusic are
   AZMUSIC_NO_UPDATE         Set to 1 to stop an AppImage looking for and
                             fetching newer versions of itself
+  AZMUSIC_DISCORD_APP_ID    The id of a Discord application to show what
+                            plays under, in place of azmusic's own
 
 Settings are kept in $XDG_CONFIG_HOME/azmusic/settings.toml (usually
 ~/.config/azmusic/settings.toml). Plugins go in
@@ -159,6 +162,26 @@ fn main() -> ExitCode {
         runtime.spawn(primary.run(app.clone()));
     }
 
+    // What plays, on the user's Discord profile, when they switched that
+    // on. An extra instance leaves Discord alone as it leaves the media
+    // keys alone: two azmusics would each show a song. And `--demo`
+    // promises no network, so its made-up songs go to nobody's profile
+    // unless someone is trying the presence out under an application they
+    // named for it.
+    let presence = {
+        let mut options = discord::Options::from_environment();
+        if new_instance {
+            options.left_alone = Some(
+                "This azmusic was started beside another one, and leaves Discord to the first."
+                    .to_owned(),
+            );
+        } else if demo && std::env::var_os(discord::APPLICATION_ID_ENV).is_none() {
+            options.left_alone =
+                Some("The demo's made-up songs are not shown on Discord.".to_owned());
+        }
+        discord::spawn(runtime.handle(), app.clone(), options)
+    };
+
     // Plugins: found, told to the core, and the ones switched on run.
     let plugin_dirs = plugin_dirs();
     let plugins_folder = plugin_dirs.as_ref().map(|dirs| dirs.user.clone());
@@ -184,6 +207,9 @@ fn main() -> ExitCode {
         provider: provider_id,
         plugins_folder,
     });
+
+    // The song comes off the Discord profile, however the window closed.
+    runtime.block_on(presence.shutdown());
 
     // Plugins are told they are stopping, and given a moment to answer.
     if let Some(plugins) = plugins {
