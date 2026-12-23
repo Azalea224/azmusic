@@ -38,6 +38,9 @@ pub enum Capability {
     Radio,
     /// Listening history.
     History,
+    /// Telling the service that a track was played, so the account's
+    /// history and the service's suggestions follow.
+    PlayReporting,
 }
 
 /// The set of optional features a provider supports.

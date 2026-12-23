@@ -15,6 +15,7 @@ fn main() {
         "qml/MiniPlayer.qml",
         "qml/PageButton.qml",
         "qml/PlayerBar.qml",
+        "qml/PlaylistDialog.qml",
         "qml/PluginAsks.qml",
         "qml/PluginOffer.qml",
         "qml/PluginOverlay.qml",

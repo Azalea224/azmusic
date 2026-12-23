@@ -10,7 +10,8 @@
 //! - Catalogue, search and library calls go through the `ytmapi-rs` crate,
 //!   in the `catalog` module, and their replies are read there, in `browse`
 //!   and in `listing`. Everything works signed out except the library,
-//!   rating and playlist editing.
+//!   rating, playlist editing and saying what was played (`playlists`,
+//!   `played`).
 //! - Signing in is by the cookies of a browser that is signed in
 //!   (`cookies`). They are kept in the [`SecretStore`] the provider is
 //!   given, and while they are accepted every request is made as that
@@ -27,6 +28,8 @@ mod browse;
 mod catalog;
 mod cookies;
 mod listing;
+mod played;
+mod playlists;
 mod ratings;
 mod request;
 mod requirements;
@@ -41,8 +44,8 @@ use azmusic_model::{
 };
 use azmusic_provider::{
     Account, AuthState, Capabilities, Capability, Credentials, LibrarySection, LinkTarget,
-    MemorySecrets, Playback, Provider, ProviderError, Requirement, ResolveOptions, Result,
-    SecretStore, StreamResolver,
+    MemorySecrets, NewPlaylist, Playback, Provider, ProviderError, Requirement, ResolveOptions,
+    Result, SecretStore, StreamResolver,
 };
 
 use catalog::Landing;
@@ -125,7 +128,8 @@ fn link_target(provider: &ProviderId, url: &str) -> Option<LinkTarget> {
 /// artist and playlist pages, look one track up, find the radio that
 /// follows a track and make a track playable. Signed in with a browser's
 /// cookies it also reads the library, the liked songs and the listening
-/// history, rates tracks and adds to and removes from playlists.
+/// history, rates tracks, adds to and removes from playlists, makes,
+/// renames and deletes playlists, and tells the service what was played.
 pub struct YtMusicProvider {
     id: ProviderId,
     resolver: Arc<dyn StreamResolver>,
@@ -137,6 +141,8 @@ pub struct YtMusicProvider {
     /// The ratings made in this session, which outweigh the service's
     /// lists while those catch up.
     recent: std::sync::Mutex<ratings::RecentRatings>,
+    /// The playlists made, renamed and deleted in this session, likewise.
+    recent_playlists: std::sync::Mutex<playlists::RecentPlaylists>,
     /// Where the cookies are written for a stream asked for as the
     /// account. Without one, streams are always asked for as nobody.
     cookie_dir: Option<std::path::PathBuf>,
@@ -253,6 +259,24 @@ impl YtMusicProvider {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
+    fn recent_playlists(&self) -> std::sync::MutexGuard<'_, playlists::RecentPlaylists> {
+        self.recent_playlists
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// The id of a playlist that could be the user's own to rename or
+    /// delete: well formed, and not a list the service keeps itself.
+    fn own_playlist_id<'a>(&self, playlist: &'a PlaylistId) -> Result<&'a str> {
+        let raw = self.playlist_id(playlist)?;
+        if playlists::kept_by_the_service(raw) {
+            return Err(ProviderError::Other(
+                "This list is kept by YouTube Music and cannot be renamed or deleted.".into(),
+            ));
+        }
+        Ok(raw)
+    }
+
     /// The ids of tracks, checked to be this provider's and well formed.
     fn video_ids<'a>(&self, tracks: &'a [TrackId]) -> Result<Vec<&'a str>> {
         tracks
@@ -285,6 +309,7 @@ impl YtMusicProvider {
             secrets: Arc::new(MemorySecrets::new()),
             kept: tokio::sync::Mutex::new(Kept::Untried),
             recent: std::sync::Mutex::default(),
+            recent_playlists: std::sync::Mutex::default(),
             cookie_dir: None,
         }
     }
@@ -313,6 +338,7 @@ impl Provider for YtMusicProvider {
             .with(Capability::Rating)
             .with(Capability::PlaylistEditing)
             .with(Capability::Radio)
+            .with(Capability::PlayReporting)
     }
 
     /// What the stream resolver needs: the catalogue needs nothing that
@@ -391,6 +417,7 @@ impl Provider for YtMusicProvider {
         *self.kept.lock().await = Kept::Settled;
         // They were another account's, or a session's long past.
         self.recent().clear();
+        self.recent_playlists().clear();
         if let Err(error) = self.secrets.save(PROVIDER_ID, &header).await {
             // Signed in all the same, until azmusic closes.
             tracing::warn!(%error, "the sign-in could not be kept for next time");
@@ -402,6 +429,7 @@ impl Provider for YtMusicProvider {
         *self.kept.lock().await = Kept::Settled;
         self.catalog.sign_out();
         self.recent().clear();
+        self.recent_playlists().clear();
         self.secrets
             .clear(PROVIDER_ID)
             .await
@@ -427,6 +455,10 @@ impl Provider for YtMusicProvider {
                 left_out,
                 "the service still lists songs whose like was taken back here"
             );
+        }
+        if section == LibrarySection::Playlists {
+            self.recent_playlists()
+                .settle_library(&mut items, std::time::Instant::now());
         }
         tracing::debug!(?section, listed, shown = items.len(), "read the library");
         Ok(items)
@@ -467,6 +499,89 @@ impl Provider for YtMusicProvider {
             return Ok(());
         }
         self.catalog.playlist_remove(playlist, &ids).await
+    }
+
+    async fn playlist_create(&self, new: &NewPlaylist) -> Result<Playlist> {
+        let title = playlists::title(&new.title)?;
+        let description = playlists::description(&new.description)?;
+        let ids = self.video_ids(&new.tracks)?;
+        self.signed_in()?;
+        let answer = self
+            .catalog
+            .playlist_create(title, description, new.privacy, &ids)
+            .await;
+        let raw = answer.inspect_err(|error| {
+            tracing::warn!(%error, "the service did not make the playlist");
+        })?;
+        let id = PlaylistId::new(self.id.clone(), raw.as_str()).map_err(|_| {
+            ProviderError::Incompatible("YouTube Music did not say which playlist it made".into())
+        })?;
+        tracing::info!(playlist = %raw, tracks = ids.len(), "the service made the playlist");
+        let playlist = Playlist {
+            id,
+            title: title.to_owned(),
+            owner: self.catalog.account().map(|account| account.name),
+            track_count: u32::try_from(ids.len()).ok(),
+            artwork: azmusic_model::Artwork::default(),
+            editable: true,
+        };
+        self.recent_playlists()
+            .made(&playlist, std::time::Instant::now());
+        Ok(playlist)
+    }
+
+    async fn playlist_edit(
+        &self,
+        playlist: &PlaylistId,
+        title: Option<&str>,
+        description: Option<&str>,
+    ) -> Result<()> {
+        let raw = self.own_playlist_id(playlist)?;
+        let title = title.map(playlists::title).transpose()?;
+        let description = description.map(playlists::description).transpose()?;
+        self.signed_in()?;
+        if title.is_none() && description.is_none() {
+            return Ok(());
+        }
+        let answer = self.catalog.playlist_edit(raw, title, description).await;
+        match &answer {
+            Ok(()) => {
+                tracing::info!(playlist = %raw, "the service took the playlist's new details");
+                if let Some(title) = title {
+                    self.recent_playlists()
+                        .renamed(raw, title, std::time::Instant::now());
+                }
+            }
+            Err(error) => {
+                tracing::warn!(playlist = %raw, %error, "the service did not change the playlist");
+            }
+        }
+        answer
+    }
+
+    async fn playlist_delete(&self, playlist: &PlaylistId) -> Result<()> {
+        let raw = self.own_playlist_id(playlist)?;
+        self.signed_in()?;
+        let answer = self.catalog.playlist_delete(raw).await;
+        match &answer {
+            Ok(()) => {
+                tracing::info!(playlist = %raw, "the service deleted the playlist");
+                self.recent_playlists()
+                    .deleted(raw, std::time::Instant::now());
+            }
+            Err(error) => {
+                tracing::warn!(playlist = %raw, %error, "the service did not delete the playlist");
+            }
+        }
+        answer
+    }
+
+    async fn report_played(&self, track: &TrackId) -> Result<()> {
+        let ids = self.video_ids(std::slice::from_ref(track))?;
+        self.signed_in()?;
+        self.catalog.report_played(ids[0]).await?;
+        tracing::debug!(song = ids[0], "told the service the song was played");
+        Ok(())
     }
 
     fn track_url(&self, track: &TrackId) -> Option<String> {
@@ -524,7 +639,16 @@ impl Provider for YtMusicProvider {
         if !self.is_mine(id.provider(), id.raw()) {
             return Err(ProviderError::NotFound(id.to_string()));
         }
-        self.catalog.playlist(id).await
+        let (mut playlist, tracks) = self.catalog.playlist(id).await?;
+        // The liked songs and the like are the service's lists, whatever
+        // their page looks like: nothing is added to them as to a
+        // playlist, and nobody renames or deletes them.
+        if playlists::kept_by_the_service(id.raw()) {
+            playlist.editable = false;
+        }
+        self.recent_playlists()
+            .settle_page(&mut playlist, std::time::Instant::now());
+        Ok((playlist, tracks))
     }
 
     async fn radio(&self, seed: &TrackId) -> Result<Vec<Track>> {
@@ -593,6 +717,16 @@ mod tests {
         own: Vec<String>,
         /// Every cookie header a sign-in was tried with.
         offered: Vec<String>,
+        /// The playlists the account made: id, the title each was made
+        /// with, and its tracks.
+        made: Vec<(String, String, Vec<String>)>,
+        /// Every change to a playlist's details the service was asked
+        /// for: id, title, description.
+        edits: Vec<(String, Option<String>, Option<String>)>,
+        /// The playlists the service was asked to delete.
+        deleted: Vec<String>,
+        /// The tracks the service was told were played.
+        played: Vec<String>,
     }
 
     /// A catalogue that answers from memory.
@@ -674,6 +808,29 @@ mod tests {
         }
 
         async fn playlist(&self, id: &PlaylistId) -> Result<(Playlist, Vec<Track>)> {
+            // One the account made opens at once, still under the title
+            // it was made with: the stub's pages lag as the service's do.
+            let made = self
+                .state()
+                .made
+                .iter()
+                .find(|(raw, _, _)| raw == id.raw())
+                .cloned();
+            if let Some((_, title, tracks)) = made {
+                let playlist = Playlist {
+                    id: id.clone(),
+                    title,
+                    owner: None,
+                    track_count: u32::try_from(tracks.len()).ok(),
+                    artwork: azmusic_model::Artwork::default(),
+                    editable: true,
+                };
+                let tracks = tracks
+                    .iter()
+                    .map(|raw| stub_track(id.provider(), raw, "Mine"))
+                    .collect();
+                return Ok((playlist, tracks));
+            }
             let own = id.raw() == OWN_PLAYLIST;
             let playlist = Playlist {
                 id: id.clone(),
@@ -681,7 +838,9 @@ mod tests {
                 owner: None,
                 track_count: Some(1),
                 artwork: azmusic_model::Artwork::default(),
-                editable: own,
+                // The liked songs come with the look of a list to edit,
+                // to see that the provider knows better.
+                editable: own || id.raw() == "LM",
             };
             let tracks = if own {
                 self.state()
@@ -758,6 +917,44 @@ mod tests {
             self.state()
                 .own
                 .retain(|kept| !video_ids.contains(&kept.as_str()));
+            Ok(())
+        }
+
+        async fn playlist_create(
+            &self,
+            title: &str,
+            _description: &str,
+            _privacy: azmusic_provider::PlaylistPrivacy,
+            video_ids: &[&str],
+        ) -> Result<String> {
+            let mut state = self.state();
+            let raw = format!("PLmade{}", state.made.len() + 1);
+            let tracks = video_ids.iter().map(|id| (*id).to_owned()).collect();
+            state.made.push((raw.clone(), title.to_owned(), tracks));
+            Ok(raw)
+        }
+
+        async fn playlist_edit(
+            &self,
+            playlist: &str,
+            title: Option<&str>,
+            description: Option<&str>,
+        ) -> Result<()> {
+            self.state().edits.push((
+                playlist.to_owned(),
+                title.map(str::to_owned),
+                description.map(str::to_owned),
+            ));
+            Ok(())
+        }
+
+        async fn playlist_delete(&self, playlist: &str) -> Result<()> {
+            self.state().deleted.push(playlist.to_owned());
+            Ok(())
+        }
+
+        async fn report_played(&self, video_id: &str) -> Result<()> {
+            self.state().played.push(video_id.to_owned());
             Ok(())
         }
 
@@ -1051,6 +1248,220 @@ mod tests {
         assert!(matches!(
             provider.playlist_remove(&bad_playlist, &[good]).await,
             Err(ProviderError::NotFound(_))
+        ));
+    }
+
+    /// A provider over a stub the test can look into.
+    fn watched_provider() -> (YtMusicProvider, Arc<StubCatalog>) {
+        let stub = Arc::new(StubCatalog::default());
+        let provider = YtMusicProvider::with_catalog(Arc::new(StubResolver), stub.clone());
+        (provider, stub)
+    }
+
+    fn playlist_titles(items: Vec<Item>) -> Vec<String> {
+        items
+            .into_iter()
+            .filter_map(|item| match item {
+                Item::Playlist(playlist) => Some(playlist.title),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn a_playlist_made_renamed_or_deleted_shows_before_the_service_catches_up() {
+        let (provider, stub) = watched_provider();
+        provider.sign_in(good_cookies()).await.unwrap();
+        let track: TrackId = "ytmusic:dQw4w9WgXcQ".parse().unwrap();
+
+        // The stub's library never lists what was made, and goes on
+        // listing what was deleted, as the service does for a while.
+        let made = provider
+            .playlist_create(&NewPlaylist {
+                title: "  Evening  ".into(),
+                description: " Slow ones. ".into(),
+                tracks: vec![track],
+                ..NewPlaylist::default()
+            })
+            .await
+            .unwrap();
+        assert_eq!(made.id.to_string(), "ytmusic:PLmade1");
+        assert_eq!(made.title, "Evening");
+        assert_eq!(made.owner.as_deref(), Some("Nadia"));
+        assert_eq!(made.track_count, Some(1));
+        assert!(made.editable);
+        let library = provider.library(LibrarySection::Playlists).await.unwrap();
+        assert_eq!(playlist_titles(library), ["Evening", "Mine"]);
+
+        provider
+            .playlist_edit(&made.id, Some(" Late evening "), Some(""))
+            .await
+            .unwrap();
+        assert_eq!(
+            stub.state().edits,
+            [(
+                "PLmade1".to_owned(),
+                Some("Late evening".to_owned()),
+                Some(String::new())
+            )]
+        );
+        let library = provider.library(LibrarySection::Playlists).await.unwrap();
+        assert_eq!(playlist_titles(library), ["Late evening", "Mine"]);
+        // Its own page, which the stub still gives under the old title.
+        assert_eq!(
+            provider.playlist(&made.id).await.unwrap().0.title,
+            "Late evening"
+        );
+
+        // One that was there all along is renamed and deleted the same.
+        let own: PlaylistId = format!("ytmusic:{OWN_PLAYLIST}").parse().unwrap();
+        provider
+            .playlist_edit(&own, Some("Morning"), None)
+            .await
+            .unwrap();
+        let library = provider.library(LibrarySection::Playlists).await.unwrap();
+        assert_eq!(playlist_titles(library), ["Late evening", "Morning"]);
+        assert_eq!(provider.playlist(&own).await.unwrap().0.title, "Morning");
+        provider.playlist_delete(&own).await.unwrap();
+        provider.playlist_delete(&made.id).await.unwrap();
+        assert_eq!(stub.state().deleted, [OWN_PLAYLIST, "PLmade1"]);
+        let library = provider.library(LibrarySection::Playlists).await.unwrap();
+        assert!(playlist_titles(library).is_empty());
+
+        // Nothing to change asks nothing.
+        let edits = stub.state().edits.len();
+        provider.playlist_edit(&own, None, None).await.unwrap();
+        assert_eq!(stub.state().edits.len(), edits);
+
+        // Another account's library is not this one's.
+        provider.sign_out().await.unwrap();
+        provider.sign_in(good_cookies()).await.unwrap();
+        let library = provider.library(LibrarySection::Playlists).await.unwrap();
+        assert_eq!(playlist_titles(library), ["Mine"]);
+    }
+
+    #[tokio::test]
+    async fn a_playlist_the_service_would_not_take_is_never_asked_for() {
+        let (provider, stub) = watched_provider();
+        provider.sign_in(good_cookies()).await.unwrap();
+        let good: TrackId = "ytmusic:dQw4w9WgXcQ".parse().unwrap();
+        let new = |title: &str, description: &str, tracks: Vec<TrackId>| NewPlaylist {
+            title: title.into(),
+            description: description.into(),
+            tracks,
+            ..NewPlaylist::default()
+        };
+        let too_long = "a".repeat(playlists::TITLE_MAX + 1);
+        for refused in [
+            new("  ", "", Vec::new()),
+            new(&too_long, "", Vec::new()),
+            new("<b>", "", Vec::new()),
+            new(
+                "Fine",
+                &"a".repeat(playlists::DESCRIPTION_MAX + 1),
+                Vec::new(),
+            ),
+            new("Fine", "", vec!["ytmusic:a b".parse().unwrap()]),
+            new("Fine", "", vec!["other:dQw4w9WgXcQ".parse().unwrap()]),
+        ] {
+            assert!(provider.playlist_create(&refused).await.is_err());
+        }
+        assert!(stub.state().made.is_empty());
+        // As long as it may be, it is taken.
+        let longest = "a".repeat(playlists::TITLE_MAX);
+        let made = provider
+            .playlist_create(&new(&longest, "", vec![good]))
+            .await
+            .unwrap();
+        assert_eq!(made.title, longest);
+
+        // The lists the service keeps, and ids that could not be real,
+        // are neither renamed nor deleted.
+        for raw in [
+            "LM",
+            "SE",
+            "RDCLAK5uy_mix",
+            "OLAK5uy_album",
+            "PL../x",
+            "PL x",
+        ] {
+            let id: PlaylistId = format!("ytmusic:{raw}").parse().unwrap();
+            assert!(provider.playlist_delete(&id).await.is_err(), "{raw}");
+            assert!(
+                provider
+                    .playlist_edit(&id, Some("Mine now"), None)
+                    .await
+                    .is_err(),
+                "{raw}"
+            );
+        }
+        let foreign: PlaylistId = "other:PLown".parse().unwrap();
+        assert!(provider.playlist_delete(&foreign).await.is_err());
+        let own: PlaylistId = format!("ytmusic:{OWN_PLAYLIST}").parse().unwrap();
+        assert!(
+            provider
+                .playlist_edit(&own, Some(&too_long), None)
+                .await
+                .is_err()
+        );
+        assert!(provider.playlist_edit(&own, Some(" "), None).await.is_err());
+        assert!(
+            provider
+                .playlist_edit(&own, None, Some("<p>"))
+                .await
+                .is_err()
+        );
+        assert!(stub.state().deleted.is_empty());
+        assert!(stub.state().edits.is_empty());
+
+        // The liked songs are not a playlist to edit, whatever their page
+        // looks like.
+        let liked: PlaylistId = "ytmusic:LM".parse().unwrap();
+        assert!(!provider.playlist(&liked).await.unwrap().0.editable);
+    }
+
+    #[tokio::test]
+    async fn a_play_is_reported_only_for_an_account_and_a_real_id() {
+        let (provider, stub) = watched_provider();
+        assert!(provider.capabilities().has(Capability::PlayReporting));
+        let track: TrackId = "ytmusic:dQw4w9WgXcQ".parse().unwrap();
+        assert!(matches!(
+            provider.report_played(&track).await,
+            Err(ProviderError::AuthRequired)
+        ));
+        provider.sign_in(good_cookies()).await.unwrap();
+        provider.report_played(&track).await.unwrap();
+        for bad in ["ytmusic:a b", "other:dQw4w9WgXcQ", "ytmusic:x&list=y"] {
+            let bad: TrackId = bad.parse().unwrap();
+            assert!(matches!(
+                provider.report_played(&bad).await,
+                Err(ProviderError::NotFound(_))
+            ));
+        }
+        assert_eq!(stub.state().played, ["dQw4w9WgXcQ"]);
+        provider.sign_out().await.unwrap();
+        assert!(provider.report_played(&track).await.is_err());
+        assert_eq!(stub.state().played.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_dislike_is_remembered_over_a_list_that_has_not_caught_up() {
+        let (provider, _stub) = watched_provider();
+        provider.sign_in(good_cookies()).await.unwrap();
+        let track: TrackId = "ytmusic:abcdefghijk".parse().unwrap();
+        // The stub lists this song among the songs with no rating at all,
+        // whatever was done to it.
+        provider.rate(&track, LikeStatus::Disliked).await.unwrap();
+        let songs = provider.library(LibrarySection::Tracks).await.unwrap();
+        assert!(matches!(
+            &songs[0],
+            Item::Track(song) if song.like == LikeStatus::Disliked
+        ));
+        provider.rate(&track, LikeStatus::Liked).await.unwrap();
+        let songs = provider.library(LibrarySection::Tracks).await.unwrap();
+        assert!(matches!(
+            &songs[0],
+            Item::Track(song) if song.like == LikeStatus::Liked
         ));
     }
 

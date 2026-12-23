@@ -155,6 +155,17 @@ Rectangle {
                     ToolTip.delay: 600
                     ToolTip.text: Accessible.name
                 }
+
+                TransportButton {
+                    visible: Account.state === "in" && Player.hasTrack
+                    glyph: Player.disliked ? "thumb-down-filled" : "thumb-down"
+                    subtle: !Player.disliked
+                    onClicked: Account.dislike(Player.trackId, !Player.disliked)
+                    Accessible.name: Player.disliked ? qsTr("Remove dislike") : qsTr("Dislike")
+                    ToolTip.visible: hovered
+                    ToolTip.delay: 600
+                    ToolTip.text: Accessible.name
+                }
             }
 
             // Transport.

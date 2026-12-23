@@ -15,6 +15,13 @@ Item {
     signal backRequested
     // Sent when the user asks to sign in, from a page that needs it.
     signal signInRequested
+    // Sent when the user asks for a new playlist; `trackId` is a track to
+    // put in it, or empty.
+    signal newPlaylistRequested(string trackId)
+    // Sent when the user asks to rename or to delete the playlist that is
+    // open, which is one of their own.
+    signal renamePlaylistRequested(string id, string title)
+    signal deletePlaylistRequested(string id, string title)
 
     // Whether there is anywhere to go back to.
     property bool canLeave: true
@@ -25,6 +32,10 @@ Item {
     // Home, explore and the library have a heading; an album, an artist
     // or a playlist has a picture and its details.
     readonly property bool plain: PageModel.kind === "home" || PageModel.kind === "explore" || PageModel.kind === "library"
+
+    // Whether the page is a playlist of the user's own, to rename or
+    // delete. A playlist nobody said is theirs is left alone.
+    readonly property bool ownPlaylist: PageModel.kind === "playlist" && PageModel.editable && Account.state === "in"
 
     // The parts of the library, by the names `PageModel.open` takes.
     readonly property var librarySections: [
@@ -127,6 +138,12 @@ Item {
                     }
                 }
 
+                PageButton {
+                    visible: PageModel.kind === "library" && PageModel.section === "playlists" && Account.state === "in"
+                    text: qsTr("New playlist")
+                    onClicked: page.newPlaylistRequested("")
+                }
+
                 RowLayout {
                     visible: PageModel.kind === "library" && PageModel.playable
                     spacing: Theme.spacing
@@ -203,6 +220,25 @@ Item {
                             onClicked: PageModel.enqueueAll()
                         }
                     }
+
+                    // There for an empty playlist too, which has nothing
+                    // to play.
+                    RowLayout {
+                        visible: page.ownPlaylist && !PageModel.busy && PageModel.error.length === 0
+                        spacing: Theme.spacing
+
+                        PageButton {
+                            text: qsTr("Rename")
+                            onClicked: page.renamePlaylistRequested(PageModel.pageId, PageModel.title)
+                            Accessible.name: qsTr("Rename this playlist")
+                        }
+
+                        PageButton {
+                            text: qsTr("Delete")
+                            onClicked: page.deletePlaylistRequested(PageModel.pageId, PageModel.title)
+                            Accessible.name: qsTr("Delete this playlist")
+                        }
+                    }
                 }
             }
 
@@ -258,7 +294,7 @@ Item {
                 else
                     PageModel.open(kind, pageId);
             }
-            onMenuRequested: rowMenu.openFor(index, trackId, artistId, albumId, liked)
+            onMenuRequested: rowMenu.openFor(index, trackId, artistId, albumId, liked, disliked)
         }
 
         ScrollBar.vertical: ScrollBar {
@@ -278,5 +314,6 @@ Item {
         onEnqueueRequested: row => PageModel.enqueue(row)
         onRadioRequested: row => PageModel.startRadio(row)
         onPageRequested: (kind, id) => PageModel.open(kind, id)
+        onNewPlaylistRequested: trackId => page.newPlaylistRequested(trackId)
     }
 }

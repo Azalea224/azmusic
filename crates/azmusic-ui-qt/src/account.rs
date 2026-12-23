@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! The account the user is signed in to, and what only an account can do:
-//! rating a track and editing a playlist.
+//! rating a track, and making, changing and deleting a playlist.
 
 // The CXX bridge declares foreign C++ types, which needs `unsafe` blocks.
 #![allow(unsafe_code)]
@@ -11,7 +11,9 @@
 
 use std::pin::Pin;
 
-use azmusic_core::{AuthState, Capability, Command, Credentials, Event, LibrarySection};
+use azmusic_core::{
+    AuthState, Capability, Command, Credentials, Event, LibrarySection, PlaylistPrivacy,
+};
 use azmusic_integrations::file_chooser::{self, Filter};
 use azmusic_model::{Item, LikeStatus, PlaylistId, TrackId};
 use cxx_qt::Threading;
@@ -43,6 +45,11 @@ pub mod qobject {
         ///
         /// `playlistNames` and `playlistIds` are the playlists in the
         /// library that a track could be added to, in the same order.
+        ///
+        /// `playlistBusy` is set while a playlist is being made, renamed
+        /// or deleted, and `playlistError` says why the last of those
+        /// failed. `playlistTitleLimit` is how long a playlist's title
+        /// may be, in characters.
         #[qobject]
         #[qml_element = "Account"]
         #[qml_singleton]
@@ -55,6 +62,9 @@ pub mod qobject {
         #[qproperty(bool, choosing)]
         #[qproperty(QStringList, playlist_names, cxx_name = "playlistNames")]
         #[qproperty(QStringList, playlist_ids, cxx_name = "playlistIds")]
+        #[qproperty(bool, playlist_busy, cxx_name = "playlistBusy")]
+        #[qproperty(QString, playlist_error, cxx_name = "playlistError")]
+        #[qproperty(f64, playlist_title_limit, cxx_name = "playlistTitleLimit")]
         type Account = super::AccountRust;
 
         /// Signs in with what the user gave: the path of a cookies file,
@@ -93,6 +103,43 @@ pub mod qobject {
         #[qinvokable]
         fn rate(self: Pin<&mut Account>, track_id: &QString, liked: bool);
 
+        /// Dislikes the track with this id, or clears its rating. A
+        /// dislike takes the place of a like, and a like of a dislike.
+        #[qinvokable]
+        fn dislike(self: Pin<&mut Account>, track_id: &QString, disliked: bool);
+
+        /// Makes a playlist. `privacy` is `private`, `unlisted` or
+        /// `public`, and anything else is private; `track_id` is a track
+        /// to put in it, or empty. `playlistDone` follows when it worked;
+        /// `playlistError` is set when it did not.
+        #[qinvokable]
+        #[cxx_name = "createPlaylist"]
+        fn create_playlist(
+            self: Pin<&mut Account>,
+            title: &QString,
+            description: &QString,
+            privacy: &QString,
+            track_id: &QString,
+        );
+
+        /// Gives a playlist of the user's own another title.
+        /// `playlistDone` or `playlistError` follows, as above.
+        #[qinvokable]
+        #[cxx_name = "renamePlaylist"]
+        fn rename_playlist(self: Pin<&mut Account>, playlist_id: &QString, title: &QString);
+
+        /// Deletes a playlist of the user's own, for good. `playlistDone`
+        /// or `playlistError` follows, as above.
+        #[qinvokable]
+        #[cxx_name = "deletePlaylist"]
+        fn delete_playlist(self: Pin<&mut Account>, playlist_id: &QString);
+
+        /// Clears `playlistError`, as when one of the playlist windows is
+        /// opened afresh.
+        #[qinvokable]
+        #[cxx_name = "dismissPlaylistError"]
+        fn dismiss_playlist_error(self: Pin<&mut Account>);
+
         /// Adds a track to the end of a playlist.
         #[qinvokable]
         #[cxx_name = "addToPlaylist"]
@@ -107,6 +154,11 @@ pub mod qobject {
         #[qsignal]
         #[cxx_name = "signedIn"]
         fn signed_in(self: Pin<&mut Account>);
+
+        /// A playlist was made, renamed or deleted, as the user asked.
+        #[qsignal]
+        #[cxx_name = "playlistDone"]
+        fn playlist_done(self: Pin<&mut Account>);
 
         /// The user picked a file in the desktop's file chooser.
         #[qsignal]
@@ -123,8 +175,12 @@ pub mod qobject {
     impl cxx_qt::Initialize for Account {}
 }
 
+/// How long a playlist's title may be, in characters: what the service
+/// takes, so the field stops where the service would refuse.
+const PLAYLIST_TITLE_LIMIT: u32 = 150;
+
 /// Backing data for [`qobject::Account`].
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct AccountRust {
     available: bool,
     service: QString,
@@ -135,6 +191,28 @@ pub struct AccountRust {
     choosing: bool,
     playlist_names: QStringList,
     playlist_ids: QStringList,
+    playlist_busy: bool,
+    playlist_error: QString,
+    playlist_title_limit: f64,
+}
+
+impl Default for AccountRust {
+    fn default() -> Self {
+        Self {
+            available: false,
+            service: QString::default(),
+            state: QString::default(),
+            name: QString::default(),
+            busy: false,
+            error: QString::default(),
+            choosing: false,
+            playlist_names: QStringList::default(),
+            playlist_ids: QStringList::default(),
+            playlist_busy: false,
+            playlist_error: QString::default(),
+            playlist_title_limit: f64::from(PLAYLIST_TITLE_LIMIT),
+        }
+    }
 }
 
 /// The name QML uses for a sign-in state, and the account's name.
@@ -197,6 +275,62 @@ fn addable(items: Vec<Item>) -> (Vec<String>, Vec<String>) {
         .unzip()
 }
 
+/// Follows a playlist being made, renamed or deleted on the list of
+/// playlists a track can be added to, and says whether the list changed.
+///
+/// The list is not read again for this: asked straight after a change,
+/// the service may still give it as it was.
+fn follow(names: &mut Vec<String>, ids: &mut Vec<String>, event: &Event) -> bool {
+    match event {
+        Event::PlaylistCreated(playlist) => {
+            let id = playlist.id.to_string();
+            if ids.contains(&id) {
+                return false;
+            }
+            // Newest first, as the library lists them.
+            names.insert(0, playlist.title.clone());
+            ids.insert(0, id);
+            true
+        }
+        Event::PlaylistEdited {
+            playlist,
+            title: Some(title),
+            ..
+        } => {
+            let id = playlist.to_string();
+            match ids.iter().position(|known| known == &id) {
+                Some(at) if &names[at] != title => {
+                    names[at].clone_from(title);
+                    true
+                }
+                _ => false,
+            }
+        }
+        Event::PlaylistDeleted(playlist) => {
+            let id = playlist.to_string();
+            match ids.iter().position(|known| known == &id) {
+                Some(at) => {
+                    names.remove(at);
+                    ids.remove(at);
+                    true
+                }
+                None => false,
+            }
+        }
+        _ => false,
+    }
+}
+
+/// Who may see a playlist, by the name QML uses. Anything unknown is the
+/// most private.
+fn privacy_named(name: &str) -> PlaylistPrivacy {
+    match name {
+        "unlisted" => PlaylistPrivacy::Unlisted,
+        "public" => PlaylistPrivacy::Public,
+        _ => PlaylistPrivacy::Private,
+    }
+}
+
 fn string_list(strings: &[String]) -> QStringList {
     let mut list = QList::<QString>::default();
     for string in strings {
@@ -252,22 +386,38 @@ impl cxx_qt::Initialize for qobject::Account {
                 // Read at the top, so the state when the object was made
                 // is shown too.
                 let (state, name) = describe(&context.app.account(&context.provider));
-                let (names, ids) = playlists(context).await;
+                let (mut names, mut ids) = playlists(context).await;
+                let (shown_names, shown_ids) = (names.clone(), ids.clone());
                 let queued = qt_thread.queue(move |mut account| {
                     account.as_mut().set_state(QString::from(state));
                     account.as_mut().set_name(QString::from(name));
-                    account.as_mut().set_playlist_names(string_list(&names));
-                    account.as_mut().set_playlist_ids(string_list(&ids));
+                    account
+                        .as_mut()
+                        .set_playlist_names(string_list(&shown_names));
+                    account.as_mut().set_playlist_ids(string_list(&shown_ids));
                 });
                 // Queuing fails once the object is destroyed.
                 if queued.is_err() {
                     break;
                 }
                 loop {
-                    match events.recv().await {
+                    let event = match events.recv().await {
                         Ok(Event::AccountChanged(_)) | Err(RecvError::Lagged(_)) => break,
-                        Ok(_) => {}
+                        Ok(event) => event,
                         Err(RecvError::Closed) => return,
+                    };
+                    if !follow(&mut names, &mut ids, &event) {
+                        continue;
+                    }
+                    let (shown_names, shown_ids) = (names.clone(), ids.clone());
+                    let queued = qt_thread.queue(move |mut account| {
+                        account
+                            .as_mut()
+                            .set_playlist_names(string_list(&shown_names));
+                        account.as_mut().set_playlist_ids(string_list(&shown_ids));
+                    });
+                    if queued.is_err() {
+                        return;
                     }
                 }
             }
@@ -393,6 +543,96 @@ impl qobject::Account {
         crate::items::send(vec![Command::Rate { track, status }]);
     }
 
+    /// Dislikes a track. See the bridge declaration.
+    pub fn dislike(self: Pin<&mut Self>, track_id: &QString, disliked: bool) {
+        let Ok(track) = track_id.to_string().parse::<TrackId>() else {
+            return;
+        };
+        let status = if disliked {
+            LikeStatus::Disliked
+        } else {
+            LikeStatus::Indifferent
+        };
+        crate::items::send(vec![Command::Rate { track, status }]);
+    }
+
+    /// Sends the core a change to the user's playlists, and tells QML how
+    /// it went. One at a time: the windows that ask are closed by the
+    /// answer.
+    fn change_playlists(mut self: Pin<&mut Self>, command: Command) {
+        let Some(context) = context::get() else {
+            return;
+        };
+        if self.playlist_busy {
+            return;
+        }
+        self.as_mut().set_playlist_busy(true);
+        self.as_mut().set_playlist_error(QString::default());
+        let qt_thread = self.qt_thread();
+        context.runtime.spawn(async move {
+            let outcome = context.app.dispatch(command).await;
+            let _ = qt_thread.queue(move |mut account| {
+                account.as_mut().set_playlist_busy(false);
+                match outcome {
+                    Ok(()) => account.as_mut().playlist_done(),
+                    Err(error) => {
+                        tracing::warn!(%error, "the playlist could not be changed");
+                        account
+                            .as_mut()
+                            .set_playlist_error(QString::from(error.to_string()));
+                    }
+                }
+            });
+        });
+    }
+
+    /// Makes a playlist. See the bridge declaration.
+    pub fn create_playlist(
+        self: Pin<&mut Self>,
+        title: &QString,
+        description: &QString,
+        privacy: &QString,
+        track_id: &QString,
+    ) {
+        let Some(context) = context::get() else {
+            return;
+        };
+        // Not a track's id: the playlist starts empty.
+        let tracks = track_id.to_string().parse::<TrackId>().ok();
+        self.change_playlists(Command::CreatePlaylist {
+            provider: context.provider.clone(),
+            title: title.to_string(),
+            description: description.to_string(),
+            privacy: privacy_named(&privacy.to_string()),
+            tracks: tracks.into_iter().collect(),
+        });
+    }
+
+    /// Renames a playlist. See the bridge declaration.
+    pub fn rename_playlist(self: Pin<&mut Self>, playlist_id: &QString, title: &QString) {
+        let Ok(playlist) = playlist_id.to_string().parse::<PlaylistId>() else {
+            return;
+        };
+        self.change_playlists(Command::EditPlaylist {
+            playlist,
+            title: Some(title.to_string()),
+            description: None,
+        });
+    }
+
+    /// Deletes a playlist. See the bridge declaration.
+    pub fn delete_playlist(self: Pin<&mut Self>, playlist_id: &QString) {
+        let Ok(playlist) = playlist_id.to_string().parse::<PlaylistId>() else {
+            return;
+        };
+        self.change_playlists(Command::DeletePlaylist(playlist));
+    }
+
+    /// Clears the playlist error. See the bridge declaration.
+    pub fn dismiss_playlist_error(self: Pin<&mut Self>) {
+        self.set_playlist_error(QString::default());
+    }
+
     /// Adds to a playlist. See the bridge declaration.
     pub fn add_to_playlist(self: Pin<&mut Self>, playlist_id: &QString, track_id: &QString) {
         if let Some((playlist, track)) = ids(playlist_id, track_id) {
@@ -470,6 +710,66 @@ mod tests {
             describe(&AuthState::SignedIn(account)),
             ("in", "Nadia".into())
         );
+    }
+
+    #[test]
+    fn the_playlists_to_add_to_follow_what_is_made_renamed_and_deleted() {
+        let provider = ProviderId::new("ytmusic").expect("valid");
+        let id = |raw: &str| PlaylistId::new(provider.clone(), raw).expect("valid");
+        let made = |raw: &str, title: &str| {
+            Event::PlaylistCreated(Playlist {
+                id: id(raw),
+                title: title.into(),
+                owner: None,
+                track_count: Some(0),
+                artwork: Artwork::default(),
+                editable: true,
+            })
+        };
+        let renamed = |raw: &str, title: Option<&str>| Event::PlaylistEdited {
+            playlist: id(raw),
+            title: title.map(str::to_owned),
+            description: None,
+        };
+        let mut names = vec!["Evening".to_owned()];
+        let mut ids = vec!["ytmusic:PLa".to_owned()];
+
+        // The newest leads, and one already listed is not listed twice.
+        assert!(follow(&mut names, &mut ids, &made("PLb", "Morning")));
+        assert!(!follow(&mut names, &mut ids, &made("PLb", "Morning")));
+        assert_eq!(names, ["Morning", "Evening"]);
+        assert_eq!(ids, ["ytmusic:PLb", "ytmusic:PLa"]);
+
+        assert!(follow(&mut names, &mut ids, &renamed("PLa", Some("Late"))));
+        assert_eq!(names, ["Morning", "Late"]);
+        // The same title again, a change of description only, and a
+        // playlist that is not listed change nothing.
+        assert!(!follow(&mut names, &mut ids, &renamed("PLa", Some("Late"))));
+        assert!(!follow(&mut names, &mut ids, &renamed("PLa", None)));
+        assert!(!follow(&mut names, &mut ids, &renamed("PLz", Some("x"))));
+
+        assert!(follow(
+            &mut names,
+            &mut ids,
+            &Event::PlaylistDeleted(id("PLb"))
+        ));
+        assert!(!follow(
+            &mut names,
+            &mut ids,
+            &Event::PlaylistDeleted(id("PLb"))
+        ));
+        assert_eq!(names, ["Late"]);
+        assert_eq!(ids, ["ytmusic:PLa"]);
+        assert!(!follow(&mut names, &mut ids, &Event::QueueChanged));
+    }
+
+    #[test]
+    fn a_playlist_is_private_unless_something_else_is_named() {
+        assert_eq!(privacy_named("private"), PlaylistPrivacy::Private);
+        assert_eq!(privacy_named("unlisted"), PlaylistPrivacy::Unlisted);
+        assert_eq!(privacy_named("public"), PlaylistPrivacy::Public);
+        assert_eq!(privacy_named(""), PlaylistPrivacy::Private);
+        assert_eq!(privacy_named("Public"), PlaylistPrivacy::Private);
     }
 
     #[test]

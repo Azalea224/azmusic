@@ -138,6 +138,10 @@ and the compositor may only mark the window as wanting attention.
   your cookies to yt-dlp for each song. See
   [signing in](signing-in.md#fetching-audio-with-your-sign-in) for when
   you need it and what it involves.
+- **Add what I play to my YouTube Music history**, on unless you switch
+  it off: tells the service about each song as it starts, while you are
+  signed in. See [signing in](signing-in.md#your-history) for what is
+  sent.
 - **Discord**: show the song you are listening to on your Discord
   profile. Off unless you switch it on; see [Discord](#discord).
 - **Plugins**: a switch for each, with what it asks to be allowed. The

@@ -60,6 +60,7 @@ pub mod qobject {
         #[qproperty(bool, login_needs_helper, cxx_name = "loginNeedsHelper")]
         #[qproperty(bool, autoplay)]
         #[qproperty(bool, signed_in_streams, cxx_name = "signedInStreams")]
+        #[qproperty(bool, report_plays, cxx_name = "reportPlays")]
         #[qproperty(bool, discord_enabled, cxx_name = "discordEnabled")]
         #[qproperty(bool, discord_link, cxx_name = "discordLink")]
         #[qproperty(bool, discord_hidden, cxx_name = "discordHidden")]
@@ -101,6 +102,12 @@ pub mod qobject {
         #[cxx_name = "chooseSignedInStreams"]
         fn choose_signed_in_streams(self: Pin<&mut Preferences>, on: bool);
 
+        /// Whether the service is told what is played while signed in, so
+        /// that the account's history and its suggestions follow.
+        #[qinvokable]
+        #[cxx_name = "chooseReportPlays"]
+        fn choose_report_plays(self: Pin<&mut Preferences>, on: bool);
+
         /// Whether the song that plays is shown on the user's Discord
         /// profile.
         #[qinvokable]
@@ -137,6 +144,7 @@ pub struct PreferencesRust {
     login_needs_helper: bool,
     autoplay: bool,
     signed_in_streams: bool,
+    report_plays: bool,
     discord_enabled: bool,
     discord_link: bool,
     discord_hidden: bool,
@@ -225,6 +233,8 @@ impl qobject::Preferences {
         self.as_mut().set_autoplay(settings.playback.autoplay);
         self.as_mut()
             .set_signed_in_streams(settings.playback.signed_in_streams);
+        self.as_mut()
+            .set_report_plays(settings.playback.report_plays);
         self.as_mut().set_discord_enabled(settings.discord.enabled);
         self.as_mut()
             .set_discord_link(settings.discord.show_buttons);
@@ -291,6 +301,13 @@ impl qobject::Preferences {
     pub fn choose_signed_in_streams(self: Pin<&mut Self>, on: bool) {
         if let Some(context) = context::get() {
             Self::send(context, Command::SetSignedInStreams(on));
+        }
+    }
+
+    /// See the bridge declaration.
+    pub fn choose_report_plays(self: Pin<&mut Self>, on: bool) {
+        if let Some(context) = context::get() {
+            Self::send(context, Command::SetReportPlays(on));
         }
     }
 

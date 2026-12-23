@@ -16,7 +16,7 @@ use std::pin::Pin;
 use std::time::{Duration, Instant};
 
 use azmusic_core::{Command, CoreError, Event, LibrarySection, PageRef, ProviderError};
-use azmusic_model::{Item, LikeStatus, Track, TrackId};
+use azmusic_model::{Item, LikeStatus, Playlist, PlaylistId, Track, TrackId};
 use cxx_qt::{CxxQtType, Threading};
 use cxx_qt_lib::{QHash, QHashPair_i32_QByteArray, QList, QModelIndex, QString, QVariant};
 use tokio::sync::broadcast::error::RecvError;
@@ -79,7 +79,8 @@ pub mod qobject {
         /// part of the library on show (`playlists`, `songs`, `albums`,
         /// `artists`, `liked` or `history`). `pageId` is the id of the
         /// album, artist or playlist, and `editable` whether it is a
-        /// playlist the user may take tracks out of. `needsSignIn` is set
+        /// playlist of the user's own: one to take tracks out of, rename
+        /// or delete. `needsSignIn` is set
         /// when the page could not be opened for want of an account. The
         /// rows have the roles listed at `items::role_names`. QML reads
         /// the properties and changes them only through the functions
@@ -153,6 +154,13 @@ pub mod qobject {
         #[cxx_name = "startRadio"]
         fn start_radio(self: Pin<&mut PageModel>, row: i32);
 
+        /// The open page no longer exists, as a playlist that was
+        /// deleted, and there is no page before it to go back to. The
+        /// model is closed; the window shows what it showed before.
+        #[qsignal]
+        #[cxx_name = "pageGone"]
+        fn page_gone(self: Pin<&mut PageModel>);
+
         #[qinvokable]
         #[cxx_override]
         fn data(self: &PageModel, index: &QModelIndex, role: i32) -> QVariant;
@@ -183,6 +191,19 @@ pub mod qobject {
         #[inherit]
         #[cxx_name = "endRemoveRows"]
         unsafe fn end_remove_rows(self: Pin<&mut PageModel>);
+
+        #[inherit]
+        #[cxx_name = "beginInsertRows"]
+        unsafe fn begin_insert_rows(
+            self: Pin<&mut PageModel>,
+            parent: &QModelIndex,
+            first: i32,
+            last: i32,
+        );
+
+        #[inherit]
+        #[cxx_name = "endInsertRows"]
+        unsafe fn end_insert_rows(self: Pin<&mut PageModel>);
 
         #[inherit]
         #[cxx_name = "endResetModel"]
@@ -336,7 +357,42 @@ impl PageCache {
             }
         }
     }
+
+    /// Follows a playlist the user made. The library's list of playlists
+    /// is asked for afresh the next time it is opened; a kept copy has no
+    /// way to know where the new one belongs.
+    fn playlist_made(&mut self) {
+        self.forget(&PLAYLISTS);
+    }
+
+    /// Follows a playlist's new title: on its own page, and on every row
+    /// that shows the playlist. Nothing is dropped, since the service's
+    /// own lists may go on giving the old title for a while.
+    fn playlist_renamed(&mut self, playlist: &PlaylistId, title: &str) {
+        let own = Open::Catalogue(PageRef::Playlist(playlist.clone()));
+        for kept in &mut self.pages {
+            if kept.page == own {
+                title.clone_into(&mut kept.shown.title);
+            }
+            items::rename_playlist(&mut kept.shown.rows, playlist, title);
+        }
+    }
+
+    /// Follows a playlist being deleted: its page and the library's list
+    /// are dropped, and its rows leave every other page kept.
+    fn playlist_deleted(&mut self, playlist: &PlaylistId) {
+        self.forget(&Open::Catalogue(PageRef::Playlist(playlist.clone())));
+        self.forget(&PLAYLISTS);
+        for kept in &mut self.pages {
+            for at in items::rows_showing_playlist(&kept.shown.rows, playlist) {
+                kept.shown.rows.remove(at);
+            }
+        }
+    }
 }
+
+/// The library's list of playlists.
+const PLAYLISTS: Open = Open::Library(LibrarySection::Playlists);
 
 /// The parts of the library and the names QML uses for them.
 const SECTIONS: [(&str, LibrarySection); 6] = [
@@ -666,6 +722,29 @@ impl qobject::PageModel {
                     self.reload();
                 }
             }
+            Event::PlaylistCreated(playlist) => {
+                self.as_mut().rust_mut().cache.playlist_made();
+                // Shown where the user is looking, without asking: the
+                // service may not list it yet.
+                if self.current == Some(PLAYLISTS) && !self.busy {
+                    self.added(playlist);
+                }
+            }
+            Event::PlaylistEdited {
+                playlist,
+                title: Some(title),
+                ..
+            } => {
+                self.as_mut()
+                    .rust_mut()
+                    .cache
+                    .playlist_renamed(&playlist, &title);
+                self.as_mut().renamed(&playlist, &title);
+            }
+            Event::PlaylistDeleted(playlist) => {
+                self.as_mut().rust_mut().cache.playlist_deleted(&playlist);
+                self.gone(&playlist);
+            }
             Event::AccountChanged(_) => {
                 self.as_mut().rust_mut().cache.clear();
                 // What these pages hold depends on who is asking.
@@ -701,11 +780,85 @@ impl qobject::PageModel {
         self.as_mut().set_playable(playable);
     }
 
+    /// Puts a playlist the user has just made at the top of the list of
+    /// their playlists, unless it is there.
+    fn added(mut self: Pin<&mut Self>, playlist: Playlist) {
+        if !items::rows_showing_playlist(&self.rows, &playlist.id).is_empty() {
+            return;
+        }
+        let row = Row {
+            item: Item::Playlist(playlist),
+            section: String::new(),
+        };
+        // SAFETY: begin and end are called as a pair around the change,
+        // on the Qt thread, as QAbstractItemModel requires.
+        unsafe {
+            self.as_mut()
+                .begin_insert_rows(&QModelIndex::default(), 0, 0);
+        }
+        self.as_mut().rust_mut().rows.insert(0, row);
+        unsafe { self.as_mut().end_insert_rows() };
+    }
+
+    /// Shows a playlist's new title: at the top of its own page, and on
+    /// the rows that show the playlist.
+    fn renamed(mut self: Pin<&mut Self>, playlist: &PlaylistId, title: &str) {
+        if self.current == Some(Open::Catalogue(PageRef::Playlist(playlist.clone()))) {
+            self.as_mut().set_title(QString::from(title));
+        }
+        let changed = items::rename_playlist(&mut self.as_mut().rust_mut().rows, playlist, title);
+        let mut roles = QList::<i32>::default();
+        roles.append(items::TITLE_ROLE);
+        for row in changed
+            .into_iter()
+            .filter_map(|row| i32::try_from(row).ok())
+        {
+            let index = self.index(row, 0, &QModelIndex::default());
+            self.as_mut().data_changed(&index, &index, &roles);
+        }
+    }
+
+    /// Follows a playlist being deleted: there is no going back to its
+    /// page, and whoever is on it is taken to where they came from.
+    fn gone(mut self: Pin<&mut Self>, playlist: &PlaylistId) {
+        let page = Open::Catalogue(PageRef::Playlist(playlist.clone()));
+        self.as_mut()
+            .rust_mut()
+            .history
+            .retain(|before| before != &page);
+        if self.current == Some(page) {
+            match self.as_mut().rust_mut().history.pop() {
+                Some(before) => self.show(before),
+                // Opened from a search or a link: the window knows where
+                // it was before, the model does not.
+                None => {
+                    self.as_mut().close();
+                    self.page_gone();
+                }
+            }
+            return;
+        }
+        let can_go_back = !self.history.is_empty();
+        self.as_mut().set_can_go_back(can_go_back);
+        let root = QModelIndex::default();
+        for at in items::rows_showing_playlist(&self.rows, playlist) {
+            let Ok(row) = i32::try_from(at) else {
+                continue;
+            };
+            // SAFETY: begin and end are called as a pair around the
+            // change, on the Qt thread, as QAbstractItemModel requires.
+            unsafe { self.as_mut().begin_remove_rows(&root, row, row) };
+            self.as_mut().rust_mut().rows.remove(at);
+            unsafe { self.as_mut().end_remove_rows() };
+        }
+    }
+
     /// Shows a track's new rating on its rows without rebuilding the list.
     fn rated(mut self: Pin<&mut Self>, track: &TrackId, status: LikeStatus) {
         let changed = items::mark_rated(&mut self.as_mut().rust_mut().rows, track, status);
         let mut roles = QList::<i32>::default();
         roles.append(items::LIKED_ROLE);
+        roles.append(items::DISLIKED_ROLE);
         for row in changed
             .into_iter()
             .filter_map(|row| i32::try_from(row).ok())
@@ -814,6 +967,9 @@ impl cxx_qt::Initialize for qobject::PageModel {
                     Ok(
                         event @ (Event::Rated { .. }
                         | Event::PlaylistChanged(_)
+                        | Event::PlaylistCreated(_)
+                        | Event::PlaylistEdited { .. }
+                        | Event::PlaylistDeleted(_)
                         | Event::AccountChanged(_)),
                     ) => event,
                     Ok(_) | Err(RecvError::Lagged(_)) => continue,
@@ -984,6 +1140,113 @@ mod tests {
         assert_eq!(cache.get(&SONGS, start), None);
         let shown = cache.get(&album, start).expect("kept");
         assert_eq!(likes(&shown), [("c".to_owned(), LikeStatus::Liked)]);
+    }
+
+    fn list(raw: &str, title: &str) -> Row {
+        let provider = azmusic_model::ProviderId::new("fake").expect("a provider id");
+        Row {
+            item: Item::Playlist(Playlist {
+                id: PlaylistId::new(provider, raw).expect("a playlist id"),
+                title: title.to_owned(),
+                owner: None,
+                track_count: None,
+                artwork: azmusic_model::Artwork::default(),
+                editable: true,
+            }),
+            section: String::new(),
+        }
+    }
+
+    fn titles(shown: &Shown) -> Vec<String> {
+        shown
+            .rows
+            .iter()
+            .filter_map(|row| match &row.item {
+                Item::Playlist(playlist) => Some(playlist.title.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_pages_kept_follow_a_playlist_made_renamed_or_deleted() {
+        let start = Instant::now();
+        let own = |raw: &str| page_named("playlist", &format!("fake:{raw}")).expect("a playlist");
+        let id = |raw: &str| {
+            let provider = azmusic_model::ProviderId::new("fake").expect("a provider id");
+            PlaylistId::new(provider, raw).expect("a playlist id")
+        };
+        let mut cache = PageCache::default();
+        let both = || vec![list("p1", "Evening"), list("p2", "Morning")];
+        cache.keep(PLAYLISTS, page("Library", both()), start);
+        cache.keep(Open::Home, page("Home", both()), start);
+        cache.keep(own("p1"), page("Evening", Vec::new()), start);
+        cache.keep(own("p2"), page("Morning", Vec::new()), start);
+
+        // A new title shows on the playlist's own page and wherever the
+        // playlist is listed, and nothing is asked for again: the service
+        // would still give the old one.
+        let asked_at = cache.epoch();
+        cache.playlist_renamed(&id("p1"), "Late evening");
+        assert_eq!(cache.epoch(), asked_at);
+        let shown = |cache: &mut PageCache, page: &Open| cache.get(page, start).expect("kept");
+        assert_eq!(shown(&mut cache, &own("p1")).title, "Late evening");
+        assert_eq!(shown(&mut cache, &own("p2")).title, "Morning");
+        for listing in [PLAYLISTS, Open::Home] {
+            assert_eq!(
+                titles(&shown(&mut cache, &listing)),
+                ["Late evening", "Morning"]
+            );
+        }
+
+        // A deleted playlist has no page, the library's list is asked for
+        // again, and its row leaves the other pages.
+        let asked_at = cache.epoch();
+        cache.playlist_deleted(&id("p1"));
+        assert_ne!(cache.epoch(), asked_at);
+        assert_eq!(cache.get(&own("p1"), start), None);
+        assert_eq!(cache.get(&PLAYLISTS, start), None);
+        assert_eq!(titles(&shown(&mut cache, &Open::Home)), ["Morning"]);
+        assert!(cache.get(&own("p2"), start).is_some());
+
+        // A new playlist: only the library's list is dropped.
+        cache.keep(PLAYLISTS, page("Library", both()), start);
+        let asked_at = cache.epoch();
+        cache.playlist_made();
+        assert_ne!(cache.epoch(), asked_at);
+        assert_eq!(cache.get(&PLAYLISTS, start), None);
+        assert!(cache.get(&Open::Home, start).is_some());
+        assert!(cache.get(&own("p2"), start).is_some());
+    }
+
+    #[test]
+    fn a_dislike_is_followed_on_the_pages_kept() {
+        let start = Instant::now();
+        let album = page_named("album", "fake:al1").expect("an album");
+        let track = TrackId::new(
+            azmusic_model::ProviderId::new("fake").expect("a provider id"),
+            "a",
+        )
+        .expect("a track id");
+        let mut cache = PageCache::default();
+        let liked = || vec![song("a", LikeStatus::Liked), song("b", LikeStatus::Liked)];
+        cache.keep(LIKED, page("Liked", liked()), start);
+        cache.keep(album.clone(), page("An album", liked()), start);
+        // A dislike of a liked song: it leaves the liked songs as a like
+        // taken back does, and shows as disliked everywhere else.
+        let asked_at = cache.epoch();
+        cache.rated(&track, LikeStatus::Disliked);
+        assert_eq!(cache.epoch(), asked_at, "nothing needs fetching");
+        let kept = cache.get(&LIKED, start).expect("kept");
+        assert_eq!(likes(&kept), [("b".to_owned(), LikeStatus::Liked)]);
+        let kept = cache.get(&album, start).expect("kept");
+        assert_eq!(
+            likes(&kept),
+            [
+                ("a".to_owned(), LikeStatus::Disliked),
+                ("b".to_owned(), LikeStatus::Liked)
+            ]
+        );
     }
 
     #[test]

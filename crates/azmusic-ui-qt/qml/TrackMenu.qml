@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // What can be done with a track on a row: queue it, start a radio from it,
-// go to its artist or album and, signed in, like it or put it in a
-// playlist.
+// go to its artist or album and, signed in, like or dislike it or put it
+// in a playlist, one there already or a new one.
 //
 // The list that owns the row does the queueing, so this only says what was
 // picked. Rating and playlists go straight to `Account`.
@@ -20,6 +20,7 @@ ThemedMenu {
     property string artistId: ""
     property string albumId: ""
     property bool liked: false
+    property bool disliked: false
 
     // The playlist the row is in, when it is one the user may take tracks
     // out of; empty otherwise.
@@ -32,14 +33,17 @@ ThemedMenu {
     signal radioRequested(int row)
     // `kind` and `id` are what `PageModel.open` takes.
     signal pageRequested(string kind, string id)
+    // Sent when the user asks for a new playlist to put the track in.
+    signal newPlaylistRequested(string trackId)
 
     // Opens the menu for a row of a list with the roles of `ItemRow`.
-    function openFor(row, trackId, artistId, albumId, liked) {
+    function openFor(row, trackId, artistId, albumId, liked, disliked) {
         menu.row = row;
         menu.trackId = trackId;
         menu.artistId = artistId;
         menu.albumId = albumId;
         menu.liked = liked;
+        menu.disliked = disliked;
         menu.popup();
     }
 
@@ -78,7 +82,12 @@ ThemedMenu {
 
     ThemedMenuItem {
         visible: menu.signedIn
-        enabled: Account.playlistNames.length > 0
+        text: menu.disliked ? qsTr("Remove dislike") : qsTr("Dislike")
+        onTriggered: Account.dislike(menu.trackId, !menu.disliked)
+    }
+
+    ThemedMenuItem {
+        visible: menu.signedIn
         text: qsTr("Add to playlist...")
         // The first menu closes as this is picked; the list of playlists
         // opens where it was.
@@ -95,6 +104,13 @@ ThemedMenu {
     property ThemedMenu playlistMenu: ThemedMenu {
         id: playlists
 
+        // Always there, so a track can be put in a playlist by somebody
+        // who has none yet. The playlists follow it.
+        ThemedMenuItem {
+            text: qsTr("New playlist...")
+            onTriggered: menu.newPlaylistRequested(menu.trackId)
+        }
+
         Instantiator {
             model: Account.playlistNames
 
@@ -106,7 +122,7 @@ ThemedMenu {
                 onTriggered: Account.addToPlaylist(Account.playlistIds[index], menu.trackId)
             }
 
-            onObjectAdded: (index, object) => playlists.insertAction(index, object)
+            onObjectAdded: (index, object) => playlists.insertAction(index + 1, object)
             onObjectRemoved: (index, object) => playlists.removeAction(object)
         }
     }

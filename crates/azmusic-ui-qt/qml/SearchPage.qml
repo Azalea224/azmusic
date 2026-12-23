@@ -15,6 +15,8 @@ Item {
     // asks for its artist or album: `kind` and `id` are what
     // `PageModel.open` takes.
     signal pageRequested(string kind, string id)
+    // Sent when a song's menu asks for a new playlist to put the song in.
+    signal newPlaylistRequested(string trackId)
 
     ColumnLayout {
         anchors.fill: parent
@@ -179,7 +181,7 @@ Item {
                     else
                         page.pageRequested(kind, pageId);
                 }
-                onMenuRequested: rowMenu.openFor(index, trackId, artistId, albumId, liked)
+                onMenuRequested: rowMenu.openFor(index, trackId, artistId, albumId, liked, disliked)
             }
 
             ScrollBar.vertical: ScrollBar {
@@ -209,5 +211,6 @@ Item {
         onEnqueueRequested: row => SearchModel.enqueue(row)
         onRadioRequested: row => SearchModel.startRadio(row)
         onPageRequested: (kind, id) => page.pageRequested(kind, id)
+        onNewPlaylistRequested: trackId => page.newPlaylistRequested(trackId)
     }
 }

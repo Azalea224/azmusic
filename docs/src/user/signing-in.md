@@ -39,7 +39,9 @@ Reading the cookies straight from a browser, without a file, is not built.
   another Secret Service), as an item named "azmusic: ytmusic". On a desktop
   with no keyring they are kept in a file only you can read,
   `~/.local/state/azmusic/secrets/`.
-- They are sent only to YouTube Music, when azmusic asks it for something.
+- They are sent only to YouTube Music, when azmusic asks it for something,
+  and to YouTube's own address for counting plays if you leave
+  [adding to your history](#your-history) switched on.
 - They are **not** given to yt-dlp, the program that finds each song's
   audio, unless you switch that on: see
   [fetching audio with your sign-in](#fetching-audio-with-your-sign-in).
@@ -108,10 +110,66 @@ until azmusic closes.
 - **Library** in the sidebar: your playlists, songs, albums, artists, liked
   songs and history.
 - A heart on every song and in the player bar, to like a song or take the
-  like back.
+  like back, and a thumb pointing down beside it to dislike one. On a row
+  the thumb shows when you point at the row, and stays while the song is
+  disliked; **Dislike** is in the song's menu too. Pressing the one that
+  is set takes the rating back, and a song is never both.
 - **Add to playlist...** in a song's menu, and **Remove from playlist** on
   the songs of a playlist you made.
+- [Making, renaming and deleting playlists](#your-playlists).
+- [Your history](#your-history): what you play in azmusic is added to it,
+  unless you switch that off.
 
-Not there yet: creating, renaming and deleting playlists, disliking, and
-telling the service what you played. Songs you play in azmusic do not
-appear in your YouTube Music history.
+> Disliking, making, renaming and deleting playlists, and adding to your
+> history were built in December 2026 from what the service's own web
+> page is known to send, and tested against a stand-in. **None of them
+> has been tried against a real account yet.** If one fails for you,
+> please say so in an issue, with the message azmusic showed.
+
+## Your playlists
+
+- **New playlist**, on the *Playlists* part of the library, asks for a
+  title, an optional description, and who may see it: only you (which is
+  what it starts as), anyone with the link, or anyone. **New
+  playlist...** at the top of a song's *Add to playlist...* list does the
+  same and puts the song in it.
+- **Rename** and **Delete** are on the page of a playlist you made. They
+  are not offered for anyone else's playlist, or for the lists the
+  service keeps for you, such as your liked songs.
+- Deleting asks first, by the playlist's name. It deletes the playlist
+  from your YouTube Music library, not just from azmusic, and cannot be
+  undone.
+
+A title may be up to 150 characters and may not contain `<` or `>`.
+
+The service's own lists take a while to catch up with a change. azmusic
+shows a new playlist, a new title and a deletion at once and keeps
+showing them for ten minutes, whatever the service's list says meanwhile.
+A new playlist's own page may still fail to open for the first few
+moments.
+
+## Your history
+
+**Settings → Playback → Add what I play to my YouTube Music history** is
+on unless you switch it off. While it is on and you are signed in,
+azmusic tells YouTube Music about each song when it starts playing, the
+way the service's own player does. The song then shows in your history,
+there and in azmusic's *History*, and counts towards what the service
+suggests to you.
+
+What that means:
+
+- For each song that starts, azmusic asks YouTube Music about the song
+  once, as you, and then requests the address the answer names for
+  counting the play, once, with your cookies. That address is on
+  `s.youtube.com`, `music.youtube.com` or `www.youtube.com`; azmusic
+  requests no other, and never writes the address to its log.
+- A song you skip past before it starts is not counted. Pausing,
+  resuming and seeking do not count it again. A song on repeat counts
+  each time it starts over.
+- Nothing is told while you are signed out, and nothing at all with the
+  switch off: no request of either kind is made.
+- If telling the service fails, the music goes on and nothing is shown;
+  the song is then missing from your history.
+- This is separate from *Fetch audio with my sign-in*: your cookies are
+  not given to yt-dlp for it.

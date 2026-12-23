@@ -23,8 +23,9 @@ TrackRow {
     required property string albumId
     // A track's own id; empty for anything else.
     required property string trackId
-    // Whether the signed-in user has liked the track.
+    // Whether the signed-in user has liked the track, or disliked it.
     required property bool liked
+    required property bool disliked
 
     artSource: row.art
     // Only a track has things to do besides opening it.
@@ -32,5 +33,7 @@ TrackRow {
     canLike: row.kind === "track" && Account.state === "in"
     isLiked: row.liked
     onLikeToggled: Account.rate(row.trackId, !row.liked)
+    isDisliked: row.disliked
+    onDislikeToggled: Account.dislike(row.trackId, !row.disliked)
     Accessible.name: row.kind === "track" ? qsTr("%1 by %2").arg(row.title).arg(row.artists) : qsTr("%1, %2").arg(row.title).arg(row.artists)
 }

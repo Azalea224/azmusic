@@ -422,6 +422,23 @@ Item {
                 text: Account.state === "in" ? qsTr("Gives your YouTube Music cookies to yt-dlp for each song. Needed for what only Premium members may hear, and when YouTube asks for proof that you are not a bot.") : qsTr("Gives your YouTube Music cookies to yt-dlp for each song, once you are signed in. Needed for what only Premium members may hear, and when YouTube asks for proof that you are not a bot.")
             }
 
+            ThemedSwitch {
+                id: reportPlays
+
+                Layout.fillWidth: true
+                leftPadding: 0
+                text: qsTr("Add what I play to my YouTube Music history")
+                onToggled: Preferences.chooseReportPlays(checked)
+
+                Binding {
+                    reportPlays.checked: Preferences.reportPlays
+                }
+            }
+
+            Hint {
+                text: Account.state === "in" ? qsTr("Tells YouTube Music about each song as it starts playing here, as its own player does, so the song shows in your history and counts towards what the service suggests. Switched off, YouTube Music is told nothing about what you play.") : qsTr("Once you are signed in, tells YouTube Music about each song as it starts playing here, as its own player does, so the song shows in your history and counts towards what the service suggests. Switched off, or signed out, YouTube Music is told nothing about what you play.")
+            }
+
             // Showing the song on Discord. The switches go to the core by
             // way of `Preferences`, and the last line is how the part of
             // azmusic that talks to Discord says it stands.
