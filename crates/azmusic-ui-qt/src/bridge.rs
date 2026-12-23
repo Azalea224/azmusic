@@ -137,7 +137,11 @@ impl cxx_qt::Initialize for qobject::AppInfo {
         context.runtime.spawn(async move {
             loop {
                 let queued = match events.recv().await {
-                    Ok(Event::ShowWindowRequested) => qt_thread.queue(|app| app.show_requested()),
+                    Ok(Event::ShowWindowRequested(token)) => qt_thread.queue(move |app| {
+                        // The signal's handlers run before it returns, and
+                        // they are what shows the window.
+                        crate::activation::with_token(token.as_ref(), || app.show_requested());
+                    }),
                     Ok(Event::ToggleWindowRequested) => {
                         qt_thread.queue(|app| app.toggle_requested())
                     }

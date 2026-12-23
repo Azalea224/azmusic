@@ -364,6 +364,26 @@ Item {
                 text: qsTr("This desktop is showing no tray at the moment, so the window always opens and closing it quits.")
             }
 
+            ThemedSwitch {
+                id: launchAtLogin
+
+                Layout.fillWidth: true
+                leftPadding: 0
+                text: qsTr("Launch at login")
+                onToggled: Preferences.chooseLaunchAtLogin(checked)
+
+                // The setting goes back by itself when the desktop's
+                // autostart entry could not be written or removed.
+                Binding {
+                    launchAtLogin.checked: Preferences.launchAtLogin
+                }
+            }
+
+            Hint {
+                visible: Preferences.loginNeedsHelper
+                text: qsTr("If azmusic does not start when you log in: this desktop may not start applications by itself, and then needs a helper that runs autostart entries, such as uwsm or dex.")
+            }
+
             Heading {
                 text: qsTr("Playback")
             }

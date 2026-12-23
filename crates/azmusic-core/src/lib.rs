@@ -15,6 +15,7 @@
 //! No client reaches past this API into a provider or the audio engine, which
 //! is what lets services, front ends and integrations change independently.
 
+mod activation;
 mod app;
 mod extras;
 mod persist;
@@ -22,6 +23,7 @@ mod queue;
 pub mod settings;
 mod streams;
 
+pub use activation::ActivationToken;
 pub use app::{App, Command, CoreError, Event, PageRef, PlayerSnapshot, PlayerStatus};
 // What clients of the App need to name about accounts and the library,
 // so they depend on the core alone.

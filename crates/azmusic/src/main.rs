@@ -11,8 +11,9 @@ use std::time::Duration;
 
 use azmusic_audio::{AudioEngine, MpvEngine, MpvOptions, NullEngine};
 use azmusic_core::{App, Event, SettingsFile};
+use azmusic_integrations::autostart::{self, AutostartOptions};
 use azmusic_integrations::mpris::{self, MprisOptions};
-use azmusic_integrations::single_instance::{self, Activation, Claim};
+use azmusic_integrations::single_instance::{self, Activation, Claim, Launch};
 use azmusic_integrations::tray::{self, TrayOptions};
 use azmusic_integrations::updater;
 use azmusic_plugin_host::{PluginDirs, PluginHost};
@@ -103,7 +104,11 @@ fn main() -> ExitCode {
         None
     } else {
         let activation = Activation::from_args(&args);
-        match runtime.block_on(single_instance::claim(azmusic_ui_qt::APP_ID, &activation)) {
+        // What the launcher gave this launch, which is what lets the
+        // running azmusic bring its window to the front.
+        let launch = Launch::from_env();
+        let claim = single_instance::claim(azmusic_ui_qt::APP_ID, &activation, &launch);
+        match runtime.block_on(claim) {
             Ok(Claim::HandedOver) => {
                 tracing::info!("azmusic is already running; handed over to it");
                 return ExitCode::SUCCESS;
@@ -158,6 +163,16 @@ fn main() -> ExitCode {
     if let Some(primary) = primary {
         runtime.spawn(primary.run(app.clone()));
     }
+    if keeps_login_entry(demo, new_instance) {
+        runtime.spawn(autostart::run(
+            app.clone(),
+            AutostartOptions {
+                app_id: azmusic_ui_qt::APP_ID.into(),
+                name: "azmusic".into(),
+                wm_class: "azmusic".into(),
+            },
+        ));
+    }
 
     // Plugins: found, told to the core, and the ones switched on run.
     let plugin_dirs = plugin_dirs();
@@ -211,6 +226,19 @@ fn main() -> ExitCode {
         return ExitCode::FAILURE;
     }
     ExitCode::from(u8::try_from(code).unwrap_or(1))
+}
+
+/// Whether this run keeps the desktop's autostart entry in step with the
+/// *Launch at login* setting.
+///
+/// Only the azmusic the user means to have at login does. `--demo` is
+/// for trying the interface, most often a build from the source tree,
+/// and would point the entry at that build; an extra instance, which the
+/// start-up check is too, runs beside the real one and leaves the
+/// desktop to it. In both the switch still changes the setting, which
+/// the next ordinary start acts on.
+fn keeps_login_entry(demo: bool, new_instance: bool) -> bool {
+    !demo && !new_instance
 }
 
 /// Whether a restart was among what the core sent while the window was
@@ -379,4 +407,19 @@ fn init_logging() {
         .with_env_filter(filter)
         .with_writer(std::io::stderr)
         .init();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_an_ordinary_run_keeps_the_login_entry() {
+        assert!(keeps_login_entry(false, false));
+        // `--demo`, `--new-instance` (and so the start-up check), and
+        // the two together.
+        assert!(!keeps_login_entry(true, false));
+        assert!(!keeps_login_entry(false, true));
+        assert!(!keeps_login_entry(true, true));
+    }
 }

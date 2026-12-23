@@ -126,7 +126,7 @@ impl View {
     fn menu(&self, title: &str) -> Vec<Option<(String, bool, Command)>> {
         let toggle = if self.playing { "Pause" } else { "Play" };
         vec![
-            Some((format!("Show {title}"), true, Command::ShowWindow)),
+            Some((format!("Show {title}"), true, Command::ShowWindow(None))),
             None,
             Some((toggle.to_owned(), self.has_queue, Command::TogglePlayPause)),
             Some(("Next".to_owned(), self.has_queue, Command::Next)),
@@ -392,7 +392,7 @@ mod tests {
         assert_eq!(
             commands,
             [
-                Command::ShowWindow,
+                Command::ShowWindow(None),
                 Command::TogglePlayPause,
                 Command::Next,
                 Command::Previous,

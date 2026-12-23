@@ -47,6 +47,13 @@ request and check the result.
   autoplay on, and the music carries on.
 - A second launch with a `https://music.youtube.com/watch?v=` link plays
   that song in the running window.
+- On a Wayland session, with azmusic running behind another window or on
+  another workspace, starting it again from the application menu brings
+  its window to the front (the launcher's activation token is passed
+  on). From a terminal it may only be marked as wanting attention.
+- *Launch at login* on: `~/.config/autostart/io.github.azalea224.azmusic.desktop`
+  appears and names the program that is running; after logging out and
+  in azmusic is running. Off: the file is gone.
 - Sign-in still works with fresh cookies.
 - A theme file edited on disk restyles the running app.
 - The lyrics plugin shows synced lyrics.

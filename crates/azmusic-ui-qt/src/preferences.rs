@@ -14,6 +14,7 @@ use std::pin::Pin;
 
 use azmusic_core::settings::legacy;
 use azmusic_core::{Command, Event, Settings, SettingsFile};
+use azmusic_integrations::autostart;
 use cxx_qt::{CxxQtType, Threading};
 use cxx_qt_lib::{QList, QString, QStringList};
 use tokio::sync::broadcast::error::RecvError;
@@ -43,12 +44,15 @@ pub mod qobject {
         /// whether the settings of the application this one replaces are
         /// there to import; after an import `imported` is set and
         /// `importNotes` lists what did not carry over, or `importError`
-        /// says why it failed.
+        /// says why it failed. `loginNeedsHelper` says that this desktop
+        /// is not one known to start applications at login by itself.
         #[qobject]
         #[qml_element = "Preferences"]
         #[qml_singleton]
         #[qproperty(bool, start_minimized, cxx_name = "startMinimized")]
         #[qproperty(bool, close_to_tray, cxx_name = "closeToTray")]
+        #[qproperty(bool, launch_at_login, cxx_name = "launchAtLogin")]
+        #[qproperty(bool, login_needs_helper, cxx_name = "loginNeedsHelper")]
         #[qproperty(bool, autoplay)]
         #[qproperty(bool, signed_in_streams, cxx_name = "signedInStreams")]
         #[qproperty(QString, settings_file, cxx_name = "settingsFile")]
@@ -68,6 +72,13 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "chooseCloseToTray"]
         fn choose_close_to_tray(self: Pin<&mut Preferences>, on: bool);
+
+        /// Whether the desktop starts azmusic when the user logs in. The
+        /// task that keeps the desktop's autostart entry acts on it, and
+        /// puts it back if it cannot.
+        #[qinvokable]
+        #[cxx_name = "chooseLaunchAtLogin"]
+        fn choose_launch_at_login(self: Pin<&mut Preferences>, on: bool);
 
         /// Whether the queue carries on with similar music when it ends.
         #[qinvokable]
@@ -95,6 +106,8 @@ pub mod qobject {
 pub struct PreferencesRust {
     start_minimized: bool,
     close_to_tray: bool,
+    launch_at_login: bool,
+    login_needs_helper: bool,
     autoplay: bool,
     signed_in_streams: bool,
     settings_file: QString,
@@ -133,6 +146,9 @@ impl cxx_qt::Initialize for qobject::Preferences {
             self.as_mut().rust_mut().old_settings = old;
             self.as_mut().set_old_settings_found(found);
         }
+        let desktop = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
+        self.as_mut()
+            .set_login_needs_helper(!autostart::desktop_starts_entries(&desktop));
         self.as_mut().show(&context.app.settings());
 
         let qt_thread = self.qt_thread();
@@ -163,6 +179,8 @@ impl qobject::Preferences {
             .set_start_minimized(settings.general.start_minimized);
         self.as_mut()
             .set_close_to_tray(settings.general.minimize_to_tray);
+        self.as_mut()
+            .set_launch_at_login(settings.general.launch_at_login);
         self.as_mut().set_autoplay(settings.playback.autoplay);
         self.as_mut()
             .set_signed_in_streams(settings.playback.signed_in_streams);
@@ -190,6 +208,15 @@ impl qobject::Preferences {
         if let Some(context) = context::get() {
             let mut general = context.app.settings().general;
             general.minimize_to_tray = on;
+            Self::send(context, Command::SetGeneral(general));
+        }
+    }
+
+    /// See the bridge declaration.
+    pub fn choose_launch_at_login(self: Pin<&mut Self>, on: bool) {
+        if let Some(context) = context::get() {
+            let mut general = context.app.settings().general;
+            general.launch_at_login = on;
             Self::send(context, Command::SetGeneral(general));
         }
     }
