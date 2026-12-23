@@ -40,9 +40,53 @@ GridLayout {
     // How many controls are being pressed.
     property int held: 0
 
+    // The control the keyboard is on, as its plugin and its own id, and
+    // whether the controls are being built afresh at this moment. A
+    // plugin that counts down renders again and again, and the keyboard
+    // would otherwise be on nothing a moment after Tab reached a button:
+    // the control built in the place of the one that had the keyboard
+    // takes it. Where the plugin has no such control any more, as when
+    // "15 minutes" gives way to "Cancel", its first control does.
+    property string keyboardOn: ""
+    property bool building: false
+    property bool taken: false
+    property Item standIn: null
+
     function catchUp() {
-        if (root.held === 0 && root.shown !== root.json)
+        if (root.held === 0 && root.shown !== root.json) {
+            root.building = true;
+            root.taken = false;
+            root.standIn = null;
             root.shown = root.json;
+            root.building = false;
+            if (root.keyboardOn !== "" && !root.taken) {
+                if (root.standIn)
+                    root.standIn.forceActiveFocus(Qt.TabFocusReason);
+                else
+                    root.keyboardOn = "";
+            }
+            root.standIn = null;
+        }
+    }
+
+    // Called by each control as it is built.
+    function built(key, control) {
+        if (root.keyboardOn === "")
+            return;
+        if (key === root.keyboardOn) {
+            root.taken = true;
+            control.forceActiveFocus(Qt.TabFocusReason);
+        } else if (!root.standIn && key.split("\n")[0] === root.keyboardOn.split("\n")[0]) {
+            root.standIn = control;
+        }
+    }
+
+    // Called by each control as the keyboard comes to it and leaves it.
+    function noteFocus(key, has) {
+        if (has)
+            root.keyboardOn = key;
+        else if (!root.building && root.keyboardOn === key)
+            root.keyboardOn = "";
     }
 
     onJsonChanged: root.catchUp()
@@ -103,6 +147,9 @@ GridLayout {
 
                     readonly property string kind: slot.modelData.kind ?? ""
 
+                    // What `keyboardOn` knows this widget by.
+                    readonly property string key: entry.plugin + "\n" + (slot.modelData.id ?? "")
+
                     Layout.fillWidth: !root.inRow
                     visible: slot.status === Loader.Ready
                     sourceComponent: slot.kind === "text" ? words : slot.kind === "button" ? push : slot.kind === "toggle" ? flip : slot.kind === "slider" ? slide : slot.kind === "lines" && !root.withoutLines ? lines : null
@@ -123,9 +170,13 @@ GridLayout {
                         id: push
 
                         PageButton {
+                            id: pushed
+
                             text: slot.modelData.label ?? ""
                             onClicked: Plugins.act(entry.plugin, slot.modelData.id ?? "", "")
                             onPressedChanged: root.held += pressed ? 1 : -1
+                            onActiveFocusChanged: root.noteFocus(slot.key, activeFocus)
+                            Component.onCompleted: root.built(slot.key, pushed)
                             Component.onDestruction: {
                                 if (pressed)
                                     root.held -= 1;
@@ -137,11 +188,15 @@ GridLayout {
                         id: flip
 
                         ThemedSwitch {
+                            id: flipped
+
                             leftPadding: 0
                             text: slot.modelData.label ?? ""
                             checked: slot.modelData.on === true
                             onToggled: Plugins.act(entry.plugin, slot.modelData.id ?? "", checked ? "true" : "false")
                             onPressedChanged: root.held += pressed ? 1 : -1
+                            onActiveFocusChanged: root.noteFocus(slot.key, activeFocus)
+                            Component.onCompleted: root.built(slot.key, flipped)
                             Component.onDestruction: {
                                 if (pressed)
                                     root.held -= 1;
@@ -163,12 +218,16 @@ GridLayout {
                             }
 
                             ThemedSlider {
+                                id: slid
+
                                 Layout.fillWidth: true
                                 Layout.preferredWidth: Theme.baseSize * 10
                                 from: slot.modelData.min ?? 0
                                 to: slot.modelData.max ?? 1
                                 value: slot.modelData.value ?? 0
                                 Accessible.name: slot.modelData.label ?? ""
+                                onActiveFocusChanged: root.noteFocus(slot.key, activeFocus)
+                                Component.onCompleted: root.built(slot.key, slid)
                                 // One answer when the user lets go, not
                                 // one for every step on the way.
                                 onPressedChanged: {

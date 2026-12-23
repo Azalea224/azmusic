@@ -24,6 +24,8 @@ fn main() {
         "qml/SearchPage.qml",
         "qml/SectionHeading.qml",
         "qml/SettingsPage.qml",
+        "qml/ShortcutList.qml",
+        "qml/Shortcuts.qml",
         "qml/Sidebar.qml",
         "qml/SignInDialog.qml",
         "qml/SpeedMenu.qml",

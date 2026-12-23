@@ -33,14 +33,16 @@ ThemedMenu {
     // `kind` and `id` are what `PageModel.open` takes.
     signal pageRequested(string kind, string id)
 
-    // Opens the menu for a row of a list with the roles of `ItemRow`.
-    function openFor(row, trackId, artistId, albumId, liked) {
+    // Opens the menu for a row of a list with the roles of `ItemRow`: at
+    // the pointer, or by `anchor`, the row, when it was asked for from
+    // the keyboard.
+    function openFor(row, trackId, artistId, albumId, liked, anchor) {
         menu.row = row;
         menu.trackId = trackId;
         menu.artistId = artistId;
         menu.albumId = albumId;
         menu.liked = liked;
-        menu.popup();
+        menu.popupFor(anchor);
     }
 
     ThemedMenuItem {
@@ -70,23 +72,35 @@ ThemedMenu {
         onTriggered: menu.pageRequested("album", menu.albumId)
     }
 
+    // An entry that is not shown is switched off as well: the arrow keys
+    // pass over an entry that is off, and would stop on one that is only
+    // out of sight.
     ThemedMenuItem {
         visible: menu.signedIn
+        enabled: menu.signedIn
         text: menu.liked ? qsTr("Remove from liked songs") : qsTr("Like")
         onTriggered: Account.rate(menu.trackId, !menu.liked)
     }
 
     ThemedMenuItem {
         visible: menu.signedIn
-        enabled: Account.playlistNames.length > 0
+        enabled: menu.signedIn && Account.playlistNames.length > 0
         text: qsTr("Add to playlist...")
         // The first menu closes as this is picked; the list of playlists
         // opens where it was.
-        onTriggered: playlists.popup()
+        onTriggered: {
+            if (menu.byKey) {
+                playlists.popup(menu.parent, menu.x, menu.y);
+                playlists.currentIndex = 0;
+            } else {
+                playlists.popup();
+            }
+        }
     }
 
     ThemedMenuItem {
         visible: menu.signedIn && menu.playlistId.length > 0
+        enabled: menu.signedIn && menu.playlistId.length > 0
         text: qsTr("Remove from playlist")
         onTriggered: Account.removeFromPlaylist(menu.playlistId, menu.trackId)
     }

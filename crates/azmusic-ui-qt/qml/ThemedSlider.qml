@@ -34,5 +34,17 @@ Slider {
         radius: width / 2
         color: Theme.text
         visible: slider.enabled && (slider.hovered || slider.pressed || slider.visualFocus)
+
+        // A ring round the handle while the keyboard is on the slider.
+        Rectangle {
+            anchors.centerIn: parent
+            visible: slider.visualFocus
+            width: parent.width + Theme.spacing
+            height: width
+            radius: width / 2
+            color: "transparent"
+            border.width: 2
+            border.color: Theme.text
+        }
     }
 }

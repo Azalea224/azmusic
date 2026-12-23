@@ -48,6 +48,12 @@ The **⋯** button on a song (or a right click) opens its menu: *Play next*,
 it. The queue button at the right of the player bar opens the queue, where
 a song's menu jumps to it, moves it up or down, or removes it.
 
+To put a song somewhere else in the queue, drag it there with the mouse: a
+line shows where it will land, and holding it near the top or the bottom
+edge scrolls the list. A click without dragging still jumps to the song.
+From the keyboard, Alt+Up and Alt+Down move the song the keyboard is on,
+and Delete takes it out.
+
 The shuffle button in the player bar mixes the songs that follow the one
 playing. Switching it off puts them back in their order.
 
@@ -74,6 +80,56 @@ does not, add a rule for the window in its configuration.
 Songs follow each other without a gap where they have the same audio
 format, as the songs of one album usually do: azmusic hands the next
 song to the player before the current one ends.
+
+## Keyboard
+
+Everything in the window can be reached without a mouse. Tab and Shift+Tab
+go from one control to the next: the sidebar, then the page, then the
+player bar. A list is one stop, and inside it the arrow keys, Home, End,
+Page Up and Page Down move from row to row. What has the keyboard is drawn
+with a ring round it.
+
+These keys work anywhere in the window. While you type in a field (the
+search box, the volume, a colour) they are left alone, so a space typed
+there is a space.
+
+| Key | What it does |
+|---|---|
+| Space | Play or pause |
+| Ctrl+Right, Ctrl+Left | Next song, previous song |
+| Shift+Right, Shift+Left | Forward or back five seconds |
+| Ctrl+Up, Ctrl+Down | Volume up or down, 5% a press |
+| Ctrl+F or / | Search: opens the page with the field ready to type in |
+| Ctrl+1 to Ctrl+5 | Home, Explore, Search, Library, Queue |
+| Ctrl+, or Ctrl+Shift+S | Settings |
+| Alt+Left | Back |
+| F5 | Fetch the page again |
+| Escape | Close a menu or a dialog; put the lyrics or the queue away |
+| Ctrl+M | The mini player, and back |
+| Ctrl+Q | Quit, even where closing the window only hides it |
+| Ctrl+Shift+D | The log and diagnostics page |
+
+In a list:
+
+| Key | What it does |
+|---|---|
+| Enter | Play the song, or open the album, artist or playlist |
+| Menu or Shift+F10 | Open the row's menu; arrows and Enter choose, Escape closes |
+| Alt+Up, Alt+Down | In the queue: move the song up or down |
+| Delete | In the queue: take the song out |
+
+On the search page Enter searches and Down goes from the field to what was
+found; Up from the first result goes back to the field. Enter presses the
+button or flips the switch the keyboard is on, and so does Space once you
+have gone to it with Tab; anywhere else Space is play and pause. On a
+slider the arrow keys move it: the seek bar by five seconds, the volume by
+1%. In the settings Page Up and Page Down move the page. The mini player
+has the playing keys, Ctrl+M and Ctrl+Q.
+
+These are keys of the window, not of the desktop: they do nothing while
+another application has the keyboard. Your keyboard's media keys work
+everywhere, through the desktop. The list is also at the end of
+*Settings*.
 
 ## Plugins
 
@@ -147,6 +203,7 @@ and the compositor may only mark the window as wanting attention.
   [below](#the-log-and-diagnostics-page).
 - **Import** of the old Electron app's settings, when they are on the
   computer: see [coming from the Electron app](migrating.md).
+- **Keyboard**: the list of [keys](#keyboard).
 
 Everything is saved as you change it, in `~/.config/azmusic/settings.toml`
 (or under `XDG_CONFIG_HOME`), together with the volume and the speed.

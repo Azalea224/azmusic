@@ -16,6 +16,8 @@ Switch {
 
     spacing: Theme.spacing
     opacity: control.enabled ? 1 : 0.5
+    Keys.onReturnPressed: control.click()
+    Keys.onEnterPressed: control.click()
 
     indicator: Rectangle {
         x: control.leftPadding

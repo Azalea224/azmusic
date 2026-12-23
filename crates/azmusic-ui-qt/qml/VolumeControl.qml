@@ -104,10 +104,14 @@ RowLayout {
         Accessible.name: qsTr("Volume")
         onMoved: Player.changeVolumePercent(slider.value * 100)
 
-        // Follow the player, except while the user is dragging.
+        // Follow the player, except while the user is dragging. An
+        // arrow key counts as a press too, and the slider must then be
+        // left where it is, not put back where it was before this took
+        // hold of it, which is at nothing.
         Binding {
             slider.value: Player.volumePercent / 100
             when: !slider.pressed
+            restoreMode: Binding.RestoreNone
         }
     }
 

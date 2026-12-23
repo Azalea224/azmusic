@@ -26,6 +26,8 @@ AbstractButton {
     implicitWidth: Theme.baseSize * (button.primary ? 3 : 2.6)
     implicitHeight: implicitWidth
     opacity: button.enabled ? 1 : 0.5
+    Keys.onReturnPressed: button.click()
+    Keys.onEnterPressed: button.click()
 
     background: Rectangle {
         radius: width / 2
