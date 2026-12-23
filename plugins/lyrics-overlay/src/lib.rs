@@ -1,11 +1,17 @@
 // SPDX-FileCopyrightText: 2026 Azalea224 and azmusic contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The lyrics overlay: looks the playing track up on LRCLIB and shows its
-//! lyrics over the page, with the line being sung picked out.
+//! The lyrics overlay: looks for the playing track's lyrics and shows them
+//! over the page, with the line being sung picked out when the lyrics say
+//! when each line is sung.
+//!
+//! Three places are asked, in this order, until one has lyrics: NetEase
+//! Cloud Music, which has the most songs with timed lines; LRCLIB; and the
+//! music service the track is played from, whose lyrics mostly come
+//! without times.
 //!
 //! A switch in the player bar shows and hides the overlay. While it is
-//! hidden nothing is asked of LRCLIB, so the service only hears about the
+//! hidden nothing is asked of anybody, so the sources only hear about the
 //! tracks whose lyrics were wanted. A track is asked about once, when it
 //! has started (not while it is being fetched, so skipping through a
 //! queue asks nothing), and the answer is kept until azmusic closes,
@@ -13,11 +19,15 @@
 
 mod lrc;
 mod lrclib;
+mod netease;
 
+use std::time::{Duration, Instant};
+
+use azmusic_plugin_sdk::lyrics::{self, LyricsError};
 use azmusic_plugin_sdk::{PlayerState, PlayerStatus, Plugin, debug, export, http, player, storage};
 use azmusic_plugin_sdk::{ui, warn};
 
-use lrclib::{Lyrics, Wanted};
+use lrc::Line;
 
 /// LRCLIB asks clients to say who they are.
 const CLIENT: &str = concat!(
@@ -25,7 +35,10 @@ const CLIENT: &str = concat!(
     env!("CARGO_PKG_VERSION"),
     " (https://github.com/Azalea224/azmusic)"
 );
-const ATTRIBUTION: &str = "Lyrics from LRCLIB";
+/// The places lyrics come from, as they are named to the user.
+const NETEASE: &str = "NetEase Cloud Music";
+const LRCLIB: &str = "LRCLIB";
+const SERVICE: &str = "the music service";
 /// How many tracks' answers are kept.
 const KEPT: usize = 64;
 /// How far ahead of the last position heard a line counts as being sung.
@@ -33,15 +46,51 @@ const KEPT: usize = 64;
 /// shown as it is reached would be up to half a second late; shown this
 /// much early, it is never more than a quarter of a second out.
 const LEAD_MS: u64 = 250;
+/// How long may have gone by for another place still to be asked. A
+/// request is given up after ten seconds and a place is asked twice at
+/// most, so looking for one track's lyrics ends within forty seconds
+/// whatever happens, and azmusic switches off a plugin that keeps it
+/// waiting for sixty.
+const PATIENCE: Duration = Duration::from_secs(20);
+
+/// The track to find lyrics for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Wanted {
+    pub(crate) title: String,
+    /// Everybody the track is credited to, the first named first.
+    pub(crate) artists: Vec<String>,
+    pub(crate) album: Option<String>,
+    pub(crate) duration_s: Option<u64>,
+}
+
+impl Wanted {
+    /// The first artist, if the track names one.
+    pub(crate) fn artist(&self) -> Option<&str> {
+        self.artists.first().map(String::as_str)
+    }
+}
+
+/// Lyrics for a track.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Lyrics {
+    /// Lines with the time each is sung at.
+    Synced(Vec<Line>),
+    /// Lines without times.
+    Plain(Vec<String>),
+    /// The track is known to have no words.
+    Instrumental,
+}
 
 /// What asking about a track came to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Answer {
-    Found(Lyrics),
-    /// LRCLIB has nothing for the track.
+    /// Lyrics, and the line that says where they come from.
+    Found(Lyrics, String),
+    /// Every place was asked and none has anything for the track.
     Nothing,
-    /// LRCLIB could not be asked. Not asked again unless the user says so.
-    Failed,
+    /// Nothing was found, and these places could not be asked. Not asked
+    /// again unless the user says so.
+    Unreached(Vec<&'static str>),
 }
 
 /// What the overlay shows, so that a position report that changes nothing
@@ -80,7 +129,7 @@ impl Plugin for LyricsOverlay {
         self.track = state.track.as_ref().map(|track| {
             let wanted = Wanted {
                 title: track.title.clone(),
-                artist: track.artists.first().map(|artist| artist.name.clone()),
+                artists: track.artists.iter().map(|a| a.name.clone()).collect(),
                 album: track.album.clone(),
                 duration_s: track
                     .duration_ms
@@ -108,7 +157,8 @@ impl Plugin for LyricsOverlay {
                 self.show();
             }
             "retry" => {
-                self.answers.retain(|(_, answer)| *answer != Answer::Failed);
+                self.answers
+                    .retain(|(_, answer)| !matches!(answer, Answer::Unreached(_)));
                 self.drawn = None;
                 self.show();
             }
@@ -123,8 +173,8 @@ impl LyricsOverlay {
         ui::render(ui::Slot::PlayerBar, vec![switch]);
     }
 
-    /// Brings the overlay up to date, asking LRCLIB if the current track
-    /// has started and has not been asked about.
+    /// Brings the overlay up to date, looking for the current track's
+    /// lyrics if it has started and has not been asked about.
     fn show(&mut self) {
         let Some((id, wanted)) = self.track.clone().filter(|_| self.visible) else {
             self.draw(Drawn::Nothing, Vec::new());
@@ -141,7 +191,10 @@ impl LyricsOverlay {
                 vec![ui::text("Looking for lyrics…")],
             );
             self.drawn = None;
-            let answer = ask(&wanted);
+            let Some(answer) = ask(&id, &wanted) else {
+                // The player has moved on meanwhile, and says so next.
+                return;
+            };
             if self.answers.len() >= KEPT {
                 self.answers.remove(0);
             }
@@ -151,7 +204,7 @@ impl LyricsOverlay {
             return;
         };
         let line = match answer {
-            Answer::Found(Lyrics::Synced(lines)) => {
+            Answer::Found(Lyrics::Synced(lines), _) => {
                 lrc::line_at(lines, self.position_ms.saturating_add(LEAD_MS))
             }
             _ => None,
@@ -162,19 +215,24 @@ impl LyricsOverlay {
             return;
         }
         let widgets = match answer {
-            Answer::Found(Lyrics::Synced(lines)) => {
+            Answer::Found(Lyrics::Synced(lines), source) => {
                 let items = lines.iter().map(|line| shown(&line.text)).collect();
-                vec![ui::lines(items, line), ui::text(ATTRIBUTION)]
+                vec![ui::lines(items, line), ui::text(source)]
             }
-            Answer::Found(Lyrics::Plain(lines)) => {
-                vec![ui::lines(lines.clone(), None), ui::text(ATTRIBUTION)]
+            // Nothing says when these are sung, so nothing is picked out
+            // and the listener scrolls.
+            Answer::Found(Lyrics::Plain(lines), source) => {
+                vec![ui::lines(lines.clone(), None), ui::text(source)]
             }
-            Answer::Found(Lyrics::Instrumental) => {
-                vec![ui::text("This track has no words"), ui::text(ATTRIBUTION)]
+            Answer::Found(Lyrics::Instrumental, source) => {
+                vec![ui::text("This track has no words"), ui::text(source)]
             }
-            Answer::Nothing => vec![ui::text("No lyrics on LRCLIB for this track")],
-            Answer::Failed => vec![
-                ui::text("LRCLIB could not be reached"),
+            Answer::Nothing => vec![ui::text("No lyrics found for this track")],
+            Answer::Unreached(places) => vec![
+                ui::text(format!(
+                    "No lyrics found. {} could not be reached.",
+                    listed(places)
+                )),
                 ui::button("retry", "Try again"),
             ],
         };
@@ -204,33 +262,219 @@ fn shown(text: &str) -> String {
     }
 }
 
-/// Asks LRCLIB about a track: first for the one record that matches it,
-/// then, if there is none, for a list of likely ones. Two requests at most.
-fn ask(wanted: &Wanted) -> Answer {
+/// Names as a sentence opens with them: "A", "A and B", "A, B and C".
+fn listed(names: &[&str]) -> String {
+    let text = match names {
+        [] => String::new(),
+        [one] => (*one).to_owned(),
+        [most @ .., last] => format!("{} and {last}", most.join(", ")),
+    };
+    let mut letters = text.chars();
+    match letters.next() {
+        Some(first) => first.to_uppercase().chain(letters).collect(),
+        None => text,
+    }
+}
+
+/// The line under lyrics that says where they come from.
+fn from(place: &str) -> String {
+    format!("Lyrics from {place}")
+}
+
+/// A place that could not be asked, or did not answer as it should.
+struct Unreached;
+
+/// Looks for a track's lyrics: at NetEase, then at LRCLIB, then in what
+/// the music service itself has. The first to have any is the answer.
+/// `None` if the track stopped being the loaded one meanwhile, when there
+/// is nothing worth keeping.
+///
+/// A place that cannot be reached is passed over. The service's own
+/// lyrics come last because asking for them is a request to the service,
+/// which is better left alone when somebody else has the words, and
+/// because they mostly come without times.
+fn ask(id: &str, wanted: &Wanted) -> Option<Answer> {
+    let began = Instant::now();
+    let mut unreached = Vec::new();
+
+    match ask_netease(wanted) {
+        Ok(Some(lyrics)) => return Some(Answer::Found(lyrics, from(NETEASE))),
+        Ok(None) => {}
+        Err(Unreached) => unreached.push(NETEASE),
+    }
+
+    if began.elapsed() > PATIENCE {
+        unreached.push(LRCLIB);
+    } else {
+        match ask_lrclib(wanted) {
+            Ok(Some(lyrics)) => return Some(Answer::Found(lyrics, from(LRCLIB))),
+            Ok(None) => {}
+            Err(Unreached) => unreached.push(LRCLIB),
+        }
+    }
+
+    if began.elapsed() > PATIENCE {
+        unreached.push(SERVICE);
+    } else {
+        match lyrics::service(id) {
+            Ok(Some(found)) => {
+                if let Some(lyrics) = of_service(&found) {
+                    // The service's own line about the source is shown
+                    // as it gave it.
+                    return Some(Answer::Found(lyrics, found.source));
+                }
+            }
+            Ok(None) => {}
+            Err(lyrics::Error(LyricsError::NotCurrent)) => return None,
+            Err(error) => {
+                warn!("the music service gave no lyrics: {error}");
+                unreached.push(SERVICE);
+            }
+        }
+    }
+
+    Some(if unreached.is_empty() {
+        Answer::Nothing
+    } else {
+        Answer::Unreached(unreached)
+    })
+}
+
+/// Asks NetEase: a search for the song, and the lyrics of the one that
+/// matches the track if one does. Two requests at most, and none for a
+/// track there is too little known of to match.
+fn ask_netease(wanted: &Wanted) -> Result<Option<Lyrics>, Unreached> {
+    let Some(url) = netease::search_url(wanted) else {
+        return Ok(None);
+    };
+    let found = http::get_text(&url, &netease::HEADERS).map_err(|error| {
+        warn!("NetEase did not answer the search: {error}");
+        Unreached
+    })?;
+    let song = match netease::read_search(&found, wanted) {
+        Ok(Some(song)) => song,
+        Ok(None) => {
+            debug!("NetEase has no song that matches the track");
+            return Ok(None);
+        }
+        Err(netease::Unreadable) => {
+            warn!("NetEase's answer to the search could not be read");
+            return Err(Unreached);
+        }
+    };
+    let found = http::get_text(&netease::lyric_url(song), &netease::HEADERS).map_err(|error| {
+        warn!("NetEase did not give the lyrics: {error}");
+        Unreached
+    })?;
+    netease::read_lyric(&found).map_err(|netease::Unreadable| {
+        warn!("NetEase's lyrics could not be read");
+        Unreached
+    })
+}
+
+/// Asks LRCLIB: first for the one record that matches the track, then, if
+/// there is none, for a list of likely ones. Two requests at most.
+fn ask_lrclib(wanted: &Wanted) -> Result<Option<Lyrics>, Unreached> {
     let headers = [("User-Agent", CLIENT), ("Lrclib-Client", CLIENT)];
     if let Some(url) = lrclib::get_url(wanted) {
         match http::get_text(&url, &headers) {
             Ok(json) => {
                 if let Some(lyrics) = lrclib::read_record(&json) {
-                    return Answer::Found(lyrics);
+                    return Ok(Some(lyrics));
                 }
             }
             Err(http::Error::Status(404)) => debug!("no exact match, searching"),
             Err(error) => {
                 warn!("LRCLIB did not answer: {error}");
-                return Answer::Failed;
+                return Err(Unreached);
             }
         }
     }
     match http::get_text(&lrclib::search_url(wanted), &headers) {
-        Ok(json) => match lrclib::read_search(&json, wanted.duration_s) {
-            Some(lyrics) => Answer::Found(lyrics),
-            None => Answer::Nothing,
-        },
+        Ok(json) => Ok(lrclib::read_search(&json, wanted.duration_s)),
         Err(error) => {
             warn!("LRCLIB did not answer the search: {error}");
-            Answer::Failed
+            Err(Unreached)
         }
+    }
+}
+
+/// The music service's lyrics as the overlay shows them: in time if every
+/// line says when it is sung, and as plain text otherwise. `None` if they
+/// hold no words.
+fn of_service(found: &lyrics::ServiceLyrics) -> Option<Lyrics> {
+    if found.lines.iter().all(|line| line.text.trim().is_empty()) {
+        return None;
+    }
+    if lyrics::is_timed(found) {
+        let mut lines: Vec<Line> = found
+            .lines
+            .iter()
+            .map(|line| Line {
+                at_ms: line.at_ms.unwrap_or_default(),
+                text: line.text.trim().to_owned(),
+            })
+            .collect();
+        lines.sort_by_key(|line| line.at_ms);
+        Some(Lyrics::Synced(lines))
+    } else {
+        let lines = found.lines.iter().map(|line| line.text.trim().to_owned());
+        Some(Lyrics::Plain(lines.collect()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn service(lines: &[(Option<u64>, &str)]) -> lyrics::ServiceLyrics {
+        lyrics::ServiceLyrics {
+            lines: lines
+                .iter()
+                .map(|(at_ms, text)| lyrics::Line {
+                    at_ms: *at_ms,
+                    text: (*text).to_owned(),
+                })
+                .collect(),
+            source: "Source: Somebody".to_owned(),
+        }
+    }
+
+    #[test]
+    fn the_services_lyrics_are_plain_unless_every_line_has_a_time() {
+        let plain = service(&[(None, "one "), (None, ""), (None, "two")]);
+        assert_eq!(
+            of_service(&plain),
+            Some(Lyrics::Plain(vec![
+                "one".to_owned(),
+                String::new(),
+                "two".to_owned()
+            ]))
+        );
+        let half = service(&[(Some(1000), "one"), (None, "two")]);
+        assert!(matches!(of_service(&half), Some(Lyrics::Plain(_))));
+
+        let timed = service(&[(Some(9000), "two"), (Some(2000), "one")]);
+        let Some(Lyrics::Synced(lines)) = of_service(&timed) else {
+            panic!("not timed");
+        };
+        assert_eq!((lines[0].at_ms, lines[0].text.as_str()), (2000, "one"));
+        assert_eq!(lrc::line_at(&lines, 9500), Some(1));
+
+        assert_eq!(of_service(&service(&[])), None);
+        assert_eq!(of_service(&service(&[(None, " "), (None, "")])), None);
+    }
+
+    #[test]
+    fn places_are_listed_as_a_sentence_opens() {
+        assert_eq!(listed(&[NETEASE]), "NetEase Cloud Music");
+        assert_eq!(listed(&[LRCLIB, SERVICE]), "LRCLIB and the music service");
+        assert_eq!(listed(&[SERVICE]), "The music service");
+        assert_eq!(
+            listed(&[NETEASE, LRCLIB, SERVICE]),
+            "NetEase Cloud Music, LRCLIB and the music service"
+        );
+        assert_eq!(listed(&[]), "");
     }
 }
 

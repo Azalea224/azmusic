@@ -48,6 +48,7 @@ redesigned.
 | Show widgets in the player bar, the sidebar, an overlay, or Settings | None |
 | See what is playing, and be told when it changes | `player` |
 | Play, pause, skip, seek, change volume or speed | `player_control` |
+| Read the lyrics the music service has for the song that is loaded | `service_lyrics` |
 | Make HTTPS requests | The host listed under `network`, and only where that name leads to a public address, not to the user's own computer or network |
 
 The places a plugin can show widgets:
@@ -82,7 +83,7 @@ host what you are listening to.
 
 | Plugin | What it does | Permissions |
 |---|---|---|
-| Lyrics Overlay | Shows lyrics from [LRCLIB](https://lrclib.net) over the page, in time with the music | `player`, network: `lrclib.net` |
+| Lyrics Overlay | Shows lyrics over the page, in time with the music where they come with times. Asks [NetEase Cloud Music](https://music.163.com), then [LRCLIB](https://lrclib.net), then the music service itself | `player`, `service_lyrics`, network: `music.163.com`, `lrclib.net` |
 | Sleep Timer | Pauses playback after a chosen time, or when the song ends | `player`, `player_control` |
 
 Their source is in `plugins/` in the repository, beside the example the

@@ -3,6 +3,9 @@
 
 //! Reading synced lyrics in the LRC format: lines of text, each with the
 //! time it is sung at, as in `[01:12.50] And so it goes`.
+//!
+//! Some files also say who wrote and played the song, in lines made to
+//! look like lyrics; [`without_credits`] takes those out.
 
 /// One line of lyrics and when it starts.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -57,6 +60,52 @@ pub(crate) fn line_at(lines: &[Line], position_ms: u64) -> Option<usize> {
     lines
         .partition_point(|line| line.at_ms <= position_ms)
         .checked_sub(1)
+}
+
+/// Takes out the credits a file opens and closes with: lines such as
+/// `作词 : Somebody` or `Bass Guitar : Somebody`, given times like any
+/// other so that players without a place for them show them anyway. Sung
+/// along with the song they would be the first and the last "lines".
+///
+/// Only the run of them at either end goes, with the gaps beside it. A
+/// line in the middle of the song stays whatever it looks like.
+pub(crate) fn without_credits(mut lines: Vec<Line>) -> Vec<Line> {
+    let closing = credit_run(lines.iter().rev());
+    lines.truncate(lines.len() - closing);
+    let opening = credit_run(lines.iter());
+    lines.drain(..opening);
+    lines
+}
+
+/// How many of the first `lines` are credits and the gaps around them.
+/// Nothing unless a credit is among them: a gap alone is a pause.
+fn credit_run<'a>(lines: impl Iterator<Item = &'a Line>) -> usize {
+    let (mut seen, mut run) = (0, 0);
+    for line in lines {
+        if is_credit(&line.text) {
+            seen += 1;
+            run = seen;
+        } else if line.text.is_empty() {
+            seen += 1;
+            if run > 0 {
+                run = seen;
+            }
+        } else {
+            break;
+        }
+    }
+    run
+}
+
+/// Whether a line names somebody's part in the song: a few words, a colon
+/// set off by spaces or a full-width one, and a name. A colon written the
+/// ordinary way, as in `She said: stay`, is part of the words.
+fn is_credit(text: &str) -> bool {
+    let Some((part, name)) = text.split_once(" : ").or_else(|| text.split_once('：')) else {
+        return false;
+    };
+    let part = part.trim();
+    !part.is_empty() && part.chars().count() <= 40 && !name.trim().is_empty()
 }
 
 /// Splits `[tag]rest` into the tag's contents and the rest.
@@ -160,6 +209,34 @@ mod tests {
         assert_eq!(read("[offset: +500]\n[00:02.00] a\n"), [(1500, "a")]);
         assert_eq!(read("[00:02.00] a\n[offset:-500]\n"), [(2500, "a")]);
         assert_eq!(read("[offset: 5000]\n[00:02.00] a\n"), [(0, "a")]);
+    }
+
+    #[test]
+    fn takes_out_the_credits_at_either_end() {
+        let text = "[00:00.00] 作词 : Somebody\n[00:00.02] 作曲：Somebody Else\n[00:00.10]\n\
+                    [00:05.00] First line\n[00:09.00]\n[00:12.00] Piano : in the middle\n\
+                    [00:20.00] Last line\n[00:25.00]\n[00:26.00]Drums, Timpani & Gong : A. Player\n\
+                    [00:27.00]Recorded at : A Studio\n";
+        let lines = without_credits(parse(text));
+        let words: Vec<_> = lines.iter().map(|line| line.text.as_str()).collect();
+        assert_eq!(
+            words,
+            ["First line", "", "Piano : in the middle", "Last line"]
+        );
+        assert_eq!(lines[0].at_ms, 5000);
+    }
+
+    #[test]
+    fn leaves_lyrics_without_credits_alone() {
+        // A pause at either end is a pause, and a colon is not always a
+        // credit.
+        let text = "[00:00.00]\n[00:05.00] She said: stay\n[00:09.00] Ratio 3:1\n[00:12.00]\n";
+        let lines = parse(text);
+        assert_eq!(without_credits(lines.clone()), lines);
+        assert_eq!(without_credits(Vec::new()), Vec::new());
+        // Nothing but credits leaves nothing.
+        let only = parse("[00:00.00] 作词 : Somebody\n[00:01.00] 作曲 : Somebody\n");
+        assert_eq!(without_credits(only), Vec::new());
     }
 
     #[test]
