@@ -67,7 +67,9 @@ pub(crate) const GET_YT_DLP: &str = "Install yt-dlp from your distribution's pac
      https://github.com/yt-dlp/yt-dlp#installation describes. azmusic uses the one it finds \
      on your PATH and does not download it.";
 
-const UPDATE_YT_DLP: &str = "Update yt-dlp through your distribution's packages, or with \
+/// How to get a newer one. Also the end of what reading a browser's
+/// cookies says of a yt-dlp too old for it.
+pub(crate) const UPDATE_YT_DLP: &str = "Update yt-dlp through your distribution's packages, or with \
      `yt-dlp -U` if you installed yt-dlp's own program.";
 
 const GET_DENO: &str = "Install deno from your distribution's packages, or from \

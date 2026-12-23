@@ -16,16 +16,20 @@ use serde::{Deserialize, Serialize};
 
 use crate::{Requirement, Result, StreamDescriptor};
 
-/// How much bitrate to ask for.
+/// How much bitrate to ask for. A wish, not a promise: a resolver gives
+/// the nearest stream the service has for the track and the listener, and
+/// always some stream rather than none.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AudioQuality {
-    /// Smallest stream available.
+    /// A small stream, to save data: what a service calls low.
     Low,
     /// The service's standard quality.
     #[default]
     Normal,
-    /// The best stream this account may play.
+    /// The best stream this listener may play, which for most services
+    /// is better than [`AudioQuality::Normal`] only for a paying member
+    /// asked for as the account ([`ResolveOptions::as_account`]).
     High,
 }
 

@@ -2,10 +2,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // The window for signing in: it takes the cookies of a browser that is
-// signed in to the service, as a file or pasted.
+// signed in to the service, as a file or pasted, or has them read out of
+// a browser on this computer.
 //
 // azmusic never sees a password. The cookies go to `Account.signIn`, which
-// hands them to the core; nothing here keeps them.
+// hands them to the core; nothing here keeps them. A browser is only
+// named here (`Account.signInFromBrowser`): the service's provider reads
+// it.
 import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Dialogs
@@ -22,7 +25,14 @@ Popup {
     padding: Theme.spacing * 3
     closePolicy: Account.busy ? Popup.NoAutoClose : Popup.CloseOnEscape | Popup.CloseOnPressOutside
 
+    // The name of the browser a sign-in is being read out of, for the
+    // line that says what is going on. Empty for the other two ways.
+    property string readingFrom: ""
+
     onAboutToShow: {
+        dialog.readingFrom = "";
+        // Which browsers there are can have changed since last time.
+        Account.lookForBrowsers();
         Account.dismissError();
         given.clear();
         given.forceActiveFocus();
@@ -100,6 +110,65 @@ Popup {
             wrapMode: Text.WordWrap
         }
 
+        // The browsers the provider can read by itself. Where it found
+        // none, or reads none, this part is not there.
+        Label {
+            Layout.fillWidth: true
+            Layout.topMargin: Theme.spacing
+            visible: browsers.count > 0
+            text: qsTr("Read from a browser")
+            color: Theme.text
+            font.weight: Font.DemiBold
+            Accessible.role: Accessible.Heading
+        }
+
+        Label {
+            Layout.fillWidth: true
+            visible: browsers.count > 0
+            text: qsTr("Pick a browser on this computer that is signed in to %1, and export nothing. yt-dlp reads its cookies and only the ones for %1 are kept. Your desktop may ask for the keyring's password.").arg(Account.service)
+            color: Theme.textMuted
+            wrapMode: Text.WordWrap
+        }
+
+        Flow {
+            Layout.fillWidth: true
+            visible: browsers.count > 0
+            spacing: Theme.spacing
+
+            Repeater {
+                id: browsers
+
+                model: Account.browserIds
+
+                PageButton {
+                    id: browser
+
+                    required property int index
+                    required property string modelData
+
+                    readonly property string browserName: Account.browserNames[browser.index] ?? ""
+
+                    text: browser.browserName
+                    enabled: !Account.busy
+                    Accessible.name: qsTr("Read the sign-in from %1").arg(browser.browserName)
+                    onClicked: {
+                        dialog.readingFrom = browser.browserName;
+                        Account.signInFromBrowser(browser.modelData);
+                    }
+                }
+            }
+        }
+
+        Label {
+            Layout.fillWidth: true
+            Layout.topMargin: Theme.spacing
+            visible: browsers.count > 0
+            text: qsTr("A cookies file or pasted cookies")
+            color: Theme.text
+            font.weight: Font.DemiBold
+            Accessible.role: Accessible.Heading
+        }
+
         ScrollView {
             Layout.fillWidth: true
             Layout.preferredHeight: Theme.baseSize * 6
@@ -133,7 +202,7 @@ Popup {
         Label {
             Layout.fillWidth: true
             visible: text.length > 0
-            text: Account.busy ? qsTr("Signing in...") : Account.error
+            text: !Account.busy ? Account.error : dialog.readingFrom.length > 0 ? qsTr("Reading the sign-in from %1...").arg(dialog.readingFrom) : qsTr("Signing in...")
             color: Account.busy ? Theme.textMuted : Theme.danger
             wrapMode: Text.WordWrap
         }
@@ -164,7 +233,10 @@ Popup {
                 text: qsTr("Sign in")
                 primary: true
                 enabled: !Account.busy && given.text.trim().length > 0
-                onClicked: Account.signIn(given.text)
+                onClicked: {
+                    dialog.readingFrom = "";
+                    Account.signIn(given.text);
+                }
             }
         }
     }

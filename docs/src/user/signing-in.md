@@ -31,7 +31,62 @@ Instead of a file you can paste the cookies themselves: the value of the
 `Cookie` header of a request your browser made to music.youtube.com, as its
 developer tools show it.
 
-Reading the cookies straight from a browser, without a file, is not built.
+If the browser is on the same computer, azmusic can also fetch them out of
+it, with no file and nothing to paste: see the next part.
+
+## Reading the cookies from a browser
+
+> **Status:** built in December 2026. It was tried against a made-up
+> Firefox profile and against a stand-in for yt-dlp, and by nobody against
+> a real browser or the real service. If it fails for you, please say so in
+> an issue, with the message azmusic showed.
+
+1. Log in to [music.youtube.com](https://music.youtube.com) in your browser.
+2. In azmusic, press **Sign in**, and under **Read from a browser** press
+   the browser's name.
+
+The browsers offered are the ones yt-dlp can read that have been used on
+this computer: Firefox, Chrome, Chromium, Brave, Edge, Vivaldi, Opera and
+Whale, each listed only when its folder of profiles is where yt-dlp looks
+for it. The profile read is the one used most recently. A browser that is
+not listed (LibreWolf, Zen, a Chromium installed as a Flatpak) cannot be
+read this way: export a `cookies.txt` file from it instead.
+
+What happens when you press the name:
+
+- azmusic does not open the browser's store itself. It runs yt-dlp, which
+  it needs anyway, as `yt-dlp --cookies-from-browser <browser> --cookies
+  <file>` and with no address to fetch. yt-dlp reads the browser's
+  cookies, writes them to the file and stops; nothing is asked of the
+  network for it.
+- For that moment the file holds every cookie the browser has, for every
+  site. It is in a folder of its own under `$XDG_RUNTIME_DIR/azmusic` that
+  only you can enter, and yt-dlp's working copy of the browser's store is
+  put in the same folder. The folder is removed as soon as azmusic has
+  picked YouTube's cookies out of the file, and also when reading fails
+  or takes more than a minute and is given up. Were azmusic killed at
+  that moment, it would stay until you log out.
+- Only YouTube's cookies go any further, and they are then kept and used
+  exactly as those from a file are.
+- Chrome and its relatives keep their cookies encrypted, under a key in
+  your desktop's keyring. yt-dlp asks the keyring for it, and the keyring
+  may ask you for its password.
+
+When it does not work, azmusic says which of these it was:
+
+- **The browser is not signed in to YouTube Music.** Log in there first.
+  Firefox writes its cookies down a little after you log in, so if you
+  just did, close it and try again.
+- **The key could not be read.** The keyring is not running, stayed
+  locked, or is not the one the browser used. Unlock it, or export a file.
+- **yt-dlp is missing or too old**, in the words the notice about it uses:
+  see [when something is missing](index.md#when-something-is-missing).
+- **The browser has no profile yt-dlp can find.**
+
+Cookies read from the browser window you go on using stop working after a
+while, as exported ones do: see
+[below](#if-the-sign-in-stops-working-after-a-few-hours). Reading them
+again is one press.
 
 ## What azmusic does with the cookies
 
@@ -77,7 +132,8 @@ What that means:
   rate-limited, and in rare cases suspended, if it makes very many
   requests. azmusic asks about one song at a time, and only about the song
   you stop at and the one after it.
-- It does not yet choose Premium's higher audio quality.
+- It is what Premium's higher [audio quality](index.md#audio-quality)
+  needs: without it, *High* plays the same as *Normal*.
 
 > Built in December 2026 and tested against a stand-in for yt-dlp. It has
 > not yet been tried against the real service.

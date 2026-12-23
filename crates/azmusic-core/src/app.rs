@@ -13,8 +13,8 @@ use azmusic_model::{
     SearchQuery, SearchResults, Track, TrackId,
 };
 use azmusic_provider::{
-    Account, AuthState, Capability, Credentials, LibrarySection, LinkTarget, Playback, Provider,
-    ProviderError, Requirement, ResolveOptions, StreamDescriptor,
+    Account, AudioQuality, AuthState, Browser, Capability, Credentials, LibrarySection, LinkTarget,
+    Playback, Provider, ProviderError, Requirement, ResolveOptions, StreamDescriptor,
 };
 use tokio::sync::broadcast;
 
@@ -163,6 +163,11 @@ pub enum Command {
     /// the other way are dropped, so the change holds from the next track
     /// to be loaded.
     SetSignedInStreams(bool),
+    /// Ask for streams of another quality. The track that is playing or
+    /// being loaded carries on as it is and is not asked about again;
+    /// streams found at the old quality are dropped, so the change holds
+    /// from the next track to be loaded.
+    SetAudioQuality(AudioQuality),
     /// Change how the window and start-up behave. Listeners hear
     /// [`Event::SettingsChanged`], as for every setting.
     SetGeneral(General),
@@ -768,6 +773,17 @@ impl App {
             .unwrap_or(AuthState::SignedOut)
     }
 
+    /// The browsers on this computer a provider could read a sign-in out
+    /// of, to be given back as [`Credentials::Browser`] in
+    /// [`Command::SignIn`]. None for a provider that is not registered or
+    /// that reads no browsers. Nothing is read to find this out.
+    pub async fn sign_in_browsers(&self, provider: &ProviderId) -> Vec<Browser> {
+        match self.providers.get(provider) {
+            Some(provider) => provider.sign_in_browsers().await,
+            None => Vec::new(),
+        }
+    }
+
     /// Asks every provider that has accounts who is signed in, which is
     /// also when a sign-in kept from an earlier run is taken up. Listeners
     /// hear [`Event::AccountChanged`] for each one that changed. Call at
@@ -1034,6 +1050,29 @@ impl App {
                 };
                 if changed {
                     self.emit(Event::SettingsChanged);
+                    self.prepare_next();
+                }
+                Ok(())
+            }
+            Command::SetAudioQuality(quality) => {
+                let changed = {
+                    let mut state = self.lock();
+                    let changed = state.settings.playback.audio_quality != quality;
+                    state.settings.playback.audio_quality = quality;
+                    if changed {
+                        // Every kept stream was found at the old quality,
+                        // the one handed to the engine to play next
+                        // included.
+                        state.streams.clear();
+                    }
+                    changed
+                };
+                if changed {
+                    self.emit(Event::SettingsChanged);
+                    // Takes back what the engine was to play next, and
+                    // finds that track's stream again once the setting
+                    // has been left alone: one request, however many
+                    // times the choice was changed on the way.
                     self.prepare_next();
                 }
                 Ok(())
@@ -1664,10 +1703,20 @@ impl App {
 
     async fn resolve(&self, track: &Track) -> Result<StreamDescriptor, CoreError> {
         let provider = self.provider(track.id.provider())?;
-        let options = ResolveOptions {
-            as_account: self.lock().settings.playback.signed_in_streams,
-            ..ResolveOptions::default()
+        let options = {
+            let state = self.lock();
+            ResolveOptions {
+                quality: state.settings.playback.audio_quality,
+                as_account: state.settings.playback.signed_in_streams,
+                ..ResolveOptions::default()
+            }
         };
+        tracing::debug!(
+            track = %track.id,
+            quality = ?options.quality,
+            as_account = options.as_account,
+            "asking for the stream"
+        );
         match provider.playback(&track.id, &options).await? {
             Playback::Stream(stream) => Ok(stream),
             Playback::Session(_) => Err(CoreError::SessionPlaybackUnsupported(
@@ -2071,10 +2120,16 @@ mod tests {
             options: &ResolveOptions,
         ) -> azmusic_provider::Result<Playback> {
             let how = if options.as_account { "+account" } else { "" };
+            // The quality nobody chose is left unsaid.
+            let quality = match options.quality {
+                AudioQuality::Low => "@low",
+                AudioQuality::Normal => "",
+                AudioQuality::High => "@high",
+            };
             self.asked
                 .lock()
                 .expect("not poisoned")
-                .push(format!("{}{how}", track.raw()));
+                .push(format!("{}{how}{quality}", track.raw()));
             if self.slow.as_ref() == Some(track) {
                 self.gate.notified().await;
             }
@@ -2400,9 +2455,14 @@ mod tests {
         let mut imported = Settings::default();
         imported.discord.enabled = false;
         imported.discord.hide_listening = true;
+        fx.send(Command::SetAudioQuality(AudioQuality::High)).await;
         fx.send(Command::ImportSettings(Box::new(imported))).await;
         let kept = fx.app.settings().discord;
         assert!(!kept.enabled && kept.hide_listening);
+        // The old application had no audio quality of its own to bring,
+        // so the one chosen here stays, with the rest of the playback
+        // settings.
+        assert_eq!(fx.app.settings().playback.audio_quality, AudioQuality::High);
     }
 
     #[tokio::test]
@@ -3157,6 +3217,161 @@ mod tests {
         fx.settle().await;
         assert!(events.try_recv().is_err());
         assert_eq!(fx.asked().len(), 4);
+    }
+
+    #[tokio::test]
+    async fn a_change_of_quality_holds_from_the_next_track_loaded() {
+        let mut fx = playing_ahead(3).await;
+        assert_eq!(
+            fx.app.settings().playback.audio_quality,
+            AudioQuality::Normal
+        );
+        assert_eq!(fx.asked(), ["t1", "t2"]);
+        assert_eq!(fx.engine.queued_url().as_deref(), Some("fake://t2"));
+
+        // The stream the engine was to play next was found at the old
+        // quality: it is taken back at once. The track that is playing
+        // plays on.
+        let mut events = fx.app.subscribe();
+        fx.app
+            .dispatch(Command::SetAudioQuality(AudioQuality::High))
+            .await
+            .expect("command succeeds");
+        assert_eq!(fx.engine.queued_url(), None);
+        assert_eq!(fx.engine.loaded_url().as_deref(), Some("fake://t1"));
+        assert_eq!(fx.app.snapshot().status, PlayerStatus::Playing);
+        assert_eq!(fx.app.settings().playback.audio_quality, AudioQuality::High);
+        let heard: Vec<Event> = std::iter::from_fn(|| events.try_recv().ok()).collect();
+        assert!(heard.contains(&Event::SettingsChanged), "{heard:?}");
+
+        // The track that follows is found again, at the new quality, and
+        // handed over. The playing one is never asked about again.
+        fx.settle().await;
+        assert_eq!(fx.asked(), ["t1", "t2", "t2@high"]);
+        assert_eq!(fx.engine.queued_url().as_deref(), Some("fake://t2"));
+        assert_eq!(fx.playing().as_deref(), Some("t1"));
+
+        // Moving on plays that stream, and looks one further ahead.
+        fx.engine.finish();
+        fx.pump().await;
+        fx.settle().await;
+        assert_eq!(fx.playing().as_deref(), Some("t2"));
+        assert_eq!(fx.asked(), ["t1", "t2", "t2@high", "t3@high"]);
+
+        // The first track's stream was found at the old quality and is
+        // not kept: going back to it asks afresh.
+        fx.send(Command::Previous).await;
+        fx.settle().await;
+        assert_eq!(fx.playing().as_deref(), Some("t1"));
+        assert_eq!(fx.asked()[4..], ["t1@high"], "{:?}", fx.asked());
+
+        // Choosing what is already chosen changes nothing and asks nothing.
+        let asked = fx.asked().len();
+        let mut events = fx.app.subscribe();
+        fx.send(Command::SetAudioQuality(AudioQuality::High)).await;
+        fx.settle().await;
+        assert!(events.try_recv().is_err());
+        assert_eq!(fx.asked().len(), asked);
+        assert_eq!(fx.engine.queued_url().as_deref(), Some("fake://t2"));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn trying_each_quality_in_turn_asks_once_and_only_about_the_next_track() {
+        let (mut fx, _gate) = Fixture::awkward(None, false);
+        fx.app.set_delays(LOAD_DELAY, AHEAD_DELAY);
+        let tracks = fx.tracks[..5].to_vec();
+        fx.send(Command::PlayTracks { tracks, start: 0 }).await;
+        tokio::time::sleep(AHEAD_DELAY + LOAD_DELAY).await;
+        fx.settle().await;
+        assert_eq!(fx.asked(), ["t1", "t2"]);
+
+        // Someone clicking through the choices, quicker than the wait.
+        for quality in [AudioQuality::Low, AudioQuality::High, AudioQuality::Low] {
+            fx.send(Command::SetAudioQuality(quality)).await;
+            tokio::time::sleep(AHEAD_DELAY / 10).await;
+            fx.settle().await;
+        }
+        assert_eq!(fx.asked(), ["t1", "t2"], "not while it is still changing");
+        assert_eq!(fx.engine.queued_url(), None, "nor is the old one played");
+
+        tokio::time::sleep(AHEAD_DELAY).await;
+        fx.settle().await;
+        assert_eq!(fx.asked(), ["t1", "t2", "t2@low"]);
+        assert_eq!(fx.engine.queued_url().as_deref(), Some("fake://t2"));
+        // And however long it is left, nothing more of the queue.
+        tokio::time::sleep(Duration::from_secs(600)).await;
+        fx.settle().await;
+        assert_eq!(fx.asked(), ["t1", "t2", "t2@low"]);
+    }
+
+    #[tokio::test]
+    async fn a_track_being_found_when_the_quality_changes_is_not_asked_about_twice() {
+        // The first track's stream is slow to find.
+        let (mut fx, gate) = Fixture::awkward(Some(0), false);
+        let tracks = fx.tracks[..2].to_vec();
+        let app = fx.app.clone();
+        let play =
+            tokio::spawn(
+                async move { app.dispatch(Command::PlayTracks { tracks, start: 0 }).await },
+            );
+        fx.settle().await;
+        assert_eq!(fx.asked(), ["t1"]);
+        assert_eq!(fx.app.snapshot().status, PlayerStatus::Loading);
+
+        // The load under way is left to finish as it began. Only the
+        // track after it is asked about at the new quality.
+        fx.send(Command::SetAudioQuality(AudioQuality::Low)).await;
+        fx.settle().await;
+        assert_eq!(fx.asked(), ["t1", "t2@low"]);
+        assert_eq!(fx.app.snapshot().status, PlayerStatus::Loading);
+
+        gate.notify_one();
+        play.await
+            .expect("not cancelled")
+            .expect("command succeeds");
+        fx.pump().await;
+        fx.settle().await;
+        assert_eq!(fx.engine.loaded_url().as_deref(), Some("fake://t1"));
+        assert_eq!(fx.app.snapshot().status, PlayerStatus::Playing);
+        assert_eq!(fx.asked(), ["t1", "t2@low"]);
+        assert_eq!(fx.engine.queued_url().as_deref(), Some("fake://t2"));
+    }
+
+    #[tokio::test]
+    async fn the_browsers_to_sign_in_from_are_the_providers_to_say() {
+        let mut fx = Fixture::new();
+        let provider = fx.tracks[0].id.provider().clone();
+        let browsers = fx.app.sign_in_browsers(&provider).await;
+        let ids: Vec<&str> = browsers.iter().map(|browser| browser.id.as_str()).collect();
+        assert_eq!(
+            ids,
+            [FakeProvider::BROWSER, FakeProvider::BROWSER_SIGNED_OUT]
+        );
+        let nowhere = ProviderId::new("nowhere").expect("valid id");
+        assert_eq!(fx.app.sign_in_browsers(&nowhere).await, Vec::new());
+
+        // One that is not signed in: the failure goes to whoever asked,
+        // and nobody is signed in.
+        let signed_out = Command::SignIn {
+            provider: provider.clone(),
+            credentials: Credentials::Browser(FakeProvider::BROWSER_SIGNED_OUT.to_owned()),
+        };
+        let error = fx.app.dispatch(signed_out).await.expect_err("refused");
+        assert!(error.to_string().contains("not signed in"), "{error}");
+        assert_eq!(fx.app.account(&provider), AuthState::SignedOut);
+
+        // One that is: signed in, and everyone hears of it.
+        let mut events = fx.app.subscribe();
+        fx.send(Command::SignIn {
+            provider: provider.clone(),
+            credentials: Credentials::Browser(FakeProvider::BROWSER.to_owned()),
+        })
+        .await;
+        assert!(matches!(fx.app.account(&provider), AuthState::SignedIn(_)));
+        assert_eq!(
+            events.try_recv(),
+            Ok(Event::AccountChanged(provider.clone()))
+        );
     }
 
     #[tokio::test(start_paused = true)]

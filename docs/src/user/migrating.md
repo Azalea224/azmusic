@@ -18,8 +18,8 @@ offers to import it, under *Coming from the Electron app*. It keeps:
   unless you switched it off), the link button and hiding
 - which bundled plugins were enabled
 
-Importing replaces azmusic's settings apart from the volume, the speed
-and autoplay, which the old app did not have. Launch at login takes effect at
+Importing replaces azmusic's settings apart from the volume, the speed,
+autoplay and the audio quality, which the old app did not have. Launch at login takes effect at
 once: with it on, azmusic writes its autostart entry ([starting at
 login](launch-at-login.md)). A plugin the old app had on is switched on
 here too, and then waits in the settings for you to agree to what it
