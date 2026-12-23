@@ -102,6 +102,9 @@ ApplicationWindow {
         PageModel.close();
         if (name === "search" || name === "settings") {
             window.page = name;
+            // The search page is for typing.
+            if (name === "search")
+                searchPage.takeFocus();
         } else {
             PageModel.open(name, "");
             window.page = "browse";
@@ -128,19 +131,99 @@ ApplicationWindow {
         window.showMainPage("home");
     }
 
-    // Alt+Left, as in a browser.
-    // A page fetched a few minutes ago is shown again without asking the
-    // service; this asks.
-    Shortcut {
-        sequences: [StandardKey.Refresh]
-        enabled: window.page === "browse"
-        onActivated: PageModel.reload()
+    // The keys that work anywhere in the window: Shortcuts.qml has them
+    // all, and says here which of them the window is to act on.
+    Shortcuts {
+        canReload: window.page === "browse"
+        canGoBack: window.page === "browse" && window.canGoBack
+        canClose: pluginOverlay.visible || window.page === "queue"
+        onPageRequested: name => {
+            window.showMainPage(name);
+            window.focusPage();
+        }
+        onSearchRequested: {
+            if (window.page !== "search")
+                window.showMainPage("search");
+            window.overlayAway = true;
+            searchPage.takeFocus();
+        }
+        onReloadRequested: PageModel.reload()
+        onBackRequested: window.goBack()
+        onCloseRequested: {
+            if (pluginOverlay.visible)
+                window.overlayAway = true;
+            else
+                window.toggleQueue();
+        }
+        onMiniRequested: window.enterMini()
+        onQuitRequested: window.quit()
     }
 
-    Shortcut {
-        sequences: [StandardKey.Back]
-        enabled: window.page === "browse" && window.canGoBack
-        onActivated: window.goBack()
+    // Gives the keyboard to the page on show.
+    function focusPage() {
+        if (pluginOverlay.visible)
+            return;
+        if (window.page === "search")
+            searchPage.resume();
+        else if (window.page === "queue")
+            queuePage.takeFocus();
+        else if (window.page === "browse")
+            browsePage.takeFocus();
+        else
+            settingsPage.nextItemInFocusChain(true).forceActiveFocus(Qt.TabFocusReason);
+    }
+
+    // Where the keyboard rests while nothing in sight has it. It comes
+    // before the sidebar, so Tab from here starts at the top.
+    Item {
+        id: nowhere
+    }
+
+    // Whether what last had the keyboard was gone to with the keyboard,
+    // not clicked: a row of a list always is.
+    property bool keyboardLed: false
+
+    // Whether nothing in sight has the keyboard: nothing at all, the
+    // window itself, the resting place, or something not shown.
+    function keyboardAdrift() {
+        const item = window.activeFocusItem;
+        return !item || !item.parent || item === window.contentItem || item === nowhere || !item.visible;
+    }
+
+    onActiveFocusItemChanged: {
+        // What had it is still the answer while nothing has it. And
+        // nothing has it when what did is gone, as the row is whose menu
+        // led to another page. A menu or a dialog that closes gives the
+        // keyboard back to what had it, which says nothing of how it was
+        // led there.
+        if (window.keyboardAdrift())
+            Qt.callLater(window.settleKeyboard);
+        else if (window.activeFocusItem.focusReason !== Qt.PopupFocusReason)
+            window.keyboardLed = window.activeFocusItem instanceof TrackRow || window.activeFocusItem.visualFocus === true;
+    }
+
+    // Qt leaves the keyboard with a control that goes out of sight, and
+    // the control goes on answering it: Enter on a row of a page that is
+    // no longer shown would open it again, and a space meant as "pause"
+    // would be typed into a search field nobody can see. So when what has
+    // the keyboard goes, as when Enter on a row opens an album or Escape
+    // closes the queue, the keyboard goes to the page that follows if
+    // keys led it there, and to rest if the mouse did, which leaves a
+    // page reached with the mouse without a focus ring.
+    readonly property bool keyboardOutOfSight: window.activeFocusItem !== null && !window.activeFocusItem.visible
+
+    function settleKeyboard() {
+        if (!window.keyboardAdrift())
+            return;
+        if (window.keyboardLed)
+            window.focusPage();
+        if (window.keyboardAdrift())
+            nowhere.forceActiveFocus();
+    }
+
+    onKeyboardOutOfSightChanged: {
+        if (window.keyboardOutOfSight)
+            Qt.callLater(window.settleKeyboard);
     }
 
     // Set once the application has been asked to quit. Qt closes every
@@ -198,11 +281,14 @@ ApplicationWindow {
 
         quitting: window.quitting
         onRestoreRequested: window.leaveMini()
+        onQuitRequested: window.quit()
     }
 
-    Shortcut {
-        sequence: "Ctrl+M"
-        onActivated: window.enterMini()
+    // What Ctrl+Q does. `quitting` is set first, or a window that hides
+    // on close would cancel the quit.
+    function quit() {
+        window.quitting = true;
+        Qt.quit();
     }
     title: Player.hasTrack ? qsTr("%1 - %2").arg(Player.title).arg(App.name) : App.name
     color: Theme.background
@@ -307,18 +393,26 @@ ApplicationWindow {
                 currentIndex: window.page === "queue" ? 1 : window.page === "browse" ? 2 : window.page === "settings" ? 3 : 0
 
                 SearchPage {
+                    id: searchPage
+
                     onPageRequested: (kind, id) => window.browse(kind, id)
                 }
 
-                QueuePage {}
+                QueuePage {
+                    id: queuePage
+                }
 
                 BrowsePage {
+                    id: browsePage
+
                     canLeave: window.canGoBack
                     onBackRequested: window.goBack()
                     onSignInRequested: signIn.open()
                 }
 
-                SettingsPage {}
+                SettingsPage {
+                    id: settingsPage
+                }
             }
 
                 // What plugins show over the page, such as lyrics. The
@@ -333,6 +427,8 @@ ApplicationWindow {
                         if (pluginOverlay.showing)
                             window.overlayAway = false;
                     }
+                    // Put away, it gives the page back to the keyboard.
+                    onVisibleChanged: Qt.callLater(window.settleKeyboard)
                 }
             }
         }

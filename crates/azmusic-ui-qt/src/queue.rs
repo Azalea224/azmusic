@@ -55,7 +55,9 @@ pub mod qobject {
         /// Each row has the roles `title`, `artists`, `duration` (as text)
         /// and `explicit`. `currentRow` is the row that is playing, or -1.
         /// `autoplay` says whether the queue carries on with similar tracks
-        /// at its end. QML reads the properties and changes them only
+        /// at its end. `dragRow` is the row being dragged to another
+        /// place, or -1; it follows its track when the queue changes
+        /// under the drag. QML reads the properties and changes them only
         /// through the functions below.
         #[qobject]
         #[base = QAbstractListModel]
@@ -64,6 +66,7 @@ pub mod qobject {
         #[qproperty(f64, current_row, cxx_name = "currentRow")]
         #[qproperty(f64, length)]
         #[qproperty(bool, autoplay)]
+        #[qproperty(f64, drag_row, cxx_name = "dragRow")]
         type QueueModel = super::QueueModelRust;
 
         /// Plays the track on `row`.
@@ -78,6 +81,23 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "moveRow"]
         fn move_row(self: Pin<&mut QueueModel>, from: i32, to: i32);
+
+        /// Starts dragging the track on `row` to another place.
+        #[qinvokable]
+        #[cxx_name = "beginDrag"]
+        fn begin_drag(self: Pin<&mut QueueModel>, row: i32);
+
+        /// Ends the drag by putting the dragged track in front of the one
+        /// on row `before` as the rows stand now, or at the end when
+        /// `before` is the number of rows.
+        #[qinvokable]
+        #[cxx_name = "dropBefore"]
+        fn drop_before(self: Pin<&mut QueueModel>, before: i32);
+
+        /// Ends the drag with nothing moved.
+        #[qinvokable]
+        #[cxx_name = "cancelDrag"]
+        fn cancel_drag(self: Pin<&mut QueueModel>);
 
         /// Stops and empties the queue.
         #[qinvokable]
@@ -170,7 +190,14 @@ pub struct QueueModelRust {
     current_row: f64,
     length: f64,
     autoplay: bool,
+    drag_row: f64,
     tracks: Vec<Track>,
+    /// The row being dragged: `drag_row` as a number to count with.
+    dragged: Option<usize>,
+    /// How many times the list has been made to match the core's queue.
+    shown: u64,
+    /// What `shown` was when a move was last asked for.
+    move_asked: Option<u64>,
 }
 
 impl Default for QueueModelRust {
@@ -179,7 +206,11 @@ impl Default for QueueModelRust {
             current_row: -1.0,
             length: 0.0,
             autoplay: false,
+            drag_row: -1.0,
             tracks: Vec::new(),
+            dragged: None,
+            shown: 0,
+            move_asked: None,
         }
     }
 }
@@ -245,6 +276,40 @@ fn change(old: &[Track], new: &[Track]) -> Change {
     } else {
         Change::Reset
     }
+}
+
+/// Where the track on `row` is after `change`. `None` when it is not in
+/// the queue any more, or when the queue changed in a way that does not
+/// say where it went.
+fn follow(row: usize, change: &Change) -> Option<usize> {
+    match *change {
+        Change::Same | Change::Appended => Some(row),
+        Change::Removed(at) if at == row => None,
+        Change::Removed(at) => Some(if at < row { row - 1 } else { row }),
+        Change::Moved { from, to } => Some(if row == from {
+            to
+        } else if from < row && row <= to {
+            row - 1
+        } else if to <= row && row < from {
+            row + 1
+        } else {
+            row
+        }),
+        Change::Reset => None,
+    }
+}
+
+/// The row a track taken from row `from` ends on when it is dropped in
+/// front of the one on row `before`, in a queue of `len` tracks; `before`
+/// is `len` for the end. `None` when that is where it already is.
+fn landing(from: usize, before: usize, len: usize) -> Option<usize> {
+    if from >= len {
+        return None;
+    }
+    let before = before.min(len);
+    // Taking the track out moves everything behind it up by one.
+    let to = if before > from { before - 1 } else { before };
+    (to != from).then_some(to)
 }
 
 /// A row number as Qt counts them.
@@ -313,10 +378,14 @@ impl qobject::QueueModel {
     fn show(mut self: Pin<&mut Self>, tracks: Vec<Track>, current: Option<usize>) {
         let root = QModelIndex::default();
         let old_len = self.tracks.len();
+        let change = change(&self.tracks, &tracks);
+        // A drag in progress goes on with the track it started with,
+        // wherever that is now, and ends if the track is gone.
+        let dragged = self.dragged.and_then(|row| follow(row, &change));
         // SAFETY (all blocks): each begin is paired with its end around the
         // change it announces, on the Qt thread, with the rows that change,
         // as QAbstractItemModel requires.
-        match change(&self.tracks, &tracks) {
+        match change {
             Change::Same => {}
             Change::Appended => {
                 unsafe {
@@ -365,9 +434,17 @@ impl qobject::QueueModel {
                 unsafe { self.as_mut().end_reset_model() };
             }
         }
+        self.as_mut().rust_mut().shown += 1;
+        self.as_mut().drag(dragged);
         let length = qml_number(self.tracks.len());
         self.as_mut().set_length(length);
         self.set_current_row(current.map_or(-1.0, qml_number));
+    }
+
+    /// Notes which row is being dragged, if any.
+    fn drag(mut self: Pin<&mut Self>, row: Option<usize>) {
+        self.as_mut().rust_mut().dragged = row;
+        self.set_drag_row(row.map_or(-1.0, qml_number));
     }
 
     /// Sends a command to the core without blocking the Qt thread.
@@ -405,7 +482,7 @@ impl qobject::QueueModel {
     }
 
     /// Moves a row. See the bridge declaration.
-    pub fn move_row(self: Pin<&mut Self>, from: i32, to: i32) {
+    pub fn move_row(mut self: Pin<&mut Self>, from: i32, to: i32) {
         let Some(context) = context::get() else {
             return;
         };
@@ -414,9 +491,43 @@ impl qobject::QueueModel {
                 .ok()
                 .filter(|row| *row < self.tracks.len())
         };
-        if let (Some(from), Some(to)) = (row(from), row(to)) {
-            Self::send(context, Command::MoveInQueue { from, to });
+        let (Some(from), Some(to)) = (row(from), row(to)) else {
+            return;
+        };
+        // One move at a time. Rows are named by their place, and until
+        // the list shows the last move those places are not the core's:
+        // a second press of a held key would name another track.
+        if from == to || self.move_asked == Some(self.shown) {
+            return;
         }
+        let shown = self.shown;
+        self.as_mut().rust_mut().move_asked = Some(shown);
+        Self::send(context, Command::MoveInQueue { from, to });
+    }
+
+    /// Starts a drag. See the bridge declaration.
+    pub fn begin_drag(self: Pin<&mut Self>, row: i32) {
+        let row = usize::try_from(row)
+            .ok()
+            .filter(|row| *row < self.tracks.len());
+        self.drag(row);
+    }
+
+    /// Ends a drag with a move. See the bridge declaration.
+    pub fn drop_before(mut self: Pin<&mut Self>, before: i32) {
+        let landing = self
+            .dragged
+            .zip(usize::try_from(before).ok())
+            .and_then(|(from, before)| Some((from, landing(from, before, self.tracks.len())?)));
+        self.as_mut().drag(None);
+        if let Some((from, to)) = landing {
+            self.move_row(qt_row(from), qt_row(to));
+        }
+    }
+
+    /// Ends a drag with nothing moved. See the bridge declaration.
+    pub fn cancel_drag(self: Pin<&mut Self>) {
+        self.drag(None);
     }
 
     /// Empties the queue. See the bridge declaration.
@@ -526,5 +637,73 @@ mod tests {
         assert_eq!(change(&["a", "b"], &["c"]), Change::Reset);
         assert_eq!(change(&["a", "b", "c"], &["a"]), Change::Reset);
         assert_eq!(change(&["a", "b"], &["x", "a", "b"]), Change::Reset);
+    }
+
+    #[test]
+    fn a_dragged_row_follows_its_track() {
+        assert_eq!(follow(2, &Change::Same), Some(2));
+        // Radio adding to the end leaves every row where it was.
+        assert_eq!(follow(2, &Change::Appended), Some(2));
+        assert_eq!(follow(2, &Change::Removed(0)), Some(1));
+        assert_eq!(follow(2, &Change::Removed(3)), Some(2));
+        // The dragged track itself went: nothing is left to drop.
+        assert_eq!(follow(2, &Change::Removed(2)), None);
+        assert_eq!(follow(2, &Change::Reset), None);
+        let moved = |from, to| Change::Moved { from, to };
+        assert_eq!(follow(2, &moved(2, 0)), Some(0));
+        assert_eq!(follow(2, &moved(2, 5)), Some(5));
+        // A track from in front of it going behind it, and the reverse.
+        assert_eq!(follow(2, &moved(0, 4)), Some(1));
+        assert_eq!(follow(2, &moved(0, 2)), Some(1));
+        assert_eq!(follow(2, &moved(4, 0)), Some(3));
+        assert_eq!(follow(2, &moved(4, 2)), Some(3));
+        // Moves that do not cross it.
+        assert_eq!(follow(2, &moved(0, 1)), Some(2));
+        assert_eq!(follow(2, &moved(3, 5)), Some(2));
+        assert_eq!(follow(2, &moved(5, 3)), Some(2));
+    }
+
+    #[test]
+    fn a_dragged_row_follows_what_the_list_was_told() {
+        // Whatever one change does to the queue, the row `follow` gives
+        // holds the track the drag began with.
+        let old = ["a", "b", "c", "d", "e"];
+        let cases: [&[&str]; 6] = [
+            &["a", "b", "c", "d", "e", "f"],
+            &["b", "c", "d", "e"],
+            &["a", "b", "d", "e"],
+            &["c", "a", "b", "d", "e"],
+            &["b", "c", "d", "a", "e"],
+            &["a", "e", "b", "c", "d"],
+        ];
+        for new in cases {
+            let change = change(&tracks(&old), &tracks(new));
+            for (row, name) in old.iter().enumerate() {
+                let place = follow(row, &change);
+                assert_eq!(
+                    place,
+                    new.iter().position(|other| other == name),
+                    "{name} from {old:?} to {new:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_drop_names_the_row_the_track_ends_on() {
+        // In front of itself or of the next row: it stays.
+        assert_eq!(landing(2, 2, 5), None);
+        assert_eq!(landing(2, 3, 5), None);
+        assert_eq!(landing(2, 0, 5), Some(0));
+        assert_eq!(landing(2, 1, 5), Some(1));
+        assert_eq!(landing(2, 4, 5), Some(3));
+        // The end, and anything past it.
+        assert_eq!(landing(2, 5, 5), Some(4));
+        assert_eq!(landing(2, 9, 5), Some(4));
+        assert_eq!(landing(4, 5, 5), None);
+        assert_eq!(landing(0, 1, 1), None);
+        // No such row to drag.
+        assert_eq!(landing(5, 0, 5), None);
+        assert_eq!(landing(0, 0, 0), None);
     }
 }

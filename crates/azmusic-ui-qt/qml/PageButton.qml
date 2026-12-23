@@ -16,6 +16,8 @@ Button {
     rightPadding: Theme.spacing * 2.5
     implicitHeight: Theme.baseSize * 2.6
     opacity: button.enabled ? 1 : 0.5
+    Keys.onReturnPressed: button.click()
+    Keys.onEnterPressed: button.click()
 
     contentItem: Label {
         text: button.text
@@ -29,7 +31,7 @@ Button {
         radius: height / 2
         color: button.primary ? Theme.accent : button.down || button.hovered ? Theme.surfaceRaised : "transparent"
         opacity: button.primary && (button.down || button.hovered) ? 0.85 : 1
-        border.width: button.primary ? 0 : 1
-        border.color: button.visualFocus ? Theme.accent : Theme.border
+        border.width: button.visualFocus ? 2 : button.primary ? 0 : 1
+        border.color: button.visualFocus ? Theme.text : Theme.border
     }
 }

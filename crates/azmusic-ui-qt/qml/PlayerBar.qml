@@ -58,6 +58,8 @@ Rectangle {
 
                 text: qsTr("Dismiss")
                 onClicked: Player.dismissError()
+                Keys.onReturnPressed: dismiss.click()
+                Keys.onEnterPressed: dismiss.click()
 
                 contentItem: Label {
                     text: dismiss.text
@@ -69,8 +71,8 @@ Rectangle {
                 background: Rectangle {
                     radius: Theme.radius
                     color: dismiss.down || dismiss.hovered ? Theme.surfaceRaised : "transparent"
-                    border.width: 1
-                    border.color: Theme.border
+                    border.width: dismiss.visualFocus ? 2 : 1
+                    border.color: dismiss.visualFocus ? Theme.text : Theme.border
                 }
             }
         }
@@ -97,14 +99,29 @@ Rectangle {
                     spacing: Theme.spacing / 4
 
                     // The title leads to the album, the line under it to
-                    // the artist, when the track says where they are.
+                    // the artist, when the track says where they are:
+                    // with a click, or with Tab and then Enter.
                     Label {
+                        id: titleLink
+
                         Layout.fillWidth: true
                         text: Player.hasTrack ? Player.title : qsTr("Nothing playing")
                         color: Player.hasTrack ? Theme.text : Theme.textMuted
                         elide: Text.ElideRight
                         font.weight: Font.DemiBold
-                        font.underline: titleArea.containsMouse && titleArea.enabled
+                        font.underline: (titleArea.containsMouse || titleLink.activeFocus) && titleArea.enabled
+                        activeFocusOnTab: titleArea.enabled
+                        Accessible.role: titleArea.enabled ? Accessible.Link : Accessible.StaticText
+                        Accessible.name: titleArea.enabled ? qsTr("%1: go to the album").arg(titleLink.text) : titleLink.text
+                        Keys.onReturnPressed: titleArea.clicked(null)
+                        Keys.onEnterPressed: titleArea.clicked(null)
+
+                        background: Rectangle {
+                            color: "transparent"
+                            radius: Theme.radius / 2
+                            border.width: titleLink.activeFocus ? 2 : 0
+                            border.color: Theme.text
+                        }
 
                         MouseArea {
                             id: titleArea
@@ -118,13 +135,27 @@ Rectangle {
                     }
 
                     Label {
+                        id: artistLink
+
                         Layout.fillWidth: true
                         visible: Player.hasTrack
                         text: Player.status === "loading" ? qsTr("Loading...") : Player.artists
                         color: Theme.textMuted
                         elide: Text.ElideRight
                         font.pixelSize: Theme.baseSize * 0.9
-                        font.underline: artistArea.containsMouse && artistArea.enabled
+                        font.underline: (artistArea.containsMouse || artistLink.activeFocus) && artistArea.enabled
+                        activeFocusOnTab: artistArea.enabled
+                        Accessible.role: artistArea.enabled ? Accessible.Link : Accessible.StaticText
+                        Accessible.name: artistArea.enabled ? qsTr("%1: go to the artist").arg(artistLink.text) : artistLink.text
+                        Keys.onReturnPressed: artistArea.clicked(null)
+                        Keys.onEnterPressed: artistArea.clicked(null)
+
+                        background: Rectangle {
+                            color: "transparent"
+                            radius: Theme.radius / 2
+                            border.width: artistLink.activeFocus ? 2 : 0
+                            border.color: Theme.text
+                        }
 
                         MouseArea {
                             id: artistArea
@@ -219,12 +250,18 @@ Rectangle {
                     enabled: Player.hasTrack && Player.duration > 0
                     from: 0
                     to: Math.max(Player.duration, 1)
+                    // What Left and Right move it by, in seconds; the
+                    // mouse is not held to it.
+                    stepSize: 5
                     Accessible.name: qsTr("Position")
 
                     // Follow playback, except while the user is dragging.
+                    // An arrow key is a press too: the slider is then
+                    // left where it is, not put back at the start.
                     Binding {
                         seek.value: Player.position
                         when: !seek.pressed
+                        restoreMode: Binding.RestoreNone
                     }
 
                     onPressedChanged: {
@@ -265,12 +302,20 @@ Rectangle {
                     ToolTip.visible: hovered && !speedMenu.visible
                     ToolTip.delay: 600
                     ToolTip.text: qsTr("Playback speed")
+                    // Whether the menu was opened from the keyboard,
+                    // which then shows as being back on the button when
+                    // the menu closes.
+                    property bool byKey: false
+
                     onClicked: {
+                        speed.byKey = speed.visualFocus;
                         if (speedMenu.visible)
                             speedMenu.close();
                         else
                             speedMenu.open();
                     }
+                    Keys.onReturnPressed: speed.click()
+                    Keys.onEnterPressed: speed.click()
 
                     // Drawn in the accent colour, and heavier, while the
                     // speed is not the normal one.
@@ -296,6 +341,15 @@ Rectangle {
 
                         x: speed.width - width
                         y: -height - Theme.spacing / 2
+                        onOpened: {
+                            // On the speed in use, for the arrow keys.
+                            if (speed.byKey)
+                                speedMenu.currentIndex = Math.max(0, speedMenu.presets.findIndex(preset => Math.abs(Player.speed - preset) < 0.001));
+                        }
+                        onClosed: {
+                            if (speed.byKey && speed.activeFocus)
+                                speed.focusReason = Qt.TabFocusReason;
+                        }
                     }
                 }
 

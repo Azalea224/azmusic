@@ -16,6 +16,22 @@ Item {
     // `PageModel.open` takes.
     signal pageRequested(string kind, string id)
 
+    // Gives the keyboard to the search field, with what is in it
+    // selected, to type over.
+    function takeFocus() {
+        field.forceActiveFocus(Qt.ShortcutFocusReason);
+        field.selectAll();
+    }
+
+    // Gives the keyboard back after a visit to another page: to what was
+    // found, on the row it was on, or to the field when nothing was.
+    function resume() {
+        if (results.count > 0)
+            scroller.takeKeyboard();
+        else
+            page.takeFocus();
+    }
+
     ColumnLayout {
         anchors.fill: parent
         anchors.topMargin: Theme.spacing * 3
@@ -30,7 +46,6 @@ Item {
             implicitHeight: Theme.baseSize * 3
             leftPadding: Theme.spacing * 2
             rightPadding: Theme.spacing * 2
-            focus: true
             placeholderText: qsTr("Search for songs, albums, artists and playlists")
             placeholderTextColor: Theme.textMuted
             color: Theme.text
@@ -44,6 +59,11 @@ Item {
                 SearchModel.search(text);
             }
             onTextEdited: typingPause.restart()
+            // Down goes on to what was found.
+            Keys.onDownPressed: {
+                if (results.count > 0)
+                    scroller.takeKeyboard();
+            }
 
             background: Rectangle {
                 radius: Theme.radius
@@ -104,6 +124,8 @@ Item {
                     rightPadding: Theme.spacing * 2
                     implicitHeight: Theme.baseSize * 2.2
                     onClicked: SearchModel.changeFilter(modelData.name)
+                    Keys.onReturnPressed: chip.click()
+                    Keys.onEnterPressed: chip.click()
                     Accessible.name: chip.chosen ? qsTr("%1, chosen").arg(text) : text
 
                     contentItem: Label {
@@ -117,8 +139,8 @@ Item {
                     background: Rectangle {
                         radius: height / 2
                         color: chip.chosen ? Theme.accent : chip.down || chip.hovered ? Theme.surfaceRaised : "transparent"
-                        border.width: chip.chosen ? 0 : 1
-                        border.color: chip.visualFocus ? Theme.accent : Theme.border
+                        border.width: chip.visualFocus ? 2 : chip.chosen ? 0 : 1
+                        border.color: chip.visualFocus ? Theme.text : Theme.border
                     }
                 }
             }
@@ -165,11 +187,31 @@ Item {
             flickDeceleration: 3500
             Accessible.role: Accessible.List
             Accessible.name: qsTr("Search results")
+            // The row the keyboard is on is brought into view at once.
+            highlightMoveDuration: 0
+            // Another search starts at its first row: `WheelScroll`
+            // puts the list on it once there is one.
+            Connections {
+                target: SearchModel
+
+                function onModelReset() {
+                    results.currentIndex = -1;
+                }
+            }
+            // Up from the first result is back to the field.
+            Keys.onUpPressed: event => {
+                if (results.currentIndex <= 0)
+                    field.forceActiveFocus(Qt.TabFocusReason);
+                else
+                    event.accepted = false;
+            }
 
             section.property: "section"
             section.delegate: SectionHeading {}
 
             delegate: ItemRow {
+                id: result
+
                 width: ListView.view.width
                 showArt: true
                 current: kind === "track" && Player.hasTrack && Player.trackId === trackId
@@ -179,7 +221,7 @@ Item {
                     else
                         page.pageRequested(kind, pageId);
                 }
-                onMenuRequested: rowMenu.openFor(index, trackId, artistId, albumId, liked)
+                onMenuRequested: byKey => rowMenu.openFor(index, trackId, artistId, albumId, liked, byKey ? result : null)
             }
 
             ScrollBar.vertical: ScrollBar {
@@ -187,6 +229,8 @@ Item {
             }
 
             WheelScroll {
+                id: scroller
+
                 view: results
             }
 

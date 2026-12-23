@@ -28,6 +28,10 @@ ItemDelegate {
     // Whether there is a menu of things to do with the row.
     property bool hasMenu: true
 
+    // Whether the row can be moved up and down its list, and taken out
+    // of it.
+    property bool movable: false
+
     // Whether the row has a button for liking its track, and whether the
     // track is liked.
     property bool canLike: false
@@ -36,8 +40,16 @@ ItemDelegate {
     // Sent when the user picks this track, by mouse or keyboard.
     signal activated
     // Sent when the user asks what else can be done with this track: the
-    // button at the end of the row, a right click or the Menu key.
-    signal menuRequested
+    // button at the end of the row, a right click, the Menu key or
+    // Shift+F10. `byKey` says it was a key, and the menu then belongs by
+    // the row and not by the pointer, wherever that is.
+    signal menuRequested(bool byKey)
+    // Sent when the user asks to move the row with Alt+Up or Alt+Down:
+    // `by` is -1 for up and 1 for down.
+    signal moveRequested(int by)
+    // Sent when the user asks to take the row out of its list, with
+    // Delete.
+    signal removeRequested
     // Sent when the user presses the like button.
     signal likeToggled
 
@@ -46,20 +58,61 @@ ItemDelegate {
     rightPadding: Theme.spacing * 2
     Accessible.name: row.current ? qsTr("%1 by %2, playing").arg(row.title).arg(row.artists) : qsTr("%1 by %2").arg(row.title).arg(row.artists)
 
+    // A list is one stop for Tab, on the row the keyboard was last on;
+    // the arrow keys go from row to row. A click does not give a row the
+    // keyboard, so a row that has it was gone to with the keyboard, and
+    // shows it.
+    focusPolicy: row.ListView.isCurrentItem || row.activeFocus ? Qt.TabFocus : Qt.NoFocus
+
     onClicked: row.activated()
-    Keys.onMenuPressed: {
-        if (row.hasMenu)
-            row.menuRequested();
+
+    // Up and Down are the list's own. Space is play and pause, as it is
+    // everywhere: see Shortcuts.qml.
+    Keys.onPressed: event => {
+        const view = row.ListView.view;
+        // A page is the rows in sight, less one to keep the place by.
+        const page = view ? Math.max(1, Math.floor(view.height / row.height) - 1) : 1;
+        const alt = (event.modifiers & Qt.AltModifier) !== 0;
+        const shift = (event.modifiers & Qt.ShiftModifier) !== 0;
+        if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+            row.activated();
+        } else if (event.key === Qt.Key_Menu || (event.key === Qt.Key_F10 && shift)) {
+            if (row.hasMenu)
+                row.menuRequested(true);
+        } else if (alt && row.movable && (event.key === Qt.Key_Up || event.key === Qt.Key_Down)) {
+            row.moveRequested(event.key === Qt.Key_Up ? -1 : 1);
+        } else if (row.movable && event.key === Qt.Key_Delete) {
+            row.removeRequested();
+        } else if (!view) {
+            return;
+        } else if (event.key === Qt.Key_Home) {
+            view.currentIndex = 0;
+        } else if (event.key === Qt.Key_End) {
+            view.currentIndex = view.count - 1;
+        } else if (event.key === Qt.Key_PageUp) {
+            view.currentIndex = Math.max(0, row.index - page);
+        } else if (event.key === Qt.Key_PageDown) {
+            view.currentIndex = Math.min(view.count - 1, row.index + page);
+        } else {
+            return;
+        }
+        event.accepted = true;
+        // However far that was, the row is shown at once; and if the
+        // keyboard was already on it, out of sight, it is brought back.
+        if (view)
+            view.positionViewAtIndex(view.currentIndex, ListView.Contain);
     }
 
     TapHandler {
         acceptedButtons: Qt.RightButton
         enabled: row.hasMenu
-        onTapped: row.menuRequested()
+        onTapped: row.menuRequested(false)
     }
 
     background: Rectangle {
-        color: row.down || row.hovered || row.visualFocus ? Theme.surfaceRaised : row.current ? Theme.surface : "transparent"
+        color: row.down || row.hovered || row.activeFocus ? Theme.surfaceRaised : row.current ? Theme.surface : "transparent"
+        border.width: row.activeFocus ? 2 : 0
+        border.color: Theme.text
     }
 
     contentItem: RowLayout {
@@ -167,6 +220,8 @@ ItemDelegate {
             glyph: row.isLiked ? "heart-filled" : "heart"
             subtle: !row.isLiked
             implicitWidth: Theme.baseSize * 2.2
+            // Not a stop for Tab on every row: the row's menu likes too.
+            focusPolicy: Qt.NoFocus
             onClicked: row.likeToggled()
             Accessible.name: row.isLiked ? qsTr("Remove %1 from liked songs").arg(row.title) : qsTr("Like %1").arg(row.title)
         }
@@ -184,7 +239,9 @@ ItemDelegate {
             // Kept in the layout when hidden, so lengths stay in a column.
             opacity: row.hasMenu ? 1 : 0
             enabled: row.hasMenu
-            onClicked: row.menuRequested()
+            // The Menu key does this for the row the keyboard is on.
+            focusPolicy: Qt.NoFocus
+            onClicked: row.menuRequested(false)
             Accessible.name: qsTr("More actions for %1").arg(row.title)
         }
     }
