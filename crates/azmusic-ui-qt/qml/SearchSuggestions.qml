@@ -189,8 +189,9 @@ Item {
                     Accessible.name: row.current ? qsTr("%1, chosen").arg(row.shown) : row.shown
                     onClicked: list.choose(row.index)
 
-                    // The text in pieces, side by side: what the service
-                    // adds to what was typed is in bold. Each piece is
+                    // The text in pieces, side by side: what was typed is
+                    // in bold, as the service marks it and its own web
+                    // app shows it. Each piece is
                     // plain text whatever it holds.
                     contentItem: Item {
                         clip: true
@@ -209,7 +210,7 @@ Item {
                                     text: piece.modelData.text ?? ""
                                     textFormat: Text.PlainText
                                     color: Theme.text
-                                    font.bold: !(piece.modelData.typed ?? false)
+                                    font.bold: piece.modelData.typed ?? false
                                 }
                             }
                         }

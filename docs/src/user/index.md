@@ -27,12 +27,12 @@ application, and audio is played by its own player.
 
 ## Searching and browsing
 
-A search finds songs, albums, artists and playlists together. The buttons
-under the search field narrow it to one kind. Choosing a song plays it;
-choosing anything else opens its page.
+A search finds songs, albums, artists and playlists together, once you
+press Enter. The buttons under the search field narrow it to one kind.
+Choosing a song plays it; choosing anything else opens its page.
 
 While you type, the searches YouTube Music suggests are listed under the
-field, with what it adds to your words in bold. Down and Up move through
+field, with your own words in bold. Down and Up move through
 them and Enter runs the one that is marked, or what you typed when none
 is; a click runs one too. Escape puts the list away and leaves your words
 as they are, and Down brings it back.

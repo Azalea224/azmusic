@@ -56,11 +56,11 @@ Item {
             font.pixelSize: Theme.baseSize * 1.1
             Accessible.name: qsTr("Search")
 
-            onAccepted: {
-                typingPause.stop();
-                SearchModel.search(text);
-            }
-            onTextEdited: typingPause.restart()
+            // A search is made when it is asked for, with Enter or by
+            // picking a suggestion, as in the service's own web app.
+            // While typing only the suggestions are asked for: a search
+            // at every pause as well would be two requests a pause.
+            onAccepted: SearchModel.search(text)
             // Down goes on to what was found.
             Keys.onDownPressed: {
                 if (results.count > 0)
@@ -77,7 +77,6 @@ Item {
 
                 input: field
                 onChosen: query => {
-                    typingPause.stop();
                     field.text = query;
                     SearchModel.search(query);
                 }
@@ -88,15 +87,6 @@ Item {
                 color: Theme.surface
                 border.width: field.activeFocus ? 2 : 1
                 border.color: field.activeFocus ? Theme.accent : Theme.border
-            }
-
-            // Search shortly after the user stops typing, so not every key
-            // press becomes a request.
-            Timer {
-                id: typingPause
-
-                interval: 350
-                onTriggered: SearchModel.search(field.text)
             }
         }
 
