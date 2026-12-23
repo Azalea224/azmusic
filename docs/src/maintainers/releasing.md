@@ -108,6 +108,13 @@ commit>`) shows what a later release would look like. Nothing is pushed.
   [What the updater expects](#what-the-updater-expects)).
 - For the first release, and after a change to how the AppImage is built:
   it starts and plays on a second distribution, one it was not built on.
+- With Discord's own client running, and again with Vesktop: switch on
+  *Show what I am listening to on my Discord profile* and play a song.
+  The profile says *Listening to azmusic* with the title, the artists,
+  the cover and a bar that moves; pausing takes the bar away; quitting
+  azmusic takes the song away within a few seconds. Nothing in CI can
+  check this: the tests only ever meet a stand-in for Discord. See
+  [The Discord application](#the-discord-application).
 
 ## What the updater expects
 
@@ -146,6 +153,36 @@ yet.
 
 Until the first release is published GitHub answers the updater with "not
 found", which it takes to mean that there is no release.
+
+## The Discord application
+
+What a profile shows is published under a Discord application, and the
+words after *Listening to* are that application's name. azmusic has one
+of its own and never borrows another program's. Its id is the constant
+`APPLICATION_ID` in `crates/azmusic-integrations/src/discord.rs`; while
+that is empty the settings say that this build is not set up for
+Discord, and nothing looks for Discord at all.
+
+To set it up, once:
+
+1. At <https://discord.com/developers/applications>, make an application
+   named `azmusic`. The name is what people read, so no service's name
+   goes in it. Its icon is azmusic's own.
+2. Under *Rich Presence*, *Art Assets*, upload azmusic's icon with the
+   key `azmusic` (`FALLBACK_IMAGE_KEY`). It is shown for a song that has
+   no cover; a song's own cover is sent as a web address and needs no
+   asset.
+3. Paste the *Application ID* (a number, not a secret) into
+   `APPLICATION_ID`.
+
+No bot, no OAuth and no client secret are involved, and nothing else on
+that page needs filling in. To try an id without building it in, or to
+publish a fork under its own application, start azmusic with
+`AZMUSIC_DISCORD_APP_ID=<id>`.
+
+The id is public and anyone can publish under it, as with every program
+that does this. The account that owns the application is what to look
+after: whoever has it can rename what every user's profile says.
 
 ## Nightly builds
 

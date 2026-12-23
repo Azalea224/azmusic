@@ -13,7 +13,7 @@ use std::path::PathBuf;
 use std::pin::Pin;
 
 use azmusic_core::settings::legacy;
-use azmusic_core::{Command, Event, Settings, SettingsFile};
+use azmusic_core::{Command, DiscordState, Event, Settings, SettingsFile};
 use azmusic_integrations::autostart;
 use cxx_qt::{CxxQtType, Threading};
 use cxx_qt_lib::{QList, QString, QStringList};
@@ -46,6 +46,11 @@ pub mod qobject {
         /// `importNotes` lists what did not carry over, or `importError`
         /// says why it failed. `loginNeedsHelper` says that this desktop
         /// is not one known to start applications at login by itself.
+        ///
+        /// The `discord` properties are the Discord settings and how
+        /// showing the song there stands: `discordState` is `unavailable`,
+        /// `off`, `waiting`, `searching`, `connected` or `failed`, and
+        /// `discordNote` the words that go with the first and the last.
         #[qobject]
         #[qml_element = "Preferences"]
         #[qml_singleton]
@@ -55,6 +60,11 @@ pub mod qobject {
         #[qproperty(bool, login_needs_helper, cxx_name = "loginNeedsHelper")]
         #[qproperty(bool, autoplay)]
         #[qproperty(bool, signed_in_streams, cxx_name = "signedInStreams")]
+        #[qproperty(bool, discord_enabled, cxx_name = "discordEnabled")]
+        #[qproperty(bool, discord_link, cxx_name = "discordLink")]
+        #[qproperty(bool, discord_hidden, cxx_name = "discordHidden")]
+        #[qproperty(QString, discord_state, cxx_name = "discordState")]
+        #[qproperty(QString, discord_note, cxx_name = "discordNote")]
         #[qproperty(QString, settings_file, cxx_name = "settingsFile")]
         #[qproperty(bool, old_settings_found, cxx_name = "oldSettingsFound")]
         #[qproperty(bool, imported)]
@@ -91,6 +101,23 @@ pub mod qobject {
         #[cxx_name = "chooseSignedInStreams"]
         fn choose_signed_in_streams(self: Pin<&mut Preferences>, on: bool);
 
+        /// Whether the song that plays is shown on the user's Discord
+        /// profile.
+        #[qinvokable]
+        #[cxx_name = "chooseDiscordEnabled"]
+        fn choose_discord_enabled(self: Pin<&mut Preferences>, on: bool);
+
+        /// Whether what is shown on Discord carries a link to the song.
+        #[qinvokable]
+        #[cxx_name = "chooseDiscordLink"]
+        fn choose_discord_link(self: Pin<&mut Preferences>, on: bool);
+
+        /// Whether nothing is shown on Discord for the time being, with
+        /// the rest left as it is.
+        #[qinvokable]
+        #[cxx_name = "chooseDiscordHidden"]
+        fn choose_discord_hidden(self: Pin<&mut Preferences>, on: bool);
+
         /// Takes up the settings of the application this one replaces.
         #[qinvokable]
         #[cxx_name = "importOldSettings"]
@@ -110,6 +137,11 @@ pub struct PreferencesRust {
     login_needs_helper: bool,
     autoplay: bool,
     signed_in_streams: bool,
+    discord_enabled: bool,
+    discord_link: bool,
+    discord_hidden: bool,
+    discord_state: QString,
+    discord_note: QString,
     settings_file: QString,
     old_settings_found: bool,
     imported: bool,
@@ -150,6 +182,7 @@ impl cxx_qt::Initialize for qobject::Preferences {
         self.as_mut()
             .set_login_needs_helper(!autostart::desktop_starts_entries(&desktop));
         self.as_mut().show(&context.app.settings());
+        self.as_mut().show_discord(&context.app.discord());
 
         let qt_thread = self.qt_thread();
         let mut events = context.app.subscribe();
@@ -161,6 +194,14 @@ impl cxx_qt::Initialize for qobject::Preferences {
                         let queued =
                             qt_thread.queue(move |preferences| preferences.show(&settings));
                         // Queuing fails once the object is destroyed.
+                        if queued.is_err() {
+                            break;
+                        }
+                    }
+                    Ok(Event::DiscordChanged) => {
+                        let discord = context.app.discord();
+                        let queued =
+                            qt_thread.queue(move |preferences| preferences.show_discord(&discord));
                         if queued.is_err() {
                             break;
                         }
@@ -184,6 +225,24 @@ impl qobject::Preferences {
         self.as_mut().set_autoplay(settings.playback.autoplay);
         self.as_mut()
             .set_signed_in_streams(settings.playback.signed_in_streams);
+        self.as_mut().set_discord_enabled(settings.discord.enabled);
+        self.as_mut()
+            .set_discord_link(settings.discord.show_buttons);
+        self.as_mut()
+            .set_discord_hidden(settings.discord.hide_listening);
+    }
+
+    fn show_discord(mut self: Pin<&mut Self>, discord: &DiscordState) {
+        let (state, note) = match discord {
+            DiscordState::Unavailable(why) => ("unavailable", why.as_str()),
+            DiscordState::Off => ("off", ""),
+            DiscordState::Waiting => ("waiting", ""),
+            DiscordState::Searching => ("searching", ""),
+            DiscordState::Connected => ("connected", ""),
+            DiscordState::Failed(problem) => ("failed", problem.as_str()),
+        };
+        self.as_mut().set_discord_state(QString::from(state));
+        self.as_mut().set_discord_note(QString::from(note));
     }
 
     fn send(context: &'static Context, command: Command) {
@@ -232,6 +291,33 @@ impl qobject::Preferences {
     pub fn choose_signed_in_streams(self: Pin<&mut Self>, on: bool) {
         if let Some(context) = context::get() {
             Self::send(context, Command::SetSignedInStreams(on));
+        }
+    }
+
+    /// See the bridge declaration.
+    pub fn choose_discord_enabled(self: Pin<&mut Self>, on: bool) {
+        if let Some(context) = context::get() {
+            let mut discord = context.app.settings().discord;
+            discord.enabled = on;
+            Self::send(context, Command::SetDiscord(discord));
+        }
+    }
+
+    /// See the bridge declaration.
+    pub fn choose_discord_link(self: Pin<&mut Self>, on: bool) {
+        if let Some(context) = context::get() {
+            let mut discord = context.app.settings().discord;
+            discord.show_buttons = on;
+            Self::send(context, Command::SetDiscord(discord));
+        }
+    }
+
+    /// See the bridge declaration.
+    pub fn choose_discord_hidden(self: Pin<&mut Self>, on: bool) {
+        if let Some(context) = context::get() {
+            let mut discord = context.app.settings().discord;
+            discord.hide_listening = on;
+            Self::send(context, Command::SetDiscord(discord));
         }
     }
 

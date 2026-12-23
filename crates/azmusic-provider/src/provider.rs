@@ -138,6 +138,13 @@ pub trait Provider: Send + Sync {
         Vec::new()
     }
 
+    /// The web address of a track's own page at the service, for a link
+    /// someone else can open. Worked out from the id alone. `None` when
+    /// the service has no such pages.
+    fn track_url(&self, _track: &TrackId) -> Option<String> {
+        None
+    }
+
     /// Makes a track playable. This is the one thing every provider must do.
     async fn playback(&self, track: &TrackId, options: &ResolveOptions) -> Result<Playback>;
 

@@ -33,7 +33,7 @@ pub use azmusic_provider::{
     RequirementState,
 };
 pub use diagnostics::{LOG_LINES, LogBuffer, LogLevel, LogLine};
-pub use extras::{LYRICS_ROLE, PluginInfo, PluginSlot, PluginWidget, UpdateState};
+pub use extras::{DiscordState, LYRICS_ROLE, PluginInfo, PluginSlot, PluginWidget, UpdateState};
 pub use persist::keep_settings_saved;
 pub use queue::{Queue, RepeatMode};
 pub use settings::{Settings, SettingsFile};

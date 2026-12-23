@@ -155,21 +155,26 @@ impl Default for PlaybackSettings {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Discord {
-    /// Show the current track on Discord.
+    /// Show the current track on Discord. Off until the user switches it
+    /// on: what someone listens to is theirs to publish. A settings file
+    /// that says `true` is taken at its word, whenever it was written.
     pub enabled: bool,
-    /// Add link buttons to the presence.
+    /// Add a link to the song to the presence.
     pub show_buttons: bool,
     /// Stay connected but publish nothing.
     pub hide_listening: bool,
-    /// Talk to arRPC (Vesktop, Discord in a browser) instead of the Discord
-    /// desktop client.
+    /// What the Electron app called talking to arRPC (Vesktop, Discord in
+    /// a browser) over its WebSocket ports. Nothing reads it: arRPC offers
+    /// the same local socket Discord's own client does, and that is the
+    /// one way azmusic talks to either. Kept so a file that has it still
+    /// loads and an import still carries it, until the ports are done.
     pub use_arrpc: bool,
 }
 
 impl Default for Discord {
     fn default() -> Self {
         Self {
-            enabled: true,
+            enabled: false,
             show_buttons: true,
             hide_listening: false,
             use_arrpc: false,
@@ -444,7 +449,8 @@ pub mod legacy {
         };
 
         let d = &mut settings.discord;
-        d.enabled = old.discord.enabled.unwrap_or(d.enabled);
+        // Kept as it was there, and there it was on unless switched off.
+        d.enabled = old.discord.enabled.unwrap_or(true);
         d.show_buttons = old.discord.show_buttons.unwrap_or(d.show_buttons);
         d.hide_listening = old.discord.hide_listening.unwrap_or(d.hide_listening);
         d.use_arrpc = old.discord.use_arrpc.unwrap_or(d.use_arrpc);
@@ -495,7 +501,22 @@ mod tests {
         assert!(s.general.minimize_to_tray);
         assert_eq!(s.appearance.theme, "system");
         assert_eq!(s.appearance.accent_color, "#b0b0b0");
-        assert!(s.discord.enabled && s.discord.show_buttons && !s.discord.use_arrpc);
+        assert!(s.discord.show_buttons && !s.discord.use_arrpc);
+    }
+
+    #[test]
+    fn discord_is_off_until_switched_on_and_a_file_keeps_what_it_says() {
+        // Unlike the Electron app, on purpose.
+        assert!(!Settings::default().discord.enabled);
+        let s = Settings::from_toml("[appearance]\ntheme = \"dark\"\n").expect("parses");
+        assert!(
+            !s.discord.enabled,
+            "a file that says nothing gets the default"
+        );
+        // Every file azmusic wrote before the default changed says this.
+        let old = "[discord]\nenabled = true\nshow_buttons = true\nhide_listening = false\nuse_arrpc = true\n";
+        let s = Settings::from_toml(old).expect("parses");
+        assert!(s.discord.enabled && s.discord.use_arrpc);
     }
 
     #[test]
@@ -677,9 +698,19 @@ mod tests {
     }
 
     #[test]
-    fn an_empty_electron_file_gives_defaults() {
+    fn an_empty_electron_file_gives_the_electron_apps_defaults() {
         let import = import_electron("{}").expect("valid json");
-        assert_eq!(import.settings, Settings::default());
+        // The one default that differs: the old app showed the song on
+        // Discord unless told not to, and an import keeps what was so.
+        let mut expected = Settings::default();
+        expected.discord.enabled = true;
+        assert_eq!(import.settings, expected);
         assert!(import.notes.is_empty());
+
+        let on = import_electron(r#"{ "discord": { "enabled": true, "show_buttons": false } }"#)
+            .expect("valid json");
+        assert!(on.settings.discord.enabled && !on.settings.discord.show_buttons);
+        let off = import_electron(r#"{ "discord": { "enabled": false } }"#).expect("valid json");
+        assert!(!off.settings.discord.enabled);
     }
 }
