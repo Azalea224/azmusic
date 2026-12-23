@@ -35,9 +35,7 @@ changelog_include = [
     "azmusic-core",
     "azmusic-integrations",
     "azmusic-model",
-    "azmusic-plugin-api",
     "azmusic-plugin-host",
-    "azmusic-plugin-sdk",
     "azmusic-provider",
     "azmusic-provider-ytmusic",
     "azmusic-theme",
@@ -73,21 +71,7 @@ git_tag_enable = false
 changelog_update = false
 
 [[package]]
-name = "azmusic-plugin-api"
-version_group = "azmusic"
-git_tag_name = "v{{ version }}"
-git_tag_enable = false
-changelog_update = false
-
-[[package]]
 name = "azmusic-plugin-host"
-version_group = "azmusic"
-git_tag_name = "v{{ version }}"
-git_tag_enable = false
-changelog_update = false
-
-[[package]]
-name = "azmusic-plugin-sdk"
 version_group = "azmusic"
 git_tag_name = "v{{ version }}"
 git_tag_enable = false
@@ -120,3 +104,17 @@ version_group = "azmusic"
 git_tag_name = "v{{ version }}"
 git_tag_enable = false
 changelog_update = false
+
+# The plugin API and the SDK keep versions of their own, which follow the
+# plugin API and not azmusic: they end up inside plugins, whose lock file
+# (`plugins/Cargo.lock`) records their version and is built with
+# `--locked`. A release that bumped them would break that build. So they
+# are not released here, and a commit that touches only them does not
+# reach the changelog by itself.
+[[package]]
+name = "azmusic-plugin-api"
+release = false
+
+[[package]]
+name = "azmusic-plugin-sdk"
+release = false
