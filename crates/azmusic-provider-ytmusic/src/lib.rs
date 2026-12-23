@@ -10,7 +10,8 @@
 //! - Catalogue, search and library calls go through the `ytmapi-rs` crate,
 //!   in the `catalog` module, and their replies are read there, in `browse`
 //!   and in `listing`. Everything works signed out except the library,
-//!   rating and playlist editing.
+//!   rating and playlist editing. Podcasts are read in `podcasts` and what
+//!   listeners wrote under a song in `comments`.
 //! - Signing in is by the cookies of a browser that is signed in
 //!   (`cookies`). They are kept in the [`SecretStore`] the provider is
 //!   given, and while they are accepted every request is made as that
@@ -25,8 +26,10 @@
 
 mod browse;
 mod catalog;
+mod comments;
 mod cookies;
 mod listing;
+mod podcasts;
 mod ratings;
 mod request;
 mod requirements;
@@ -36,8 +39,9 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use azmusic_model::{
-    Album, AlbumId, Artist, ArtistId, Item, LikeStatus, Page, Playlist, PlaylistId, ProviderId,
-    SearchFilter, SearchQuery, SearchResults, Shelf, Track, TrackId,
+    Album, AlbumId, Artist, ArtistId, Comments, Episode, Item, LikeStatus, Page, Playlist,
+    PlaylistId, Podcast, PodcastId, ProviderId, SearchFilter, SearchQuery, SearchResults, Shelf,
+    Track, TrackId,
 };
 use azmusic_provider::{
     Account, AuthState, Capabilities, Capability, Credentials, LibrarySection, LinkTarget,
@@ -78,6 +82,13 @@ fn is_page_id(raw: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
+/// Whether `raw` could be the id of a podcast's page.
+fn is_show_id(raw: &str) -> bool {
+    raw.len() > podcasts::SHOW_PREFIX.len()
+        && raw.starts_with(podcasts::SHOW_PREFIX)
+        && is_page_id(raw)
+}
+
 /// What a `https://music.youtube.com/...` address points at.
 ///
 /// A track's address can also name the playlist it was playing from
@@ -115,6 +126,18 @@ fn link_target(provider: &ProviderId, url: &str) -> Option<LinkTarget> {
                 .ok()
                 .map(LinkTarget::Album)
         }
+        // So are podcasts. The address the service gives out for sharing
+        // one is a playlist's, though, and opens as a playlist.
+        ("browse", Some(raw)) if is_show_id(raw) => PodcastId::new(provider.clone(), raw)
+            .ok()
+            .map(LinkTarget::Podcast),
+        // An episode's page is named after the video it plays.
+        ("browse", Some(raw)) if raw.starts_with("MPED") => {
+            let raw = raw.strip_prefix("MPED").filter(|raw| is_video_id(raw))?;
+            TrackId::new(provider.clone(), raw)
+                .ok()
+                .map(LinkTarget::Track)
+        }
         _ => None,
     }
 }
@@ -122,10 +145,12 @@ fn link_target(provider: &ProviderId, url: &str) -> Option<LinkTarget> {
 /// The YouTube Music provider.
 ///
 /// Signed out it can search, open the home and explore pages and album,
-/// artist and playlist pages, look one track up, find the radio that
-/// follows a track and make a track playable. Signed in with a browser's
-/// cookies it also reads the library, the liked songs and the listening
-/// history, rates tracks and adds to and removes from playlists.
+/// artist, playlist and podcast pages, look one track up, read what
+/// listeners wrote under it, find the radio that follows a track and make
+/// a track playable. Signed in with a browser's cookies it also reads the
+/// library, the liked songs, the listening history, the saved podcasts
+/// and the listener's uploaded songs, rates tracks and adds to and
+/// removes from playlists.
 pub struct YtMusicProvider {
     id: ProviderId,
     resolver: Arc<dyn StreamResolver>,
@@ -313,6 +338,9 @@ impl Provider for YtMusicProvider {
             .with(Capability::Rating)
             .with(Capability::PlaylistEditing)
             .with(Capability::Radio)
+            .with(Capability::Comments)
+            .with(Capability::Podcasts)
+            .with(Capability::Uploads)
     }
 
     /// What the stream resolver needs: the catalogue needs nothing that
@@ -527,6 +555,31 @@ impl Provider for YtMusicProvider {
         self.catalog.playlist(id).await
     }
 
+    async fn podcast(&self, id: &PodcastId) -> Result<(Podcast, Vec<Episode>)> {
+        if id.provider() != &self.id || !is_show_id(id.raw()) {
+            return Err(ProviderError::NotFound(id.to_string()));
+        }
+        self.catalog.podcast(id).await
+    }
+
+    async fn comments(&self, track: &TrackId, more: Option<&str>) -> Result<Comments> {
+        if track.provider() != &self.id || !is_video_id(track.raw()) {
+            return Err(ProviderError::NotFound(track.to_string()));
+        }
+        let token = match more {
+            // What comes back from outside is only sent on if it could be
+            // a token of the service's.
+            Some(more) if comments::is_token(more) => more.to_owned(),
+            Some(_) => {
+                return Err(ProviderError::Other(
+                    "those comments can no longer be continued".into(),
+                ));
+            }
+            None => comments::first_token(track.raw()),
+        };
+        self.catalog.comments(&token).await
+    }
+
     async fn radio(&self, seed: &TrackId) -> Result<Vec<Track>> {
         let mut seen = std::collections::HashSet::from([seed.clone()]);
         Ok(self
@@ -593,6 +646,8 @@ mod tests {
         own: Vec<String>,
         /// Every cookie header a sign-in was tried with.
         offered: Vec<String>,
+        /// Every token comments were asked for with.
+        tokens: Vec<String>,
     }
 
     /// A catalogue that answers from memory.
@@ -651,6 +706,20 @@ mod tests {
                         items: vec![album, track],
                     }],
                 },
+                Some(SearchFilter::Podcasts) => SearchResults {
+                    top: None,
+                    shelves: vec![Shelf {
+                        title: "Podcasts".into(),
+                        items: vec![Item::Podcast(stub_show(provider))],
+                    }],
+                },
+                Some(SearchFilter::Episodes) => SearchResults {
+                    top: None,
+                    shelves: vec![Shelf {
+                        title: "Episodes".into(),
+                        items: vec![Item::Episode(stub_episode(provider))],
+                    }],
+                },
                 Some(_) => SearchResults {
                     top: None,
                     shelves: vec![Shelf {
@@ -658,6 +727,43 @@ mod tests {
                         items: vec![album],
                     }],
                 },
+            })
+        }
+
+        async fn podcast(&self, id: &PodcastId) -> Result<(Podcast, Vec<Episode>)> {
+            let show = Podcast {
+                id: id.clone(),
+                ..stub_show(id.provider())
+            };
+            Ok((show, vec![stub_episode(id.provider())]))
+        }
+
+        /// Two comments for the first token of any song and two more for
+        /// the token those give. Every token asked with is noted.
+        async fn comments(&self, token: &str) -> Result<Comments> {
+            self.state().tokens.push(token.to_owned());
+            let comment = |id: &str| azmusic_model::Comment {
+                id: id.to_owned(),
+                author: "@someone".into(),
+                author_avatar: None,
+                by_artist: false,
+                text: "Made up.".into(),
+                published: "1 day ago".into(),
+                likes: String::new(),
+                replies: String::new(),
+            };
+            Ok(if token == "next" {
+                Comments {
+                    total: None,
+                    comments: vec![comment("c"), comment("d")],
+                    more: None,
+                }
+            } else {
+                Comments {
+                    total: Some("4".into()),
+                    comments: vec![comment("a"), comment("b")],
+                    more: Some("next".into()),
+                }
             })
         }
 
@@ -730,9 +836,10 @@ mod tests {
                     .collect(),
                 LibrarySection::Albums => vec![Item::Album(stub_album(provider))],
                 LibrarySection::Artists => vec![Item::Artist(stub_artist(provider))],
-                LibrarySection::Tracks | LibrarySection::History => {
+                LibrarySection::Tracks | LibrarySection::History | LibrarySection::Uploads => {
                     vec![Item::Track(stub_track(provider, "abcdefghijk", "Low Tide"))]
                 }
+                LibrarySection::Podcasts => vec![Item::Podcast(stub_show(provider))],
             })
         }
 
@@ -820,6 +927,24 @@ mod tests {
             id: ArtistId::new(provider.clone(), "UCartist").unwrap(),
             name: "Nadia Rowe".into(),
             artwork: azmusic_model::Artwork::default(),
+        }
+    }
+
+    fn stub_show(provider: &ProviderId) -> Podcast {
+        Podcast {
+            id: PodcastId::new(provider.clone(), "MPSPPLshow").unwrap(),
+            title: "Signal and Noise".into(),
+            author: Some("Vale & Finch".into()),
+            description: None,
+            artwork: azmusic_model::Artwork::default(),
+        }
+    }
+
+    fn stub_episode(provider: &ProviderId) -> Episode {
+        Episode {
+            track: stub_track(provider, "episode0001", "The first one"),
+            published: Some("2d ago".into()),
+            description: None,
         }
     }
 
@@ -1128,6 +1253,87 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn comments_are_asked_for_with_the_songs_own_token_and_then_with_the_one_given() {
+        let catalog = Arc::new(StubCatalog::default());
+        let provider = YtMusicProvider::with_catalog(Arc::new(StubResolver), catalog.clone());
+        let song: TrackId = "ytmusic:pzH_HcUfuiI".parse().unwrap();
+
+        let first = provider.comments(&song, None).await.unwrap();
+        assert_eq!(first.comments.len(), 2);
+        let more = first.more.as_deref().unwrap();
+        let next = provider.comments(&song, Some(more)).await.unwrap();
+        assert_eq!(next.more, None);
+        assert_eq!(
+            catalog.state().tokens,
+            [
+                "Eg0SC3B6SF9IY1VmdWlJGAYyJyIRIgtwekhfSGNVZnVpSTAAeAIwAEIQY29tbWVudHMtc2VjdGlvbg==",
+                "next"
+            ]
+        );
+
+        // Nothing is asked with an id that could not be a song's, or with
+        // a token that could not be the service's.
+        for raw in ["--exec=rm", "has space", "x"] {
+            let id = TrackId::new(provider.id().clone(), raw).unwrap();
+            assert!(
+                matches!(
+                    provider.comments(&id, None).await,
+                    Err(ProviderError::NotFound(_))
+                ),
+                "{raw}"
+            );
+        }
+        for token in ["", "\"}, \"x\": {", "two words"] {
+            assert!(
+                matches!(
+                    provider.comments(&song, Some(token)).await,
+                    Err(ProviderError::Other(_))
+                ),
+                "{token:?}"
+            );
+        }
+        assert_eq!(catalog.state().tokens.len(), 2, "nothing more was asked");
+    }
+
+    #[tokio::test]
+    async fn a_podcast_is_only_asked_for_with_an_id_that_could_be_one() {
+        let provider = offline_provider();
+        let show: PodcastId = "ytmusic:MPSPPLshow".parse().unwrap();
+        let (podcast, episodes) = provider.podcast(&show).await.unwrap();
+        assert_eq!(podcast.id, show);
+        assert_eq!(episodes.len(), 1);
+        // An album's page, a bare prefix, another provider's show and an
+        // id that is no id.
+        for raw in [
+            "ytmusic:MPREb_album",
+            "ytmusic:MPSP",
+            "other:MPSPPLshow",
+            "ytmusic:MPSP/../x",
+        ] {
+            let id: PodcastId = raw.parse().unwrap();
+            assert!(
+                matches!(provider.podcast(&id).await, Err(ProviderError::NotFound(_))),
+                "{raw}"
+            );
+        }
+
+        // Both searches reach the catalogue with their filter.
+        for (filter, title) in [
+            (SearchFilter::Podcasts, "Podcasts"),
+            (SearchFilter::Episodes, "Episodes"),
+        ] {
+            let found = provider
+                .search(&SearchQuery {
+                    text: "signal".into(),
+                    filter: Some(filter),
+                })
+                .await
+                .unwrap();
+            assert_eq!(found.shelves[0].title, title);
+        }
+    }
+
+    #[tokio::test]
     async fn radio_follows_the_seed_without_repeating_anything() {
         let provider = offline_provider();
         let seed: TrackId = "ytmusic:dQw4w9WgXcQ".parse().expect("valid id");
@@ -1187,6 +1393,7 @@ mod tests {
             Some(LinkTarget::Album(id)) => format!("album {id}"),
             Some(LinkTarget::Artist(id)) => format!("artist {id}"),
             Some(LinkTarget::Playlist(id)) => format!("playlist {id}"),
+            Some(LinkTarget::Podcast(id)) => format!("podcast {id}"),
             None => "nothing".to_owned(),
         };
         for (url, expected) in [
@@ -1211,6 +1418,17 @@ mod tests {
                 "https://music.youtube.com/browse/MPREb_bSAQXEE4uF4",
                 "album ytmusic:MPREb_bSAQXEE4uF4",
             ),
+            (
+                "https://music.youtube.com/browse/MPSPPLdgCQwmpVIWA",
+                "podcast ytmusic:MPSPPLdgCQwmpVIWA",
+            ),
+            // An episode's page plays the episode.
+            (
+                "https://music.youtube.com/browse/MPEDEigqiaQlGDs",
+                "track ytmusic:EigqiaQlGDs",
+            ),
+            ("https://music.youtube.com/browse/MPSP", "nothing"),
+            ("https://music.youtube.com/browse/MPED--exec=rm", "nothing"),
             ("https://music.youtube.com/watch?v=--exec=rm", "nothing"),
             ("https://music.youtube.com/watch", "nothing"),
             ("https://music.youtube.com/explore", "nothing"),

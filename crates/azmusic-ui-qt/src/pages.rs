@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Azalea224 and azmusic contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The page that is open: an album, an artist or a playlist, the home or
-//! explore page, or a part of the library.
+//! The page that is open: an album, an artist, a playlist or a podcast,
+//! the home or explore page, or a part of the library.
 //!
 //! [`qobject::PageModel`] holds one page at a time and remembers the ones
 //! opened before it, so the interface can go back.
@@ -15,7 +15,7 @@
 use std::pin::Pin;
 use std::time::{Duration, Instant};
 
-use azmusic_core::{Command, CoreError, Event, LibrarySection, PageRef, ProviderError};
+use azmusic_core::{Capability, Command, CoreError, Event, LibrarySection, PageRef, ProviderError};
 use azmusic_model::{Item, LikeStatus, Track, TrackId};
 use cxx_qt::{CxxQtType, Threading};
 use cxx_qt_lib::{QHash, QHashPair_i32_QByteArray, QList, QModelIndex, QString, QVariant};
@@ -72,13 +72,16 @@ pub mod qobject {
         /// The open page. QML reaches it as the singleton `PageModel` and
         /// uses it as a `ListView` model for what the page lists.
         ///
-        /// `kind` is `album`, `artist`, `playlist`, `home`, `explore` or
-        /// `library`, or empty before a page is opened. `title`,
-        /// `subtitle` and `art` (a picture's address) describe the page;
+        /// `kind` is `album`, `artist`, `playlist`, `podcast`, `home`,
+        /// `explore` or `library`, or empty before a page is opened.
+        /// `title`, `subtitle` and `art` (a picture's address) describe
+        /// the page, and `description` is what a podcast says about
+        /// itself, empty for every other page;
         /// `playable` says whether it has tracks to play. `section` is the
         /// part of the library on show (`playlists`, `songs`, `albums`,
-        /// `artists`, `liked` or `history`). `pageId` is the id of the
-        /// album, artist or playlist, and `editable` whether it is a
+        /// `artists`, `liked`, `history`, `podcasts` or `uploads`).
+        /// `pageId` is the id of the
+        /// album, artist, playlist or podcast, and `editable` whether it is a
         /// playlist the user may take tracks out of. `needsSignIn` is set
         /// when the page could not be opened for want of an account. The
         /// rows have the roles listed at `items::role_names`. QML reads
@@ -100,10 +103,11 @@ pub mod qobject {
         #[qproperty(QString, page_id, cxx_name = "pageId")]
         #[qproperty(bool, editable)]
         #[qproperty(bool, needs_sign_in, cxx_name = "needsSignIn")]
+        #[qproperty(QString, description)]
         type PageModel = super::PageModelRust;
 
-        /// Opens a page. For `album`, `artist` and `playlist`, `id` is the
-        /// id a row gave as `pageId`, `artistId` or `albumId`; for
+        /// Opens a page. For `album`, `artist`, `playlist` and `podcast`,
+        /// `id` is the id a row gave as `pageId`, `artistId` or `albumId`; for
         /// `library` it is the part to show; `home` and `explore` take
         /// none. The page that was open can be returned to with `back`,
         /// except that one part of the library replaces another.
@@ -153,6 +157,11 @@ pub mod qobject {
         #[cxx_name = "startRadio"]
         fn start_radio(self: Pin<&mut PageModel>, row: i32);
 
+        /// Whether the service has the part of the library that `open`
+        /// takes by this name. A part it has not is not offered.
+        #[qinvokable]
+        fn offers(self: &PageModel, section: &QString) -> bool;
+
         #[qinvokable]
         #[cxx_override]
         fn data(self: &PageModel, index: &QModelIndex, role: i32) -> QVariant;
@@ -196,7 +205,7 @@ pub mod qobject {
 /// A page the interface can show.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Open {
-    /// An album, an artist or a playlist.
+    /// An album, an artist, a playlist or a podcast.
     Catalogue(PageRef),
     /// What the service suggests.
     Home,
@@ -221,6 +230,7 @@ pub struct PageModelRust {
     page_id: QString,
     editable: bool,
     needs_sign_in: bool,
+    description: QString,
     rows: Vec<Row>,
     /// The page that is open or being opened.
     current: Option<Open>,
@@ -242,6 +252,8 @@ struct Shown {
     rows: Vec<Row>,
     /// Whether it is a playlist the user may edit.
     editable: bool,
+    /// What a podcast says about itself.
+    description: String,
 }
 
 /// How long a page is shown again without the service being asked.
@@ -339,14 +351,27 @@ impl PageCache {
 }
 
 /// The parts of the library and the names QML uses for them.
-const SECTIONS: [(&str, LibrarySection); 6] = [
+const SECTIONS: [(&str, LibrarySection); 8] = [
     ("playlists", LibrarySection::Playlists),
     ("songs", LibrarySection::Tracks),
     ("albums", LibrarySection::Albums),
     ("artists", LibrarySection::Artists),
     ("liked", LibrarySection::Liked),
     ("history", LibrarySection::History),
+    ("podcasts", LibrarySection::Podcasts),
+    ("uploads", LibrarySection::Uploads),
 ];
+
+/// What a provider has to be able to do for a part of the library to be
+/// there. Most parts come with the library; some are advertised apart.
+fn needed_for(section: LibrarySection) -> &'static [Capability] {
+    match section {
+        LibrarySection::History => &[Capability::History],
+        LibrarySection::Podcasts => &[Capability::Library, Capability::Podcasts],
+        LibrarySection::Uploads => &[Capability::Uploads],
+        _ => &[Capability::Library],
+    }
+}
 
 /// The name QML uses for a kind of page.
 fn kind_name(page: &Open) -> &'static str {
@@ -354,6 +379,7 @@ fn kind_name(page: &Open) -> &'static str {
         Open::Catalogue(PageRef::Album(_)) => "album",
         Open::Catalogue(PageRef::Artist(_)) => "artist",
         Open::Catalogue(PageRef::Playlist(_)) => "playlist",
+        Open::Catalogue(PageRef::Podcast(_)) => "podcast",
         Open::Home => "home",
         Open::Explore => "explore",
         Open::Library(_) => "library",
@@ -374,6 +400,7 @@ fn names_of(page: &Open) -> (&'static str, String) {
         Open::Catalogue(PageRef::Album(id)) => ("", id.to_string()),
         Open::Catalogue(PageRef::Artist(id)) => ("", id.to_string()),
         Open::Catalogue(PageRef::Playlist(id)) => ("", id.to_string()),
+        Open::Catalogue(PageRef::Podcast(id)) => ("", id.to_string()),
         Open::Home | Open::Explore => ("", String::new()),
     }
 }
@@ -385,6 +412,7 @@ fn page_named(kind: &str, id: &str) -> Option<Open> {
         "album" => id.parse().ok().map(PageRef::Album).map(Open::Catalogue),
         "artist" => id.parse().ok().map(PageRef::Artist).map(Open::Catalogue),
         "playlist" => id.parse().ok().map(PageRef::Playlist).map(Open::Catalogue),
+        "podcast" => id.parse().ok().map(PageRef::Podcast).map(Open::Catalogue),
         "home" => Some(Open::Home),
         "explore" => Some(Open::Explore),
         "library" => Some(Open::Library(
@@ -406,6 +434,39 @@ fn track_rows(tracks: Vec<Track>) -> Vec<Row> {
             section: String::new(),
         })
         .collect()
+}
+
+/// How many episodes, in words.
+fn episode_count(count: usize) -> String {
+    if count == 1 {
+        "1 episode".to_owned()
+    } else {
+        format!("{count} episodes")
+    }
+}
+
+/// A podcast's page: the show at the top, its episodes under no heading.
+fn podcast_page(podcast: azmusic_model::Podcast, episodes: Vec<azmusic_model::Episode>) -> Shown {
+    Shown {
+        title: podcast.title,
+        // How many are listed, which for a show that has run for years is
+        // not how many there are.
+        subtitle: items::line([
+            Some("Podcast".to_owned()),
+            podcast.author,
+            (!episodes.is_empty()).then(|| episode_count(episodes.len())),
+        ]),
+        art: items::art_url(&podcast.artwork, HEADER_ART_PX),
+        description: podcast.description.unwrap_or_default(),
+        rows: episodes
+            .into_iter()
+            .map(|episode| Row {
+                item: Item::Episode(episode),
+                section: String::new(),
+            })
+            .collect(),
+        editable: false,
+    }
 }
 
 /// Fetches a page through the App and lays it out.
@@ -458,6 +519,7 @@ async fn load(context: &Context, page: &Open) -> Result<Shown, CoreError> {
                 art: items::art_url(&album.artwork, HEADER_ART_PX),
                 rows: track_rows(tracks),
                 editable: false,
+                description: String::new(),
             }
         }
         PageRef::Artist(id) => {
@@ -468,6 +530,7 @@ async fn load(context: &Context, page: &Open) -> Result<Shown, CoreError> {
                 art: items::art_url(&artist.artwork, HEADER_ART_PX),
                 rows: items::rows_of(page.shelves),
                 editable: false,
+                description: String::new(),
             }
         }
         PageRef::Playlist(id) => {
@@ -487,7 +550,12 @@ async fn load(context: &Context, page: &Open) -> Result<Shown, CoreError> {
                 art: items::art_url(&playlist.artwork, HEADER_ART_PX),
                 rows: track_rows(tracks),
                 editable: playlist.editable,
+                description: String::new(),
             }
+        }
+        PageRef::Podcast(id) => {
+            let (podcast, episodes) = context.app.podcast(id).await?;
+            podcast_page(podcast, episodes)
         }
     })
 }
@@ -626,10 +694,9 @@ impl qobject::PageModel {
         self.as_mut().set_title(QString::from(shown.title));
         self.as_mut().set_subtitle(QString::from(shown.subtitle));
         self.as_mut().set_art(QString::from(shown.art));
-        let playable = shown
-            .rows
-            .iter()
-            .any(|row| matches!(row.item, Item::Track(_)));
+        self.as_mut()
+            .set_description(QString::from(shown.description));
+        let playable = shown.rows.iter().any(|row| row.item.track().is_some());
         self.as_mut().set_playable(playable);
         self.as_mut().set_editable(shown.editable);
         // SAFETY: begin and end are called as a pair around the change, on
@@ -694,10 +761,7 @@ impl qobject::PageModel {
             self.as_mut().rust_mut().rows.remove(at);
             unsafe { self.as_mut().end_remove_rows() };
         }
-        let playable = self
-            .rows
-            .iter()
-            .any(|row| matches!(row.item, Item::Track(_)));
+        let playable = self.rows.iter().any(|row| row.item.track().is_some());
         self.as_mut().set_playable(playable);
     }
 
@@ -722,7 +786,7 @@ impl qobject::PageModel {
         let first = self
             .rows
             .iter()
-            .position(|row| matches!(row.item, Item::Track(_)))
+            .position(|row| row.item.track().is_some())
             .and_then(|at| i32::try_from(at).ok());
         first
             .and_then(|row| items::tracks_around(&self.rows, row))
@@ -781,6 +845,19 @@ impl qobject::PageModel {
     /// Starts a radio from a row. See the bridge declaration.
     pub fn start_radio(self: Pin<&mut Self>, row: i32) {
         self.send_for_row(row, Command::StartRadio);
+    }
+
+    /// Whether a part of the library is there. See the bridge declaration.
+    pub fn offers(&self, section: &QString) -> bool {
+        let name = section.to_string();
+        let Some((_, section)) = SECTIONS.iter().find(|(known, _)| *known == name) else {
+            return false;
+        };
+        context::get().is_some_and(|context| {
+            needed_for(*section)
+                .iter()
+                .all(|capability| context.app.can(&context.provider, *capability))
+        })
     }
 
     fn data(&self, index: &QModelIndex, role: i32) -> QVariant {
@@ -987,6 +1064,50 @@ mod tests {
     }
 
     #[test]
+    fn a_podcasts_page_lists_its_episodes_as_rows_that_play() {
+        let provider = azmusic_model::ProviderId::new("fake").expect("a provider id");
+        let episode = |raw: &str| {
+            let Item::Track(track) = song(raw, LikeStatus::Indifferent).item else {
+                unreachable!()
+            };
+            azmusic_model::Episode {
+                track,
+                published: Some("2d ago".into()),
+                description: None,
+            }
+        };
+        let show = |description: Option<&str>| azmusic_model::Podcast {
+            id: azmusic_model::PodcastId::new(provider.clone(), "pc1").expect("an id"),
+            title: "Signal and Noise".into(),
+            author: Some("Vale & Finch".into()),
+            description: description.map(str::to_owned),
+            artwork: azmusic_model::Artwork::default(),
+        };
+
+        let shown = podcast_page(
+            show(Some("About sound.")),
+            vec![episode("e2"), episode("e1")],
+        );
+        assert_eq!(shown.title, "Signal and Noise");
+        assert_eq!(
+            shown.subtitle,
+            "Podcast \u{2022} Vale & Finch \u{2022} 2 episodes"
+        );
+        assert_eq!(shown.description, "About sound.");
+        assert!(!shown.editable);
+        assert_eq!(shown.rows.len(), 2);
+        // Play and "play all" both find them.
+        let (tracks, start) = items::tracks_around(&shown.rows, 1).expect("plays");
+        assert_eq!((tracks.len(), start), (2, 1));
+
+        // A show nobody has put anything on yet.
+        let empty = podcast_page(show(None), Vec::new());
+        assert_eq!(empty.subtitle, "Podcast \u{2022} Vale & Finch");
+        assert_eq!(empty.description, "");
+        assert_eq!(episode_count(1), "1 episode");
+    }
+
+    #[test]
     fn the_library_and_the_landing_pages_are_named_too() {
         assert_eq!(page_named("home", ""), Some(Open::Home));
         assert_eq!(page_named("explore", "anything"), Some(Open::Explore));
@@ -996,6 +1117,17 @@ mod tests {
             assert_eq!(kind_name(&page), "library");
             assert_eq!(names_of(&page), (name, String::new()));
         }
+        // The parts a service may not have are advertised apart from the
+        // library itself.
+        assert_eq!(
+            needed_for(LibrarySection::Uploads),
+            [Capability::Uploads].as_slice()
+        );
+        assert!(needed_for(LibrarySection::Podcasts).contains(&Capability::Podcasts));
+        assert_eq!(
+            needed_for(LibrarySection::Liked),
+            [Capability::Library].as_slice()
+        );
         // With no part named, the playlists.
         assert_eq!(
             page_named("library", ""),
@@ -1018,6 +1150,10 @@ mod tests {
             page_named("playlist", "fake:pl1"),
             Some(Open::Catalogue(PageRef::Playlist(_)))
         ));
+        let podcast = page_named("podcast", "fake:pc1").expect("a podcast");
+        assert_eq!(kind_name(&podcast), "podcast");
+        assert_eq!(names_of(&podcast), ("", "fake:pc1".to_owned()));
+        assert_eq!(page_named("podcast", "pc1"), None);
         // A track is not a page, and an id needs its provider.
         assert_eq!(page_named("track", "fake:t1"), None);
         assert_eq!(page_named("album", "al1"), None);

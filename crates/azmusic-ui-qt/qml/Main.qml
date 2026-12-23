@@ -23,9 +23,9 @@ ApplicationWindow {
     // from the tray, a media player control or a second launch.
     visible: !App.startMinimized
 
-    // The page on show: "search", "queue", "settings", "diagnostics", or
-    // "browse" for anything `PageModel` holds: home, explore, the library,
-    // an album, an artist or a playlist.
+    // The page on show: "search", "queue", "comments", "settings",
+    // "diagnostics", or "browse" for anything `PageModel` holds: home,
+    // explore, the library, an album, an artist, a playlist or a podcast.
     property string page: "search"
 
     // The sidebar entry the user is under: "home", "explore", "search",
@@ -36,6 +36,9 @@ ApplicationWindow {
     property string pageBeforeBrowsing: "search"
 
     // What the queue was opened over, to return to when it is closed.
+    // The comments cover a page as the queue does, and the two share
+    // this: either gives way to the other, and closes to what is under
+    // both.
     property string pageBeforeQueue: "search"
 
     // Whether the user has gone to a page since a plugin put its layer
@@ -78,8 +81,26 @@ ApplicationWindow {
     function toggleQueue() {
         window.overlayAway = true;
         if (window.page !== "queue") {
-            window.pageBeforeQueue = window.page;
+            if (window.page !== "comments")
+                window.pageBeforeQueue = window.page;
             window.page = "queue";
+        } else if (window.pageBeforeQueue === "browse" && PageModel.kind.length === 0) {
+            window.page = "search";
+        } else {
+            window.page = window.pageBeforeQueue;
+        }
+    }
+
+    // Shows what listeners wrote under the track that is playing, over
+    // whatever is open, or puts that back. This press is what asks the
+    // service: nothing is fetched for a track nobody opened them for.
+    function toggleComments() {
+        window.overlayAway = true;
+        if (window.page !== "comments") {
+            if (window.page !== "queue")
+                window.pageBeforeQueue = window.page;
+            window.page = "comments";
+            commentsPage.showPlaying();
         } else if (window.pageBeforeQueue === "browse" && PageModel.kind.length === 0) {
             window.page = "search";
         } else {
@@ -273,7 +294,7 @@ ApplicationWindow {
                 window.bringToFront();
         }
 
-        // A link to an album, an artist or a playlist.
+        // A link to an album, an artist, a playlist or a podcast.
         function onPageRequested(kind, id) {
             // A page needs the full window.
             window.leaveMini();
@@ -346,7 +367,7 @@ ApplicationWindow {
                 // Under what a plugin shows over the page, the page is
                 // out of reach of the keyboard as well as of the eye.
                 visible: !pluginOverlay.visible && !pluginOffer.visible
-                currentIndex: window.page === "queue" ? 1 : window.page === "browse" ? 2 : window.page === "settings" ? 3 : window.page === "diagnostics" ? 4 : 0
+                currentIndex: window.page === "queue" ? 1 : window.page === "browse" ? 2 : window.page === "settings" ? 3 : window.page === "diagnostics" ? 4 : window.page === "comments" ? 5 : 0
 
                 SearchPage {
                     onPageRequested: (kind, id) => window.browse(kind, id)
@@ -365,6 +386,12 @@ ApplicationWindow {
                 }
 
                 DiagnosticsPage {}
+
+                CommentsPage {
+                    id: commentsPage
+
+                    onCloseRequested: window.toggleComments()
+                }
             }
 
                 // What plugins show over the page, such as lyrics. The
@@ -409,6 +436,8 @@ ApplicationWindow {
             Layout.fillWidth: true
             queueOpen: window.page === "queue"
             onQueueToggled: window.toggleQueue()
+            commentsOpen: window.page === "comments"
+            onCommentsToggled: window.toggleComments()
             offerOpen: pluginOffer.visible
             onOfferToggled: window.toggleOffer()
             onMiniRequested: window.enterMini()

@@ -1,8 +1,9 @@
 // SPDX-FileCopyrightText: 2026 Azalea224 and azmusic contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// An album, an artist or a playlist: what it is at the top, then what it
-// holds. The page itself is the `PageModel` singleton; this draws it.
+// An album, an artist, a playlist or a podcast: what it is at the top,
+// then what it holds. The page itself is the `PageModel` singleton; this
+// draws it.
 import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
@@ -51,8 +52,25 @@ Item {
         {
             "name": "history",
             "text": qsTr("History")
+        },
+        {
+            "name": "podcasts",
+            "text": qsTr("Podcasts")
+        },
+        {
+            "name": "uploads",
+            "text": qsTr("Uploads")
         }
     ]
+
+    // Whether a part of the library is offered. One the service does not
+    // have is not, and the listener's own uploads are there only for a
+    // listener: signed out there is nobody whose they could be.
+    function offered(name) {
+        if (!PageModel.offers(name))
+            return false;
+        return name !== "uploads" || Account.state === "in";
+    }
 
     // The "back" button some mice have.
     TapHandler {
@@ -120,6 +138,7 @@ Item {
                             required property var modelData
 
                             text: modelData.text
+                            visible: page.offered(modelData.name)
                             primary: PageModel.section === modelData.name
                             onClicked: PageModel.open("library", modelData.name)
                             Accessible.role: Accessible.PageTab
@@ -182,6 +201,21 @@ Item {
                         wrapMode: Text.WordWrap
                     }
 
+                    // What a podcast says about itself, in its own words:
+                    // drawn as plain text, and cut after a few lines.
+                    Label {
+                        Layout.fillWidth: true
+                        visible: text.length > 0
+                        text: PageModel.description
+                        textFormat: Text.PlainText
+                        color: Theme.textMuted
+                        wrapMode: Text.WordWrap
+                        maximumLineCount: 4
+                        elide: Text.ElideRight
+                        font.pixelSize: Theme.baseSize * 0.9
+                        Accessible.name: PageModel.description
+                    }
+
                     RowLayout {
                         Layout.topMargin: Theme.spacing
                         visible: PageModel.playable
@@ -194,6 +228,8 @@ Item {
                         }
 
                         PageButton {
+                            // Episodes are heard in order.
+                            visible: PageModel.kind !== "podcast"
                             text: qsTr("Shuffle")
                             onClicked: PageModel.playAll(true)
                         }

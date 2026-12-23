@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{AlbumId, ArtistId, PlaylistId, TrackId};
+use crate::{AlbumId, ArtistId, PlaylistId, PodcastId, TrackId};
 
 /// One size of a cover image.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -144,6 +144,40 @@ pub struct Playlist {
     pub artwork: Artwork,
     /// Whether the signed-in user may add and remove tracks.
     pub editable: bool,
+}
+
+/// A podcast: a show, as listed and at the top of its own page.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Podcast {
+    /// Identifier.
+    pub id: PodcastId,
+    /// Title.
+    pub title: String,
+    /// Who makes it, when the provider says.
+    pub author: Option<String>,
+    /// What the show says about itself. Only its own page has this.
+    pub description: Option<String>,
+    /// Cover art.
+    pub artwork: Artwork,
+}
+
+/// One episode of a podcast.
+///
+/// An episode plays, queues and is rated as a track is, so it is a
+/// [`Track`] with what a list of episodes shows besides. The track's
+/// artist is whoever makes the show and its album is the show, by title
+/// alone: a show is not an album and opens no album page.
+///
+/// An episode can run for hours, and a provider may only know its length
+/// to the minute, or not at all.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Episode {
+    /// What plays.
+    pub track: Track,
+    /// When it came out, in the provider's own words: `Dec 13`, `2d ago`.
+    pub published: Option<String>,
+    /// What the episode is about.
+    pub description: Option<String>,
 }
 
 #[cfg(test)]

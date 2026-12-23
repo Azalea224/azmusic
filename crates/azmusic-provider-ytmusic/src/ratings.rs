@@ -57,7 +57,8 @@ impl RecentRatings {
         }
         let before = items.len();
         items.retain_mut(|item| {
-            let Item::Track(track) = item else {
+            // An episode of a podcast is rated as a song is.
+            let Some(track) = item.track_mut() else {
                 return true;
             };
             let Some((status, _)) = self.made.get(track.id.raw()) else {

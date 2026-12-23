@@ -5,8 +5,8 @@
 
 use async_trait::async_trait;
 use azmusic_model::{
-    Album, AlbumId, Artist, ArtistId, Item, LikeStatus, Lyrics, Page, Playlist, PlaylistId,
-    ProviderId, SearchQuery, SearchResults, Track, TrackId,
+    Album, AlbumId, Artist, ArtistId, Comments, Episode, Item, LikeStatus, Lyrics, Page, Playlist,
+    PlaylistId, Podcast, PodcastId, ProviderId, SearchQuery, SearchResults, Track, TrackId,
 };
 use serde::{Deserialize, Serialize};
 
@@ -90,6 +90,12 @@ pub enum LibrarySection {
     Liked,
     /// Recently played.
     History,
+    /// Saved podcasts. A provider lists it with
+    /// [`Capability::Podcasts`].
+    Podcasts,
+    /// The songs the user uploaded to the service. A provider lists it
+    /// with [`Capability::Uploads`].
+    Uploads,
 }
 
 /// What one of a service's web addresses points at.
@@ -103,6 +109,8 @@ pub enum LinkTarget {
     Artist(ArtistId),
     /// A playlist.
     Playlist(PlaylistId),
+    /// A podcast: the show's page.
+    Podcast(PodcastId),
 }
 
 /// One music service.
@@ -228,6 +236,20 @@ pub trait Provider: Send + Sync {
     /// none; lyrics plugins may still find some elsewhere.
     async fn lyrics(&self, _track: &TrackId) -> Result<Option<Lyrics>> {
         Err(ProviderError::Unsupported(Capability::Lyrics))
+    }
+
+    /// Some of what listeners wrote under a track: the first comments
+    /// when `more` is `None`, and otherwise the ones after an earlier
+    /// answer, whose [`Comments::more`] is handed back here. A track with
+    /// no comments, or with comments switched off, is an empty answer.
+    async fn comments(&self, _track: &TrackId, _more: Option<&str>) -> Result<Comments> {
+        Err(ProviderError::Unsupported(Capability::Comments))
+    }
+
+    /// A podcast and its episodes, newest first unless the service orders
+    /// them otherwise. A long show may come back cut short.
+    async fn podcast(&self, _id: &PodcastId) -> Result<(Podcast, Vec<Episode>)> {
+        Err(ProviderError::Unsupported(Capability::Podcasts))
     }
 
     /// Tracks to keep playing after `seed`, most relevant first.

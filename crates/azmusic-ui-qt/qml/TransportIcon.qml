@@ -11,7 +11,7 @@ Item {
     // One of "play", "pause", "next", "previous", "repeat", "repeat-one",
     // "shuffle", "queue", "volume", "more", "remove", "back", "heart" (an
     // outline), "heart-filled", "mini" (a small window in the corner of a
-    // large one) or "window".
+    // large one), "window" or "comments" (a speech bubble).
     property string glyph: "play"
     property color ink: "white"
 
@@ -149,6 +149,18 @@ Item {
                 context.lineJoin = "round";
                 context.strokeRect(width * 0.05, height * 0.14, width * 0.9, height * 0.72);
                 context.fillRect(width * 0.05, height * 0.14, width * 0.9, height * 0.22);
+                break;
+            case "comments":
+                // A speech bubble: a rounded box with a tail at its
+                // lower left, and two lines of writing in it.
+                context.lineWidth = width * 0.1;
+                context.lineJoin = "round";
+                context.beginPath();
+                context.roundedRect(width * 0.05, height * 0.08, width * 0.9, height * 0.64, height * 0.14, height * 0.14);
+                context.stroke();
+                shape.triangle(context, 0.2, 0.7, 0.2, 0.98, 0.48, 0.7);
+                context.fillRect(width * 0.26, height * 0.28, width * 0.48, height * 0.08);
+                context.fillRect(width * 0.26, height * 0.46, width * 0.32, height * 0.08);
                 break;
             case "volume":
                 // A loudspeaker and one sound wave.

@@ -8,6 +8,7 @@ use cxx_qt_build::{CxxQtBuilder, QmlModule};
 fn main() {
     CxxQtBuilder::new_qml_module(QmlModule::new("io.github.azalea224.azmusic").qml_files([
         "qml/BrowsePage.qml",
+        "qml/CommentsPage.qml",
         "qml/CoverArt.qml",
         "qml/DiagnosticsPage.qml",
         "qml/ItemRow.qml",
@@ -41,6 +42,7 @@ fn main() {
     .files([
         "src/account.rs",
         "src/bridge.rs",
+        "src/comments.rs",
         "src/diagnostics.rs",
         "src/extensions.rs",
         "src/pages.rs",

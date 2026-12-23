@@ -5,9 +5,14 @@
 //! that are a track, an album, an artist or a playlist.
 //!
 //! Both lists give QML the same roles, so one row component draws either.
+//!
+//! A podcast is a row of a kind of its own, which opens the show's page.
+//! An episode of one is a track row to QML (`kind` is `track`), so
+//! everything a track row can do, an episode's can: it differs in what
+//! its lines say, which [`podcast_data`] holds.
 
 use azmusic_core::Command;
-use azmusic_model::{Artwork, Item, LikeStatus, SearchResults, Shelf, Track, TrackId};
+use azmusic_model::{Artwork, Episode, Item, LikeStatus, SearchResults, Shelf, Track, TrackId};
 use cxx_qt_lib::{QByteArray, QHash, QHashPair_i32_QByteArray, QString, QVariant};
 
 use crate::{context, format};
@@ -36,6 +41,9 @@ mod role {
     pub(super) const ALBUM_ID: i32 = 265;
     pub(super) const TRACK_ID: i32 = 266;
     pub(super) const LIKED: i32 = 267;
+    // What an episode of a podcast is about. Numbered apart from the
+    // rest, so a role added after `LIKED` does not meet it.
+    pub(super) const DETAIL: i32 = 300;
 }
 
 /// The roles every row has, by the names QML uses.
@@ -47,7 +55,8 @@ mod role {
 /// that is not a track; `artistId` and `albumId` are the pages a track or
 /// an album leads to, empty when there is none; `trackId` is a track's own
 /// id, for telling which row is playing; `liked` says whether the
-/// signed-in user has liked a track.
+/// signed-in user has liked a track. `detail` is a further line, which
+/// only an episode of a podcast has: what it is about.
 pub(crate) fn role_names() -> QHash<QHashPair_i32_QByteArray> {
     let mut roles = QHash::<QHashPair_i32_QByteArray>::default();
     for (role, name) in [
@@ -63,6 +72,7 @@ pub(crate) fn role_names() -> QHash<QHashPair_i32_QByteArray> {
         (role::ALBUM_ID, "albumId"),
         (role::TRACK_ID, "trackId"),
         (role::LIKED, "liked"),
+        (role::DETAIL, "detail"),
     ] {
         roles.insert_clone(&role, &QByteArray::from(name));
     }
@@ -103,6 +113,9 @@ fn kind(item: &Item) -> &'static str {
         Item::Album(_) => "album",
         Item::Artist(_) => "artist",
         Item::Playlist(_) => "playlist",
+        Item::Podcast(_) => "podcast",
+        // It plays, queues and is rated as a track is.
+        Item::Episode(_) => "track",
     }
 }
 
@@ -124,7 +137,69 @@ fn subtitle(item: &Item) -> String {
             playlist.owner.clone(),
             playlist.track_count.map(|count| song_count(count as usize)),
         ]),
+        Item::Podcast(podcast) => line([Some("Podcast".to_owned()), podcast.author.clone()]),
+        Item::Episode(episode) => episode_line(episode),
     }
+}
+
+/// The line under an episode's title: when it came out, and whose show
+/// it is.
+fn episode_line(episode: &Episode) -> String {
+    line([episode.published.clone(), Some(episode.track.artist_line())])
+}
+
+/// What a row that is a podcast or an episode of one holds for a role,
+/// where that differs from every other row. `None` leaves the role to
+/// [`data`].
+fn podcast_data(row: &Row, role: i32) -> Option<QVariant> {
+    Some(match (role, &row.item) {
+        (role::TITLE, Item::Podcast(podcast)) => text(&podcast.title),
+        (role::ART, Item::Podcast(podcast)) => text(&art_url(&podcast.artwork, ROW_ART_PX)),
+        (role::PAGE_ID, Item::Podcast(podcast)) => text(&podcast.id.to_string()),
+        // An episode runs for most of an hour or longer, and the service
+        // gives its length to the minute.
+        (role::DURATION, Item::Episode(episode)) => text(
+            &episode
+                .track
+                .duration
+                .map(format::minutes)
+                .unwrap_or_default(),
+        ),
+        // One line of it: the first that says anything.
+        (role::DETAIL, Item::Episode(episode)) => text(
+            episode
+                .description
+                .as_deref()
+                .and_then(|about| about.lines().map(str::trim).find(|line| !line.is_empty()))
+                .unwrap_or_default(),
+        ),
+        // For the rest an episode is the track it plays as.
+        (_, Item::Episode(episode)) => track_data(&episode.track, role)?,
+        _ => return None,
+    })
+}
+
+/// What a track holds for the roles only a track has.
+fn track_data(track: &Track, role: i32) -> Option<QVariant> {
+    let id = |id: Option<String>| text(&id.unwrap_or_default());
+    Some(match role {
+        role::TITLE => text(&track.title),
+        role::EXPLICIT => QVariant::from(&track.explicit),
+        role::LIKED => QVariant::from(&(track.like == LikeStatus::Liked)),
+        role::ART => text(&art_url(&track.artwork, ROW_ART_PX)),
+        role::TRACK_ID => text(&track.id.to_string()),
+        role::ARTIST_ID => id(track
+            .artists
+            .iter()
+            .find_map(|artist| artist.id.as_ref())
+            .map(ToString::to_string)),
+        role::ALBUM_ID => id(track
+            .album
+            .as_ref()
+            .and_then(|album| album.id.as_ref())
+            .map(ToString::to_string)),
+        _ => return None,
+    })
 }
 
 fn text(value: &str) -> QVariant {
@@ -133,6 +208,9 @@ fn text(value: &str) -> QVariant {
 
 /// What a row holds for a role.
 pub(crate) fn data(row: &Row, role: i32) -> QVariant {
+    if let Some(value) = podcast_data(row, role) {
+        return value;
+    }
     let id = |id: Option<String>| text(&id.unwrap_or_default());
     match (role, &row.item) {
         (role::TITLE, Item::Track(track)) => text(&track.title),
@@ -212,8 +290,8 @@ pub(crate) const LIKED_ROLE: i32 = role::LIKED;
 pub(crate) fn mark_rated(rows: &mut [Row], track: &TrackId, status: LikeStatus) -> Vec<usize> {
     rows.iter_mut()
         .enumerate()
-        .filter_map(|(index, row)| match &mut row.item {
-            Item::Track(shown) if &shown.id == track && shown.like != status => {
+        .filter_map(|(index, row)| match row.item.track_mut() {
+            Some(shown) if &shown.id == track && shown.like != status => {
                 shown.like = status;
                 Some(index)
             }
@@ -228,17 +306,14 @@ pub(crate) fn rows_showing(rows: &[Row], track: &TrackId) -> Vec<usize> {
     rows.iter()
         .enumerate()
         .rev()
-        .filter(|(_, row)| matches!(&row.item, Item::Track(shown) if &shown.id == track))
+        .filter(|(_, row)| matches!(row.item.track(), Some(shown) if &shown.id == track))
         .map(|(index, _)| index)
         .collect()
 }
 
 /// The track on a row, if the row is a track.
 pub(crate) fn track_at(rows: &[Row], row: i32) -> Option<&Track> {
-    match &rows.get(usize::try_from(row).ok()?)?.item {
-        Item::Track(track) => Some(track),
-        _ => None,
-    }
+    rows.get(usize::try_from(row).ok()?)?.item.track()
 }
 
 /// The tracks to queue when the track on `row` is played: those listed
@@ -246,16 +321,14 @@ pub(crate) fn track_at(rows: &[Row], row: i32) -> Option<&Track> {
 pub(crate) fn tracks_around(rows: &[Row], row: i32) -> Option<(Vec<Track>, usize)> {
     let at = usize::try_from(row).ok()?;
     let chosen = rows.get(at)?;
-    let Item::Track(_) = chosen.item else {
-        return None;
-    };
+    chosen.item.track()?;
     let mut tracks = Vec::new();
     let mut start = 0;
     for (index, candidate) in rows.iter().enumerate() {
         if candidate.section != chosen.section {
             continue;
         }
-        if let Item::Track(track) = &candidate.item {
+        if let Some(track) = candidate.item.track() {
             if index == at {
                 start = tracks.len();
             }
@@ -361,6 +434,89 @@ mod tests {
         assert_eq!(rows_showing(&rows, &a), [3, 0]);
         let other = TrackId::new(provider(), "zz").expect("valid");
         assert!(rows_showing(&rows, &other).is_empty());
+    }
+
+    fn episode(raw: &str) -> Item {
+        let Item::Track(mut track) = track(raw) else {
+            unreachable!()
+        };
+        track.duration = Some(std::time::Duration::from_secs(63 * 60));
+        track.artists = vec![azmusic_model::ArtistRef {
+            id: None,
+            name: "Vale & Finch".into(),
+        }];
+        Item::Episode(Episode {
+            track,
+            published: Some("Dec 13".into()),
+            description: Some("\n  What the tape heard.\n\nAnd more besides.".into()),
+        })
+    }
+
+    fn show(raw: &str) -> Item {
+        Item::Podcast(azmusic_model::Podcast {
+            id: azmusic_model::PodcastId::new(provider(), raw).expect("valid"),
+            title: "Signal and Noise".into(),
+            author: Some("Vale & Finch".into()),
+            description: None,
+            artwork: Artwork::default(),
+        })
+    }
+
+    #[test]
+    fn an_episode_is_a_track_row_with_lines_of_its_own_and_a_show_opens_a_page() {
+        let mut rows = rows_of(vec![shelf(
+            "Episodes",
+            vec![episode("e1"), show("pc1"), episode("e2"), track("a")],
+        )]);
+        let said = |row: &Row, name: &str| {
+            let role = match name {
+                "title" => role::TITLE,
+                "artists" => role::ARTISTS,
+                "duration" => role::DURATION,
+                "kind" => role::KIND,
+                "pageId" => role::PAGE_ID,
+                "trackId" => role::TRACK_ID,
+                "detail" => role::DETAIL,
+                _ => unreachable!(),
+            };
+            data(row, role)
+                .value::<QString>()
+                .map(|text| text.to_string())
+        };
+        let is = |row: &Row, name: &str, expected: &str| {
+            assert_eq!(said(row, name).as_deref(), Some(expected), "{name}");
+        };
+
+        is(&rows[0], "kind", "track");
+        is(&rows[0], "title", "e1");
+        is(&rows[0], "artists", "Dec 13 \u{2022} Vale & Finch");
+        is(&rows[0], "duration", "1 hr 3 min");
+        is(&rows[0], "trackId", "fake:e1");
+        is(&rows[0], "pageId", "");
+        is(&rows[0], "detail", "What the tape heard.");
+
+        is(&rows[1], "kind", "podcast");
+        is(&rows[1], "title", "Signal and Noise");
+        is(&rows[1], "artists", "Podcast \u{2022} Vale & Finch");
+        is(&rows[1], "pageId", "fake:pc1");
+        is(&rows[1], "trackId", "");
+        is(&rows[1], "detail", "");
+        // A song has no such line, and QML still gets text for it.
+        is(&rows[3], "detail", "");
+
+        // Playing an episode queues what is listed with it, songs and
+        // episodes alike, and not the show.
+        let (tracks, start) = tracks_around(&rows, 2).expect("an episode plays");
+        let ids: Vec<_> = tracks.iter().map(|t| t.id.raw()).collect();
+        assert_eq!((ids, start), (vec!["e1", "e2", "a"], 1));
+        assert!(tracks_around(&rows, 1).is_none(), "a show is opened");
+        assert!(track_at(&rows, 0).is_some());
+
+        // And it is rated as a track is.
+        let e2 = TrackId::new(provider(), "e2").expect("valid");
+        assert_eq!(mark_rated(&mut rows, &e2, LikeStatus::Liked), [2]);
+        assert_eq!(data(&rows[2], LIKED_ROLE), QVariant::from(&true));
+        assert_eq!(rows_showing(&rows, &e2), [2]);
     }
 
     #[test]

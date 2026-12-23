@@ -31,7 +31,7 @@ Item {
             leftPadding: Theme.spacing * 2
             rightPadding: Theme.spacing * 2
             focus: true
-            placeholderText: qsTr("Search for songs, albums, artists and playlists")
+            placeholderText: qsTr("Search for songs, albums, artists, playlists and podcasts")
             placeholderTextColor: Theme.textMuted
             color: Theme.text
             selectionColor: Theme.accent
@@ -90,6 +90,14 @@ Item {
                     {
                         "name": "playlists",
                         "label": qsTr("Playlists")
+                    },
+                    {
+                        "name": "podcasts",
+                        "label": qsTr("Podcasts")
+                    },
+                    {
+                        "name": "episodes",
+                        "label": qsTr("Episodes")
                     }
                 ]
 

@@ -28,6 +28,10 @@ ItemDelegate {
     // Whether there is a menu of things to do with the row.
     property bool hasMenu: true
 
+    // A third line, under the artists: what an episode of a podcast is
+    // about. Empty for a row that has none, which is then no taller.
+    property string detailLine: ""
+
     // Whether the row has a button for liking its track, and whether the
     // track is liked.
     property bool canLike: false
@@ -41,7 +45,7 @@ ItemDelegate {
     // Sent when the user presses the like button.
     signal likeToggled
 
-    implicitHeight: Theme.baseSize * 4
+    implicitHeight: Theme.baseSize * (row.detailLine.length > 0 ? 5.2 : 4)
     leftPadding: Theme.spacing * 3
     rightPadding: Theme.spacing * 2
     Accessible.name: row.current ? qsTr("%1 by %2, playing").arg(row.title).arg(row.artists) : qsTr("%1 by %2").arg(row.title).arg(row.artists)
@@ -159,6 +163,17 @@ ItemDelegate {
                     elide: Text.ElideRight
                     font.pixelSize: Theme.baseSize * 0.9
                 }
+            }
+
+            // The show's own words about the episode: plain text.
+            Label {
+                Layout.fillWidth: true
+                visible: row.detailLine.length > 0
+                text: row.detailLine
+                textFormat: Text.PlainText
+                color: Theme.textMuted
+                elide: Text.ElideRight
+                font.pixelSize: Theme.baseSize * 0.85
             }
         }
 

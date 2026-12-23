@@ -38,6 +38,14 @@ pub enum Capability {
     Radio,
     /// Listening history.
     History,
+    /// Reading what listeners wrote under a track.
+    Comments,
+    /// Podcasts: searching for shows and episodes, a show's page and,
+    /// with a library, the shows the user saved.
+    Podcasts,
+    /// The music the user uploaded to the service, as a part of the
+    /// library.
+    Uploads,
 }
 
 /// The set of optional features a provider supports.

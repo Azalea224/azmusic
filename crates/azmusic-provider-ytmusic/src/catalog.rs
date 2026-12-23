@@ -20,9 +20,9 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use azmusic_model::{
-    Album, AlbumId, AlbumRef, Artist, ArtistId, ArtistRef, Artwork, Item, LikeStatus, Page,
-    Playlist, PlaylistId, ProviderId, SearchFilter, SearchResults, Shelf, Thumbnail, Track,
-    TrackId,
+    Album, AlbumId, AlbumRef, Artist, ArtistId, ArtistRef, Artwork, Comments, Episode, Item,
+    LikeStatus, Page, Playlist, PlaylistId, Podcast, PodcastId, ProviderId, SearchFilter,
+    SearchResults, Shelf, Thumbnail, Track, TrackId,
 };
 use azmusic_provider::{Account, LibrarySection, ProviderError, Result};
 use serde_json::Value;
@@ -32,13 +32,14 @@ use ytmapi_rs::auth::noauth::NoAuthToken;
 use ytmapi_rs::common::{AlbumID, ArtistChannelID, VideoID, YoutubeID};
 use ytmapi_rs::error::ErrorKind;
 use ytmapi_rs::query::search::{
-    AlbumsFilter, ArtistsFilter, BasicSearch, FilteredSearch, PlaylistsFilter, SongsFilter,
+    AlbumsFilter, ArtistsFilter, BasicSearch, EpisodesFilter, FilteredSearch, PlaylistsFilter,
+    PodcastsFilter, SongsFilter,
 };
 use ytmapi_rs::query::{GetAlbumQuery, GetArtistQuery, GetWatchPlaylistQuery, Query, SearchQuery};
 
 use crate::listing::{self, Listing, More};
 use crate::request::Post;
-use crate::{browse, is_video_id};
+use crate::{browse, comments, is_video_id, podcasts};
 
 /// The two pages of suggestions the service has.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -77,6 +78,12 @@ const LIBRARY_PARTS: usize = 20;
 /// tracks each.
 const PLAYLIST_PARTS: usize = 30;
 
+/// How many further parts of a podcast's list of episodes are asked for,
+/// at about twenty-five episodes each. The web app fetches the next part
+/// as soon as the page is open and goes on as the listener scrolls; a
+/// show can have thousands, so this stops after a hundred or so.
+const PODCAST_PARTS: usize = 3;
+
 /// Where catalogue answers come from. The provider holds one of these so
 /// its tests can supply answers without the network.
 #[async_trait]
@@ -106,6 +113,14 @@ pub(crate) trait CatalogSource: Send + Sync + std::fmt::Debug {
 
     /// A playlist and its tracks.
     async fn playlist(&self, id: &PlaylistId) -> Result<(Playlist, Vec<Track>)>;
+
+    /// A podcast and its episodes, newest first.
+    async fn podcast(&self, id: &PodcastId) -> Result<(Podcast, Vec<Episode>)>;
+
+    /// Some of what listeners wrote under a song, asked for with `token`:
+    /// the one made from the song's id, or the one a reply before gave.
+    /// The token has been checked by the caller.
+    async fn comments(&self, token: &str) -> Result<Comments>;
 
     /// The home page or the explore page.
     async fn landing(&self, provider: &ProviderId, which: Landing) -> Result<Page>;
@@ -343,6 +358,14 @@ impl CatalogSource for Catalog {
                 let query: SearchQuery<'_, FilteredSearch<PlaylistsFilter>> = text.into();
                 self.send(query).await
             }
+            Some(SearchFilter::Podcasts) => {
+                let query: SearchQuery<'_, FilteredSearch<PodcastsFilter>> = text.into();
+                self.send(query).await
+            }
+            Some(SearchFilter::Episodes) => {
+                let query: SearchQuery<'_, FilteredSearch<EpisodesFilter>> = text.into();
+                self.send(query).await
+            }
         }?;
         browse::parse_search(provider, &reply)
     }
@@ -387,6 +410,50 @@ impl CatalogSource for Catalog {
         Ok((playlist, tracks))
     }
 
+    async fn podcast(&self, id: &PodcastId) -> Result<(Podcast, Vec<Episode>)> {
+        let reply = self.send(Post::browse(id.raw())).await?;
+        let mut page = podcasts::parse_podcast(id.provider(), id, &reply)?;
+        let mut more = page.more.take();
+        for _ in 0..PODCAST_PARTS {
+            let Some(next) = more.take() else { break };
+            // A show cut short is still a show.
+            let Ok(reply) = self.send(more_of(id.raw(), &next)).await else {
+                break;
+            };
+            let Ok((found, after)) = podcasts::parse_more_episodes(id.provider(), &page, &reply)
+            else {
+                break;
+            };
+            if found.is_empty() {
+                break;
+            }
+            for episode in found {
+                // A part that repeats what is already there would
+                // otherwise list an episode twice.
+                if !page
+                    .episodes
+                    .iter()
+                    .any(|kept| kept.track.id == episode.track.id)
+                {
+                    page.episodes.push(episode);
+                }
+            }
+            more = after;
+        }
+        if more.is_some() {
+            tracing::info!(
+                episodes = page.episodes.len(),
+                "the podcast has more episodes than azmusic reads"
+            );
+        }
+        Ok((page.show, page.episodes))
+    }
+
+    async fn comments(&self, token: &str) -> Result<Comments> {
+        let reply = self.send(Post::comments(token)).await?;
+        comments::parse_comments(&reply)
+    }
+
     async fn landing(&self, provider: &ProviderId, which: Landing) -> Result<Page> {
         let parts = match which {
             Landing::Home => HOME_PARTS,
@@ -418,6 +485,12 @@ impl CatalogSource for Catalog {
             LibrarySection::Albums => "FEmusic_liked_albums",
             LibrarySection::Artists => "FEmusic_library_corpus_artists",
             LibrarySection::History => "FEmusic_history",
+            // The shows the listener saved. The page also lists the
+            // service's own lists of episodes, which are playlists.
+            LibrarySection::Podcasts => "FEmusic_library_non_music_audio_list",
+            // The songs the listener uploaded. Their albums and artists
+            // have pages of their own that azmusic does not read.
+            LibrarySection::Uploads => "FEmusic_library_privately_owned_tracks",
             LibrarySection::Liked => {
                 // The liked songs are a playlist with an id of its own.
                 let id = PlaylistId::new(provider.clone(), "LM")
