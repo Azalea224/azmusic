@@ -17,4 +17,6 @@ pub use lyrics::{LyricLine, Lyrics, LyricsBody};
 pub use media::{
     Album, AlbumRef, Artist, ArtistRef, Artwork, LikeStatus, Playlist, Thumbnail, Track,
 };
-pub use page::{Item, Page, SearchFilter, SearchQuery, SearchResults, Shelf};
+pub use page::{
+    Item, Page, SearchFilter, SearchQuery, SearchResults, SearchSuggestion, Shelf, SuggestionPart,
+};

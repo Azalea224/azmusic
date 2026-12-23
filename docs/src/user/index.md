@@ -31,6 +31,12 @@ A search finds songs, albums, artists and playlists together. The buttons
 under the search field narrow it to one kind. Choosing a song plays it;
 choosing anything else opens its page.
 
+While you type, the searches YouTube Music suggests are listed under the
+field, with what it adds to your words in bold. Down and Up move through
+them and Enter runs the one that is marked, or what you typed when none
+is; a click runs one too. Escape puts the list away and leaves your words
+as they are, and Down brings it back.
+
 An album's or a playlist's page lists its songs, with **Play**, **Shuffle**
 and **Add to queue** at the top. An artist's page lists their top songs,
 albums and singles, each of which opens in turn. The arrow at the top left,

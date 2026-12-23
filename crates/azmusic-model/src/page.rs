@@ -93,3 +93,125 @@ impl SearchResults {
             })
     }
 }
+
+/// One piece of the text of a [`SearchSuggestion`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SuggestionPart {
+    /// The piece, as plain text.
+    pub text: String,
+    /// Whether this is what the user typed, rather than what the service
+    /// adds to it.
+    pub typed: bool,
+}
+
+/// A search a service offers while one is being typed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SearchSuggestion {
+    /// The search to run when it is chosen.
+    pub query: String,
+    /// What to show for it, in pieces, so that the part that was typed can
+    /// be told from the rest. Usually they add up to `query`.
+    pub parts: Vec<SuggestionPart>,
+}
+
+impl SearchSuggestion {
+    /// A suggestion shown as the search it runs, with the first place
+    /// `typed` occurs in it, whatever its case, marked as typed. For a
+    /// service that gives its suggestions as bare text.
+    pub fn marking(query: impl Into<String>, typed: &str) -> Self {
+        let query = query.into();
+        let piece = |text: &str, typed| SuggestionPart {
+            text: text.to_owned(),
+            typed,
+        };
+        let parts = match find_ignoring_case(&query, typed) {
+            Some((start, end)) => [
+                piece(&query[..start], false),
+                piece(&query[start..end], true),
+                piece(&query[end..], false),
+            ]
+            .into_iter()
+            .filter(|part| !part.text.is_empty())
+            .collect(),
+            None => vec![piece(&query, false)],
+        };
+        Self { query, parts }
+    }
+
+    /// The whole of what is shown.
+    pub fn text(&self) -> String {
+        self.parts.iter().map(|part| part.text.as_str()).collect()
+    }
+}
+
+/// Where `needle` first occurs in `text`, whatever the case of either: the
+/// bytes it starts and ends at. Letters are compared one for one, so the
+/// answer always falls between characters of `text`.
+fn find_ignoring_case(text: &str, needle: &str) -> Option<(usize, usize)> {
+    if needle.is_empty() {
+        return None;
+    }
+    text.char_indices().find_map(|(start, _)| {
+        let mut rest = text[start..].chars();
+        let mut end = start;
+        for wanted in needle.chars() {
+            let found = rest.next()?;
+            if !found.to_lowercase().eq(wanted.to_lowercase()) {
+                return None;
+            }
+            end += found.len_utf8();
+        }
+        Some((start, end))
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn shown(suggestion: &SearchSuggestion) -> Vec<(&str, bool)> {
+        suggestion
+            .parts
+            .iter()
+            .map(|part| (part.text.as_str(), part.typed))
+            .collect()
+    }
+
+    #[test]
+    fn a_suggestion_marks_what_was_typed_wherever_it_is() {
+        let start = SearchSuggestion::marking("Paper Lanterns", "pap");
+        assert_eq!(shown(&start), [("Pap", true), ("er Lanterns", false)]);
+        assert_eq!(start.query, "Paper Lanterns");
+        assert_eq!(start.text(), "Paper Lanterns");
+
+        let middle = SearchSuggestion::marking("Paper Lanterns", "LANT");
+        assert_eq!(
+            shown(&middle),
+            [("Paper ", false), ("Lant", true), ("erns", false)]
+        );
+
+        let whole = SearchSuggestion::marking("lanterns", "Lanterns");
+        assert_eq!(shown(&whole), [("lanterns", true)]);
+    }
+
+    #[test]
+    fn a_suggestion_that_does_not_hold_what_was_typed_marks_nothing() {
+        for typed in ["", "tide", "paper lanterns and more"] {
+            let suggestion = SearchSuggestion::marking("Paper Lanterns", typed);
+            assert_eq!(shown(&suggestion), [("Paper Lanterns", false)], "{typed:?}");
+        }
+    }
+
+    #[test]
+    fn marking_keeps_to_whole_characters() {
+        // Letters of more than one byte, and one whose lower case is
+        // longer than itself.
+        let suggestion = SearchSuggestion::marking("Żółć İstanbul", "ÓŁĆ");
+        assert_eq!(
+            shown(&suggestion),
+            [("Ż", false), ("ółć", true), (" İstanbul", false)]
+        );
+        let suggestion = SearchSuggestion::marking("Żółć İstanbul", "i");
+        assert_eq!(suggestion.text(), "Żółć İstanbul");
+    }
+}

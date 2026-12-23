@@ -6,7 +6,7 @@
 use async_trait::async_trait;
 use azmusic_model::{
     Album, AlbumId, Artist, ArtistId, Item, LikeStatus, Lyrics, Page, Playlist, PlaylistId,
-    ProviderId, SearchQuery, SearchResults, Track, TrackId,
+    ProviderId, SearchQuery, SearchResults, SearchSuggestion, Track, TrackId,
 };
 use serde::{Deserialize, Serialize};
 
@@ -205,8 +205,11 @@ pub trait Provider: Send + Sync {
         Err(ProviderError::Unsupported(Capability::Search))
     }
 
-    /// Completions for a partly typed search.
-    async fn search_suggestions(&self, _prefix: &str) -> Result<Vec<String>> {
+    /// Searches to offer for a partly typed one, the likeliest first.
+    /// `prefix` is what has been typed so far, as it was typed; for
+    /// nothing but spaces the answer is no suggestions, and nothing is
+    /// asked of the service.
+    async fn search_suggestions(&self, _prefix: &str) -> Result<Vec<SearchSuggestion>> {
         Err(ProviderError::Unsupported(Capability::SearchSuggestions))
     }
 
