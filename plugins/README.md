@@ -12,6 +12,13 @@ They are ordinary plugins: each uses only the public plugin API, through
 `azmusic-plugin-sdk`, so they double as worked examples and as tests of
 the API.
 
+`lyrics-overlay` says `provides = ["lyrics"]` in its manifest. That is
+how azmusic knows which plugin to offer where the lyrics would be while it
+is off (the plugins that ship are off until switched on), and it counts
+only for a plugin that ships with azmusic. When the offer is accepted
+azmusic also flips the first switch the plugin puts in the player bar, so
+the lyrics show without a second click: keep the *Lyrics* switch first.
+
 `lyrics-overlay` asks LRCLIB only. The Electron plugin also asked NetEase;
 that is not done here.
 

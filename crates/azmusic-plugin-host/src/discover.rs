@@ -33,6 +33,8 @@ pub(crate) struct Found {
     pub(crate) version: String,
     pub(crate) description: String,
     pub(crate) first_party: bool,
+    /// What the manifest says the plugin stands in for (`provides`).
+    pub(crate) provides: Vec<String>,
     pub(crate) permissions: Permissions,
     /// The component to run. `Err` says, in words for the user, why this
     /// plugin cannot be run at all.
@@ -119,6 +121,7 @@ fn read_folder(folder: &Path, first_party: bool) -> Found {
         version: String::new(),
         description: String::new(),
         first_party,
+        provides: Vec::new(),
         permissions: Permissions::default(),
         component: Err(why),
     };
@@ -171,6 +174,7 @@ fn read_folder(folder: &Path, first_party: bool) -> Found {
         version: manifest.version,
         description: manifest.description,
         first_party,
+        provides: manifest.provides,
         permissions: manifest.permissions,
         component,
     }
@@ -233,6 +237,49 @@ mod tests {
     }
 
     #[test]
+    fn carries_what_a_manifest_says_the_plugin_provides() {
+        let scratch = Scratch::new();
+        let dirs = scratch.dirs();
+        let manifest =
+            |id: &str| format!("{}provides = [\"lyrics\"]\n", MANIFEST.replace("ID", id));
+        put(
+            &dirs.bundled[0],
+            "ours",
+            &manifest("ours"),
+            Some("plugin.wasm"),
+        );
+        put(
+            &dirs.user,
+            "theirs",
+            &manifest("theirs"),
+            Some("plugin.wasm"),
+        );
+        put(
+            &dirs.user,
+            "plain",
+            &MANIFEST.replace("ID", "plain"),
+            Some("plugin.wasm"),
+        );
+
+        // Where a plugin came from is told apart from what it says of
+        // itself: only the first may be offered before it is switched on,
+        // and that is for whoever reads the list to hold to.
+        let found = scan(&dirs);
+        let said: Vec<_> = found
+            .iter()
+            .map(|p| (p.id.as_str(), p.first_party, p.provides.join(",")))
+            .collect();
+        assert_eq!(
+            said,
+            [
+                ("ours", true, "lyrics".to_owned()),
+                ("plain", false, String::new()),
+                ("theirs", false, "lyrics".to_owned()),
+            ]
+        );
+    }
+
+    #[test]
     fn says_why_a_plugin_cannot_be_run() {
         let scratch = Scratch::new();
         let dirs = scratch.dirs();
@@ -284,6 +331,7 @@ mod tests {
             version: String::new(),
             description: String::new(),
             first_party: false,
+            provides: Vec::new(),
             permissions: Permissions {
                 network: vec!["b.example".into(), "a.example".into(), "B.example".into()],
                 player: true,

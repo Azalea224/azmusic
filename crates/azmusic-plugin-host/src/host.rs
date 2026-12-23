@@ -517,6 +517,7 @@ impl Manager {
                     description: plugin.description.clone(),
                     permissions: plugin.permission_keys(),
                     first_party: plugin.first_party,
+                    provides: plugin.provides.clone(),
                     enabled,
                     running: self.running.get(&plugin.id).is_some_and(|r| r.loaded),
                     needs_approval: enabled

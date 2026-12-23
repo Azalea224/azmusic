@@ -294,9 +294,11 @@ dependencies = [
 name = "azmusic-ui-qt"
 version = "0.1.0-alpha.0"
 dependencies = [
+ "azmusic-audio",
  "azmusic-core",
  "azmusic-integrations",
  "azmusic-model",
+ "azmusic-provider",
  "azmusic-theme",
  "cxx",
  "cxx-qt",

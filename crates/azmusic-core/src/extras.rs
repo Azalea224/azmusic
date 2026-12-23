@@ -97,6 +97,9 @@ pub struct PluginInfo {
     pub permissions: Vec<String>,
     /// Whether it ships with azmusic.
     pub first_party: bool,
+    /// What its manifest says it stands in for, such as `lyrics`. The one
+    /// use made of it is [`App::plugin_offer`](crate::App::plugin_offer).
+    pub provides: Vec<String>,
     /// Whether the user switched it on.
     pub enabled: bool,
     /// Whether it is running now.
@@ -106,6 +109,36 @@ pub struct PluginInfo {
     pub needs_approval: bool,
     /// Why it cannot be loaded or stopped running, in words for the user.
     pub error: Option<String>,
+}
+
+/// The role of the plugin the lyrics come from, in a manifest's `provides`.
+pub const LYRICS_ROLE: &str = "lyrics";
+
+/// The plugin to offer the user for `role`, where what it would show is
+/// missing: the first one that ships with azmusic, says it provides the
+/// role and is not running.
+///
+/// Only a plugin that ships with azmusic is ever offered. One the user
+/// installed may name a role too, and gets nothing for it before it is
+/// switched on: an offer in the window is azmusic's own word. There is no
+/// offer either for a role the user said not to offer again
+/// (`declined`), or of a plugin that is off and cannot be run at all. One
+/// that is on and not running is still returned, since the user is owed
+/// the reason where they looked for what it shows.
+pub(crate) fn offered<'a>(
+    plugins: &'a [PluginInfo],
+    declined: &[String],
+    role: &str,
+) -> Option<&'a PluginInfo> {
+    if declined.iter().any(|other| other == role) {
+        return None;
+    }
+    plugins.iter().find(|plugin| {
+        plugin.first_party
+            && plugin.provides.iter().any(|other| other == role)
+            && !plugin.running
+            && (plugin.enabled || plugin.error.is_none())
+    })
 }
 
 /// How far an update of the application has got. Only the AppImage updates
@@ -144,4 +177,80 @@ pub enum UpdateState {
     },
     /// Looking or fetching failed. The words are for the user.
     Failed(String),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn lyrics() -> PluginInfo {
+        PluginInfo {
+            id: "lyrics-overlay".into(),
+            first_party: true,
+            provides: vec![LYRICS_ROLE.into()],
+            ..PluginInfo::default()
+        }
+    }
+
+    #[test]
+    fn a_shipped_plugin_that_is_off_is_offered_for_its_role() {
+        let timer = PluginInfo {
+            id: "sleep-timer".into(),
+            first_party: true,
+            ..PluginInfo::default()
+        };
+        let plugins = [timer, lyrics()];
+        let offer = offered(&plugins, &[], LYRICS_ROLE).expect("there is an offer");
+        assert_eq!(offer.id, "lyrics-overlay");
+        assert_eq!(offered(&plugins, &[], "scrobbling"), None);
+    }
+
+    #[test]
+    fn a_plugin_the_user_installed_is_never_offered() {
+        let theirs = PluginInfo {
+            first_party: false,
+            ..lyrics()
+        };
+        assert_eq!(offered(&[theirs], &[], LYRICS_ROLE), None);
+    }
+
+    #[test]
+    fn nothing_is_offered_once_it_runs_or_was_declined() {
+        let running = PluginInfo {
+            enabled: true,
+            running: true,
+            ..lyrics()
+        };
+        assert_eq!(offered(&[running], &[], LYRICS_ROLE), None);
+        assert_eq!(
+            offered(&[lyrics()], &[LYRICS_ROLE.to_owned()], LYRICS_ROLE),
+            None
+        );
+        // Declining one role says nothing about another.
+        assert!(offered(&[lyrics()], &["scrobbling".to_owned()], LYRICS_ROLE).is_some());
+    }
+
+    #[test]
+    fn a_plugin_that_is_on_and_not_running_still_has_its_say() {
+        let broken = PluginInfo {
+            error: Some("Its file plugin.wasm is missing.".into()),
+            ..lyrics()
+        };
+        // Off and unable to run: there is nothing to switch on.
+        assert_eq!(
+            offered(std::slice::from_ref(&broken), &[], LYRICS_ROLE),
+            None
+        );
+        let stopped = PluginInfo {
+            enabled: true,
+            ..broken
+        };
+        assert!(offered(std::slice::from_ref(&stopped), &[], LYRICS_ROLE).is_some());
+        let waiting = PluginInfo {
+            enabled: true,
+            needs_approval: true,
+            ..lyrics()
+        };
+        assert!(offered(&[waiting], &[], LYRICS_ROLE).is_some());
+    }
 }

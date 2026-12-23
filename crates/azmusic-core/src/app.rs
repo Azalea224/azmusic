@@ -199,6 +199,15 @@ pub enum Command {
         /// On or off.
         enabled: bool,
     },
+    /// Stop offering a plugin that ships with azmusic for what it would
+    /// show (`lyrics`), or offer it again. Kept in the settings; the
+    /// plugin stays listed there either way. See [`App::plugin_offer`].
+    SetOfferDeclined {
+        /// What was offered: a role from a manifest's `provides`.
+        role: String,
+        /// Whether to keep the offer away.
+        declined: bool,
+    },
     /// Says which plugins there are and how each is doing. Sent by the
     /// plugin host; listeners hear [`Event::PluginsChanged`].
     SetPlugins(Vec<PluginInfo>),
@@ -568,6 +577,17 @@ impl App {
     /// The plugins the host found, in the order it gave them.
     pub fn plugins(&self) -> Vec<PluginInfo> {
         self.lock().plugins.clone()
+    }
+
+    /// The plugin to offer the user for a role such as
+    /// [`LYRICS_ROLE`](crate::LYRICS_ROLE), where what it would show is
+    /// missing: one that ships with azmusic and is not running, unless
+    /// the user said not to offer it again. `offered` in `extras.rs` has
+    /// the rule.
+    pub fn plugin_offer(&self, role: &str) -> Option<PluginInfo> {
+        let state = self.lock();
+        let declined = &state.settings.plugins.declined_offers;
+        crate::extras::offered(&state.plugins, declined, role).cloned()
     }
 
     /// What plugins show in a slot: each plugin that shows something
@@ -977,6 +997,16 @@ impl App {
                     if enabled {
                         plugins.enabled.push(id.clone());
                         plugins.granted.insert(id, asks);
+                    }
+                });
+                Ok(())
+            }
+            Command::SetOfferDeclined { role, declined } => {
+                self.change_settings(|settings| {
+                    let kept = &mut settings.plugins.declined_offers;
+                    kept.retain(|other| *other != role);
+                    if declined {
+                        kept.push(role);
                     }
                 });
                 Ok(())
@@ -2112,6 +2142,61 @@ mod tests {
         .await;
         let plugins = fx.app.settings().plugins;
         assert!(plugins.enabled.is_empty() && plugins.granted.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_shipped_plugin_is_offered_until_it_runs_or_is_declined() {
+        let mut fx = Fixture::new();
+        let lyrics = PluginInfo {
+            id: "lyrics-overlay".into(),
+            first_party: true,
+            provides: vec![crate::LYRICS_ROLE.into()],
+            permissions: vec!["player".into()],
+            ..PluginInfo::default()
+        };
+        assert_eq!(fx.app.plugin_offer(crate::LYRICS_ROLE), None);
+        fx.send(Command::SetPlugins(vec![lyrics.clone()])).await;
+        let offer = fx.app.plugin_offer(crate::LYRICS_ROLE);
+        assert_eq!(offer.map(|plugin| plugin.id), Some("lyrics-overlay".into()));
+
+        // Turned down for good: kept in the settings, and said once.
+        let mut events = fx.app.subscribe();
+        let decline = |declined| Command::SetOfferDeclined {
+            role: crate::LYRICS_ROLE.into(),
+            declined,
+        };
+        fx.send(decline(true)).await;
+        fx.send(decline(true)).await;
+        assert_eq!(events.try_recv(), Ok(Event::SettingsChanged));
+        assert!(
+            events.try_recv().is_err(),
+            "declining twice changes nothing"
+        );
+        assert_eq!(fx.app.settings().plugins.declined_offers, ["lyrics"]);
+        assert_eq!(fx.app.plugin_offer(crate::LYRICS_ROLE), None);
+        // The plugin can still be switched on, where the settings list it.
+        fx.send(Command::SetPluginEnabled {
+            id: "lyrics-overlay".into(),
+            enabled: true,
+        })
+        .await;
+        assert_eq!(
+            fx.app.settings().plugins.granted["lyrics-overlay"],
+            ["player"]
+        );
+        assert_eq!(fx.app.settings().plugins.declined_offers, ["lyrics"]);
+
+        // Offered again, and gone by itself once the plugin runs.
+        fx.send(decline(false)).await;
+        assert!(fx.app.settings().plugins.declined_offers.is_empty());
+        assert!(fx.app.plugin_offer(crate::LYRICS_ROLE).is_some());
+        fx.send(Command::SetPlugins(vec![PluginInfo {
+            enabled: true,
+            running: true,
+            ..lyrics
+        }]))
+        .await;
+        assert_eq!(fx.app.plugin_offer(crate::LYRICS_ROLE), None);
     }
 
     #[tokio::test]

@@ -22,6 +22,13 @@ Rectangle {
     // Sent when the user asks for the mini player.
     signal miniRequested
 
+    // Whether the lyrics layer is open with its offer of the lyrics
+    // plugin, which the switch standing in for that plugin's own reflects.
+    property bool offerOpen: false
+
+    // Sent when the user flips that switch.
+    signal offerToggled
+
     // Sent when the user asks for the album or the artist of what is
     // playing: `kind` and `id` are what `PageModel.open` takes.
     signal pageRequested(string kind, string id)
@@ -237,6 +244,23 @@ Rectangle {
                     text: Player.durationText
                     color: Theme.textMuted
                     font.pixelSize: Theme.baseSize * 0.85
+                }
+            }
+
+            // Where the lyrics plugin puts its "Lyrics" switch once it
+            // runs. Until then this one stands there, and opens the
+            // lyrics layer with the offer to switch the plugin on. It
+            // goes when the plugin runs or the offer is turned down.
+            ThemedSwitch {
+                id: lyricsOffer
+
+                visible: Plugins.lyricsOffer.length > 0
+                text: qsTr("Lyrics")
+                Accessible.description: qsTr("Lyrics come from a plugin that is not switched on")
+                onToggled: bar.offerToggled()
+
+                Binding {
+                    lyricsOffer.checked: bar.offerOpen
                 }
             }
 

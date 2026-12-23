@@ -183,6 +183,10 @@ impl Default for Discord {
 pub struct Plugins {
     /// Ids of enabled plugins.
     pub enabled: Vec<String>,
+    /// What the user asked not to be offered again, by role: `lyrics`
+    /// once the offer of the lyrics plugin was turned down for good. The
+    /// plugin itself stays in the settings, to be switched on there.
+    pub declined_offers: Vec<String>,
     /// What each enabled plugin asked to be allowed when the user switched
     /// it on, by id. A plugin that has come to ask for more waits to be
     /// switched on again.
@@ -525,6 +529,13 @@ mod tests {
     }
 
     #[test]
+    fn a_file_from_before_offers_could_be_declined_declines_none() {
+        let s = Settings::from_toml("[plugins]\nenabled = [\"sleep-timer\"]\n").expect("parses");
+        assert_eq!(s.plugins.enabled, ["sleep-timer"]);
+        assert!(s.plugins.declined_offers.is_empty());
+    }
+
+    #[test]
     fn a_partial_file_keeps_defaults_for_the_rest() {
         let s = Settings::from_toml("[appearance]\ntheme = \"dark\"\n").expect("parses");
         assert_eq!(s.appearance.theme, "dark");
@@ -537,6 +548,10 @@ mod tests {
         let mut s = Settings::default();
         s.appearance.accent_source = AccentSource::Kde;
         s.plugins.enabled = vec!["lyrics-overlay".into()];
+        s.plugins.declined_offers = vec!["lyrics".into()];
+        s.plugins
+            .granted
+            .insert("lyrics-overlay".into(), vec!["player".into()]);
         s.playback.speed = 1.25;
         let text = s.to_toml().expect("serialises");
         assert_eq!(Settings::from_toml(&text).expect("parses"), s);

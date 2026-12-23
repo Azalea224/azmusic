@@ -14,8 +14,11 @@
 #![allow(missing_debug_implementations)]
 
 use std::pin::Pin;
+use std::time::Duration;
 
-use azmusic_core::{App, Command, Event, PluginInfo, PluginSlot, PluginWidget, UpdateState};
+use azmusic_core::{
+    App, Command, Event, LYRICS_ROLE, PluginInfo, PluginSlot, PluginWidget, UpdateState,
+};
 use cxx_qt::Threading;
 use cxx_qt_lib::QString;
 use serde_json::{Value, json};
@@ -42,6 +45,12 @@ pub mod qobject {
         /// `overlay` and `settings` are arrays, one entry for each plugin
         /// showing something in that place, with `plugin`, `name` and
         /// `widgets`.
+        ///
+        /// `lyricsOffer` is the plugin to offer where the lyrics would
+        /// be, as one entry of `list` with a `role` to decline it by, or
+        /// empty text when there is nothing to offer: the lyrics plugin
+        /// that ships with azmusic while it is not running, unless the
+        /// user turned the offer down for good.
         #[qobject]
         #[qml_element = "Plugins"]
         #[qml_singleton]
@@ -50,6 +59,7 @@ pub mod qobject {
         #[qproperty(QString, sidebar)]
         #[qproperty(QString, overlay)]
         #[qproperty(QString, settings)]
+        #[qproperty(QString, lyrics_offer, cxx_name = "lyricsOffer")]
         type Plugins = super::PluginsRust;
 
         /// Switches a plugin on or off. Switching it on agrees to what it
@@ -61,6 +71,20 @@ pub mod qobject {
         /// The user used a widget: `value` is empty for a button.
         #[qinvokable]
         fn act(self: Pin<&mut Plugins>, plugin: &QString, widget: &QString, value: &QString);
+
+        /// Switches on a plugin that was offered where what it shows
+        /// would be, which agrees to what it asks for as `setEnabled`
+        /// does, and has it show that once it runs: the user asked for it
+        /// there, and the plugin's own switch starts off.
+        #[qinvokable]
+        #[cxx_name = "acceptOffer"]
+        fn accept_offer(self: Pin<&mut Plugins>, id: &QString);
+
+        /// Keeps the offer for `role` away for good. The plugin stays in
+        /// the settings.
+        #[qinvokable]
+        #[cxx_name = "declineOffer"]
+        fn decline_offer(self: Pin<&mut Plugins>, role: &QString);
     }
 
     impl cxx_qt::Threading for Plugins {}
@@ -127,6 +151,7 @@ pub struct PluginsRust {
     sidebar: QString,
     overlay: QString,
     settings: QString,
+    lyrics_offer: QString,
 }
 
 impl Default for PluginsRust {
@@ -138,6 +163,7 @@ impl Default for PluginsRust {
             sidebar: empty(),
             overlay: empty(),
             settings: empty(),
+            lyrics_offer: QString::default(),
         }
     }
 }
@@ -154,25 +180,98 @@ fn in_words(permission: &str) -> String {
     }
 }
 
+fn plugin_json(plugin: &PluginInfo) -> Value {
+    json!({
+        "id": plugin.id,
+        "name": plugin.name,
+        "version": plugin.version,
+        "description": plugin.description,
+        "asks": plugin.permissions.iter().map(|p| in_words(p)).collect::<Vec<_>>(),
+        "firstParty": plugin.first_party,
+        "enabled": plugin.enabled,
+        "running": plugin.running,
+        "needsApproval": plugin.needs_approval,
+        "error": plugin.error.clone().unwrap_or_default(),
+    })
+}
+
 fn plugins_json(plugins: &[PluginInfo]) -> String {
-    let list: Vec<Value> = plugins
-        .iter()
-        .map(|plugin| {
-            json!({
-                "id": plugin.id,
-                "name": plugin.name,
-                "version": plugin.version,
-                "description": plugin.description,
-                "asks": plugin.permissions.iter().map(|p| in_words(p)).collect::<Vec<_>>(),
-                "firstParty": plugin.first_party,
-                "enabled": plugin.enabled,
-                "running": plugin.running,
-                "needsApproval": plugin.needs_approval,
-                "error": plugin.error.clone().unwrap_or_default(),
-            })
-        })
-        .collect();
-    Value::Array(list).to_string()
+    Value::Array(plugins.iter().map(plugin_json).collect()).to_string()
+}
+
+/// The plugin to offer for `role`, as QML reads it: what the settings
+/// show of it, so that an offer lists what it asks in the same words, and
+/// the role to decline it by. Empty when there is nothing to offer.
+fn offer_json(offer: Option<&PluginInfo>, role: &str) -> String {
+    offer.map_or_else(String::new, |plugin| {
+        let mut entry = plugin_json(plugin);
+        entry["role"] = json!(role);
+        entry.to_string()
+    })
+}
+
+/// How long a plugin switched on from an offer is waited for to draw its
+/// switch. Starting one takes a second or two; after this long the user
+/// has moved on, and a layer of lyrics would come out of nowhere.
+const SWITCH_WAIT: Duration = Duration::from_secs(30);
+
+/// The first switch among `widgets`: its id, and whether it is on. For the
+/// lyrics plugin that is the "Lyrics" switch in the player bar, which
+/// decides whether its layer shows.
+fn first_switch(widgets: &[PluginWidget]) -> Option<(&str, bool)> {
+    widgets.iter().find_map(|widget| match widget {
+        PluginWidget::Toggle { id, on, .. } => Some((id.as_str(), *on)),
+        _ => None,
+    })
+}
+
+/// Switches `id` on, then waits for it to draw a switch in the player bar
+/// and flips that on if it is off. Gives up when the plugin is switched
+/// off again, or draws no switch in time.
+async fn switch_on_and_show(app: &App, id: String, wait: Duration) {
+    // Listening starts before anything can change.
+    let mut events = app.subscribe();
+    let command = Command::SetPluginEnabled {
+        id: id.clone(),
+        enabled: true,
+    };
+    if let Err(error) = app.dispatch(command).await {
+        tracing::warn!(%error, "the request could not be passed on");
+        return;
+    }
+    let switch = tokio::time::timeout(wait, async {
+        loop {
+            if !app.settings().plugins.enabled.contains(&id) {
+                return None;
+            }
+            let drawn = app.plugin_widgets(PluginSlot::PlayerBar);
+            let widgets = drawn.iter().find(|(plugin, _)| *plugin == id);
+            if let Some((switch, on)) = widgets.and_then(|(_, widgets)| first_switch(widgets)) {
+                return (!on).then(|| switch.to_owned());
+            }
+            loop {
+                match events.recv().await {
+                    Ok(
+                        Event::PluginWidgetsChanged(PluginSlot::PlayerBar) | Event::SettingsChanged,
+                    )
+                    | Err(RecvError::Lagged(_)) => break,
+                    Ok(_) => {}
+                    Err(RecvError::Closed) => return None,
+                }
+            }
+        }
+    })
+    .await;
+    if let Ok(Some(widget)) = switch {
+        let command = Command::PluginAction {
+            plugin: id,
+            widget,
+            value: Some("true".to_owned()),
+        };
+        if let Err(error) = app.dispatch(command).await {
+            tracing::warn!(%error, "the request could not be passed on");
+        }
+    }
 }
 
 fn widget_json(widget: &PluginWidget) -> Value {
@@ -233,9 +332,15 @@ impl qobject::Plugins {
         }
     }
 
+    fn show_offer(self: Pin<&mut Self>, app: &App) {
+        let offer = app.plugin_offer(LYRICS_ROLE);
+        self.set_lyrics_offer(QString::from(offer_json(offer.as_ref(), LYRICS_ROLE)));
+    }
+
     fn show_everything(mut self: Pin<&mut Self>, app: &App) {
         self.as_mut()
             .set_list(QString::from(plugins_json(&app.plugins())));
+        self.as_mut().show_offer(app);
         for slot in PluginSlot::ALL {
             self.as_mut().show_slot(slot, slot_json(app, slot));
         }
@@ -247,6 +352,27 @@ impl qobject::Plugins {
             let command = Command::SetPluginEnabled {
                 id: id.to_string(),
                 enabled: on,
+            };
+            send(context, command);
+        }
+    }
+
+    /// See the bridge declaration.
+    pub fn accept_offer(self: Pin<&mut Self>, id: &QString) {
+        if let Some(context) = context::get() {
+            let id = id.to_string();
+            context
+                .runtime
+                .spawn(switch_on_and_show(&context.app, id, SWITCH_WAIT));
+        }
+    }
+
+    /// See the bridge declaration.
+    pub fn decline_offer(self: Pin<&mut Self>, role: &QString) {
+        if let Some(context) = context::get() {
+            let command = Command::SetOfferDeclined {
+                role: role.to_string(),
+                declined: true,
             };
             send(context, command);
         }
@@ -287,6 +413,10 @@ impl cxx_qt::Initialize for qobject::Plugins {
                     // host's own word on it follows a moment later.
                     Ok(Event::PluginsChanged) | Err(RecvError::Lagged(_)) => {
                         qt_thread.queue(|plugins| plugins.show_everything(&context.app))
+                    }
+                    // An offer turned down is kept in the settings.
+                    Ok(Event::SettingsChanged) => {
+                        qt_thread.queue(|plugins| plugins.show_offer(&context.app))
                     }
                     Ok(_) => Ok(()),
                     Err(RecvError::Closed) => break,
@@ -451,6 +581,148 @@ mod tests {
             "Send requests to lrclib.net"
         );
         assert_eq!(in_words("something-new"), "something-new");
+    }
+
+    #[test]
+    fn an_offer_lists_what_the_plugin_asks_as_the_settings_do() {
+        let lyrics = PluginInfo {
+            id: "lyrics-overlay".into(),
+            name: "Lyrics Overlay".into(),
+            permissions: vec!["player".into(), "network:lrclib.net".into()],
+            first_party: true,
+            ..PluginInfo::default()
+        };
+        assert_eq!(offer_json(None, "lyrics"), "");
+        let offer: Value =
+            serde_json::from_str(&offer_json(Some(&lyrics), "lyrics")).expect("it is JSON");
+        let listed: Value =
+            serde_json::from_str(&plugins_json(std::slice::from_ref(&lyrics))).expect("JSON");
+        assert_eq!(offer["asks"], listed[0]["asks"]);
+        assert_eq!(
+            offer["asks"],
+            json!(["See what is playing", "Send requests to lrclib.net"])
+        );
+        assert_eq!(offer["role"], json!("lyrics"));
+        assert_eq!(offer["id"], json!("lyrics-overlay"));
+    }
+
+    #[test]
+    fn the_first_switch_is_the_one_an_accepted_offer_flips() {
+        let text = PluginWidget::Text("Lyrics".into());
+        let switch = |id: &str, on| PluginWidget::Toggle {
+            id: id.into(),
+            label: "Lyrics".into(),
+            on,
+        };
+        assert_eq!(first_switch(std::slice::from_ref(&text)), None);
+        assert_eq!(
+            first_switch(&[text, switch("visible", false), switch("other", true)]),
+            Some(("visible", false))
+        );
+        assert_eq!(
+            first_switch(&[switch("visible", true)]),
+            Some(("visible", true))
+        );
+    }
+
+    /// An application with one plugin the host has said is running, and
+    /// what it would hear from the interface.
+    async fn app_with_a_running_plugin() -> (App, tokio::sync::broadcast::Receiver<Event>) {
+        use azmusic_provider::Provider;
+        let provider = azmusic_provider::testkit::FakeProvider::new();
+        let app = App::new(
+            [std::sync::Arc::new(provider) as std::sync::Arc<dyn Provider>],
+            std::sync::Arc::new(azmusic_audio::NullEngine::new()),
+        );
+        let running = PluginInfo {
+            id: "lyrics-overlay".into(),
+            enabled: true,
+            running: true,
+            ..PluginInfo::default()
+        };
+        app.dispatch(Command::SetPlugins(vec![running]))
+            .await
+            .expect("the list is taken");
+        let events = app.subscribe();
+        (app, events)
+    }
+
+    fn draws_switch(on: bool) -> Command {
+        Command::SetPluginWidgets {
+            plugin: "lyrics-overlay".into(),
+            slot: PluginSlot::PlayerBar,
+            widgets: vec![PluginWidget::Toggle {
+                id: "visible".into(),
+                label: "Lyrics".into(),
+                on,
+            }],
+        }
+    }
+
+    /// What the plugin was told the user did, of all that was sent.
+    fn actions(events: &mut tokio::sync::broadcast::Receiver<Event>) -> Vec<Event> {
+        let mut heard = Vec::new();
+        while let Ok(event) = events.try_recv() {
+            if matches!(event, Event::PluginAction { .. }) {
+                heard.push(event);
+            }
+        }
+        heard
+    }
+
+    #[tokio::test]
+    async fn an_accepted_offer_switches_the_plugin_on_and_then_its_switch() {
+        let (app, mut events) = app_with_a_running_plugin().await;
+        let accepted = switch_on_and_show(&app, "lyrics-overlay".into(), Duration::from_secs(20));
+        // The plugin draws its switch a moment after it was switched on.
+        let plugin = async {
+            tokio::time::sleep(Duration::from_millis(30)).await;
+            app.dispatch(draws_switch(false)).await.expect("drawn");
+        };
+        tokio::join!(accepted, plugin);
+
+        assert_eq!(app.settings().plugins.enabled, ["lyrics-overlay"]);
+        assert_eq!(
+            actions(&mut events),
+            [Event::PluginAction {
+                plugin: "lyrics-overlay".into(),
+                widget: "visible".into(),
+                value: Some("true".into()),
+            }]
+        );
+    }
+
+    #[tokio::test]
+    async fn an_accepted_offer_leaves_alone_a_switch_that_is_on_or_never_drawn() {
+        let (app, mut events) = app_with_a_running_plugin().await;
+        app.dispatch(draws_switch(true)).await.expect("drawn");
+        switch_on_and_show(&app, "lyrics-overlay".into(), Duration::from_secs(20)).await;
+        assert!(actions(&mut events).is_empty(), "it was on already");
+
+        // No switch at all: the wait ends by itself and nothing is sent.
+        app.dispatch(Command::SetPluginWidgets {
+            plugin: "lyrics-overlay".into(),
+            slot: PluginSlot::PlayerBar,
+            widgets: Vec::new(),
+        })
+        .await
+        .expect("taken away");
+        switch_on_and_show(&app, "lyrics-overlay".into(), Duration::from_millis(40)).await;
+        assert!(actions(&mut events).is_empty());
+
+        // Switched off again while it was waited for: the wait is over.
+        let accepted = switch_on_and_show(&app, "lyrics-overlay".into(), Duration::from_secs(20));
+        let user = async {
+            tokio::time::sleep(Duration::from_millis(30)).await;
+            let off = Command::SetPluginEnabled {
+                id: "lyrics-overlay".into(),
+                enabled: false,
+            };
+            app.dispatch(off).await.expect("switched off");
+        };
+        tokio::join!(accepted, user);
+        app.dispatch(draws_switch(false)).await.expect("drawn");
+        assert!(actions(&mut events).is_empty());
     }
 
     #[test]
