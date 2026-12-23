@@ -41,6 +41,14 @@ press F5 to fetch it afresh.
 A song's menu has *Go to artist* and *Go to album*, and so do the title and
 the artist's name in the player bar.
 
+**Moods & genres**, at the top of *Explore*, lists the moods and the
+genres YouTube Music sorts its playlists under, each as a button marked
+with the service's colour for it. A button opens that mood's or genre's
+playlists under the service's headings, and a playlist opens like any
+other. On the list, Tab and the arrow keys move from button to button and
+Enter or Space opens one; coming back with Alt+Left returns to the button
+you opened.
+
 ## The queue, radio and autoplay
 
 The **⋯** button on a song (or a right click) opens its menu: *Play next*,

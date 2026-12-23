@@ -27,6 +27,7 @@ mod browse;
 mod catalog;
 mod cookies;
 mod listing;
+mod moods;
 mod ratings;
 mod request;
 mod requirements;
@@ -36,8 +37,8 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use azmusic_model::{
-    Album, AlbumId, Artist, ArtistId, Item, LikeStatus, Page, Playlist, PlaylistId, ProviderId,
-    SearchFilter, SearchQuery, SearchResults, Shelf, Track, TrackId,
+    Album, AlbumId, Artist, ArtistId, CategoryId, Item, LikeStatus, Page, Playlist, PlaylistId,
+    ProviderId, SearchFilter, SearchQuery, SearchResults, Shelf, Track, TrackId,
 };
 use azmusic_provider::{
     Account, AuthState, Capabilities, Capability, Credentials, LibrarySection, LinkTarget,
@@ -121,8 +122,8 @@ fn link_target(provider: &ProviderId, url: &str) -> Option<LinkTarget> {
 
 /// The YouTube Music provider.
 ///
-/// Signed out it can search, open the home and explore pages and album,
-/// artist and playlist pages, look one track up, find the radio that
+/// Signed out it can search, open the home and explore pages, the moods
+/// and genres and album, artist and playlist pages, look one track up, find the radio that
 /// follows a track and make a track playable. Signed in with a browser's
 /// cookies it also reads the library, the liked songs and the listening
 /// history, rates tracks and adds to and removes from playlists.
@@ -305,6 +306,7 @@ impl Provider for YtMusicProvider {
             .with(Capability::Auth)
             .with(Capability::Home)
             .with(Capability::Explore)
+            .with(Capability::Moods)
             .with(Capability::Search)
             .with(Capability::Catalog)
             .with(Capability::TrackInfo)
@@ -414,6 +416,20 @@ impl Provider for YtMusicProvider {
 
     async fn explore(&self) -> Result<Page> {
         self.catalog.landing(&self.id, Landing::Explore).await
+    }
+
+    async fn moods(&self) -> Result<Page> {
+        self.catalog.moods(&self.id).await
+    }
+
+    async fn category(&self, id: &CategoryId) -> Result<Page> {
+        // The id is the parameter the service names the mood or genre by.
+        // It came from a reply, by way of the interface, and anything that
+        // is not shaped like one goes into no request.
+        if id.provider() != &self.id || !moods::is_category_params(id.raw()) {
+            return Err(ProviderError::NotFound(id.to_string()));
+        }
+        self.catalog.category(&self.id, id.raw()).await
     }
 
     async fn library(&self, section: LibrarySection) -> Result<Vec<Item>> {
@@ -593,6 +609,8 @@ mod tests {
         own: Vec<String>,
         /// Every cookie header a sign-in was tried with.
         offered: Vec<String>,
+        /// The parameter of every mood or genre that was asked for.
+        categories: Vec<String>,
     }
 
     /// A catalogue that answers from memory.
@@ -736,6 +754,15 @@ mod tests {
             })
         }
 
+        async fn moods(&self, provider: &ProviderId) -> Result<Page> {
+            moods::parse_moods(provider, include_str!("fixtures/moods.json"))
+        }
+
+        async fn category(&self, provider: &ProviderId, params: &str) -> Result<Page> {
+            self.state().categories.push(params.to_owned());
+            moods::parse_category(provider, include_str!("fixtures/moods_category.json"))
+        }
+
         async fn rate(&self, video_id: &str, status: LikeStatus) -> Result<()> {
             let mut state = self.state();
             state.liked.retain(|liked| liked != video_id);
@@ -846,6 +873,41 @@ mod tests {
         let known: TrackId = "ytmusic:dQw4w9WgXcQ".parse().expect("valid id");
         check_conformance(&provider, &known).await;
         check_account(&provider, good_cookies(), &known).await;
+    }
+
+    #[tokio::test]
+    async fn a_mood_is_asked_for_by_the_parameter_its_button_carried() {
+        let catalog = Arc::new(StubCatalog::default());
+        let provider = YtMusicProvider::with_catalog(Arc::new(StubResolver), catalog.clone());
+        assert!(provider.capabilities().has(Capability::Moods));
+
+        let list = provider.moods().await.unwrap();
+        let Some(Item::Category(chill)) = list.shelves[0].items.first() else {
+            panic!("a mood");
+        };
+        let page = provider.category(&chill.id).await.unwrap();
+        assert_eq!(page.title, "Chill");
+        assert_eq!(catalog.state().categories, ["ggMPOg1uX1JOQWZFeDByc2Jm"]);
+
+        // Anything that is not shaped like such a parameter, or is another
+        // provider's, is not asked for at all.
+        for bad in [
+            "ytmusic:x",
+            "ytmusic:ggMPOg1uX1JO\",\"context\":{}",
+            "ytmusic:ggMPOg1uX1JO&continuation=abc",
+            "ytmusic:../FEmusic_home",
+            "fake:ggMPOg1uX1JOQWZFeDByc2Jm",
+        ] {
+            let id: CategoryId = bad.parse().unwrap();
+            assert!(
+                matches!(
+                    provider.category(&id).await,
+                    Err(ProviderError::NotFound(_))
+                ),
+                "{bad}"
+            );
+        }
+        assert_eq!(catalog.state().categories.len(), 1);
     }
 
     #[tokio::test]

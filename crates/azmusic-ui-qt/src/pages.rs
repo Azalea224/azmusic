@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! The page that is open: an album, an artist or a playlist, the home or
-//! explore page, or a part of the library.
+//! explore page, a part of the library, or the moods and genres and the
+//! page of playlists each of them opens.
 //!
 //! [`qobject::PageModel`] holds one page at a time and remembers the ones
 //! opened before it, so the interface can go back.
@@ -15,10 +16,12 @@
 use std::pin::Pin;
 use std::time::{Duration, Instant};
 
-use azmusic_core::{Command, CoreError, Event, LibrarySection, PageRef, ProviderError};
-use azmusic_model::{Item, LikeStatus, Track, TrackId};
+use azmusic_core::{Capability, Command, CoreError, Event, LibrarySection, PageRef, ProviderError};
+use azmusic_model::{CategoryId, Item, LikeStatus, Track, TrackId};
 use cxx_qt::{CxxQtType, Threading};
-use cxx_qt_lib::{QHash, QHashPair_i32_QByteArray, QList, QModelIndex, QString, QVariant};
+use cxx_qt_lib::{
+    QHash, QHashPair_i32_QByteArray, QList, QModelIndex, QString, QStringList, QVariant,
+};
 use tokio::sync::broadcast::error::RecvError;
 
 use crate::context::{self, Context};
@@ -49,6 +52,9 @@ pub mod qobject {
         include!("cxx-qt-lib/qlist.h");
         /// A list of role numbers.
         type QList_i32 = cxx_qt_lib::QList<i32>;
+        include!("cxx-qt-lib/qstringlist.h");
+        /// Qt's list of strings.
+        type QStringList = cxx_qt_lib::QStringList;
     }
 
     unsafe extern "RustQt" {
@@ -84,6 +90,13 @@ pub mod qobject {
         /// rows have the roles listed at `items::role_names`. QML reads
         /// the properties and changes them only through the functions
         /// below.
+        ///
+        /// Two more kinds are `moods`, the list of moods and genres, and
+        /// `category`, the page of playlists one of them opens, whose id
+        /// is its `pageId`. `hasMoods` says whether the service has them
+        /// at all. The rows of `moods` are drawn as a grid of buttons
+        /// under the headings in `groups`, which are the rows' `section`s
+        /// in order; `groups` is empty on every other kind of page.
         #[qobject]
         #[base = QAbstractListModel]
         #[qml_element = "PageModel"]
@@ -100,12 +113,15 @@ pub mod qobject {
         #[qproperty(QString, page_id, cxx_name = "pageId")]
         #[qproperty(bool, editable)]
         #[qproperty(bool, needs_sign_in, cxx_name = "needsSignIn")]
+        #[qproperty(bool, has_moods, cxx_name = "hasMoods")]
+        #[qproperty(QStringList, groups)]
         type PageModel = super::PageModelRust;
 
         /// Opens a page. For `album`, `artist` and `playlist`, `id` is the
         /// id a row gave as `pageId`, `artistId` or `albumId`; for
-        /// `library` it is the part to show; `home` and `explore` take
-        /// none. The page that was open can be returned to with `back`,
+        /// `library` it is the part to show; `home`, `explore` and `moods`
+        /// take none; for `category` it is a row's `pageId` on the `moods`
+        /// page. The page that was open can be returned to with `back`,
         /// except that one part of the library replaces another.
         #[qinvokable]
         fn open(self: Pin<&mut PageModel>, kind: &QString, id: &QString);
@@ -204,6 +220,10 @@ enum Open {
     Explore,
     /// One part of the signed-in user's library.
     Library(LibrarySection),
+    /// The moods and genres the service sorts playlists under.
+    Moods,
+    /// One mood or genre: its playlists.
+    Category(CategoryId),
 }
 
 /// Backing data for [`qobject::PageModel`].
@@ -221,6 +241,8 @@ pub struct PageModelRust {
     page_id: QString,
     editable: bool,
     needs_sign_in: bool,
+    has_moods: bool,
+    groups: QStringList,
     rows: Vec<Row>,
     /// The page that is open or being opened.
     current: Option<Open>,
@@ -357,6 +379,8 @@ fn kind_name(page: &Open) -> &'static str {
         Open::Home => "home",
         Open::Explore => "explore",
         Open::Library(_) => "library",
+        Open::Moods => "moods",
+        Open::Category(_) => "category",
     }
 }
 
@@ -374,7 +398,8 @@ fn names_of(page: &Open) -> (&'static str, String) {
         Open::Catalogue(PageRef::Album(id)) => ("", id.to_string()),
         Open::Catalogue(PageRef::Artist(id)) => ("", id.to_string()),
         Open::Catalogue(PageRef::Playlist(id)) => ("", id.to_string()),
-        Open::Home | Open::Explore => ("", String::new()),
+        Open::Home | Open::Explore | Open::Moods => ("", String::new()),
+        Open::Category(id) => ("", id.to_string()),
     }
 }
 
@@ -393,6 +418,8 @@ fn page_named(kind: &str, id: &str) -> Option<Open> {
                 .find(|(name, _)| *name == id)
                 .map_or(LibrarySection::Playlists, |(_, section)| *section),
         )),
+        "moods" => Some(Open::Moods),
+        "category" => id.parse().ok().map(Open::Category),
         _ => None,
     }
 }
@@ -408,10 +435,41 @@ fn track_rows(tracks: Vec<Track>) -> Vec<Row> {
         .collect()
 }
 
+/// The headings some rows are under, each once, in the order they come.
+fn groups_of(rows: &[Row]) -> Vec<String> {
+    let mut groups: Vec<String> = Vec::new();
+    for row in rows {
+        if !groups.contains(&row.section) {
+            groups.push(row.section.clone());
+        }
+    }
+    groups
+}
+
 /// Fetches a page through the App and lays it out.
 async fn load(context: &Context, page: &Open) -> Result<Shown, CoreError> {
     let page = match page {
         Open::Catalogue(page) => page,
+        Open::Moods => {
+            let page = context.app.moods(&context.provider).await?;
+            return Ok(Shown {
+                title: page.title,
+                // Only what a press can open is drawn as a button.
+                rows: items::rows_of(page.shelves)
+                    .into_iter()
+                    .filter(|row| matches!(row.item, Item::Category(_)))
+                    .collect(),
+                ..Shown::default()
+            });
+        }
+        Open::Category(id) => {
+            let page = context.app.category(id).await?;
+            return Ok(Shown {
+                title: page.title,
+                rows: items::rows_of(page.shelves),
+                ..Shown::default()
+            });
+        }
         Open::Home => {
             let page = context.app.home(&context.provider).await?;
             return Ok(Shown {
@@ -632,11 +690,26 @@ impl qobject::PageModel {
             .any(|row| matches!(row.item, Item::Track(_)));
         self.as_mut().set_playable(playable);
         self.as_mut().set_editable(shown.editable);
+        // The grid of moods and genres is laid out by these; a page drawn
+        // as a list has no use for them.
+        let groups = if self.current == Some(Open::Moods) {
+            groups_of(&shown.rows)
+        } else {
+            Vec::new()
+        };
+        let mut list = QList::<QString>::default();
+        for group in &groups {
+            list.append(QString::from(group));
+        }
+        // Emptied before the rows change and filled after, so that the
+        // grid never has headings for rows that are not there yet.
+        self.as_mut().set_groups(QStringList::default());
         // SAFETY: begin and end are called as a pair around the change, on
         // the Qt thread, as QAbstractItemModel requires.
         unsafe { self.as_mut().begin_reset_model() };
         self.as_mut().rust_mut().rows = shown.rows;
         unsafe { self.as_mut().end_reset_model() };
+        self.as_mut().set_groups(QStringList::from(&list));
     }
 
     /// Follows what the core says changed. A rating is shown on the rows
@@ -802,10 +875,13 @@ impl qobject::PageModel {
 
 impl cxx_qt::Initialize for qobject::PageModel {
     /// Follows the core's events for as long as the model lives.
-    fn initialize(self: Pin<&mut Self>) {
+    fn initialize(mut self: Pin<&mut Self>) {
         let Some(context) = context::get() else {
             return;
         };
+        // What a provider can do does not change while azmusic runs.
+        let has_moods = context.app.can(&context.provider, Capability::Moods);
+        self.as_mut().set_has_moods(has_moods);
         let qt_thread = self.qt_thread();
         let mut events = context.app.subscribe();
         context.runtime.spawn(async move {
@@ -895,6 +971,50 @@ mod tests {
             cache.get(&Open::Home, later).map(|shown| shown.title),
             Some("Home, later".into())
         );
+    }
+
+    #[test]
+    fn the_moods_and_each_of_them_are_kept_like_any_other_page() {
+        let start = Instant::now();
+        let mut cache = PageCache::default();
+        let chill = page_named("category", "fake:chill").expect("a mood");
+        let jazz = page_named("category", "fake:jazz").expect("a genre");
+        cache.keep(Open::Moods, page("Moods & genres", Vec::new()), start);
+        cache.keep(chill.clone(), page("Chill", Vec::new()), start);
+
+        let soon = start + KEPT_FOR - Duration::from_secs(1);
+        let title =
+            |cache: &mut PageCache, page: &Open, at| cache.get(page, at).map(|shown| shown.title);
+        assert_eq!(
+            title(&mut cache, &Open::Moods, soon),
+            Some("Moods & genres".into())
+        );
+        assert_eq!(title(&mut cache, &chill, soon), Some("Chill".into()));
+        assert_eq!(title(&mut cache, &jazz, soon), None, "another one");
+
+        // Asked for again (F5), or after long enough, they are fetched.
+        cache.forget(&chill);
+        assert_eq!(title(&mut cache, &chill, soon), None);
+        let later = start + KEPT_FOR + Duration::from_secs(1);
+        assert_eq!(title(&mut cache, &Open::Moods, later), None);
+    }
+
+    #[test]
+    fn the_grid_of_moods_is_laid_out_by_the_headings_of_its_rows() {
+        let under = |section: &str, raw: &str| Row {
+            section: section.to_owned(),
+            ..song(raw, LikeStatus::Indifferent)
+        };
+        let rows = [
+            under("Moods & moments", "a"),
+            under("Moods & moments", "b"),
+            under("Genres", "c"),
+            under("Moods & moments", "d"),
+        ];
+        assert_eq!(groups_of(&rows), ["Moods & moments", "Genres"]);
+        assert!(groups_of(&[]).is_empty());
+        // Rows under no heading are one group with no name.
+        assert_eq!(groups_of(&[under("", "a")]), [""]);
     }
 
     #[test]
@@ -1001,6 +1121,9 @@ mod tests {
             page_named("library", ""),
             Some(Open::Library(LibrarySection::Playlists))
         );
+        assert_eq!(page_named("moods", ""), Some(Open::Moods));
+        assert_eq!(kind_name(&Open::Moods), "moods");
+        assert_eq!(names_of(&Open::Moods), ("", String::new()));
         let album = page_named("album", "fake:al1").expect("an album");
         assert_eq!(names_of(&album), ("", "fake:al1".to_owned()));
     }
@@ -1018,6 +1141,12 @@ mod tests {
             page_named("playlist", "fake:pl1"),
             Some(Open::Catalogue(PageRef::Playlist(_)))
         ));
+        let category = page_named("category", "fake:chill").expect("a mood");
+        assert_eq!(kind_name(&category), "category");
+        assert_eq!(names_of(&category), ("", "fake:chill".to_owned()));
+        assert!(matches!(&category, Open::Category(id) if id.raw() == "chill"));
+        assert_eq!(page_named("category", "chill"), None);
+        assert_eq!(page_named("category", ""), None);
         // A track is not a page, and an id needs its provider.
         assert_eq!(page_named("track", "fake:t1"), None);
         assert_eq!(page_named("album", "al1"), None);

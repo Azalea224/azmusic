@@ -12,9 +12,9 @@ mod lyrics;
 mod media;
 mod page;
 
-pub use id::{AlbumId, ArtistId, IdError, PlaylistId, ProviderId, TrackId};
+pub use id::{AlbumId, ArtistId, CategoryId, IdError, PlaylistId, ProviderId, TrackId};
 pub use lyrics::{LyricLine, Lyrics, LyricsBody};
 pub use media::{
     Album, AlbumRef, Artist, ArtistRef, Artwork, LikeStatus, Playlist, Thumbnail, Track,
 };
-pub use page::{Item, Page, SearchFilter, SearchQuery, SearchResults, Shelf};
+pub use page::{Category, Item, Page, SearchFilter, SearchQuery, SearchResults, Shelf};

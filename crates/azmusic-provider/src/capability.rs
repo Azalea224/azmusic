@@ -17,6 +17,8 @@ pub enum Capability {
     Home,
     /// A page of new releases and what is popular.
     Explore,
+    /// Moods and genres: a list of them, and a page of playlists for each.
+    Moods,
     /// Free-text search.
     Search,
     /// Search-as-you-type suggestions.

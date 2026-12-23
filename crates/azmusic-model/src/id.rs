@@ -152,6 +152,11 @@ item_id!(
     /// Identifies a playlist.
     PlaylistId
 );
+item_id!(
+    /// Identifies a mood or a genre: one of the headings a service sorts
+    /// its playlists under.
+    CategoryId
+);
 
 #[cfg(test)]
 mod tests {

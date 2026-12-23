@@ -9,8 +9,8 @@ use std::time::Duration;
 
 use azmusic_audio::{AudioEngine, AudioError, AudioEvent, EngineState};
 use azmusic_model::{
-    Album, AlbumId, Artist, ArtistId, Item, LikeStatus, Page, Playlist, PlaylistId, ProviderId,
-    SearchQuery, SearchResults, Track, TrackId,
+    Album, AlbumId, Artist, ArtistId, CategoryId, Item, LikeStatus, Page, Playlist, PlaylistId,
+    ProviderId, SearchQuery, SearchResults, Track, TrackId,
 };
 use azmusic_provider::{
     Account, AuthState, Capability, Credentials, LibrarySection, LinkTarget, Playback, Provider,
@@ -839,6 +839,28 @@ impl App {
     pub async fn explore(&self, provider: &ProviderId) -> Result<Page, CoreError> {
         let answer = self.provider(provider)?.explore().await;
         self.heard(provider, answer)
+    }
+
+    /// The moods and genres a provider sorts its playlists under: a page
+    /// whose shelves are the groups of them. A provider that does not
+    /// advertise [`Capability::Moods`] is not asked.
+    pub async fn moods(&self, provider: &ProviderId) -> Result<Page, CoreError> {
+        let asked = self.provider(provider)?;
+        if !asked.capabilities().has(Capability::Moods) {
+            return Err(ProviderError::Unsupported(Capability::Moods).into());
+        }
+        let answer = asked.moods().await;
+        self.heard(provider, answer)
+    }
+
+    /// One mood or genre: its shelves of playlists.
+    pub async fn category(&self, id: &CategoryId) -> Result<Page, CoreError> {
+        let asked = self.provider(id.provider())?;
+        if !asked.capabilities().has(Capability::Moods) {
+            return Err(ProviderError::Unsupported(Capability::Moods).into());
+        }
+        let answer = asked.category(id).await;
+        self.heard(id.provider(), answer)
     }
 
     /// One part of the signed-in user's library.
@@ -3803,6 +3825,86 @@ mod tests {
             Some(Event::PlaylistChanged(mix.clone()))
         );
         assert_eq!(fx.app.playlist(&mix).await.unwrap().1.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn moods_and_genres_are_read_through_the_app() {
+        let fx = Fixture::new();
+        let fake = ProviderId::new("fake").unwrap();
+        assert!(fx.app.can(&fake, Capability::Moods));
+        let list = fx.app.moods(&fake).await.expect("the list opens");
+        assert_eq!(list.shelves.len(), 2);
+        let Some(Item::Category(first)) = list.shelves[0].items.first() else {
+            panic!("a mood");
+        };
+        let page = fx.app.category(&first.id).await.expect("a mood opens");
+        assert_eq!(page.title, first.title);
+        let Some(Item::Playlist(playlist)) = page.shelves[0].items.first() else {
+            panic!("a playlist");
+        };
+        let (opened, tracks) = fx.app.playlist(&playlist.id).await.expect("it opens");
+        assert_eq!(&opened, playlist);
+        assert!(!tracks.is_empty());
+
+        let elsewhere: CategoryId = "nowhere:chill".parse().unwrap();
+        assert!(matches!(
+            fx.app.category(&elsewhere).await,
+            Err(CoreError::UnknownProvider(_))
+        ));
+    }
+
+    /// A provider with no moods and genres, which fails the test if it is
+    /// asked for them all the same.
+    struct Moodless(ProviderId);
+
+    #[async_trait::async_trait]
+    impl Provider for Moodless {
+        fn id(&self) -> &ProviderId {
+            &self.0
+        }
+
+        fn display_name(&self) -> &str {
+            "Moodless"
+        }
+
+        fn capabilities(&self) -> azmusic_provider::Capabilities {
+            azmusic_provider::Capabilities::none().with(Capability::Explore)
+        }
+
+        async fn playback(
+            &self,
+            track: &TrackId,
+            _: &ResolveOptions,
+        ) -> azmusic_provider::Result<Playback> {
+            Err(ProviderError::NotFound(track.to_string()))
+        }
+
+        async fn moods(&self) -> azmusic_provider::Result<Page> {
+            panic!("asked for moods it does not advertise");
+        }
+
+        async fn category(&self, _: &CategoryId) -> azmusic_provider::Result<Page> {
+            panic!("asked for a mood it does not advertise");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_provider_without_moods_is_not_asked_for_them() {
+        let id = ProviderId::new("moodless").unwrap();
+        let provider = Arc::new(Moodless(id.clone())) as Arc<dyn Provider>;
+        let app = App::new([provider], Arc::new(NullEngine::new()));
+        assert!(!app.can(&id, Capability::Moods));
+        let unsupported = |result: Result<Page, CoreError>| {
+            matches!(
+                result,
+                Err(CoreError::Provider(ProviderError::Unsupported(
+                    Capability::Moods
+                )))
+            )
+        };
+        assert!(unsupported(app.moods(&id).await));
+        let category = CategoryId::new(id, "chill").unwrap();
+        assert!(unsupported(app.category(&category).await));
     }
 
     #[tokio::test]

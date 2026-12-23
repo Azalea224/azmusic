@@ -38,7 +38,7 @@ use ytmapi_rs::query::{GetAlbumQuery, GetArtistQuery, GetWatchPlaylistQuery, Que
 
 use crate::listing::{self, Listing, More};
 use crate::request::Post;
-use crate::{browse, is_video_id};
+use crate::{browse, is_video_id, moods};
 
 /// The two pages of suggestions the service has.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -112,6 +112,13 @@ pub(crate) trait CatalogSource: Send + Sync + std::fmt::Debug {
 
     /// One part of the signed-in user's library.
     async fn library(&self, provider: &ProviderId, section: LibrarySection) -> Result<Vec<Item>>;
+
+    /// The moods and genres, in the groups the service shows them in.
+    async fn moods(&self, provider: &ProviderId) -> Result<Page>;
+
+    /// The page of one mood or genre. `params` is the parameter that names
+    /// it, and has been checked by the caller.
+    async fn category(&self, provider: &ProviderId, params: &str) -> Result<Page>;
 
     /// Rates a track. Every id given to this and to the two below has
     /// been checked by the caller.
@@ -430,6 +437,17 @@ impl CatalogSource for Catalog {
             .listing(provider, page, "library", LIBRARY_PARTS)
             .await?;
         Ok(shelves.into_iter().flat_map(|shelf| shelf.items).collect())
+    }
+
+    async fn moods(&self, provider: &ProviderId) -> Result<Page> {
+        let reply = self.send(Post::browse(moods::MOODS_PAGE)).await?;
+        moods::parse_moods(provider, &reply)
+    }
+
+    async fn category(&self, provider: &ProviderId, params: &str) -> Result<Page> {
+        let post = Post::browse_with(moods::CATEGORY_PAGE, params);
+        let reply = self.send(post).await?;
+        moods::parse_category(provider, &reply)
     }
 
     async fn rate(&self, video_id: &str, status: LikeStatus) -> Result<()> {

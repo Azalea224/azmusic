@@ -332,6 +332,7 @@ mod tests {
                 Item::Album(_) => 'a',
                 Item::Artist(_) => 'r',
                 Item::Playlist(_) => 'p',
+                Item::Category(_) => 'c',
             })
             .collect()
     }

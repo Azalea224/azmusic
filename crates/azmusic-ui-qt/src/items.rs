@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! What the search results and the catalogue pages have in common: rows
-//! that are a track, an album, an artist or a playlist.
+//! that are a track, an album, an artist or a playlist, or a mood or genre
+//! that leads to a page of playlists.
 //!
 //! Both lists give QML the same roles, so one row component draws either.
 
@@ -36,18 +37,22 @@ mod role {
     pub(super) const ALBUM_ID: i32 = 265;
     pub(super) const TRACK_ID: i32 = 266;
     pub(super) const LIKED: i32 = 267;
+    pub(super) const STRIPE: i32 = 268;
 }
 
 /// The roles every row has, by the names QML uses.
 ///
 /// `title`, `artists` (the line under the title), `duration` (as text) and
 /// `explicit` are the ones a track list has too. `kind` is `track`,
-/// `album`, `artist` or `playlist`; `art` is a picture's address; `section`
+/// `album`, `artist`, `playlist` or `category` (a mood or a genre); `art`
+/// is a picture's address; `section`
 /// is the heading the row belongs under; `pageId` is what to open for a row
 /// that is not a track; `artistId` and `albumId` are the pages a track or
 /// an album leads to, empty when there is none; `trackId` is a track's own
 /// id, for telling which row is playing; `liked` says whether the
-/// signed-in user has liked a track.
+/// signed-in user has liked a track; `stripe` is the colour a mood or
+/// genre is marked with, as `#rrggbb`, empty when it has none and for
+/// every other kind of row.
 pub(crate) fn role_names() -> QHash<QHashPair_i32_QByteArray> {
     let mut roles = QHash::<QHashPair_i32_QByteArray>::default();
     for (role, name) in [
@@ -63,6 +68,7 @@ pub(crate) fn role_names() -> QHash<QHashPair_i32_QByteArray> {
         (role::ALBUM_ID, "albumId"),
         (role::TRACK_ID, "trackId"),
         (role::LIKED, "liked"),
+        (role::STRIPE, "stripe"),
     ] {
         roles.insert_clone(&role, &QByteArray::from(name));
     }
@@ -103,7 +109,16 @@ fn kind(item: &Item) -> &'static str {
         Item::Album(_) => "album",
         Item::Artist(_) => "artist",
         Item::Playlist(_) => "playlist",
+        Item::Category(_) => "category",
     }
+}
+
+/// A colour for QML, written out from the number alone, so that nothing a
+/// service sends can reach QML as anything but a colour.
+fn color_text(color: Option<u32>) -> String {
+    color
+        .map(|color| format!("#{:06x}", color & 0x00FF_FFFF))
+        .unwrap_or_default()
 }
 
 /// The line under an item's title.
@@ -124,6 +139,7 @@ fn subtitle(item: &Item) -> String {
             playlist.owner.clone(),
             playlist.track_count.map(|count| song_count(count as usize)),
         ]),
+        Item::Category(_) => "Moods & genres".to_owned(),
     }
 }
 
@@ -139,6 +155,7 @@ pub(crate) fn data(row: &Row, role: i32) -> QVariant {
         (role::TITLE, Item::Album(album)) => text(&album.title),
         (role::TITLE, Item::Artist(artist)) => text(&artist.name),
         (role::TITLE, Item::Playlist(playlist)) => text(&playlist.title),
+        (role::TITLE, Item::Category(category)) => text(&category.title),
         (role::ARTISTS, item) => text(&subtitle(item)),
         (role::DURATION, Item::Track(track)) => {
             text(&track.duration.map(format::clock).unwrap_or_default())
@@ -159,6 +176,8 @@ pub(crate) fn data(row: &Row, role: i32) -> QVariant {
         (role::PAGE_ID, Item::Album(album)) => text(&album.id.to_string()),
         (role::PAGE_ID, Item::Artist(artist)) => text(&artist.id.to_string()),
         (role::PAGE_ID, Item::Playlist(playlist)) => text(&playlist.id.to_string()),
+        (role::PAGE_ID, Item::Category(category)) => text(&category.id.to_string()),
+        (role::STRIPE, Item::Category(category)) => text(&color_text(category.color)),
         (role::ARTIST_ID, Item::Track(track)) => id(track
             .artists
             .iter()
@@ -285,7 +304,7 @@ pub(crate) fn send(commands: Vec<Command>) {
 
 #[cfg(test)]
 mod tests {
-    use azmusic_model::{Album, AlbumId, ProviderId};
+    use azmusic_model::{Album, AlbumId, Category, CategoryId, ProviderId};
 
     use super::*;
 
@@ -361,6 +380,41 @@ mod tests {
         assert_eq!(rows_showing(&rows, &a), [3, 0]);
         let other = TrackId::new(provider(), "zz").expect("valid");
         assert!(rows_showing(&rows, &other).is_empty());
+    }
+
+    #[test]
+    fn a_mood_or_genre_is_a_row_that_opens_a_page_and_has_a_colour() {
+        let category = |raw: &str, color| Row {
+            item: Item::Category(Category {
+                id: CategoryId::new(provider(), raw).expect("valid"),
+                title: "Chill".to_owned(),
+                color,
+            }),
+            section: "Moods & moments".to_owned(),
+        };
+        let role = |row: &Row, role| data(row, role);
+        let row = category("chill", Some(0xA4C5FF));
+        assert_eq!(role(&row, role::KIND), text("category"));
+        assert_eq!(role(&row, role::TITLE), text("Chill"));
+        assert_eq!(role(&row, role::PAGE_ID), text("fake:chill"));
+        assert_eq!(role(&row, role::SECTION), text("Moods & moments"));
+        assert_eq!(role(&row, role::STRIPE), text("#a4c5ff"));
+        // Nothing to play, and no picture.
+        assert_eq!(role(&row, role::TRACK_ID), text(""));
+        assert_eq!(role(&row, role::ART), text(""));
+        assert!(track_at(std::slice::from_ref(&row), 0).is_none());
+
+        // A colour is six digits whatever number came; none is no text.
+        assert_eq!(color_text(Some(0x00A513)), "#00a513");
+        assert_eq!(color_text(Some(0)), "#000000");
+        assert_eq!(color_text(Some(0xFFA4_C5FF)), "#a4c5ff");
+        assert_eq!(role(&category("plain", None), role::STRIPE), text(""));
+        // Only a mood or a genre has one.
+        let other = Row {
+            item: album("x"),
+            section: String::new(),
+        };
+        assert_eq!(role(&other, role::STRIPE), text(""));
     }
 
     #[test]

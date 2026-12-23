@@ -3,6 +3,9 @@
 
 // An album, an artist or a playlist: what it is at the top, then what it
 // holds. The page itself is the `PageModel` singleton; this draws it.
+// Home, explore, the library and a mood or genre are drawn the same way
+// under a plain heading; the list of moods and genres is a grid of buttons
+// (`CategoryGrid`) in place of the rows.
 import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
@@ -24,7 +27,11 @@ Item {
 
     // Home, explore and the library have a heading; an album, an artist
     // or a playlist has a picture and its details.
-    readonly property bool plain: PageModel.kind === "home" || PageModel.kind === "explore" || PageModel.kind === "library"
+    readonly property bool plain: PageModel.kind === "home" || PageModel.kind === "explore" || PageModel.kind === "library" || page.grid || PageModel.kind === "category"
+
+    // The moods and genres are a grid of buttons at the top of the page,
+    // not rows of the list.
+    readonly property bool grid: PageModel.kind === "moods"
 
     // The parts of the library, by the names `PageModel.open` takes.
     readonly property var librarySections: [
@@ -65,7 +72,7 @@ Item {
 
         anchors.fill: parent
         clip: true
-        model: PageModel
+        model: page.grid ? null : PageModel
         reuseItems: true
         boundsBehavior: Flickable.StopAtBounds
         // How soon a glide after a touchpad swipe comes to rest.
@@ -101,7 +108,9 @@ Item {
 
                 Label {
                     Layout.fillWidth: true
-                    text: PageModel.kind === "home" ? qsTr("Home") : PageModel.kind === "explore" ? qsTr("Explore") : qsTr("Library")
+                    // A mood or genre is called what the service calls it,
+                    // which is not known until its page has come.
+                    text: PageModel.kind === "home" ? qsTr("Home") : PageModel.kind === "explore" ? qsTr("Explore") : page.grid || (PageModel.kind === "category" && PageModel.title.length === 0) ? qsTr("Moods & genres") : PageModel.kind === "category" ? PageModel.title : qsTr("Library")
                     color: Theme.text
                     font.pixelSize: Theme.baseSize * 2
                     font.weight: Font.Bold
@@ -124,6 +133,19 @@ Item {
                             onClicked: PageModel.open("library", modelData.name)
                             Accessible.role: Accessible.PageTab
                         }
+                    }
+                }
+
+                // The way to the moods and genres, for a service that
+                // has them.
+                PageButton {
+                    visible: PageModel.kind === "explore" && PageModel.hasMoods
+                    text: qsTr("Moods & genres")
+                    onClicked: {
+                        // Reached with the keyboard, the page it opens
+                        // takes the keyboard's place over.
+                        moods.focusPending = visualFocus;
+                        PageModel.open("moods", "");
                     }
                 }
 
@@ -221,7 +243,7 @@ Item {
                         return qsTr("This page could not be opened: %1").arg(PageModel.error);
                     if (PageModel.busy)
                         return qsTr("Loading...");
-                    if (rows.count === 0 && PageModel.kind.length > 0)
+                    if ((page.grid ? PageModel.groups.length : rows.count) === 0 && PageModel.kind.length > 0)
                         return qsTr("There is nothing here.");
                     return "";
                 }
@@ -242,6 +264,17 @@ Item {
                 primary: true
                 text: Account.state === "expired" ? qsTr("Sign in again") : qsTr("Sign in")
                 onClicked: page.signInRequested()
+            }
+
+            CategoryGrid {
+                id: moods
+
+                Layout.fillWidth: true
+                Layout.leftMargin: Theme.spacing * 3
+                Layout.rightMargin: Theme.spacing * 3
+                visible: page.grid
+                view: rows
+                onOpened: id => PageModel.open("category", id)
             }
         }
 

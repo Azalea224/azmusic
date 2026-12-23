@@ -43,6 +43,12 @@ impl Post {
         Self::new("browse", json!({ "browseId": page }))
     }
 
+    /// A page that is one of several views of the same page, told apart
+    /// by a parameter: one mood or genre.
+    pub(crate) fn browse_with(page: &str, params: &str) -> Self {
+        Self::new("browse", json!({ "browseId": page, "params": params }))
+    }
+
     /// The next part of a list, asked for by its token alone.
     pub(crate) fn more(token: &str) -> Self {
         Self::new("browse", json!({ "continuation": token }))
@@ -152,6 +158,18 @@ mod tests {
         let post = Post::browse("FEmusic_home");
         assert_eq!(post.path(), "browse");
         assert_eq!(post.header()["browseId"], "FEmusic_home");
+        assert!(post.params().is_empty());
+    }
+
+    #[test]
+    fn a_view_of_a_page_is_asked_for_by_its_id_and_parameter() {
+        let post = Post::browse_with("FEmusic_moods_and_genres_category", "ggMPOg1uX1JO");
+        assert_eq!(post.path(), "browse");
+        assert_eq!(
+            post.header()["browseId"],
+            "FEmusic_moods_and_genres_category"
+        );
+        assert_eq!(post.header()["params"], "ggMPOg1uX1JO");
         assert!(post.params().is_empty());
     }
 
