@@ -38,6 +38,13 @@ Rectangle {
 
     readonly property string pluginName: layer.offered ? layer.offer.name : ""
 
+    // Gives the keyboard to the first button, for whoever opened the
+    // offer with a key: the switch that opened it comes long after these
+    // buttons in the order Tab goes through.
+    function takeFocus() {
+        layer.nextItemInFocusChain(true).forceActiveFocus(Qt.TabFocusReason);
+    }
+
     // Whether "Switch on" was pressed and the answer is still on its way.
     property bool asked: false
 

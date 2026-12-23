@@ -547,6 +547,10 @@ ApplicationWindow {
 
                     anchors.fill: parent
                     visible: window.offerOpen && pluginOffer.offered
+                    onVisibleChanged: {
+                        if (pluginOffer.visible && window.keyboardLed)
+                            Qt.callLater(pluginOffer.takeFocus);
+                    }
                     onOfferedChanged: {
                         if (!pluginOffer.offered)
                             window.offerOpen = false;
