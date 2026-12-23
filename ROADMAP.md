@@ -216,14 +216,35 @@ the Portal theme is how azmusic fits a GNOME desktop.
 
 Roughly in this order. Each will get its own milestone when it starts.
 
-1. A plugin index with signed plugins and automatic updates
+1. A plugin index with signed plugins and automatic updates. Should a
+   plugin ever need the user's files, only a signed one may be given them.
+   A setting to allow untrusted plugins keeps plugins usable if the
+   project is ever no longer maintained and nobody is left to sign them:
+   with it on, an unsigned plugin may be given files too, after a
+   permission prompt of its own. An unsigned plugin that asks for no files
+   does not need the setting, only the usual permission prompt
 2. Freeze the plugin API at 1.0
-3. Provider plugins: Subsonic and Jellyfin first, then local files
+3. More providers: Subsonic and Jellyfin first, as plugins; then local
+   files, built in, since plugins have no access to files; then Tidal, as a
+   plugin ([requested](https://github.com/Azalea224/azmusic/issues/1))
 4. Music videos
 5. A built-in stream resolver alongside yt-dlp
-6. Scrobbling, equaliser, offline cache
-7. Translations
-8. AUR package, Flatpak, then Windows
+6. Scrobbling, equaliser
+7. Saving songs for offline playback
+   ([requested](https://github.com/Azalea224/azmusic/issues/1)), as
+   ordinary local files that the local files provider plays. azmusic calls
+   programs the user installs, never bundled, and offers saving only where
+   the one it needs is there:
+   - yt-dlp for YouTube Music, one song at a time, never in parallel. It
+     needs a sign-in, but not Premium, and always uses it, even with "Fetch
+     audio with my sign-in" off; a warning says so the first time. Going by
+     what yt-dlp's users report, the risk to the account is low short of
+     saving hundreds of songs an hour for days on end, and what follows is
+     nearly always a temporary block, very rarely a permanent ban
+   - [streamrip](https://github.com/nathom/streamrip) for the services it
+     covers, Tidal among them
+8. Translations
+9. AUR package, Flatpak, then Windows
 
 ## Not planned
 

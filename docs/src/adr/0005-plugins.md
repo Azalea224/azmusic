@@ -52,3 +52,31 @@ Options considered:
   automatic updates.
 - The `provider` world is drafted only after the YouTube Music provider has
   proven the Rust trait it must mirror.
+
+## Amendment, December 2026: files, signing and untrusted plugins
+
+The decision above gives plugins no filesystem access at all. Planning what
+follows 1.0 (see the
+[roadmap](https://github.com/Azalea224/azmusic/blob/main/ROADMAP.md))
+raised two needs it does not meet: a plugin may one day have good reason to
+read the user's files, and plugins must stay usable if the project is no
+longer maintained and nobody is left to sign them.
+
+- **No file access remains the rule**, and the plugin API has none at 1.0.
+  Should a plugin ever need it, it becomes a permission declared in the
+  manifest and shown to the user, like the others.
+- **Only a signed plugin may be given files.** Signing arrives with the
+  plugin index.
+- **A setting allows untrusted plugins.** With it on, an unsigned plugin
+  may be given files too, after a permission prompt of its own.
+- **An unsigned plugin that asks for no files does not need the setting**,
+  only the usual permission prompt: the sandbox already contains it.
+- **Local files are a built-in provider**, not a plugin, so playing them
+  does not wait for any of this.
+- **Plugins still cannot run programs.** Saving songs with yt-dlp or
+  streamrip is therefore done by azmusic itself.
+
+What follows from it: a plugin still cannot read a user's files without
+being given them, but "no filesystem" is no longer a promise about every
+plugin. A user who allows untrusted plugins and then grants one files is
+trusting its author with them.
