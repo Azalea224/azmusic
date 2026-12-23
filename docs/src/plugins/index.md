@@ -68,7 +68,10 @@ Put the plugin's folder, named after its id, in
 `~/.local/share/azmusic/plugins/` (`$XDG_DATA_HOME/azmusic/plugins/` if
 that variable is set), then switch it on in Settings. azmusic shows what
 the plugin asks to be allowed before it runs for the first time. Plugins
-that ship with azmusic are listed there too and are off until switched on.
+that ship with azmusic are listed there first and are off until switched
+on. The lyrics plugin is also offered where the lyrics would be: until it
+runs, *Lyrics* in the player bar opens a layer that lists what it asks to
+be allowed and has the button to switch it on.
 
 Only install plugins you trust as far as their permissions go: the sandbox
 keeps a plugin away from your files, but a plugin allowed to control the

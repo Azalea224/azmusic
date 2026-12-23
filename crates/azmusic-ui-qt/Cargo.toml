@@ -28,5 +28,12 @@ libc.workspace = true
 cxx-qt.workspace = true
 cxx-qt-lib = { workspace = true, features = ["qt_full"] }
 
+[dev-dependencies]
+# An application to try what the bridge asks of it, without a service or
+# a sound device.
+azmusic-audio.workspace = true
+azmusic-provider = { workspace = true, features = ["testkit"] }
+tokio = { workspace = true, features = ["macros", "rt"] }
+
 [build-dependencies]
 cxx-qt-build.workspace = true

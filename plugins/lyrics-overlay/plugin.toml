@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "Shows lyrics from LRCLIB over the page, in time with the music."
 kind = "background"
 api = "0.1"
+provides = ["lyrics"]
 
 [permissions]
 network = ["lrclib.net"]

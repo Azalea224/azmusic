@@ -77,7 +77,7 @@ song to the player before the current one ends.
 ## Plugins
 
 Plugins add to azmusic. Two come with it, both off until you switch them
-on in *Settings → Plugins*:
+on in *Settings → Plugins*, where they are listed first:
 
 - **Lyrics Overlay** shows a song's lyrics over the page, in time with the
   music, from [LRCLIB](https://lrclib.net). Switch them on and off with
@@ -86,6 +86,12 @@ on in *Settings → Plugins*:
   switched off.
 - **Sleep Timer** pauses the music after 15, 30, 45 or 60 minutes, or at
   the end of the song, from a panel in the sidebar.
+
+Until Lyrics Overlay is on, the *Lyrics* switch in the player bar opens
+an offer of it instead: what the plugin is, what it asks to be allowed,
+and **Switch on**, which agrees to that list and shows the lyrics from
+then on. **Don't show this again** takes the switch out of the player bar
+for good; the plugin stays in the settings.
 
 Under each plugin the settings list what it asks to be allowed, and
 switching it on agrees to that list. A plugin cannot read your files or
@@ -125,7 +131,8 @@ of opening another.
   your cookies to yt-dlp for each song. See
   [signing in](signing-in.md#fetching-audio-with-your-sign-in) for when
   you need it and what it involves.
-- **Plugins**: a switch for each, with what it asks to be allowed.
+- **Plugins**: a switch for each, with what it asks to be allowed. The
+  ones that come with azmusic are first.
 - **Updates**, for an AppImage: see [updating](updating.md).
 - **Import** of the old Electron app's settings, when they are on the
   computer: see [coming from the Electron app](migrating.md).

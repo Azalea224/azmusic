@@ -413,10 +413,30 @@ Item {
                     id: plugin
 
                     required property var modelData
+                    required property int index
+
+                    // The plugins that ship with azmusic are listed
+                    // first; each of the two groups gets its name over
+                    // its first plugin.
+                    readonly property bool shipped: plugin.modelData.firstParty === true
+                    readonly property bool startsGroup: {
+                        const before = plugin.index > 0 ? page.plugins[plugin.index - 1] : undefined;
+                        return before === undefined || (before.firstParty === true) !== plugin.shipped;
+                    }
 
                     Layout.fillWidth: true
                     Layout.topMargin: Theme.spacing
                     spacing: Theme.spacing / 2
+
+                    Name {
+                        visible: plugin.startsGroup
+                        text: plugin.shipped ? qsTr("Comes with azmusic") : qsTr("Installed by you")
+                    }
+
+                    Hint {
+                        visible: plugin.startsGroup && plugin.shipped
+                        text: qsTr("These are already installed. Each stays off until you switch it on.")
+                    }
 
                     ThemedSwitch {
                         id: pluginSwitch
@@ -437,14 +457,12 @@ Item {
                         text: plugin.modelData.description
                     }
 
-                    Hint {
-                        visible: plugin.modelData.asks.length > 0
-                        text: (plugin.modelData.enabled ? qsTr("Allowed to: %1") : qsTr("Asks to: %1")).arg(plugin.modelData.asks.join("; "))
-                    }
-
-                    Hint {
-                        visible: plugin.modelData.asks.length === 0
-                        text: qsTr("Asks for nothing beyond showing its own controls.")
+                    // The same sentence an offer to switch a plugin on
+                    // shows over its button.
+                    PluginAsks {
+                        Layout.fillWidth: true
+                        asks: plugin.modelData.asks
+                        agreed: plugin.modelData.enabled === true && plugin.modelData.needsApproval !== true
                     }
 
                     Hint {

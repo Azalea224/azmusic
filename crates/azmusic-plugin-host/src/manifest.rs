@@ -71,7 +71,9 @@ pub struct Manifest {
     /// The component file, relative to the manifest.
     #[serde(default = "default_component")]
     pub component: String,
-    /// Extra roles, such as `lyrics` for a lyrics source.
+    /// What the plugin stands in for, such as `lyrics` for the one the
+    /// lyrics come from. A plugin that ships with azmusic and is off is
+    /// offered to the user by it; for any other it changes nothing.
     #[serde(default)]
     pub provides: Vec<String>,
     /// What the plugin may use.
@@ -172,6 +174,23 @@ player = true
         assert_eq!(m.component, "plugin.wasm");
         assert_eq!(m.permissions.network, ["lrclib.net"]);
         assert!(m.permissions.player && !m.permissions.player_control);
+        assert_eq!(m.provides, ["lyrics"]);
+    }
+
+    #[test]
+    fn the_plugins_that_ship_say_what_they_provide() {
+        let shipped = |folder: &str| {
+            let path = format!(
+                "{}/../../plugins/{folder}/plugin.toml",
+                env!("CARGO_MANIFEST_DIR")
+            );
+            let text = std::fs::read_to_string(&path).expect("the manifest is in the repository");
+            Manifest::from_toml(&text).expect("valid manifest")
+        };
+        // The offer where the lyrics would be finds its plugin by this.
+        assert_eq!(shipped("lyrics-overlay").provides, ["lyrics"]);
+        assert!(shipped("sleep-timer").provides.is_empty());
+        assert!(shipped("example").provides.is_empty());
     }
 
     #[test]
@@ -181,6 +200,7 @@ player = true
         )
         .expect("valid manifest");
         assert_eq!(m.permissions, Permissions::default());
+        assert!(m.provides.is_empty());
     }
 
     #[test]

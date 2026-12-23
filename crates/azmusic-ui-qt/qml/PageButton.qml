@@ -31,5 +31,18 @@ Button {
         opacity: button.primary && (button.down || button.hovered) ? 0.85 : 1
         border.width: button.primary ? 0 : 1
         border.color: button.visualFocus ? Theme.accent : Theme.border
+
+        // The main action has no border to change, so the keyboard's
+        // place on it is a ring inside it, in the colour of its words,
+        // which every theme keeps readable on the accent.
+        Rectangle {
+            anchors.fill: parent
+            anchors.margins: 3
+            radius: height / 2
+            visible: button.primary && button.visualFocus
+            color: "transparent"
+            border.width: 2
+            border.color: Theme.accentText
+        }
     }
 }

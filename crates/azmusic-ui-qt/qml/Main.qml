@@ -44,6 +44,26 @@ ApplicationWindow {
     // it away and shows it anew.
     property bool overlayAway: false
 
+    // Whether the lyrics layer is open with the offer of the lyrics plugin
+    // that ships with azmusic, which is off until switched on. Going to
+    // any page puts it away, as it does a plugin's own layer.
+    property bool offerOpen: false
+
+    onOverlayAwayChanged: {
+        if (window.overlayAway)
+            window.offerOpen = false;
+    }
+
+    // Opens that offer over the page, or puts it away.
+    function toggleOffer() {
+        if (window.offerOpen) {
+            window.overlayAway = true;
+        } else {
+            window.overlayAway = false;
+            window.offerOpen = true;
+        }
+    }
+
     // Shows an album, an artist or a playlist.
     function browse(kind, id) {
         window.overlayAway = true;
@@ -283,8 +303,8 @@ ApplicationWindow {
             Sidebar {
                 Layout.fillHeight: true
                 Layout.preferredWidth: 220
-                page: pluginOverlay.visible ? "overlay" : window.page === "queue" ? "queue" : window.root
-                overlayName: pluginOverlay.showing ? pluginOverlay.name : ""
+                page: pluginOverlay.visible || pluginOffer.visible ? "overlay" : window.page === "queue" ? "queue" : window.root
+                overlayName: pluginOffer.visible ? qsTr("Lyrics") : pluginOverlay.showing ? pluginOverlay.name : ""
                 onPageRequested: name => window.showMainPage(name)
                 onSignInRequested: signIn.open()
             }
@@ -303,7 +323,7 @@ ApplicationWindow {
                 anchors.fill: parent
                 // Under what a plugin shows over the page, the page is
                 // out of reach of the keyboard as well as of the eye.
-                visible: !pluginOverlay.visible
+                visible: !pluginOverlay.visible && !pluginOffer.visible
                 currentIndex: window.page === "queue" ? 1 : window.page === "browse" ? 2 : window.page === "settings" ? 3 : 0
 
                 SearchPage {
@@ -334,6 +354,22 @@ ApplicationWindow {
                             window.overlayAway = false;
                     }
                 }
+
+                // The lyrics layer with no lyrics: the offer to switch on
+                // the plugin they come from. Once that runs the offer is
+                // gone, and the plugin's own layer and switch take over.
+                PluginOffer {
+                    id: pluginOffer
+
+                    anchors.fill: parent
+                    visible: window.offerOpen && pluginOffer.offered
+                    onOfferedChanged: {
+                        if (!pluginOffer.offered)
+                            window.offerOpen = false;
+                    }
+                    onCloseRequested: window.toggleOffer()
+                    onSettingsRequested: window.showMainPage("settings")
+                }
             }
         }
 
@@ -347,6 +383,8 @@ ApplicationWindow {
             Layout.fillWidth: true
             queueOpen: window.page === "queue"
             onQueueToggled: window.toggleQueue()
+            offerOpen: pluginOffer.visible
+            onOfferToggled: window.toggleOffer()
             onMiniRequested: window.enterMini()
             onPageRequested: (kind, id) => window.browse(kind, id)
         }
