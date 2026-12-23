@@ -106,6 +106,9 @@ export PATH=$work/tools:$PATH
 rm -rf "$work/AppDir"
 install -Dm644 "$root/packaging/linux/$id.metainfo.xml" \
   "$work/AppDir/usr/share/metainfo/$id.metainfo.xml"
+# The licence, and the permission for plugins that goes with it.
+install -Dm644 -t "$work/AppDir/usr/share/licenses/azmusic" \
+  "$root/LICENSE" "$root/LICENSE-PLUGINS.md"
 # The plugins that ship with azmusic, where it looks for them: beside the
 # program, in ../lib/azmusic/plugins.
 "$root/packaging/build-plugins.sh" "$work/AppDir/usr/lib/azmusic/plugins" \

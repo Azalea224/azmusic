@@ -190,9 +190,10 @@ catalogue and no audio device.
   which the Electron app's plugin also asked, is not built.
 - **The plugin guide** walks from nothing to the example plugin, whose
   code it includes from `plugins/example`. It was followed in a scratch
-  folder with the SDK taken from this checkout; the guide's own line
-  takes it from the repository's address, which works once this is
-  pushed (the repository is public, checked 23 December 2026).
+  folder exactly as written, with the SDK taken from the published
+  repository as the guide's own line says, and the plugin that gave was
+  seen to start in a headless run (23 December 2026). It was followed by
+  the one who wrote it, not yet by somebody who had never seen it.
 - **Playback speed**: a button in the player bar with presets from 0.5×
   to 2×; pitch is kept.
 - **Fine volume**: the volume as a percentage that can be typed; a wheel
@@ -225,11 +226,51 @@ one's place, and *Restart now* starts it. The AppImage also carries
 update information for AppImageUpdate and Gear Lever, and each release
 a `.zsync` file. Tested against a stand-in for GitHub. **Not tried for
 real:** the repository is public (checked 23 December 2026) but has no
-release yet, so there is nothing for it to find; no AppImage has
-replaced itself and restarted; the changed workflows have not run. A
-packaged azmusic is left to the system. Milestone 6 is where it first
-meets a real release, and before 1.0 it is to check a signature too
+release yet, so there is nothing for it to find, and no AppImage has
+replaced itself and restarted. A packaged azmusic is left to the system.
+Milestone 6 is where it first meets a real release, and before 1.0 it is
+to check a signature too
 ([decision record 10](docs/src/adr/0010-signed-releases.md)).
+
+**Where milestone 6 stands** (23 December 2026): prepared, and not cut.
+Cutting `v0.2.0` is the owner's to do: it needs the `RUN_RELEASE_PLZ`
+variable and the `RELEASE_PLZ_TOKEN` secret
+([CI and automation](docs/src/maintainers/ci.md#setting-up-release-plz)),
+and then the steps in
+[Releasing](docs/src/maintainers/releasing.md). What was tried ahead of
+it, and what that found:
+
+- **release-plz, as a dry run** on a developer's machine. It does not
+  choose the first version, so the workspace now says `0.2.0`. As it was
+  configured it would have left most commits out of the changelog and
+  would not have opened a release pull request for a fix in a library
+  crate alone; `release-plz.toml` is changed and the dry run now lists
+  every crate's commits. The first release's entry still has to be
+  rewritten by hand in the pull request. The release-plz *workflow* has
+  not run.
+- **The AppImage workflow**, run by hand on `main` for both processors
+  after the plugins and the update information came into it: both built.
+  The x86_64 one was started in a Debian 13 container with no display:
+  it starts, and carries the two plugins. **It does not start on a
+  system without the client libraries of JACK, PipeWire and libusb**
+  (`libjack.so.0` is the first it stops at): they come with the audio
+  player it bundles and are left to the host. A desktop has them; a
+  minimal system does not. Not fixed: bundling them as a fallback needs
+  an AppImage build to try it on, and belongs with building for the
+  oldest distribution in milestone 10. It needs glibc 2.39. The aarch64
+  one was built and not run.
+- **The `azmusic-git` package** was built with makepkg again, now that
+  it ships the plugins: it builds, its tests pass (the plugin host's
+  among them, against a real guest), and the package holds the program,
+  the two plugins and the plugin licence permission. The program was
+  started from the unpacked package; the package was not installed.
+- **The plugin licence permission** is now where the licence is stated:
+  the README, the plugin documentation, and inside the Arch packages and
+  the AppImage. The settings' About section does not state a licence
+  yet.
+- **Not done, and the exit check:** no release is published, so nothing
+  was verified with `gh attestation verify`, the release workflow has
+  not run, and no AppImage has updated itself.
 
 | | Milestone | What you get | Done when |
 |---|---|---|---|
@@ -272,11 +313,11 @@ meets a real release, and before 1.0 it is to check a signature too
   ([decision record 5](docs/src/adr/0005-plugins.md)); *plugins may carry
   any licence* ([decision record 7](docs/src/adr/0007-licence.md));
   *releases are signed* ([decision record 10](docs/src/adr/0010-signed-releases.md)).
-- **Documents that still say otherwise** and are to be brought in line in
-  milestone 6: `docs/src/maintainers/releasing.md` (what counts as a
-  breaking change, and "while the repository is private"),
+- **The documents that said otherwise** were brought in line on the same
+  day, as part of milestone 6: `docs/src/maintainers/releasing.md` (what
+  counts as a breaking change, and "while the repository is private"),
   `docs/src/user/install.md` and `docs/src/maintainers/playback-broke.md`
-  (both promise that azmusic downloads or updates yt-dlp),
+  (both promised that azmusic downloads or updates yt-dlp),
   `docs/src/maintainers/ci.md` and `docs/src/plugins/manifest.md`.
 - **Not decided:** when the AUR packages are published.
 

@@ -34,13 +34,15 @@ Variables*):
 | `PUBLISH_WIKI` | The Wiki is enabled and has a first page | Syncing `wiki/` |
 | `RUN_CANARY` | You want the daily yt-dlp check | The extractor canary |
 | `RUN_NIGHTLY` | You want nightly builds | The nightly workflow |
-| `RUN_RELEASE_PLZ` | There is something worth releasing (from milestone 1) | The release pull request and tagging |
+| `RUN_RELEASE_PLZ` | A release is to be cut: from the rehearsal release, `v0.2.0`, on | The release pull request and tagging |
 
-On a **private** repository, GitHub Pages and the Wiki need a paid plan, and
-Actions minutes are limited, with ARM runners billed at a higher rate. That
-is why these default to off. `ci.yml` always runs. The nightly, canary and
-AppImage workflows can also be started by hand from the Actions tab whatever
-the variables say.
+They default to off because each publishes something or runs every day,
+which is the owner's to switch on, and because the repository began as a
+private one, where Pages and the Wiki need a paid plan and Actions minutes
+are counted. It is public now (since 23 December 2026), so none of that
+holds any more and the build provenance of a release is made. `ci.yml`
+always runs. The nightly, canary and AppImage workflows can also be
+started by hand from the Actions tab whatever the variables say.
 
 ## Setting up release-plz
 

@@ -1,9 +1,11 @@
 # Releasing
 
-> **Status:** the workflows exist but no release has been cut with them yet.
-> The x86_64 AppImage build is tested; the aarch64 build, release-plz and
-> the release workflow itself have never run. Treat the first release as a
-> rehearsal and fix this page afterwards.
+> **Status:** no release has been cut yet. The first, `v0.2.0`, is a
+> rehearsal ([roadmap](https://github.com/Azalea224/azmusic/blob/main/ROADMAP.md),
+> milestone 6): fix this page with what it turns up. What has run: `ci.yml`,
+> and release-plz as a dry run on a developer's machine, which is where
+> [The first release](#the-first-release) comes from. What has not: the
+> release-plz workflow and the release workflow.
 
 Releases are mostly automatic. A maintainer's job is to merge one pull
 request and check the result.
@@ -11,10 +13,19 @@ request and check the result.
 ## Versions
 
 - `0.x.y` before feature parity; `1.0.0` is the parity release.
+- **A `0.x` release is a plain version** (`v0.2.0`), not an alpha or a
+  beta, so that an AppImage of one updates itself to the next and the
+  updater has been used for real before 1.0. A tag with a pre-release part
+  is for a build that users are not to be offered.
 - Versions follow [Semantic Versioning](https://semver.org). For azmusic,
-  "breaking" means: the settings file can no longer be read, or a plugin
-  that worked stops loading.
-- All crates in the workspace share one version.
+  "breaking" means: the settings file can no longer be read. From plugin
+  API 1.0 on it also means that a plugin that worked stops loading. Until
+  then the plugin API is `0.x` and a change to it is not a breaking change
+  of azmusic, also after azmusic 1.0: a plugin built for API `0.1` does
+  not load on a host that speaks `0.2`, and is built again
+  ([decision record 5](../adr/0005-plugins.md)).
+- All crates in the workspace share one version. The plugins in
+  `plugins/` have versions of their own.
 
 ## Steps
 
@@ -37,6 +48,31 @@ request and check the result.
    checksum, and build it once with `makepkg`. Carry any change to how it
    builds over to `packaging/arch/azmusic-git/PKGBUILD`, its twin.
 
+## The first release
+
+A release that follows another needs nothing but the steps above. The
+first one differs in three ways, found in a dry run (`release-plz update`
+in a scratch clone, 23 December 2026):
+
+- **release-plz does not choose its version.** With no tag to count from
+  it releases the version in `Cargo.toml` as it stands. That is why the
+  workspace already says `0.2.0`.
+- **Its changelog entry has to be rewritten in the pull request.**
+  release-plz puts `## [0.2.0]` and a list made from commit titles under
+  `## [Unreleased]`, above what was written there by hand. For the first
+  release it only finds the commits that touched `crates/azmusic`, so the
+  list is short of most of what was done. Delete the list and keep the
+  hand-written entries, which then stand under the new heading. From the
+  second release on the list is complete: every crate's commits are in it.
+- **Two things have to be set up first:** the repository variable
+  `RUN_RELEASE_PLZ` and the `RELEASE_PLZ_TOKEN` secret, both in
+  [CI and automation](ci.md#setting-up-release-plz).
+
+To try a change to `release-plz.toml`, clone the repository into a scratch
+folder, run `release-plz update --allow-dirty` there and read what it did
+to `CHANGELOG.md`. A tag made up in that clone (`git tag v0.2.0 <an older
+commit>`) shows what a later release would look like. Nothing is pushed.
+
 ## Manual checks before publishing
 
 - The app starts on a Wayland session and on an X11 session.
@@ -58,6 +94,10 @@ request and check the result.
   publishing; if it fails, see [If a release is bad](#if-a-release-is-bad).
 - The same older AppImage, started with `AZMUSIC_NO_UPDATE=1`, says it
   does not update itself and asks GitHub nothing.
+- `gh attestation verify` passes on each AppImage (the command is under
+  [What the updater expects](#what-the-updater-expects)).
+- For the first release, and after a change to how the AppImage is built:
+  it starts and plays on a second distribution, one it was not built on.
 
 ## What the updater expects
 
@@ -83,15 +123,19 @@ the release looking the way the workflow makes it:
 
 The updater proves that a download is whole, not where it came from: the
 checksum is published with the file. The build provenance attestation is
-the stronger check, and is made only on a public repository:
+the stronger check. azmusic does not look at it; anyone can:
 
 ```bash
 gh attestation verify azmusic-*.AppImage --repo Azalea224/azmusic
 ```
 
-While the repository is private GitHub answers the updater with "not
-found", which it takes to mean that there is no release. Self-updating
-starts working when the repository is public.
+Releases are to be signed as well, with a key built into azmusic that the
+updater checks, before 1.0
+([decision record 10](../adr/0010-signed-releases.md)). That is not built
+yet.
+
+Until the first release is published GitHub answers the updater with "not
+found", which it takes to mean that there is no release.
 
 ## Nightly builds
 

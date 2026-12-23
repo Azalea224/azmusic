@@ -44,12 +44,23 @@ listed as such.
 Users see these before enabling a plugin. An update that asks for more
 permissions has to be approved again.
 
+## Licence
+
+The manifest has no key for a licence, and azmusic does not ask for one. A
+plugin that uses only the plugin API may be under any licence
+([the additional permission](https://github.com/Azalea224/azmusic/blob/main/LICENSE-PLUGINS.md));
+the interface and the Rust SDK it is built with are under the MIT licence
+or the Apache License 2.0, at your choice.
+
 ## API versions
 
 - While the API is `0.x`, a plugin must match the host's minor version
   exactly: a plugin built for `0.1` does not load on `0.2`.
 - From `1.0`, a plugin loads on any host with the same major version and an
   equal or higher minor version.
+- The API stays `0.x` for some time after azmusic 1.0, until plugins by
+  others exist to learn from. A new `0.x` of the API is not a new major
+  version of azmusic.
 
 ## Validation
 

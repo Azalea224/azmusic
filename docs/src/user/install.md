@@ -15,9 +15,18 @@ chmod +x azmusic-*.AppImage
 ```
 
 The AppImage contains Qt and the audio player. It needs `yt-dlp` installed
-on your system, or it will offer to download it on first start. yt-dlp in
-turn needs a JavaScript runtime for YouTube; [Deno](https://deno.com) is
-the one it looks for by default.
+on your system: azmusic does not download it, so that you can update it
+without waiting for a release of azmusic. yt-dlp in turn needs a
+JavaScript runtime for YouTube; [Deno](https://deno.com) is the one it
+looks for by default.
+
+It also expects what a desktop already has: glibc 2.39 or newer (Ubuntu
+24.04, Debian 13, Fedora 40 and what came after them), the graphics,
+font and X11 or Wayland libraries, and the client libraries of JACK
+(`libjack.so.0`), PipeWire and libusb. Nearly every desktop has those
+three because its media players need them; on one that does not, the
+AppImage stops with "error while loading shared libraries" and the name
+of the one to install.
 
 Keep the AppImage somewhere you own, such as `~/Applications`. It can then
 [update itself](updating.md): it tells you when a newer release is out and
@@ -53,12 +62,11 @@ cd azmusic/packaging/arch/azmusic-git
 makepkg -si
 ```
 
-While the repository is private, makepkg needs your git credentials to
-clone it; the top of that `PKGBUILD` shows how to point it at SSH or at a
-checkout you already have. `packaging/arch/azmusic/` holds the `PKGBUILD`
-for tagged releases.
+The top of that `PKGBUILD` shows how to point it at a checkout you
+already have. `packaging/arch/azmusic/` holds the `PKGBUILD` for tagged
+releases.
 
-An AUR package is planned after 1.0.
+When the packages are published to the AUR is not decided.
 
 ## Other platforms
 

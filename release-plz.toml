@@ -2,23 +2,34 @@
 #
 # The workspace is released as one application with one version and one tag
 # (`vX.Y.Z`). Nothing is published to crates.io.
+#
+# Every crate is in one version group and reads the same tag, so that a
+# commit to any of them is a reason to release and reaches the changelog;
+# only `azmusic` writes the changelog and makes the tag. Both halves are
+# needed: with the library crates left out by `release = false`,
+# `changelog_include` alone did nothing. A dry run (release-plz 0.5.0,
+# December 2026) then listed only the commits that touched
+# `crates/azmusic`, and a fix in a library crate alone would not have
+# opened a release pull request.
+# Try a change to this file in a scratch clone with
+# `release-plz update --allow-dirty` and read the changelog it writes.
 
 [workspace]
-# Only the `azmusic` package below is released; the library crates follow its
-# version through `version.workspace = true`.
-release = false
 git_only = true
 release_always = false
 dependencies_update = false
+# Before 1.0 a release with a new feature is the next `0.x`, not a patch.
+features_always_increment_minor = true
 pr_labels = ["release"]
+# The release workflow creates the GitHub release once the AppImages exist.
+git_release_enable = false
 
 [[package]]
 name = "azmusic"
-release = true
+version_group = "azmusic"
 git_tag_name = "v{{ version }}"
 changelog_path = "CHANGELOG.md"
-# The release workflow creates the GitHub release once the AppImages exist.
-git_release_enable = false
+# A new crate goes here, and gets a section like the ones below.
 changelog_include = [
     "azmusic-audio",
     "azmusic-core",
@@ -32,3 +43,80 @@ changelog_include = [
     "azmusic-theme",
     "azmusic-ui-qt",
 ]
+
+[[package]]
+name = "azmusic-audio"
+version_group = "azmusic"
+git_tag_name = "v{{ version }}"
+git_tag_enable = false
+changelog_update = false
+
+[[package]]
+name = "azmusic-core"
+version_group = "azmusic"
+git_tag_name = "v{{ version }}"
+git_tag_enable = false
+changelog_update = false
+
+[[package]]
+name = "azmusic-integrations"
+version_group = "azmusic"
+git_tag_name = "v{{ version }}"
+git_tag_enable = false
+changelog_update = false
+
+[[package]]
+name = "azmusic-model"
+version_group = "azmusic"
+git_tag_name = "v{{ version }}"
+git_tag_enable = false
+changelog_update = false
+
+[[package]]
+name = "azmusic-plugin-api"
+version_group = "azmusic"
+git_tag_name = "v{{ version }}"
+git_tag_enable = false
+changelog_update = false
+
+[[package]]
+name = "azmusic-plugin-host"
+version_group = "azmusic"
+git_tag_name = "v{{ version }}"
+git_tag_enable = false
+changelog_update = false
+
+[[package]]
+name = "azmusic-plugin-sdk"
+version_group = "azmusic"
+git_tag_name = "v{{ version }}"
+git_tag_enable = false
+changelog_update = false
+
+[[package]]
+name = "azmusic-provider"
+version_group = "azmusic"
+git_tag_name = "v{{ version }}"
+git_tag_enable = false
+changelog_update = false
+
+[[package]]
+name = "azmusic-provider-ytmusic"
+version_group = "azmusic"
+git_tag_name = "v{{ version }}"
+git_tag_enable = false
+changelog_update = false
+
+[[package]]
+name = "azmusic-theme"
+version_group = "azmusic"
+git_tag_name = "v{{ version }}"
+git_tag_enable = false
+changelog_update = false
+
+[[package]]
+name = "azmusic-ui-qt"
+version_group = "azmusic"
+git_tag_name = "v{{ version }}"
+git_tag_enable = false
+changelog_update = false

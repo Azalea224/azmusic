@@ -8,7 +8,7 @@
 # been built with makepkg. Keep the two in step.
 
 pkgname=azmusic
-_pkgver=0.1.0-alpha.0
+_pkgver=0.2.0
 # pkgver may not contain a hyphen.
 pkgver=${_pkgver//-/_}
 pkgrel=1
@@ -82,4 +82,8 @@ package() {
     "$pkgdir/usr/share/metainfo/$id.metainfo.xml"
   install -Dm644 "packaging/linux/$id.svg" \
     "$pkgdir/usr/share/icons/hicolor/scalable/apps/$id.svg"
+  # The GPL is among the system's common licences; what azmusic adds to
+  # it, the permission for plugins, is not.
+  install -Dm644 LICENSE-PLUGINS.md \
+    "$pkgdir/usr/share/licenses/$pkgname/LICENSE-PLUGINS.md"
 }

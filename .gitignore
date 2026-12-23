@@ -13,3 +13,5 @@
 .DS_Store
 *.swp
 *.orig
+# Worktrees the Claude desktop app makes for its sessions.
+/.claude/worktrees/

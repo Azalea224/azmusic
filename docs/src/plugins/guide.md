@@ -55,7 +55,7 @@ panic = "abort"
 ```
 
 The SDK moves with the API. To build for a released azmusic instead of
-the latest commit, name its tag: `{ git = "...", tag = "v0.1.0" }`.
+the latest commit, name its tag: `{ git = "...", tag = "v0.2.0" }`.
 
 The SDK is under MIT or Apache-2.0, unlike azmusic itself, and so is the
 example on this page, so that your plugin can start from it and be under
