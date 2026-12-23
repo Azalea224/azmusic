@@ -9,6 +9,7 @@ fn main() {
     CxxQtBuilder::new_qml_module(QmlModule::new("io.github.azalea224.azmusic").qml_files([
         "qml/BrowsePage.qml",
         "qml/CoverArt.qml",
+        "qml/DiagnosticsPage.qml",
         "qml/ItemRow.qml",
         "qml/Main.qml",
         "qml/MiniPlayer.qml",
@@ -19,6 +20,7 @@ fn main() {
         "qml/PluginOverlay.qml",
         "qml/PluginWidgets.qml",
         "qml/QueuePage.qml",
+        "qml/RequirementsNotice.qml",
         "qml/SearchPage.qml",
         "qml/SectionHeading.qml",
         "qml/SettingsPage.qml",
@@ -39,6 +41,7 @@ fn main() {
     .files([
         "src/account.rs",
         "src/bridge.rs",
+        "src/diagnostics.rs",
         "src/extensions.rs",
         "src/pages.rs",
         "src/player.rs",
@@ -47,6 +50,8 @@ fn main() {
         "src/search.rs",
         "src/theme.rs",
     ])
+    // Qt's version and its message handler, which have no Rust binding.
+    .cpp_file("cpp/qtmessages.cpp")
     .build()
     .export();
 }

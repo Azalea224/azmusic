@@ -114,6 +114,12 @@ pub trait AudioEngine: Send + Sync {
         Ok(())
     }
 
+    /// What the engine is and where its sound goes, in a few words for
+    /// the diagnostics page, such as `mpv 0.40.0, output: pipewire`.
+    fn describe(&self) -> String {
+        "unknown".into()
+    }
+
     /// A new receiver of engine events.
     fn subscribe(&self) -> broadcast::Receiver<AudioEvent>;
 }

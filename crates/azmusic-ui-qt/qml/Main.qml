@@ -23,9 +23,9 @@ ApplicationWindow {
     // from the tray, a media player control or a second launch.
     visible: !App.startMinimized
 
-    // The page on show: "search", "queue", "settings", or "browse" for
-    // anything `PageModel` holds: home, explore, the library, an album, an
-    // artist or a playlist.
+    // The page on show: "search", "queue", "settings", "diagnostics", or
+    // "browse" for anything `PageModel` holds: home, explore, the library,
+    // an album, an artist or a playlist.
     property string page: "search"
 
     // The sidebar entry the user is under: "home", "explore", "search",
@@ -224,6 +224,21 @@ ApplicationWindow {
         sequence: "Ctrl+M"
         onActivated: window.enterMini()
     }
+
+    // The diagnostics page: how azmusic is running, and its log. It is
+    // reached from the settings, which is where the sidebar stays.
+    function showDiagnostics() {
+        window.leaveMini();
+        window.overlayAway = true;
+        window.root = "settings";
+        PageModel.close();
+        window.page = "diagnostics";
+    }
+
+    Shortcut {
+        sequence: "Ctrl+Shift+D"
+        onActivated: window.showDiagnostics()
+    }
     title: Player.hasTrack ? qsTr("%1 - %2").arg(Player.title).arg(App.name) : App.name
     color: Theme.background
 
@@ -295,6 +310,13 @@ ApplicationWindow {
         anchors.fill: parent
         spacing: 0
 
+        // Says what playback needs and does not have. Not there at all
+        // when nothing is missing.
+        RequirementsNotice {
+            Layout.fillWidth: true
+            onDetailsRequested: window.showDiagnostics()
+        }
+
         RowLayout {
             Layout.fillWidth: true
             Layout.fillHeight: true
@@ -324,7 +346,7 @@ ApplicationWindow {
                 // Under what a plugin shows over the page, the page is
                 // out of reach of the keyboard as well as of the eye.
                 visible: !pluginOverlay.visible && !pluginOffer.visible
-                currentIndex: window.page === "queue" ? 1 : window.page === "browse" ? 2 : window.page === "settings" ? 3 : 0
+                currentIndex: window.page === "queue" ? 1 : window.page === "browse" ? 2 : window.page === "settings" ? 3 : window.page === "diagnostics" ? 4 : 0
 
                 SearchPage {
                     onPageRequested: (kind, id) => window.browse(kind, id)
@@ -338,7 +360,11 @@ ApplicationWindow {
                     onSignInRequested: signIn.open()
                 }
 
-                SettingsPage {}
+                SettingsPage {
+                    onDiagnosticsRequested: window.showDiagnostics()
+                }
+
+                DiagnosticsPage {}
             }
 
                 // What plugins show over the page, such as lyrics. The

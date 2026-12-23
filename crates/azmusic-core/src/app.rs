@@ -14,7 +14,7 @@ use azmusic_model::{
 };
 use azmusic_provider::{
     Account, AuthState, Capability, Credentials, LibrarySection, LinkTarget, Playback, Provider,
-    ProviderError, ResolveOptions, StreamDescriptor,
+    ProviderError, Requirement, ResolveOptions, StreamDescriptor,
 };
 use tokio::sync::broadcast;
 
@@ -246,6 +246,11 @@ pub enum Command {
     /// closes as it does for [`Command::Quit`]; whoever started the
     /// application starts it again.
     Restart,
+    /// Look again at what the providers need from the computer, such as
+    /// a program that finds the audio: [`App::check_requirements`]. The
+    /// command is done when the look is; listeners hear
+    /// [`Event::RequirementsChanged`] if the answer is a different one.
+    CheckRequirements,
     /// Sign in to a provider. Listeners hear [`Event::AccountChanged`]; a
     /// failure is returned to whoever asked and to nobody else.
     SignIn {
@@ -339,6 +344,10 @@ pub enum Event {
     },
     /// How far an update has got changed. Read it with [`App::update`].
     UpdateChanged,
+    /// What the providers need from the computer was looked at, and the
+    /// answer differs from the one before. Read it with
+    /// [`App::requirements`].
+    RequirementsChanged,
     /// A client asked for a look for a newer version.
     UpdateCheckRequested,
     /// A client asked for the newer version to be put in place.
@@ -422,6 +431,12 @@ struct State {
     plugin_widgets: BTreeMap<(String, PluginSlot), Vec<PluginWidget>>,
     /// How far an update has got, as the updater last told.
     update: UpdateState,
+    /// What the providers need from the computer and whether it is
+    /// there, as last looked at. `None` until the first look is done.
+    requirements: Option<Vec<Requirement>>,
+    /// Counts the looks at what the providers need. A look takes a
+    /// moment, and the answer of one begun before another is dropped.
+    requirements_asked: u64,
     /// Who is signed in to each provider, as last heard.
     accounts: HashMap<ProviderId, AuthState>,
     /// Counts replacements of the whole queue, so tracks fetched for one
@@ -498,6 +513,8 @@ impl App {
             plugins: Vec::new(),
             plugin_widgets: BTreeMap::new(),
             update: UpdateState::default(),
+            requirements: None,
+            requirements_asked: 0,
             accounts: HashMap::new(),
             queue_epoch: 0,
             load_generation: 0,
@@ -604,6 +621,58 @@ impl App {
     /// How far an update of the application has got.
     pub fn update(&self) -> UpdateState {
         self.lock().update.clone()
+    }
+
+    /// What the providers need from the computer that azmusic does not
+    /// bring along, and whether each is there, as last looked at. `None`
+    /// until [`App::check_requirements`] has finished once.
+    pub fn requirements(&self) -> Option<Vec<Requirement>> {
+        self.lock().requirements.clone()
+    }
+
+    /// Asks every provider what it needs from the computer and keeps the
+    /// answers; listeners hear [`Event::RequirementsChanged`] when they
+    /// differ from the ones before. A provider answers without asking its
+    /// service anything, but may run programs to find out, which takes a
+    /// moment: call this at start-up from a task, as
+    /// [`App::refresh_accounts`] is, so the window does not wait for it.
+    pub async fn check_requirements(&self) {
+        let asked = {
+            let mut state = self.lock();
+            state.requirements_asked += 1;
+            state.requirements_asked
+        };
+        let mut found = Vec::new();
+        for provider in self.providers.values() {
+            found.extend(provider.requirements().await);
+        }
+        {
+            let mut state = self.lock();
+            // A look begun after this one knows better, or soon will.
+            if state.requirements_asked != asked || state.requirements.as_ref() == Some(&found) {
+                return;
+            }
+            state.requirements = Some(found.clone());
+        }
+        for requirement in &found {
+            let version = requirement.version.as_deref().unwrap_or("not known");
+            if requirement.is_met() {
+                tracing::info!(name = %requirement.name, version, "found what playback needs");
+            } else {
+                tracing::warn!(
+                    name = %requirement.name,
+                    state = ?requirement.state,
+                    "something playback needs is not there or will not do"
+                );
+            }
+        }
+        self.emit(Event::RequirementsChanged);
+    }
+
+    /// What plays the audio and where the sound goes, in a few words for
+    /// the diagnostics page.
+    pub fn audio_engine(&self) -> String {
+        self.engine.describe()
     }
 
     /// Starts the task that feeds audio engine events into the core. Call
@@ -1092,6 +1161,10 @@ impl App {
             }
             Command::Restart => {
                 self.emit(Event::RestartRequested);
+                Ok(())
+            }
+            Command::CheckRequirements => {
+                self.check_requirements().await;
                 Ok(())
             }
             Command::SignIn {
@@ -2261,6 +2334,83 @@ mod tests {
         assert_eq!(events.try_recv(), Ok(Event::UpdateInstallRequested));
         assert_eq!(events.try_recv(), Ok(Event::RestartRequested));
         assert_eq!(fx.app.update(), UpdateState::Checking);
+    }
+
+    /// A resolver whose one requirement is whatever the test last put in.
+    struct Needs(Mutex<Requirement>);
+
+    #[async_trait::async_trait]
+    impl azmusic_provider::StreamResolver for Needs {
+        fn name(&self) -> &str {
+            "needs"
+        }
+
+        async fn requirements(&self) -> Vec<Requirement> {
+            vec![self.0.lock().expect("not poisoned").clone()]
+        }
+
+        async fn resolve(
+            &self,
+            track: &TrackId,
+            _: &ResolveOptions,
+        ) -> Result<StreamDescriptor, ProviderError> {
+            Err(ProviderError::NotFound(track.to_string()))
+        }
+    }
+
+    #[tokio::test]
+    async fn what_a_provider_needs_is_kept_and_a_change_is_told() {
+        use azmusic_provider::RequirementState;
+
+        let missing = Requirement {
+            name: "some-program".into(),
+            purpose: "finds the audio".into(),
+            state: RequirementState::Missing,
+            version: None,
+            location: None,
+            note: None,
+            advice: "Install some-program.".into(),
+        };
+        let needs = Arc::new(Needs(Mutex::new(missing.clone())));
+        let provider = FakeProvider::new().with_requirements_of(needs.clone());
+        let app = App::new(
+            [Arc::new(provider) as Arc<dyn Provider>],
+            Arc::new(NullEngine::new()),
+        );
+        let mut events = app.subscribe();
+        // Nothing is known until somebody has looked.
+        assert_eq!(app.requirements(), None);
+
+        app.check_requirements().await;
+        assert_eq!(app.requirements(), Some(vec![missing.clone()]));
+        assert_eq!(events.try_recv(), Ok(Event::RequirementsChanged));
+
+        // Looking again and finding the same says nothing.
+        app.dispatch(Command::CheckRequirements).await.unwrap();
+        assert!(events.try_recv().is_err());
+
+        // The user installed it and asked for another look.
+        let found = Requirement {
+            state: RequirementState::Ok,
+            version: Some("1.0".into()),
+            advice: String::new(),
+            ..missing
+        };
+        *needs.0.lock().unwrap() = found.clone();
+        app.dispatch(Command::CheckRequirements).await.unwrap();
+        assert_eq!(app.requirements(), Some(vec![found]));
+        assert_eq!(events.try_recv(), Ok(Event::RequirementsChanged));
+    }
+
+    #[tokio::test]
+    async fn a_provider_that_needs_nothing_is_known_to_need_nothing() {
+        let fx = Fixture::new();
+        let mut events = fx.app.subscribe();
+        fx.app.check_requirements().await;
+        // Looked at, and nothing is needed: not the same as not looked at.
+        assert_eq!(fx.app.requirements(), Some(Vec::new()));
+        assert_eq!(events.try_recv(), Ok(Event::RequirementsChanged));
+        assert_eq!(fx.app.audio_engine(), "none: no sound is made");
     }
 
     #[tokio::test]

@@ -4,6 +4,8 @@
 //! The azmusic executable: reads the command line, sets up logging, and
 //! starts the interface.
 
+mod diagnostics;
+
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -46,6 +48,9 @@ Environment:
                             `alsa`, or `null` for no sound
   AZMUSIC_DEMO_AUDIO        With --demo: an audio file or address that every
                             track plays
+  AZMUSIC_DEMO_REQUIREMENTS With --demo, set to 1: look for yt-dlp and its
+                            JavaScript runtime as without --demo, though
+                            the made-up catalogue needs neither
   AZMUSIC_QUIT_AFTER_START  Close the window once it has shown. For testing
                             that the interface starts
   AZMUSIC_PLUGINS           More folders of plugins, separated by `:`, read
@@ -77,7 +82,7 @@ fn main() -> ExitCode {
     let new_instance = args.iter().any(|a| a == "--new-instance")
         || std::env::var_os(azmusic_ui_qt::QUIT_AFTER_START_ENV).is_some();
 
-    init_logging();
+    let log = diagnostics::init_logging();
     tracing::info!(
         version = env!("CARGO_PKG_VERSION"),
         demo,
@@ -140,6 +145,13 @@ fn main() -> ExitCode {
         let app = app.clone();
         async move { app.refresh_accounts().await }
     });
+    // Looks for what playback needs that azmusic does not bring along.
+    // It runs programs to ask their versions, so the window does not wait
+    // for it either; the interface hears when the answer is there.
+    runtime.spawn({
+        let app = app.clone();
+        async move { app.check_requirements().await }
+    });
     if let Some(file) = settings_file.clone() {
         runtime.spawn(azmusic_core::keep_settings_saved(
             app.clone(),
@@ -162,6 +174,7 @@ fn main() -> ExitCode {
     // Plugins: found, told to the core, and the ones switched on run.
     let plugin_dirs = plugin_dirs();
     let plugins_folder = plugin_dirs.as_ref().map(|dirs| dirs.user.clone());
+    let places = diagnostics::places(settings_file.as_ref(), plugin_dirs.as_ref());
     let plugins = plugin_dirs.map(|dirs| {
         let _inside_runtime = runtime.enter();
         PluginHost::start(app.clone(), dirs)
@@ -183,6 +196,8 @@ fn main() -> ExitCode {
         runtime: runtime.handle().clone(),
         provider: provider_id,
         plugins_folder,
+        log,
+        places,
     });
 
     // Plugins are told they are stopping, and given a moment to answer.
@@ -347,8 +362,16 @@ impl SecretStore for SignInStore {
 ///
 /// Silent by default. With `AZMUSIC_DEMO_AUDIO` set to an audio file or
 /// address, every track plays that through the real audio engine.
+///
+/// The made-up catalogue needs no program of the system's. With
+/// `AZMUSIC_DEMO_REQUIREMENTS=1` it says it needs what the real provider
+/// does, so that the notice about a missing yt-dlp can be seen and tested
+/// without the real provider; nothing is played through yt-dlp.
 fn demo_backends() -> (Arc<dyn Provider>, Arc<dyn AudioEngine>) {
-    let provider = FakeProvider::new().with_generated(10_000);
+    let mut provider = FakeProvider::new().with_generated(10_000);
+    if std::env::var_os("AZMUSIC_DEMO_REQUIREMENTS").is_some_and(|value| value == "1") {
+        provider = provider.with_requirements_of(Arc::new(YtDlpResolver::new()));
+    }
     match std::env::var("AZMUSIC_DEMO_AUDIO") {
         Ok(url) if !url.is_empty() => (Arc::new(provider.with_stream_url(url)), mpv_engine()),
         _ => (Arc::new(provider), Arc::new(NullEngine::new())),
@@ -370,13 +393,4 @@ fn mpv_engine() -> Arc<dyn AudioEngine> {
             Arc::new(NullEngine::new())
         }
     }
-}
-
-fn init_logging() {
-    let filter = tracing_subscriber::EnvFilter::try_from_env("AZMUSIC_LOG")
-        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info"));
-    tracing_subscriber::fmt()
-        .with_env_filter(filter)
-        .with_writer(std::io::stderr)
-        .init();
 }

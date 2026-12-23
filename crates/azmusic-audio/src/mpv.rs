@@ -52,6 +52,8 @@ pub struct MpvEngine {
     /// there is one. The event thread takes it when it says mpv moved on.
     queued: Arc<Mutex<Option<Queued>>>,
     thread: Mutex<Option<JoinHandle<()>>>,
+    /// The output mpv was told to use, if it was told.
+    asked_output: Option<String>,
 }
 
 impl std::fmt::Debug for MpvEngine {
@@ -132,6 +134,7 @@ impl MpvEngine {
             stopping,
             queued,
             thread: Mutex::new(Some(thread)),
+            asked_output: options.audio_output.clone(),
         })
     }
 
@@ -329,6 +332,23 @@ impl AudioEngine for MpvEngine {
                 Err(AudioError::NothingLoaded)
             }
         }
+    }
+
+    fn describe(&self) -> String {
+        let version = self
+            .mpv
+            .get_property::<String>("mpv-version")
+            .unwrap_or_else(|_| "mpv".into());
+        // mpv opens an output when it has something to play, and only
+        // then knows which one it got.
+        let output = match self.mpv.get_property::<String>("current-ao") {
+            Ok(output) if !output.is_empty() => output,
+            _ => match &self.asked_output {
+                Some(asked) => format!("{asked}, as asked for; not open at the moment"),
+                None => "chosen by mpv when a song plays".into(),
+            },
+        };
+        format!("{version}, output: {output}")
     }
 
     fn subscribe(&self) -> broadcast::Receiver<AudioEvent> {
@@ -579,6 +599,15 @@ mod tests {
             audio_output: Some("null".into()),
         })
         .expect("mpv should start with a null audio output")
+    }
+
+    #[test]
+    fn says_what_it_is_and_where_the_sound_goes() {
+        let described = silent_engine().describe();
+        // `mpv 0.40.0, output: null, ...`: nothing is playing, so the
+        // output is the one asked for.
+        assert!(described.starts_with("mpv "), "{described}");
+        assert!(described.contains("output: null"), "{described}");
     }
 
     /// Collects events until `done` says so, failing after five seconds.

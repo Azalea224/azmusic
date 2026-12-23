@@ -16,6 +16,9 @@ import io.github.azalea224.azmusic
 Item {
     id: page
 
+    // Asked for by the button under "About".
+    signal diagnosticsRequested
+
     // The plugins there are, from the `Plugins` singleton's JSON.
     readonly property var plugins: {
         try {
@@ -542,6 +545,12 @@ Item {
             Hint {
                 visible: Preferences.settingsFile.length > 0
                 text: qsTr("Settings are kept in %1").arg(Preferences.settingsFile)
+            }
+
+            PageButton {
+                text: qsTr("Log and diagnostics")
+                Accessible.description: qsTr("How azmusic is running and its recent log, to read or to paste into a bug report. Ctrl+Shift+D opens it from anywhere.")
+                onClicked: page.diagnosticsRequested()
             }
 
             Heading {

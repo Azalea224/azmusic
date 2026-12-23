@@ -21,7 +21,8 @@ use azmusic_model::{
 
 use crate::{
     Account, AuthState, Capabilities, Capability, Credentials, LibrarySection, LinkTarget,
-    Playback, Provider, ProviderError, ResolveOptions, Result, StreamDescriptor,
+    Playback, Provider, ProviderError, Requirement, RequirementState, ResolveOptions, Result,
+    StreamDescriptor, StreamResolver,
 };
 
 /// What the fake service knows about its one listener.
@@ -49,6 +50,19 @@ pub struct FakeProvider {
     listener: Arc<Mutex<Listener>>,
     /// When set, every track plays this instead of a `fake://` address.
     stream_url: Option<String>,
+    /// When set, the provider reports this resolver's requirements as its
+    /// own. It never plays through it.
+    needs: Option<Needs>,
+}
+
+/// A resolver asked only what it needs.
+#[derive(Clone)]
+struct Needs(Arc<dyn StreamResolver>);
+
+impl std::fmt::Debug for Needs {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("Needs").field(&self.0.name()).finish()
+    }
 }
 
 impl FakeProvider {
@@ -137,6 +151,7 @@ impl FakeProvider {
             mix,
             listener: Arc::new(Mutex::new(listener)),
             stream_url: None,
+            needs: None,
         }
     }
 
@@ -225,6 +240,16 @@ impl FakeProvider {
     #[must_use]
     pub fn with_stream_url(mut self, url: impl Into<String>) -> Self {
         self.stream_url = Some(url.into());
+        self
+    }
+
+    /// Makes the provider report what `resolver` needs from the computer
+    /// as its own requirements, though it goes on playing without it. The
+    /// fake provider needs nothing; this is how the notice about a missing
+    /// program can be seen with the made-up catalogue.
+    #[must_use]
+    pub fn with_requirements_of(mut self, resolver: Arc<dyn StreamResolver>) -> Self {
+        self.needs = Some(Needs(resolver));
         self
     }
 
@@ -457,6 +482,13 @@ impl Provider for FakeProvider {
         }
     }
 
+    async fn requirements(&self) -> Vec<Requirement> {
+        match &self.needs {
+            Some(Needs(resolver)) => resolver.requirements().await,
+            None => Vec::new(),
+        }
+    }
+
     async fn playback(&self, track: &TrackId, _: &ResolveOptions) -> Result<Playback> {
         self.track(track).await?;
         let url = match &self.stream_url {
@@ -625,6 +657,10 @@ impl Provider for FakeProvider {
 /// 7. What needs an account (the library, rating, playlist editing) says
 ///    [`ProviderError::AuthRequired`] while nobody is signed in, rather
 ///    than failing some other way or answering as if for nobody.
+/// 8. Whatever the provider says it needs from the computer
+///    ([`Provider::requirements`]) can be shown to a user as it is: see
+///    [`check_requirements`]. A provider that needs nothing says nothing,
+///    which passes.
 ///
 /// Nobody must be signed in when this is called. [`check_account`] has the
 /// rules for a provider that can be signed in to.
@@ -759,6 +795,8 @@ pub async fn check_conformance(provider: &dyn Provider, known_track: &TrackId) {
         assert_unsupported(provider.sign_out().await, Capability::Auth);
     }
 
+    check_requirements(&provider.requirements().await);
+
     provider
         .playback(known_track, &ResolveOptions::default())
         .await
@@ -775,6 +813,55 @@ pub async fn check_conformance(provider: &dyn Provider, known_track: &TrackId) {
     {
         Err(ProviderError::NotFound(_)) => {}
         other => panic!("playing a foreign track must be NotFound, got {other:?}"),
+    }
+}
+
+/// The rules for what a provider, or a stream resolver, says it needs
+/// from the computer. They hold whatever the computer has, so a test can
+/// apply them to the answer for a program that is there, one that is
+/// missing and one that is too old.
+///
+/// 1. Every requirement has a name and says what it is for, and no two
+///    share a name.
+/// 2. One that is not met says how to get it or put it right.
+/// 3. One that is missing has no version and no place.
+/// 4. A version, a note or a place that is given is not empty.
+pub fn check_requirements(requirements: &[Requirement]) {
+    let mut names = std::collections::BTreeSet::new();
+    for requirement in requirements {
+        let name = requirement.name.as_str();
+        assert!(!name.trim().is_empty(), "a requirement has no name");
+        assert!(names.insert(name), "two requirements are called {name}");
+        assert!(
+            !requirement.purpose.trim().is_empty(),
+            "{name} does not say what it is for"
+        );
+        if !requirement.is_met() {
+            assert!(
+                !requirement.advice.trim().is_empty(),
+                "{name} is not met and does not say how to get it"
+            );
+        }
+        if requirement.state == RequirementState::Missing {
+            assert_eq!(
+                requirement.version, None,
+                "{name} is missing with a version"
+            );
+            assert_eq!(requirement.location, None, "{name} is missing with a place");
+        }
+        for given in [&requirement.version, &requirement.note] {
+            assert!(
+                given.as_ref().is_none_or(|text| !text.trim().is_empty()),
+                "{name} gives an empty version or note"
+            );
+        }
+        assert!(
+            requirement
+                .location
+                .as_ref()
+                .is_none_or(|place| !place.as_os_str().is_empty()),
+            "{name} gives an empty place"
+        );
     }
 }
 
@@ -1123,5 +1210,62 @@ mod tests {
             .await
             .expect("search");
         assert!(matches!(by_name.top, Some(Item::Artist(_))));
+    }
+
+    /// A resolver that needs one made-up program, which is missing.
+    struct Needy;
+
+    fn missing_program() -> Requirement {
+        Requirement {
+            name: "some-program".into(),
+            purpose: "finds the audio".into(),
+            state: RequirementState::Missing,
+            version: None,
+            location: None,
+            note: None,
+            advice: "Install some-program.".into(),
+        }
+    }
+
+    #[async_trait]
+    impl StreamResolver for Needy {
+        fn name(&self) -> &str {
+            "needy"
+        }
+
+        async fn requirements(&self) -> Vec<Requirement> {
+            vec![missing_program()]
+        }
+
+        async fn resolve(&self, track: &TrackId, _: &ResolveOptions) -> Result<StreamDescriptor> {
+            Err(ProviderError::NotFound(track.to_string()))
+        }
+    }
+
+    #[tokio::test]
+    async fn the_fake_provider_needs_nothing_unless_given_a_resolver_to_speak_for() {
+        let provider = FakeProvider::new();
+        assert_eq!(provider.requirements().await, Vec::new());
+
+        let provider = provider.with_requirements_of(Arc::new(Needy));
+        assert_eq!(provider.requirements().await, vec![missing_program()]);
+        // It still plays without the program, and still conforms.
+        let known = provider.tracks()[0].id.clone();
+        check_conformance(&provider, &known).await;
+    }
+
+    #[test]
+    #[should_panic(expected = "does not say how to get it")]
+    fn a_requirement_that_is_not_met_must_say_how_to_get_it() {
+        check_requirements(&[Requirement {
+            advice: String::new(),
+            ..missing_program()
+        }]);
+    }
+
+    #[test]
+    #[should_panic(expected = "two requirements are called")]
+    fn requirements_must_not_share_a_name() {
+        check_requirements(&[missing_program(), missing_program()]);
     }
 }

@@ -22,13 +22,14 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use async_trait::async_trait;
 use azmusic_model::TrackId;
 use azmusic_provider::{
-    AudioQuality, ProviderError, ResolveOptions, Result, StreamDescriptor, StreamResolver,
+    AudioQuality, ProviderError, Requirement, ResolveOptions, Result, StreamDescriptor,
+    StreamResolver,
 };
 use serde::Deserialize;
 use tokio::process::Command;
 use url::Url;
 
-use crate::{is_video_id, watch_url};
+use crate::{is_video_id, requirements, watch_url};
 
 /// The longest `resolve` waits for a stream to become available. Far above
 /// the few seconds YouTube asks for, so only a nonsensical time is cut short.
@@ -50,8 +51,7 @@ impl YtDlpResolver {
         }
     }
 
-    /// Uses a specific `yt-dlp` executable, such as one azmusic downloaded
-    /// and keeps updated itself.
+    /// Uses a specific `yt-dlp` executable instead of the one on `PATH`.
     #[must_use]
     pub fn with_program(mut self, program: impl Into<PathBuf>) -> Self {
         self.program = program.into();
@@ -120,6 +120,12 @@ impl StreamResolver for YtDlpResolver {
         Ok((!version.is_empty()).then_some(version))
     }
 
+    /// yt-dlp itself and the JavaScript runtime it would use. Found out
+    /// by running them, never by asking YouTube.
+    async fn requirements(&self) -> Vec<Requirement> {
+        requirements::check(&self.program).await
+    }
+
     async fn resolve(&self, track: &TrackId, options: &ResolveOptions) -> Result<StreamDescriptor> {
         if !is_video_id(track.raw()) {
             return Err(ProviderError::NotFound(track.to_string()));
@@ -164,11 +170,23 @@ fn time_until(available_at: Option<SystemTime>, now: SystemTime) -> Option<Durat
     (!wait.is_zero()).then(|| wait.min(MAX_AVAILABILITY_WAIT))
 }
 
+/// The error for a yt-dlp that could not be started. One that is not
+/// there is said in the words the notice about it uses
+/// ([`requirements::GET_YT_DLP`]), so the user is told the same thing
+/// whichever they meet first.
 fn not_runnable(program: &std::path::Path, error: &std::io::Error) -> ProviderError {
-    ProviderError::Other(format!(
-        "could not run {}: {error}. Install yt-dlp, or set its location in Settings.",
-        program.display()
-    ))
+    if error.kind() == std::io::ErrorKind::NotFound {
+        ProviderError::Other(format!(
+            "yt-dlp is missing, and azmusic needs it to find a song's audio. {}",
+            requirements::GET_YT_DLP
+        ))
+    } else {
+        ProviderError::Other(format!(
+            "yt-dlp is there and could not be started ({}: {error}). {}",
+            program.display(),
+            requirements::GET_YT_DLP
+        ))
+    }
 }
 
 /// What yt-dlp reported, for the log: its `ERROR:` lines, or failing that
@@ -513,11 +531,26 @@ mod tests {
 
     #[tokio::test]
     async fn a_missing_program_is_a_clear_error() {
+        let _alone = requirements::ONE_AT_A_TIME.lock().await;
         let resolver = YtDlpResolver::new().with_program("/nonexistent/yt-dlp");
         let error = resolver
             .resolve(&track(), &ResolveOptions::default())
             .await
             .expect_err("fails");
-        assert!(error.to_string().contains("Install yt-dlp"), "{error}");
+        let said = error.to_string();
+        assert!(said.starts_with("yt-dlp is missing"), "{said}");
+        // The same words as the notice at start-up.
+        assert!(said.ends_with(requirements::GET_YT_DLP), "{said}");
+    }
+
+    #[tokio::test]
+    async fn a_missing_program_is_among_what_the_resolver_needs() {
+        let _alone = requirements::ONE_AT_A_TIME.lock().await;
+        let resolver = YtDlpResolver::new().with_program("/nonexistent/yt-dlp");
+        let needs = resolver.requirements().await;
+        azmusic_provider::testkit::check_requirements(&needs);
+        assert_eq!(needs[0].name, "yt-dlp");
+        assert_eq!(needs[0].state, azmusic_provider::RequirementState::Missing);
+        assert_eq!(needs[0].advice, requirements::GET_YT_DLP);
     }
 }

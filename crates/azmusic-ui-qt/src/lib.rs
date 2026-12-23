@@ -16,6 +16,7 @@
 pub mod account;
 pub mod bridge;
 mod context;
+pub mod diagnostics;
 pub mod extensions;
 mod format;
 mod items;
@@ -66,6 +67,9 @@ fn keep_c_numeric_locale() {
 /// The binary must call `cxx_qt::init_crate!(azmusic_ui_qt)` before this, so
 /// the linker keeps the generated Qt registration code.
 pub fn run(context: Context) -> i32 {
+    // Before Qt has anything to say, so that the diagnostics page has
+    // the warnings from loading the interface too.
+    diagnostics::catch_qt_messages(&context.log);
     context::set(context);
 
     let mut app = QGuiApplication::new();

@@ -39,6 +39,25 @@ engine.finish();   // pretend the track played to the end
 Enable the fake provider in your crate's dev-dependencies with the `testkit`
 feature of `azmusic-provider`.
 
+## What playback needs, without a real yt-dlp
+
+The check for yt-dlp and its JavaScript runtime
+(`azmusic-provider-ytmusic/src/requirements.rs`) is tested against small
+shell scripts named `yt-dlp` and `deno`, written into a temporary folder
+that the test passes as the `PATH` to look along. Tests that start a
+program hold one lock (`ONE_AT_A_TIME`), because a script that another
+thread is still writing cannot be started.
+
+`--demo` needs neither program, so it reports nothing missing. Set
+`AZMUSIC_DEMO_REQUIREMENTS=1` to give the demo the real check, and choose
+what it finds with `PATH`: an empty folder for "missing", a folder with a
+script that prints an old version for "too old".
+
+```bash
+mkdir -p /tmp/none
+AZMUSIC_DEMO_REQUIREMENTS=1 PATH=/tmp/none target/debug/azmusic --demo --new-instance
+```
+
 ## Tests never touch the network
 
 A test that calls a real service fails when the service is slow, changes,

@@ -15,10 +15,12 @@ chmod +x azmusic-*.AppImage
 ```
 
 The AppImage contains Qt and the audio player. It needs `yt-dlp` installed
-on your system: azmusic does not download it, so that you can update it
-without waiting for a release of azmusic. yt-dlp in turn needs a
-JavaScript runtime for YouTube; [Deno](https://deno.com) is the one it
-looks for by default.
+on your system. yt-dlp in turn needs a JavaScript runtime for YouTube;
+[Deno](https://deno.com) is the one it looks for by default. azmusic
+downloads neither, so that you can update them without waiting for a
+release of azmusic. When one is missing, or too old to work, a notice at
+the top of the window [says which and how to get
+it](index.md#when-something-is-missing).
 
 It also expects what a desktop already has: glibc 2.39 or newer (Ubuntu
 24.04, Debian 13, Fedora 40 and what came after them), the graphics,
