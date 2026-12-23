@@ -29,6 +29,7 @@ mod cookies;
 mod listing;
 mod ratings;
 mod request;
+mod requirements;
 mod ytdlp;
 
 use std::sync::Arc;
@@ -40,8 +41,8 @@ use azmusic_model::{
 };
 use azmusic_provider::{
     Account, AuthState, Capabilities, Capability, Credentials, LibrarySection, LinkTarget,
-    MemorySecrets, Playback, Provider, ProviderError, ResolveOptions, Result, SecretStore,
-    StreamResolver,
+    MemorySecrets, Playback, Provider, ProviderError, Requirement, ResolveOptions, Result,
+    SecretStore, StreamResolver,
 };
 
 use catalog::Landing;
@@ -312,6 +313,12 @@ impl Provider for YtMusicProvider {
             .with(Capability::Rating)
             .with(Capability::PlaylistEditing)
             .with(Capability::Radio)
+    }
+
+    /// What the stream resolver needs: the catalogue needs nothing that
+    /// azmusic does not bring along.
+    async fn requirements(&self) -> Vec<Requirement> {
+        self.resolver.requirements().await
     }
 
     async fn auth_state(&self) -> AuthState {
@@ -834,6 +841,23 @@ mod tests {
         let known: TrackId = "ytmusic:dQw4w9WgXcQ".parse().expect("valid id");
         check_conformance(&provider, &known).await;
         check_account(&provider, good_cookies(), &known).await;
+    }
+
+    #[tokio::test]
+    async fn what_the_resolver_needs_is_what_the_provider_needs() {
+        // The stand-in resolver needs nothing.
+        assert_eq!(offline_provider().requirements().await, Vec::new());
+        // yt-dlp, where there is none: said to be missing, with deno.
+        let _alone = requirements::ONE_AT_A_TIME.lock().await;
+        let resolver = YtDlpResolver::new().with_program("/nonexistent/yt-dlp");
+        let provider =
+            YtMusicProvider::with_catalog(Arc::new(resolver), Arc::new(StubCatalog::default()));
+        let needs = provider.requirements().await;
+        azmusic_provider::testkit::check_requirements(&needs);
+        let names: Vec<&str> = needs.iter().map(|need| need.name.as_str()).collect();
+        assert_eq!(names[0], "yt-dlp");
+        assert_eq!(needs[0].state, azmusic_provider::RequirementState::Missing);
+        assert_eq!(needs.len(), 2, "{names:?}");
     }
 
     /// A resolver that notes the cookies file it was given, as it was

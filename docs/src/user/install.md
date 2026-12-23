@@ -15,9 +15,11 @@ chmod +x azmusic-*.AppImage
 ```
 
 The AppImage contains Qt and the audio player. It needs `yt-dlp` installed
-on your system, or it will offer to download it on first start. yt-dlp in
-turn needs a JavaScript runtime for YouTube; [Deno](https://deno.com) is
-the one it looks for by default.
+on your system. yt-dlp in turn needs a JavaScript runtime for YouTube;
+[Deno](https://deno.com) is the one it looks for by default. azmusic
+downloads neither. When one is missing, or too old to work, a notice at
+the top of the window [says which and how to get
+it](index.md#when-something-is-missing).
 
 Keep the AppImage somewhere you own, such as `~/Applications`. It can then
 [update itself](updating.md): it tells you when a newer release is out and

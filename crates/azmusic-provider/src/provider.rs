@@ -10,7 +10,9 @@ use azmusic_model::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::{Capabilities, Capability, Playback, ProviderError, ResolveOptions, Result};
+use crate::{
+    Capabilities, Capability, Playback, ProviderError, Requirement, ResolveOptions, Result,
+};
 
 /// The signed-in user, as far as the service tells us.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -126,6 +128,14 @@ pub trait Provider: Send + Sync {
     /// as untrusted.
     fn link_target(&self, _url: &str) -> Option<LinkTarget> {
         None
+    }
+
+    /// What the provider needs from the computer that azmusic does not
+    /// bring along, and whether each is there: its stream resolver's
+    /// program, say. Answered without asking the service anything.
+    /// Nothing, unless the provider says otherwise.
+    async fn requirements(&self) -> Vec<Requirement> {
+        Vec::new()
     }
 
     /// Makes a track playable. This is the one thing every provider must do.

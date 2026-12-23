@@ -14,7 +14,7 @@ use async_trait::async_trait;
 use azmusic_model::TrackId;
 use serde::{Deserialize, Serialize};
 
-use crate::{Result, StreamDescriptor};
+use crate::{Requirement, Result, StreamDescriptor};
 
 /// How much bitrate to ask for.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -55,6 +55,15 @@ pub trait StreamResolver: Send + Sync {
     /// can see whether an update is available.
     async fn version(&self) -> Result<Option<String>> {
         Ok(None)
+    }
+
+    /// What the resolver needs that azmusic does not bring along, such as
+    /// a program of the system's, and whether each is there. Found out
+    /// without asking the service anything, so it can be asked at start-up
+    /// and as often as the user likes. Nothing, unless the resolver says
+    /// otherwise.
+    async fn requirements(&self) -> Vec<Requirement> {
+        Vec::new()
     }
 
     /// Resolves `track` to a stream.

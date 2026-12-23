@@ -9,7 +9,7 @@
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
-use azmusic_core::App;
+use azmusic_core::{App, LogBuffer};
 use azmusic_model::ProviderId;
 use tokio::runtime::Handle;
 
@@ -25,6 +25,12 @@ pub struct Context {
     /// Where the user puts plugins, to tell them; `None` when there is
     /// no such place.
     pub plugins_folder: Option<PathBuf>,
+    /// The recent lines of the log, which whoever set logging up writes
+    /// to. The diagnostics page shows them.
+    pub log: LogBuffer,
+    /// The files and folders azmusic uses, each with what it is, for the
+    /// diagnostics page to list.
+    pub places: Vec<(String, PathBuf)>,
 }
 
 static CONTEXT: OnceLock<Context> = OnceLock::new();

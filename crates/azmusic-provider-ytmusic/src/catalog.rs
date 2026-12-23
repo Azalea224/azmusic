@@ -892,10 +892,24 @@ pub(crate) fn parse_clock(text: &str) -> Option<Duration> {
 /// Sorts a `ytmapi-rs` error into the kinds the interface reacts to.
 pub(crate) fn provider_error(error: ytmapi_rs::Error) -> ProviderError {
     let message = error.to_string();
+    let kind = error.into_kind();
     // The full text can be long and technical. It goes to the log; the
-    // interface gets something a person can act on.
-    tracing::debug!(error = %message, "YouTube Music request failed");
-    match error.into_kind() {
+    // interface gets something a person can act on. Three kinds quote the
+    // whole reply, which for someone signed in is a page about their
+    // account, and the log is what people paste into a bug report: of
+    // those only the first line is kept.
+    let quotes_the_reply = matches!(
+        kind,
+        ErrorKind::InvalidResponse { .. }
+            | ErrorKind::UnableToParseYtCfg { .. }
+            | ErrorKind::UnableToSerializeGoogleOAuthToken { .. }
+    );
+    if quotes_the_reply {
+        tracing::debug!(error = %first_line(&message), "YouTube Music request failed");
+    } else {
+        tracing::debug!(error = %message, "YouTube Music request failed");
+    }
+    match kind {
         ErrorKind::Web { .. } | ErrorKind::Io(_) => {
             ProviderError::Network("YouTube Music could not be reached".into())
         }

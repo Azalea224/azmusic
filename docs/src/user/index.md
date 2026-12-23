@@ -127,11 +127,58 @@ of opening another.
   you need it and what it involves.
 - **Plugins**: a switch for each, with what it asks to be allowed.
 - **Updates**, for an AppImage: see [updating](updating.md).
+- **Log and diagnostics**, under *About*: see
+  [below](#the-log-and-diagnostics-page).
 - **Import** of the old Electron app's settings, when they are on the
   computer: see [coming from the Electron app](migrating.md).
 
 Everything is saved as you change it, in `~/.config/azmusic/settings.toml`
 (or under `XDG_CONFIG_HOME`), together with the volume and the speed.
+
+## When something is missing
+
+azmusic finds a song's audio by running
+[yt-dlp](https://github.com/yt-dlp/yt-dlp), which in turn needs a
+JavaScript runtime for YouTube ([Deno](https://deno.com), unless yt-dlp's
+own configuration file names another). Neither comes with azmusic, and
+azmusic downloads neither. It looks for both as it starts, on your `PATH`,
+without asking the network anything.
+
+When one is missing, too old to work, or there and unable to run, a notice
+at the top of the window says which and how to get it. Install or update
+it and press *Check again*; there is no need to restart. *Dismiss* puts the
+notice away until azmusic is started again, or until something else goes
+missing. With everything in place there is no notice.
+
+"Too old" means a yt-dlp from before November 2025, when YouTube's player
+began to need the JavaScript runtime. A yt-dlp that is merely a few months
+old still works on most days, so it gets no notice; the diagnostics page
+says so beside its version, because an old yt-dlp is the usual reason
+playback stops.
+
+## The log and diagnostics page
+
+*Settings → About → Log and diagnostics*, or `Ctrl+Shift+D` from anywhere,
+opens a page with:
+
+- what playback needs, where each was found and in which version, and
+  *Check again*;
+- the version of azmusic and of Qt, whether it runs from an AppImage, the
+  music service and whether you are signed in, the audio output, where
+  the settings, the state and the plugins are kept, which plugins run,
+  and how far an update has got;
+- the last 2,000 lines of azmusic's log, newest at the bottom. *Errors
+  and warnings* hides everything else; *Clear* empties it.
+
+*Copy everything* puts the whole page and the whole log on the clipboard
+as text, which is what to paste into a bug report. It holds no cookies and
+nothing about your account beyond whether you are signed in, and your home
+folder is written as `~`. Read it over before posting all the same: the
+log names the songs and pages that failed, and a program that would not
+run is quoted in its own words.
+
+The log holds what azmusic also writes to its standard error. Start it
+with `AZMUSIC_LOG=debug` for more detail.
 
 ## Links
 
@@ -144,7 +191,9 @@ to an album, an artist or a playlist opens its page.
 - **Playback uses yt-dlp.** azmusic finds the audio for a track by running
   [yt-dlp](https://github.com/yt-dlp/yt-dlp). When YouTube changes
   something, playback can stop working until yt-dlp is updated. This usually
-  takes its maintainers a few days.
+  takes its maintainers a few days. You update yt-dlp yourself, the way you
+  installed it; azmusic [says when it is missing or too
+  old](#when-something-is-missing).
 - **Signing in is different.** There is no login page; azmusic takes the
   cookies of a browser that is signed in. See [Signing in](signing-in.md).
 - **It is unofficial.** azmusic uses interfaces YouTube does not publish for

@@ -215,6 +215,10 @@ impl AudioEngine for NullEngine {
         Ok(())
     }
 
+    fn describe(&self) -> String {
+        "none: no sound is made".into()
+    }
+
     fn subscribe(&self) -> broadcast::Receiver<AudioEvent> {
         self.events.subscribe()
     }

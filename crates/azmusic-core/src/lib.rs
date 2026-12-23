@@ -16,6 +16,7 @@
 //! is what lets services, front ends and integrations change independently.
 
 mod app;
+mod diagnostics;
 mod extras;
 mod persist;
 mod queue;
@@ -26,8 +27,10 @@ pub use app::{App, Command, CoreError, Event, PageRef, PlayerSnapshot, PlayerSta
 // What clients of the App need to name about accounts and the library,
 // so they depend on the core alone.
 pub use azmusic_provider::{
-    Account, AuthState, Capability, Credentials, LibrarySection, ProviderError,
+    Account, AuthState, Capability, Credentials, LibrarySection, ProviderError, Requirement,
+    RequirementState,
 };
+pub use diagnostics::{LOG_LINES, LogBuffer, LogLevel, LogLine};
 pub use extras::{PluginInfo, PluginSlot, PluginWidget, UpdateState};
 pub use persist::keep_settings_saved;
 pub use queue::{Queue, RepeatMode};

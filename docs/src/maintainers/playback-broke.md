@@ -13,7 +13,11 @@ cost of not embedding a browser, and this page is how to handle it calmly.
   opens an issue labelled `playback-broken` when that fails and no such
   issue is already open.
 - Users report that nothing plays, usually with the message "unexpected
-  response from the service".
+  response from the service". Ask for what *Copy everything* on the
+  diagnostics page gives (*Settings → About → Log and diagnostics*, or
+  `Ctrl+Shift+D`): it has the versions of yt-dlp and its JavaScript
+  runtime and the log line "yt-dlp could not find the stream" with
+  yt-dlp's own words.
 
 The canary can also fail because the CI machine's address was refused.
 YouTube answers many requests from hosting providers with "Sign in to
@@ -48,8 +52,11 @@ it checks search only.
 
 3. **If a fixed yt-dlp exists**, users only need to update it. Pin the
    `playback-broken` issue with: what is happening, that updating yt-dlp
-   fixes it, and how (*Settings → Diagnostics → Update yt-dlp*, or their
-   package manager).
+   fixes it, and how: through their package manager, or `yt-dlp -U` for
+   yt-dlp's own program. azmusic does not update it. If the fix needs a
+   yt-dlp newer than some date, consider raising `OLDEST_YT_DLP` in
+   `crates/azmusic-provider-ytmusic/src/requirements.rs` in the next
+   release, so that an older one is named in the window's notice.
 
 4. **If no fix exists yet**, pin the issue saying so, with a link to the
    yt-dlp issue to follow. Do not try to patch around it in azmusic; the
@@ -79,5 +86,7 @@ it checks search only.
 | "the service is rate limiting requests" | Too many requests from one address; wait. Every failed try counts against the address, so do not retry in a loop |
 | "this track cannot be played" | Region lock, age gate, removed, or needs Premium |
 | "could not play the stream: the stream could not be opened", on every track | mpv asked for the stream and was refused (HTTP 403). YouTube refuses a new stream address for a few seconds, until the time yt-dlp reports as `available_at`; the resolver waits for it (`ytdlp.rs`). Check that yt-dlp still reports that field and that the wait still happens (`AZMUSIC_LOG=debug` shows "waiting for the stream to become available") |
-| "could not run yt-dlp" | yt-dlp is not installed or not where Settings says |
+| "yt-dlp is missing, and azmusic needs it to find a song's audio", or a notice at the top of the window saying so | yt-dlp is not on the `PATH` azmusic was started with. The notice comes from the check in `requirements.rs`, made at start-up and by *Check again*; the message from trying to play a song without it |
+| A notice that yt-dlp is too old | It is older than `OLDEST_YT_DLP` in `requirements.rs` |
+| A notice that yt-dlp or deno "does not run" | The program is there and did not answer `--version` within ten seconds, or answered with something that is no version. The notice quotes the last line of what it said |
 | Search works but nothing plays, on a fresh install | yt-dlp has no JavaScript runtime. Current versions need one for YouTube: install Deno, or put `--js-runtimes node` in yt-dlp's own configuration file. See yt-dlp's [EJS page](https://github.com/yt-dlp/yt-dlp/wiki/EJS) |
