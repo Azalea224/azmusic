@@ -422,6 +422,51 @@ Item {
                 text: Account.state === "in" ? qsTr("Gives your YouTube Music cookies to yt-dlp for each song. Needed for what only Premium members may hear, and when YouTube asks for proof that you are not a bot.") : qsTr("Gives your YouTube Music cookies to yt-dlp for each song, once you are signed in. Needed for what only Premium members may hear, and when YouTube asks for proof that you are not a bot.")
             }
 
+            Name {
+                text: qsTr("Audio quality")
+            }
+
+            // One of three, like the text size. Each is a wish the
+            // service follows as far as it will, which the hint says.
+            Flow {
+                Layout.fillWidth: true
+                spacing: Theme.spacing
+
+                Repeater {
+                    model: [
+                        {
+                            "name": "low",
+                            "text": qsTr("Low (about 50 kbit/s)")
+                        },
+                        {
+                            "name": "normal",
+                            "text": qsTr("Normal (about 130 kbit/s)")
+                        },
+                        {
+                            "name": "high",
+                            "text": qsTr("High (up to 256 kbit/s)")
+                        }
+                    ]
+
+                    PageButton {
+                        id: quality
+
+                        required property var modelData
+
+                        text: quality.modelData.text
+                        primary: Preferences.audioQuality === quality.modelData.name
+                        Accessible.role: Accessible.RadioButton
+                        Accessible.name: qsTr("Audio quality: %1").arg(quality.text)
+                        Accessible.checked: quality.primary
+                        onClicked: Preferences.chooseAudioQuality(quality.modelData.name)
+                    }
+                }
+            }
+
+            Hint {
+                text: qsTr("These are wishes: %1 decides what a song and a listener are given, and a song with no stream of the size asked for plays at the nearest there is. High is better than Normal only with a paid membership and \"Fetch audio with my sign-in\" switched on; everyone else is given nothing above Normal. A change holds from the next song that is loaded, and the one playing carries on as it is.").arg(Account.service)
+            }
+
             // Showing the song on Discord. The switches go to the core by
             // way of `Preferences`, and the last line is how the part of
             // azmusic that talks to Discord says it stands.

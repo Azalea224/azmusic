@@ -14,7 +14,8 @@
 //! - Signing in is by the cookies of a browser that is signed in
 //!   (`cookies`). They are kept in the [`SecretStore`] the provider is
 //!   given, and while they are accepted every request is made as that
-//!   account.
+//!   account. The user brings them as a file or pasted, or has them read
+//!   out of the browser, which yt-dlp does (`browser`).
 //! - Finding the audio stream is behind [`StreamResolver`], because it is the
 //!   part that breaks most often. The resolver shipped today runs the
 //!   external `yt-dlp` program ([`YtDlpResolver`]), which its own maintainers
@@ -24,6 +25,7 @@
 //! azmusic is not affiliated with or endorsed by YouTube or Google.
 
 mod browse;
+mod browser;
 mod catalog;
 mod cookies;
 mod listing;
@@ -40,7 +42,7 @@ use azmusic_model::{
     SearchFilter, SearchQuery, SearchResults, Shelf, Track, TrackId,
 };
 use azmusic_provider::{
-    Account, AuthState, Capabilities, Capability, Credentials, LibrarySection, LinkTarget,
+    Account, AuthState, Browser, Capabilities, Capability, Credentials, LibrarySection, LinkTarget,
     MemorySecrets, Playback, Provider, ProviderError, Requirement, ResolveOptions, Result,
     SecretStore, StreamResolver,
 };
@@ -140,6 +142,10 @@ pub struct YtMusicProvider {
     /// Where the cookies are written for a stream asked for as the
     /// account. Without one, streams are always asked for as nobody.
     cookie_dir: Option<std::path::PathBuf>,
+    /// The yt-dlp that reads a browser's cookies for signing in, and how
+    /// long it gets. The one on `PATH`, as for streams.
+    browser_reader: std::path::PathBuf,
+    browser_wait: std::time::Duration,
 }
 
 /// What became of the sign-in kept from an earlier run.
@@ -209,6 +215,10 @@ impl YtMusicProvider {
     /// length of each call to the resolver, readable by the user alone.
     /// Give a directory that is the user's own and not kept across
     /// logins, such as one under `$XDG_RUNTIME_DIR`.
+    ///
+    /// It is also where a browser's cookies are put for the moment it
+    /// takes to pick the service's out of them, so without one no browser
+    /// is offered to sign in from ([`Provider::sign_in_browsers`]).
     #[must_use]
     pub fn with_cookie_dir(mut self, dir: impl Into<std::path::PathBuf>) -> Self {
         self.cookie_dir = Some(dir.into());
@@ -245,6 +255,25 @@ impl YtMusicProvider {
                 None
             }
         }
+    }
+
+    /// Reads the service's cookies out of the browser with this id, and
+    /// gives the browser with them. The error is in words for the user.
+    async fn browser_cookies(&self, id: &str) -> Result<(browser::Known, String)> {
+        // Only a browser of the fixed list is ever named to yt-dlp.
+        let Some(known) = browser::Known::from_id(id) else {
+            return Err(ProviderError::Other(
+                "that is not a browser azmusic can read a sign-in from".into(),
+            ));
+        };
+        let failed = |failure: browser::Failure| ProviderError::Other(failure.words(known));
+        let Some(dir) = &self.cookie_dir else {
+            return Err(failed(browser::Failure::NoPlace));
+        };
+        browser::read(&self.browser_reader, dir, known, self.browser_wait)
+            .await
+            .map(|header| (known, header))
+            .map_err(failed)
     }
 
     fn recent(&self) -> std::sync::MutexGuard<'_, ratings::RecentRatings> {
@@ -286,6 +315,8 @@ impl YtMusicProvider {
             kept: tokio::sync::Mutex::new(Kept::Untried),
             recent: std::sync::Mutex::default(),
             cookie_dir: None,
+            browser_reader: std::path::PathBuf::from("yt-dlp"),
+            browser_wait: browser::WAIT,
         }
     }
 }
@@ -366,6 +397,15 @@ impl Provider for YtMusicProvider {
     }
 
     async fn sign_in(&self, credentials: Credentials) -> Result<Account> {
+        // A browser is read first. What it holds for the service is then
+        // taken as cookies the user brought are.
+        let (credentials, read_from) = match credentials {
+            Credentials::Browser(id) => {
+                let (browser, header) = self.browser_cookies(&id).await?;
+                (Credentials::CookieHeader(header), Some(browser))
+            }
+            brought => (brought, None),
+        };
         let Credentials::CookieHeader(given) = credentials else {
             return Err(ProviderError::Other(
                 "YouTube Music is signed in to with the cookies of a browser".into(),
@@ -381,11 +421,18 @@ impl Provider for YtMusicProvider {
             .sign_in(&header)
             .await
             .map_err(|error| match error {
-                ProviderError::AuthExpired | ProviderError::AuthRequired => ProviderError::Other(
-                    "YouTube Music does not take these cookies as signed in. Sign in to \
-                     music.youtube.com in your browser and export them again."
-                        .into(),
-                ),
+                ProviderError::AuthExpired | ProviderError::AuthRequired => {
+                    ProviderError::Other(match read_from {
+                        Some(browser) => format!(
+                            "YouTube Music does not take {name}'s cookies as signed in. Sign \
+                             in to music.youtube.com in {name} again, then try again.",
+                            name = browser.name()
+                        ),
+                        None => "YouTube Music does not take these cookies as signed in. Sign \
+                                 in to music.youtube.com in your browser and export them again."
+                            .into(),
+                    })
+                }
                 other => other,
             })?;
         *self.kept.lock().await = Kept::Settled;
@@ -406,6 +453,26 @@ impl Provider for YtMusicProvider {
             .clear(PROVIDER_ID)
             .await
             .map_err(|error| ProviderError::Other(format!("signed out, but {error}")))
+    }
+
+    /// The browsers yt-dlp could read that have been used on this
+    /// computer. Whether each one's folder of profiles is there is all
+    /// that is looked at.
+    async fn sign_in_browsers(&self) -> Vec<Browser> {
+        // With nowhere private to put what is read, none can be.
+        if self.cookie_dir.is_none() {
+            return Vec::new();
+        }
+        let Some((home, config)) = browser::user_dirs() else {
+            return Vec::new();
+        };
+        browser::installed(&home, &config)
+            .into_iter()
+            .map(|known| Browser {
+                id: known.id().to_owned(),
+                name: known.name().to_owned(),
+            })
+            .collect()
     }
 
     async fn home(&self) -> Result<Page> {
@@ -953,6 +1020,79 @@ mod tests {
         nowhere.playback(&track, &as_account).await.unwrap();
         assert_eq!(last(), None);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_browsers_cookies_sign_in_and_only_youtubes_are_kept() {
+        use browser::tests::{READS_A_SIGNED_IN_BROWSER, Scratch};
+
+        let _alone = requirements::ONE_AT_A_TIME.lock().await;
+        let scratch = Scratch::new("provider");
+        let secrets = Arc::new(MemorySecrets::new());
+        let catalog = Arc::new(StubCatalog::default());
+        let mut provider = YtMusicProvider::with_catalog(Arc::new(StubResolver), catalog.clone())
+            .with_secrets(secrets.clone())
+            .with_cookie_dir(scratch.private());
+        provider.browser_reader = scratch.yt_dlp(READS_A_SIGNED_IN_BROWSER);
+        let from = |id: &str| Credentials::Browser(id.to_owned());
+
+        // What is not one of the browsers never reaches a command line.
+        for id in ["netscape", "firefox:/etc", "--exec=rm", ""] {
+            assert!(provider.sign_in(from(id)).await.is_err(), "{id}");
+        }
+        assert_eq!(scratch.asked(), Vec::<String>::new(), "nothing was run");
+
+        let account = provider.sign_in(from("firefox")).await.unwrap();
+        assert_eq!(account, stub_account());
+        assert_eq!(
+            scratch.asked()[..3],
+            ["--ignore-config", "--cookies-from-browser", "firefox"]
+        );
+        // The service was offered YouTube's cookies and no others, and
+        // those are what is kept.
+        let offered = catalog.state().offered.clone();
+        assert_eq!(offered, ["SAPISID=good; SID=session"]);
+        let kept = secrets.load(PROVIDER_ID).await.unwrap().unwrap();
+        assert_eq!(kept, "SAPISID=good; SID=session");
+        assert_eq!(scratch.left_behind(), 0);
+        provider.sign_out().await.unwrap();
+
+        // A browser that is not signed in: said so, by name, and the
+        // service is asked nothing.
+        provider.browser_reader = scratch.yt_dlp(
+            "printf '# Netscape HTTP Cookie File\\n.youtube.com\\tTRUE\\t/\\tTRUE\\t0\\tPREF\\thunter2\\n' > \"$jar\"\n\
+             exit 2",
+        );
+        let error = provider.sign_in(from("vivaldi")).await.unwrap_err();
+        let said = error.to_string();
+        assert!(said.contains("Vivaldi is not signed in"), "{said}");
+        assert!(!said.contains("hunter2"));
+        assert_eq!(catalog.state().offered.len(), 1);
+        assert_eq!(secrets.load(PROVIDER_ID).await.unwrap(), None);
+        assert_eq!(scratch.left_behind(), 0);
+
+        // Cookies the service no longer takes: the browser is named.
+        provider.browser_reader = scratch.yt_dlp(
+            "printf '# Netscape HTTP Cookie File\\n.youtube.com\\tTRUE\\t/\\tTRUE\\t0\\tSAPISID\\tstale\\n' > \"$jar\"\n\
+             exit 2",
+        );
+        let error = provider.sign_in(from("firefox")).await.unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("does not take Firefox's cookies"),
+            "{error}"
+        );
+        assert_eq!(scratch.left_behind(), 0);
+
+        // With nowhere private to put what is read, nothing is run.
+        let mut nowhere =
+            YtMusicProvider::with_catalog(Arc::new(StubResolver), Arc::new(StubCatalog::default()));
+        nowhere.browser_reader = scratch.yt_dlp("exit 2");
+        let _ = std::fs::remove_file(scratch.0.join("asked"));
+        assert!(nowhere.sign_in(from("firefox")).await.is_err());
+        assert_eq!(scratch.asked(), Vec::<String>::new());
+        assert_eq!(nowhere.sign_in_browsers().await, Vec::new());
     }
 
     #[tokio::test]

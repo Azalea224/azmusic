@@ -13,7 +13,7 @@ use std::path::PathBuf;
 use std::pin::Pin;
 
 use azmusic_core::settings::legacy;
-use azmusic_core::{Command, DiscordState, Event, Settings, SettingsFile};
+use azmusic_core::{AudioQuality, Command, DiscordState, Event, Settings, SettingsFile};
 use azmusic_integrations::autostart;
 use cxx_qt::{CxxQtType, Threading};
 use cxx_qt_lib::{QList, QString, QStringList};
@@ -47,6 +47,9 @@ pub mod qobject {
         /// says why it failed. `loginNeedsHelper` says that this desktop
         /// is not one known to start applications at login by itself.
         ///
+        /// `audioQuality` is the quality audio is asked for at: `low`,
+        /// `normal` or `high`.
+        ///
         /// The `discord` properties are the Discord settings and how
         /// showing the song there stands: `discordState` is `unavailable`,
         /// `off`, `waiting`, `searching`, `connected` or `failed`, and
@@ -60,6 +63,7 @@ pub mod qobject {
         #[qproperty(bool, login_needs_helper, cxx_name = "loginNeedsHelper")]
         #[qproperty(bool, autoplay)]
         #[qproperty(bool, signed_in_streams, cxx_name = "signedInStreams")]
+        #[qproperty(QString, audio_quality, cxx_name = "audioQuality")]
         #[qproperty(bool, discord_enabled, cxx_name = "discordEnabled")]
         #[qproperty(bool, discord_link, cxx_name = "discordLink")]
         #[qproperty(bool, discord_hidden, cxx_name = "discordHidden")]
@@ -101,6 +105,12 @@ pub mod qobject {
         #[cxx_name = "chooseSignedInStreams"]
         fn choose_signed_in_streams(self: Pin<&mut Preferences>, on: bool);
 
+        /// The quality audio is asked for at, by the name `audioQuality`
+        /// gives it. A name that is none of them changes nothing.
+        #[qinvokable]
+        #[cxx_name = "chooseAudioQuality"]
+        fn choose_audio_quality(self: Pin<&mut Preferences>, name: &QString);
+
         /// Whether the song that plays is shown on the user's Discord
         /// profile.
         #[qinvokable]
@@ -137,6 +147,7 @@ pub struct PreferencesRust {
     login_needs_helper: bool,
     autoplay: bool,
     signed_in_streams: bool,
+    audio_quality: QString,
     discord_enabled: bool,
     discord_link: bool,
     discord_hidden: bool,
@@ -149,6 +160,30 @@ pub struct PreferencesRust {
     import_error: QString,
     /// Where the old application's settings would be.
     old_settings: Option<PathBuf>,
+}
+
+/// The qualities there are to choose from, each with the name QML knows
+/// it by.
+const QUALITIES: [(AudioQuality, &str); 3] = [
+    (AudioQuality::Low, "low"),
+    (AudioQuality::Normal, "normal"),
+    (AudioQuality::High, "high"),
+];
+
+/// The name QML uses for a quality.
+fn quality_name(quality: AudioQuality) -> &'static str {
+    QUALITIES
+        .iter()
+        .find(|(known, _)| *known == quality)
+        .map_or("normal", |(_, name)| name)
+}
+
+/// The quality QML means by a name.
+fn quality_named(name: &str) -> Option<AudioQuality> {
+    QUALITIES
+        .iter()
+        .find(|(_, known)| *known == name)
+        .map(|(quality, _)| *quality)
 }
 
 fn string_list(strings: &[String]) -> QStringList {
@@ -225,6 +260,8 @@ impl qobject::Preferences {
         self.as_mut().set_autoplay(settings.playback.autoplay);
         self.as_mut()
             .set_signed_in_streams(settings.playback.signed_in_streams);
+        self.as_mut()
+            .set_audio_quality(QString::from(quality_name(settings.playback.audio_quality)));
         self.as_mut().set_discord_enabled(settings.discord.enabled);
         self.as_mut()
             .set_discord_link(settings.discord.show_buttons);
@@ -295,6 +332,13 @@ impl qobject::Preferences {
     }
 
     /// See the bridge declaration.
+    pub fn choose_audio_quality(self: Pin<&mut Self>, name: &QString) {
+        if let (Some(context), Some(quality)) = (context::get(), quality_named(&name.to_string())) {
+            Self::send(context, Command::SetAudioQuality(quality));
+        }
+    }
+
+    /// See the bridge declaration.
     pub fn choose_discord_enabled(self: Pin<&mut Self>, on: bool) {
         if let Some(context) = context::get() {
             let mut discord = context.app.settings().discord;
@@ -358,5 +402,20 @@ impl qobject::Preferences {
                 }
             });
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_quality_has_a_name_qml_can_give_back() {
+        for quality in [AudioQuality::Low, AudioQuality::Normal, AudioQuality::High] {
+            assert_eq!(quality_named(quality_name(quality)), Some(quality));
+        }
+        assert_eq!(quality_name(AudioQuality::default()), "normal");
+        assert_eq!(quality_named("lossless"), None);
+        assert_eq!(quality_named(""), None);
     }
 }

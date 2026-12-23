@@ -69,11 +69,7 @@ impl YtDlpResolver {
     /// The arguments for one resolve call. Separate from running the program
     /// so it can be tested.
     fn args(&self, track: &TrackId, options: &ResolveOptions) -> Vec<String> {
-        let format = match options.quality {
-            AudioQuality::Low => "worstaudio/bestaudio/best",
-            AudioQuality::Normal => "bestaudio[abr<=160]/bestaudio/best",
-            AudioQuality::High => "bestaudio/best",
-        };
+        let format = format_for(options.quality);
         let mut args: Vec<String> = [
             "--dump-single-json",
             "--no-playlist",
@@ -100,6 +96,30 @@ impl YtDlpResolver {
 impl Default for YtDlpResolver {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+/// What yt-dlp is told to pick for a quality, as its `--format`: the
+/// wish first, then any audio there is, then anything with sound in it.
+/// A track whose streams do not include the wish still plays.
+///
+/// Which streams there are is YouTube's to say, by song, by listener and
+/// by how yt-dlp asked, and it changes. As far as is known: Opus at about
+/// 50, 70 and 130 to 160 kbit/s and AAC at 48 and 128 for everyone, and
+/// both at 256 for a paying member whose sign-in is sent with the
+/// request. So nothing here names a stream; it gives a ceiling in
+/// yt-dlp's own measure (`abr`, the average bitrate in kbit/s) and leaves
+/// the choice among what is under it to yt-dlp.
+fn format_for(quality: AudioQuality) -> &'static str {
+    match quality {
+        // The best of the small streams, not the smallest of all: under
+        // them the service has ones of some 30 kbit/s that its own web
+        // app never plays. Where none is this small, the smallest.
+        AudioQuality::Low => "bestaudio[abr<=64]/worstaudio/best",
+        // What everyone is given. The ceiling only matters for a paying
+        // member asked for as the account, who would otherwise get 256.
+        AudioQuality::Normal => "bestaudio[abr<=160]/bestaudio/best",
+        AudioQuality::High => "bestaudio/best",
     }
 }
 
@@ -151,6 +171,13 @@ impl StreamResolver for YtDlpResolver {
             return Err(error);
         }
         let resolved = parse_output(&output.stdout)?;
+        tracing::debug!(
+            %track,
+            wished = ?options.quality,
+            codec = resolved.stream.codec.as_deref().unwrap_or("unknown"),
+            kbps = resolved.stream.bitrate_kbps,
+            "yt-dlp found the stream"
+        );
         if let Some(wait) = time_until(resolved.available_at, SystemTime::now()) {
             tracing::debug!(
                 %track,
@@ -370,6 +397,57 @@ mod tests {
                 "https://music.youtube.com/watch?v=dQw4w9WgXcQ",
             ]
         );
+    }
+
+    #[test]
+    fn each_quality_is_a_wish_with_something_to_fall_back_on() {
+        let format = |quality| {
+            let options = ResolveOptions {
+                quality,
+                ..ResolveOptions::default()
+            };
+            let args = YtDlpResolver::new().args(&track(), &options);
+            let at = args
+                .iter()
+                .position(|arg| arg == "--format")
+                .expect("a format is always given");
+            assert_eq!(
+                args.iter().filter(|arg| *arg == "--format").count(),
+                1,
+                "{args:?}"
+            );
+            args[at + 1].clone()
+        };
+        assert_eq!(
+            format(AudioQuality::Low),
+            "bestaudio[abr<=64]/worstaudio/best"
+        );
+        assert_eq!(
+            format(AudioQuality::Normal),
+            "bestaudio[abr<=160]/bestaudio/best"
+        );
+        assert_eq!(format(AudioQuality::High), "bestaudio/best");
+        // What is asked for when nothing was chosen is Normal.
+        assert_eq!(
+            format(AudioQuality::default()),
+            format(AudioQuality::Normal)
+        );
+        for quality in [AudioQuality::Low, AudioQuality::Normal, AudioQuality::High] {
+            let format = format(quality);
+            let choices: Vec<&str> = format.split('/').collect();
+            // Whatever the wish, the last two choices take any audio and
+            // then any stream at all, with no condition on either.
+            assert_eq!(choices.last(), Some(&"best"), "{format}");
+            let audio = choices[choices.len() - 2];
+            assert!(audio == "bestaudio" || audio == "worstaudio", "{format}");
+            // And nothing in it is more than a format for yt-dlp to read.
+            assert!(
+                format
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || "[]<=/".contains(c)),
+                "{format}"
+            );
+        }
     }
 
     #[test]

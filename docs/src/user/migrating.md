@@ -18,8 +18,8 @@ offers to import it, under *Coming from the Electron app*. It keeps:
   unless you switched it off), the link button and hiding
 - which bundled plugins were enabled
 
-Importing replaces azmusic's settings apart from the volume, the speed
-and autoplay, which the old app did not have. Launch at login and the
+Importing replaces azmusic's settings apart from the volume, the speed,
+autoplay and the audio quality, which the old app did not have. Launch at login and the
 plugins are carried over now and take effect when those parts are built
 (see the roadmap). azmusic by itself shows nothing on Discord until you
 switch that on; importing is what keeps it on for you. Your song then

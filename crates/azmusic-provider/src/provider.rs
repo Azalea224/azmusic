@@ -56,6 +56,21 @@ pub enum Credentials {
     },
     /// An API token.
     Token(String),
+    /// A browser on this computer that is signed in to the service: the
+    /// [`Browser::id`] of one of [`Provider::sign_in_browsers`]. The
+    /// provider reads the service's cookies out of it by itself.
+    Browser(String),
+}
+
+/// A web browser on this computer that a provider can read its service's
+/// cookies out of, so that the user exports nothing by hand.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Browser {
+    /// What to give back as [`Credentials::Browser`]. A provider takes
+    /// only the ids it gave out itself, whatever it is handed.
+    pub id: String,
+    /// The browser's name, for showing.
+    pub name: String,
 }
 
 impl std::fmt::Debug for Credentials {
@@ -70,6 +85,8 @@ impl std::fmt::Debug for Credentials {
                 )
             }
             Self::Token(_) => f.write_str("Credentials::Token(<redacted>)"),
+            // Which browser is no secret; what is in it never gets here.
+            Self::Browser(id) => write!(f, "Credentials::Browser({id:?})"),
         }
     }
 }
@@ -161,6 +178,15 @@ pub trait Provider: Send + Sync {
     /// Forgets the stored credentials.
     async fn sign_out(&self) -> Result<()> {
         Err(ProviderError::Unsupported(Capability::Auth))
+    }
+
+    /// The browsers on this computer the provider could read a sign-in
+    /// out of ([`Credentials::Browser`]). Found out without opening any
+    /// browser's store and without asking the service anything, so it
+    /// can be asked whenever the sign-in window opens. None, unless the
+    /// provider says otherwise.
+    async fn sign_in_browsers(&self) -> Vec<Browser> {
+        Vec::new()
     }
 
     /// The home page.

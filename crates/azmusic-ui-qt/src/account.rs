@@ -43,6 +43,10 @@ pub mod qobject {
         ///
         /// `playlistNames` and `playlistIds` are the playlists in the
         /// library that a track could be added to, in the same order.
+        ///
+        /// `browserNames` and `browserIds` are the web browsers on this
+        /// computer that a sign-in could be read out of, in the same
+        /// order, as last looked for with `lookForBrowsers`.
         #[qobject]
         #[qml_element = "Account"]
         #[qml_singleton]
@@ -55,6 +59,8 @@ pub mod qobject {
         #[qproperty(bool, choosing)]
         #[qproperty(QStringList, playlist_names, cxx_name = "playlistNames")]
         #[qproperty(QStringList, playlist_ids, cxx_name = "playlistIds")]
+        #[qproperty(QStringList, browser_names, cxx_name = "browserNames")]
+        #[qproperty(QStringList, browser_ids, cxx_name = "browserIds")]
         type Account = super::AccountRust;
 
         /// Signs in with what the user gave: the path of a cookies file,
@@ -63,6 +69,21 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "signIn"]
         fn sign_in(self: Pin<&mut Account>, given: &QString);
+
+        /// Looks for the browsers a sign-in could be read out of, and
+        /// puts them in `browserNames` and `browserIds`. No browser's
+        /// store is opened for it.
+        #[qinvokable]
+        #[cxx_name = "lookForBrowsers"]
+        fn look_for_browsers(self: Pin<&mut Account>);
+
+        /// Signs in with the cookies the browser with this id, one of
+        /// `browserIds`, holds for the service. The service's provider
+        /// does the reading. `signedIn` follows when it worked; `error`
+        /// is set when it did not.
+        #[qinvokable]
+        #[cxx_name = "signInFromBrowser"]
+        fn sign_in_from_browser(self: Pin<&mut Account>, browser_id: &QString);
 
         /// Asks the desktop for a cookies file, with its own file
         /// chooser. `fileChosen` follows with the path if the user picks
@@ -135,6 +156,8 @@ pub struct AccountRust {
     choosing: bool,
     playlist_names: QStringList,
     playlist_ids: QStringList,
+    browser_names: QStringList,
+    browser_ids: QStringList,
 }
 
 /// The name QML uses for a sign-in state, and the account's name.
@@ -317,6 +340,58 @@ impl qobject::Account {
                     .map_err(|error| error.to_string()),
                 Err(error) => Err(error),
             };
+            let _ = qt_thread.queue(move |mut account| {
+                account.as_mut().set_busy(false);
+                match outcome {
+                    Ok(()) => account.as_mut().signed_in(),
+                    Err(error) => account.as_mut().set_error(QString::from(error)),
+                }
+            });
+        });
+    }
+
+    /// Looks for browsers to sign in from. See the bridge declaration.
+    pub fn look_for_browsers(self: Pin<&mut Self>) {
+        let Some(context) = context::get() else {
+            return;
+        };
+        let qt_thread = self.qt_thread();
+        context.runtime.spawn(async move {
+            let browsers = context.app.sign_in_browsers(&context.provider).await;
+            let (names, ids): (Vec<String>, Vec<String>) = browsers
+                .into_iter()
+                .map(|browser| (browser.name, browser.id))
+                .unzip();
+            let _ = qt_thread.queue(move |mut account| {
+                account.as_mut().set_browser_names(string_list(&names));
+                account.as_mut().set_browser_ids(string_list(&ids));
+            });
+        });
+    }
+
+    /// Signs in from a browser. See the bridge declaration.
+    pub fn sign_in_from_browser(mut self: Pin<&mut Self>, browser_id: &QString) {
+        let Some(context) = context::get() else {
+            return;
+        };
+        if self.busy {
+            return;
+        }
+        let browser = browser_id.to_string();
+        self.as_mut().set_busy(true);
+        self.as_mut().set_error(QString::default());
+        let qt_thread = self.qt_thread();
+        context.runtime.spawn(async move {
+            // Which browsers there are, and what is taken from one, is
+            // the provider's to know: it is only told which was picked.
+            let outcome = context
+                .app
+                .dispatch(Command::SignIn {
+                    provider: context.provider.clone(),
+                    credentials: Credentials::Browser(browser),
+                })
+                .await
+                .map_err(|error| error.to_string());
             let _ = qt_thread.queue(move |mut account| {
                 account.as_mut().set_busy(false);
                 match outcome {

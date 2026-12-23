@@ -138,6 +138,7 @@ and the compositor may only mark the window as wanting attention.
   your cookies to yt-dlp for each song. See
   [signing in](signing-in.md#fetching-audio-with-your-sign-in) for when
   you need it and what it involves.
+- **Audio quality**: low, normal or high. See [below](#audio-quality).
 - **Discord**: show the song you are listening to on your Discord
   profile. Off unless you switch it on; see [Discord](#discord).
 - **Plugins**: a switch for each, with what it asks to be allowed. The
@@ -223,6 +224,34 @@ port is not reached yet. Discord in a web browser offers neither.
 
 A second azmusic started beside the first (`--new-instance`) leaves
 Discord to the first.
+
+## Audio quality
+
+*Settings → Playback → Audio quality* is a wish, passed to yt-dlp for each
+song. YouTube Music decides which streams a song has and which of them a
+listener is given, so azmusic cannot promise a number:
+
+| Choice | What is asked for | What usually comes |
+|---|---|---|
+| **Low** | The best stream of at most 64 kbit/s | Opus at about 50 kbit/s. Saves data |
+| **Normal** | The best stream of at most 160 kbit/s | Opus at 130 to 160 kbit/s, or AAC at 128. What everyone is given |
+| **High** | The best stream there is | 256 kbit/s for a paying member whose sign-in is sent with the request; otherwise the same as Normal |
+
+- *High* is only better than *Normal* with a YouTube Music Premium
+  membership **and**
+  [Fetch audio with my sign-in](signing-in.md#fetching-audio-with-your-sign-in)
+  switched on. Signed out, or with that switch off, the service gives
+  nothing above Normal.
+- A song that has no stream of the size asked for plays at the nearest
+  there is, and always plays.
+- A change holds from the next song that is loaded. The song that is
+  playing carries on as it is; azmusic does not ask YouTube about it
+  again.
+- Normal is what azmusic asked for before there was a choice.
+
+> Built in December 2026. What yt-dlp is told was checked against made-up
+> lists of streams, and the rest against a stand-in for the service; which
+> streams the real service gives for each choice has not been looked at.
 
 ## Links
 

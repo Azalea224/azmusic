@@ -11,6 +11,7 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
+use azmusic_provider::AudioQuality;
 use serde::{Deserialize, Serialize};
 
 /// The slowest and fastest playback speed.
@@ -138,6 +139,9 @@ pub struct PlaybackSettings {
     /// Find streams as the signed-in account: the provider then hands the
     /// sign-in to its stream resolver. Off unless the user chose it.
     pub signed_in_streams: bool,
+    /// How good a stream to ask for. A wish the provider follows as far
+    /// as the service lets this listener.
+    pub audio_quality: AudioQuality,
 }
 
 impl Default for PlaybackSettings {
@@ -147,6 +151,7 @@ impl Default for PlaybackSettings {
             speed: 1.0,
             autoplay: true,
             signed_in_streams: false,
+            audio_quality: AudioQuality::Normal,
         }
     }
 }
@@ -408,6 +413,10 @@ pub mod legacy {
     /// Everything with an equivalent is kept. Custom CSS, custom JavaScript
     /// and third-party page plugins have no equivalent in a native app; they
     /// are listed in [`Import::notes`] rather than silently dropped.
+    ///
+    /// The audio quality is not among what is read: the Electron app kept
+    /// none. It showed the service's web app, whose own quality setting
+    /// lived in the page, out of reach of `settings.json`.
     pub fn import_electron(json: &str) -> Result<Import, serde_json::Error> {
         let old: Root = serde_json::from_str(json)?;
         let mut settings = Settings::default();
@@ -554,6 +563,19 @@ mod tests {
         let s = Settings::from_toml("[plugins]\nenabled = [\"sleep-timer\"]\n").expect("parses");
         assert_eq!(s.plugins.enabled, ["sleep-timer"]);
         assert!(s.plugins.declined_offers.is_empty());
+    }
+
+    #[test]
+    fn the_audio_quality_is_normal_until_chosen_and_is_kept_by_name() {
+        let s = Settings::from_toml("[playback]\nvolume = 0.5\n").expect("parses");
+        assert_eq!(s.playback.audio_quality, AudioQuality::Normal);
+        let mut s = Settings::default();
+        s.playback.audio_quality = AudioQuality::High;
+        let text = s.to_toml().expect("serialises");
+        assert!(text.contains("audio_quality = \"high\""), "{text}");
+        assert_eq!(Settings::from_toml(&text).expect("parses"), s);
+        let low = Settings::from_toml("[playback]\naudio_quality = \"low\"\n").expect("parses");
+        assert_eq!(low.playback.audio_quality, AudioQuality::Low);
     }
 
     #[test]
@@ -706,6 +728,11 @@ mod tests {
         expected.discord.enabled = true;
         assert_eq!(import.settings, expected);
         assert!(import.notes.is_empty());
+        // Whatever such a file says about the audio, none of it is a
+        // quality the old app knew: the default stays.
+        let odd =
+            import_electron(r#"{ "playback": { "audio_quality": "high" } }"#).expect("valid json");
+        assert_eq!(odd.settings.playback.audio_quality, AudioQuality::Normal);
 
         let on = import_electron(r#"{ "discord": { "enabled": true, "show_buttons": false } }"#)
             .expect("valid json");

@@ -20,9 +20,9 @@ use azmusic_model::{
 };
 
 use crate::{
-    Account, AuthState, Capabilities, Capability, Credentials, LibrarySection, LinkTarget,
-    Playback, Provider, ProviderError, Requirement, RequirementState, ResolveOptions, Result,
-    StreamDescriptor, StreamResolver,
+    Account, AudioQuality, AuthState, Browser, Capabilities, Capability, Credentials,
+    LibrarySection, LinkTarget, Playback, Provider, ProviderError, Requirement, RequirementState,
+    ResolveOptions, Result, StreamDescriptor, StreamResolver,
 };
 
 /// What the fake service knows about its one listener.
@@ -53,6 +53,9 @@ pub struct FakeProvider {
     /// When set, the provider reports this resolver's requirements as its
     /// own. It never plays through it.
     needs: Option<Needs>,
+    /// Every stream asked for, and the quality it was asked for at.
+    /// Shared by every copy of the provider.
+    asked: Arc<Mutex<Vec<(TrackId, AudioQuality)>>>,
 }
 
 /// A resolver asked only what it needs.
@@ -152,6 +155,7 @@ impl FakeProvider {
             listener: Arc::new(Mutex::new(listener)),
             stream_url: None,
             needs: None,
+            asked: Arc::default(),
         }
     }
 
@@ -164,6 +168,23 @@ impl FakeProvider {
     /// The credentials the fake service accepts.
     pub fn credentials() -> Credentials {
         Credentials::CookieHeader(Self::SIGN_IN.to_owned())
+    }
+
+    /// The id of a made-up browser that is signed in to the fake service:
+    /// signing in with it as [`Credentials::Browser`] works.
+    pub const BROWSER: &'static str = "demo";
+
+    /// The id of a made-up browser that is not signed in: signing in with
+    /// it fails, in the words a real one would.
+    pub const BROWSER_SIGNED_OUT: &'static str = "demo-signed-out";
+
+    /// The streams asked for so far, each with the quality it was asked
+    /// for at, in order.
+    pub fn asked(&self) -> Vec<(TrackId, AudioQuality)> {
+        self.asked
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
     }
 
     fn listener(&self) -> MutexGuard<'_, Listener> {
@@ -339,11 +360,45 @@ impl Provider for FakeProvider {
                     premium: Some(false),
                 })
             }
+            Credentials::Browser(id) if id == Self::BROWSER => {
+                self.listener().signed_in = true;
+                Ok(Account {
+                    name: Self::LISTENER.to_owned(),
+                    avatar_url: None,
+                    premium: Some(false),
+                })
+            }
+            Credentials::Browser(id) if id == Self::BROWSER_SIGNED_OUT => {
+                Err(ProviderError::Other(
+                    "Demo Browser (signed out) is not signed in to Fake Music. Sign in to it \
+                     there, then try again."
+                        .into(),
+                ))
+            }
+            Credentials::Browser(_) => Err(ProviderError::Other(
+                "Fake Music cannot read that browser".into(),
+            )),
             _ => Err(ProviderError::Other(format!(
                 "Fake Music is signed in to with the word {}",
                 Self::SIGN_IN
             ))),
         }
+    }
+
+    /// Two made-up browsers, whatever the computer has: one that is
+    /// signed in and one that is not, so both ends of reading a sign-in
+    /// out of a browser can be seen with no browser and no service.
+    async fn sign_in_browsers(&self) -> Vec<Browser> {
+        vec![
+            Browser {
+                id: Self::BROWSER.to_owned(),
+                name: "Demo Browser".to_owned(),
+            },
+            Browser {
+                id: Self::BROWSER_SIGNED_OUT.to_owned(),
+                name: "Demo Browser (signed out)".to_owned(),
+            },
+        ]
     }
 
     async fn sign_out(&self) -> Result<()> {
@@ -493,8 +548,12 @@ impl Provider for FakeProvider {
         Some(format!("https://fake.example/track/{}", track.raw()))
     }
 
-    async fn playback(&self, track: &TrackId, _: &ResolveOptions) -> Result<Playback> {
+    async fn playback(&self, track: &TrackId, options: &ResolveOptions) -> Result<Playback> {
         self.track(track).await?;
+        self.asked
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .push((track.clone(), options.quality));
         let url = match &self.stream_url {
             Some(url) => url.clone(),
             None => format!("fake://{}", track.raw()),
@@ -665,6 +724,11 @@ impl Provider for FakeProvider {
 ///    ([`Provider::requirements`]) can be shown to a user as it is: see
 ///    [`check_requirements`]. A provider that needs nothing says nothing,
 ///    which passes.
+/// 9. Every browser the provider offers to read a sign-in out of
+///    ([`Provider::sign_in_browsers`]) has a name to show and an id of
+///    its own, only a provider that can be signed in to offers any, and
+///    a browser it did not offer is refused, with nobody signed in as a
+///    result.
 ///
 /// Nobody must be signed in when this is called. [`check_account`] has the
 /// rules for a provider that can be signed in to.
@@ -800,6 +864,31 @@ pub async fn check_conformance(provider: &dyn Provider, known_track: &TrackId) {
     }
 
     check_requirements(&provider.requirements().await);
+
+    let browsers = provider.sign_in_browsers().await;
+    assert!(
+        browsers.is_empty() || caps.has(Capability::Auth),
+        "only a provider that can be signed in to offers browsers to sign in from"
+    );
+    for (index, browser) in browsers.iter().enumerate() {
+        assert!(
+            !browser.id.trim().is_empty() && !browser.name.trim().is_empty(),
+            "a browser has an id and a name: {browser:?}"
+        );
+        assert!(
+            browsers[..index].iter().all(|other| other.id != browser.id),
+            "two browsers share the id {}",
+            browser.id
+        );
+    }
+    if caps.has(Capability::Auth) {
+        let unknown = Credentials::Browser("a-browser-nobody-offered".to_owned());
+        assert!(
+            provider.sign_in(unknown).await.is_err(),
+            "a browser the provider did not offer is refused"
+        );
+        assert_eq!(provider.auth_state().await, AuthState::SignedOut);
+    }
 
     provider
         .playback(known_track, &ResolveOptions::default())
@@ -1128,6 +1217,49 @@ mod tests {
         let copy = provider.clone();
         provider.sign_in(FakeProvider::credentials()).await.unwrap();
         assert!(matches!(copy.auth_state().await, AuthState::SignedIn(_)));
+    }
+
+    #[tokio::test]
+    async fn a_made_up_browser_signs_in_and_another_says_why_not() {
+        let provider = FakeProvider::new();
+        let browsers = provider.sign_in_browsers().await;
+        let ids: Vec<&str> = browsers.iter().map(|browser| browser.id.as_str()).collect();
+        assert_eq!(
+            ids,
+            [FakeProvider::BROWSER, FakeProvider::BROWSER_SIGNED_OUT]
+        );
+
+        let signed_out = Credentials::Browser(FakeProvider::BROWSER_SIGNED_OUT.to_owned());
+        let error = provider.sign_in(signed_out).await.unwrap_err();
+        assert!(error.to_string().contains("not signed in"), "{error}");
+        assert_eq!(provider.auth_state().await, AuthState::SignedOut);
+
+        let signed_in = Credentials::Browser(FakeProvider::BROWSER.to_owned());
+        let account = provider.sign_in(signed_in).await.unwrap();
+        assert_eq!(account.name, FakeProvider::LISTENER);
+    }
+
+    #[tokio::test]
+    async fn the_quality_each_stream_was_asked_for_at_is_kept() {
+        let provider = FakeProvider::new();
+        let track = provider.tracks()[0].id.clone();
+        let high = ResolveOptions {
+            quality: AudioQuality::High,
+            ..ResolveOptions::default()
+        };
+        provider
+            .playback(&track, &ResolveOptions::default())
+            .await
+            .unwrap();
+        // A copy is the same service, and keeps the same record.
+        provider.clone().playback(&track, &high).await.unwrap();
+        assert_eq!(
+            provider.asked(),
+            [
+                (track.clone(), AudioQuality::Normal),
+                (track, AudioQuality::High)
+            ]
+        );
     }
 
     #[tokio::test]
