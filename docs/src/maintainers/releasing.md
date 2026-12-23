@@ -24,8 +24,11 @@ request and check the result.
   of azmusic, also after azmusic 1.0: a plugin built for API `0.1` does
   not load on a host that speaks `0.2`, and is built again
   ([decision record 5](../adr/0005-plugins.md)).
-- All crates in the workspace share one version. The plugins in
-  `plugins/` have versions of their own.
+- All crates in the workspace share one version, but for
+  `azmusic-plugin-api` and `azmusic-plugin-sdk`, which follow the plugin
+  API's: they end up inside plugins, and the plugins' own lock file
+  records their version. The plugins in `plugins/` have versions of
+  their own too.
 
 ## Steps
 

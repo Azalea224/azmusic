@@ -1,7 +1,11 @@
 [package]
 name = "azmusic-plugin-sdk"
 description = "Guest-side helpers for writing azmusic plugins in Rust"
-version.workspace = true
+# Not the workspace's version: this crate ends up inside every plugin, and
+# the plugins keep a lock file of their own (`plugins/Cargo.lock`), which a
+# release of azmusic must not have to touch. It follows the plugin API
+# instead (`API_VERSION` in azmusic-plugin-api).
+version = "0.1.0"
 edition.workspace = true
 # Not the workspace's GPL: this crate's code ends up inside every plugin, and
 # a plugin may be under any licence. See LICENSE-PLUGINS.md.
