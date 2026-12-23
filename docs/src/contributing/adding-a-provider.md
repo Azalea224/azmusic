@@ -55,6 +55,13 @@ nothing else.
    typed one must name the search to run and have something to show, and
    nothing typed must offer nothing.
 
+   With `Capability::Moods` it also checks that `moods` lists at least one
+   mood or genre and nothing else, each an `Item::Category` with a name
+   and an id of your own, and that `category` opens the first of them.
+   A category's id is yours to choose, and it comes back to you from the
+   interface: check it as you would anything from outside before it goes
+   into a request. Its colour is decoration, and may be left out.
+
    A provider with accounts also runs `check_account`, with credentials
    your test configuration accepts:
 

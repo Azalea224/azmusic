@@ -14,9 +14,9 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use azmusic_model::{
-    Album, AlbumId, AlbumRef, Artist, ArtistId, ArtistRef, Artwork, Item, LikeStatus, Page,
-    Playlist, PlaylistId, ProviderId, SearchFilter, SearchQuery, SearchResults, SearchSuggestion,
-    Shelf, Track, TrackId,
+    Album, AlbumId, AlbumRef, Artist, ArtistId, ArtistRef, Artwork, Category, CategoryId, Item,
+    LikeStatus, Page, Playlist, PlaylistId, ProviderId, SearchFilter, SearchQuery, SearchResults,
+    SearchSuggestion, Shelf, Track, TrackId,
 };
 
 use crate::{
@@ -67,6 +67,37 @@ impl std::fmt::Debug for Needs {
         f.debug_tuple("Needs").field(&self.0.name()).finish()
     }
 }
+
+/// The fake service's moods and genres: an id, a name, the colour it is
+/// marked with, and whether it is a mood rather than a genre. One has no
+/// colour, one a colour near black and one near white, as a real service's
+/// can be, and one a name too long for its button.
+const CATEGORIES: [(&str, &str, Option<u32>, bool); 14] = [
+    ("chill", "Chill", Some(0xA4C5FF), true),
+    ("commute", "Commute", Some(0xFFC200), true),
+    ("focus", "Focus", Some(0xF2F2F2), true),
+    ("late", "Late at night", Some(0x181818), true),
+    ("rain", "Rainy days", Some(0x337DFF), true),
+    ("wake", "Waking up", Some(0xFFE780), true),
+    ("ambient", "Ambient", Some(0x7B3EDB), false),
+    ("field", "Field recordings and found sound", None, false),
+    ("folk", "Folk & acoustic", Some(0x00A513), false),
+    ("jazz", "Jazz", Some(0xE24B00), false),
+    ("radio", "Radio drama", Some(0xCCCCCC), false),
+    ("shoegaze", "Shoegaze", Some(0xFF6E9C), false),
+    ("synth", "Synth", Some(0x00BFA5), false),
+    ("tape", "Tape loops", Some(0x606060), false),
+];
+
+/// What the playlists under a mood or genre are called, after its name,
+/// and the shelf each is on.
+const CATEGORY_PLAYLISTS: [(&str, bool); 5] = [
+    ("essentials", true),
+    ("deep cuts", true),
+    ("for beginners", true),
+    ("this week", false),
+    ("from the archive", false),
+];
 
 impl FakeProvider {
     /// A provider with the id `fake` and a fixed demo catalogue.
@@ -241,6 +272,37 @@ impl FakeProvider {
         (playlist, self.rated(tracks))
     }
 
+    /// The playlist in place `place` under the mood or genre in place
+    /// `category`: its tracks are the first five of the catalogue, begun
+    /// somewhere else for each.
+    fn category_playlist(&self, category: usize, place: usize) -> Option<(Playlist, Vec<Track>)> {
+        let (raw, name, ..) = CATEGORIES.get(category)?;
+        let (suffix, _) = CATEGORY_PLAYLISTS.get(place)?;
+        let tracks: Vec<Track> = self.tracks[..5]
+            .iter()
+            .cycle()
+            .skip(category + place)
+            .take(4)
+            .cloned()
+            .collect();
+        let playlist = Playlist {
+            id: PlaylistId::new(self.id.clone(), format!("mood-{raw}-{place}")).ok()?,
+            title: format!("{name}: {suffix}"),
+            owner: Some("Fake Music".to_owned()),
+            track_count: u32::try_from(tracks.len()).ok(),
+            artwork: Artwork::default(),
+            editable: false,
+        };
+        Some((playlist, self.rated(tracks)))
+    }
+
+    /// The playlist under a mood or genre that has this id, if it is one.
+    fn category_playlist_named(&self, id: &PlaylistId) -> Option<(Playlist, Vec<Track>)> {
+        let (raw, place) = id.raw().strip_prefix("mood-")?.rsplit_once('-')?;
+        let category = CATEGORIES.iter().position(|(known, ..)| *known == raw)?;
+        self.category_playlist(category, place.parse().ok()?)
+    }
+
     /// The tracks on an album, in the catalogue's order.
     fn tracks_on(&self, album: &AlbumId) -> Vec<Track> {
         self.tracks
@@ -332,6 +394,7 @@ impl Provider for FakeProvider {
             .with(Capability::Auth)
             .with(Capability::Home)
             .with(Capability::Explore)
+            .with(Capability::Moods)
             .with(Capability::Search)
             .with(Capability::SearchSuggestions)
             .with(Capability::Catalog)
@@ -452,6 +515,51 @@ impl Provider for FakeProvider {
                         .map(Item::Track)
                         .collect(),
                 },
+            ],
+        })
+    }
+
+    async fn moods(&self) -> Result<Page> {
+        let group = |title: &str, moods: bool| Shelf {
+            title: title.into(),
+            items: CATEGORIES
+                .iter()
+                .filter(|(.., mood)| *mood == moods)
+                .filter_map(|(raw, name, color, _)| {
+                    Some(Item::Category(Category {
+                        id: CategoryId::new(self.id.clone(), *raw).ok()?,
+                        title: (*name).to_owned(),
+                        color: *color,
+                    }))
+                })
+                .collect(),
+        };
+        Ok(Page {
+            title: "Moods & genres".into(),
+            shelves: vec![group("Moods & moments", true), group("Genres", false)],
+        })
+    }
+
+    async fn category(&self, id: &CategoryId) -> Result<Page> {
+        let found = CATEGORIES
+            .iter()
+            .position(|(raw, ..)| *raw == id.raw())
+            .filter(|_| id.provider() == &self.id)
+            .ok_or_else(|| ProviderError::NotFound(id.to_string()))?;
+        let name = CATEGORIES[found].1;
+        let shelf = |title: String, first: bool| Shelf {
+            title,
+            items: (0..CATEGORY_PLAYLISTS.len())
+                .filter(|place| CATEGORY_PLAYLISTS[*place].1 == first)
+                .filter_map(|place| self.category_playlist(found, place))
+                .map(|(playlist, _)| Item::Playlist(playlist))
+                .collect(),
+        };
+        Ok(Page {
+            title: name.to_owned(),
+            shelves: vec![
+                shelf(format!("{name} playlists"), true),
+                shelf("New this week".to_owned(), false),
             ],
         })
     }
@@ -714,6 +822,11 @@ impl Provider for FakeProvider {
         if id == &self.mix.id {
             return Ok(self.mix_now());
         }
+        if id.provider() == &self.id
+            && let Some(found) = self.category_playlist_named(id)
+        {
+            return Ok(found);
+        }
         if id != &self.playlist.id {
             return Err(ProviderError::NotFound(id.to_string()));
         }
@@ -776,6 +889,11 @@ impl Provider for FakeProvider {
 /// 10. Search suggestions that are advertised answer a partly typed search,
 ///     each with a search to run and something to show for it, and offer
 ///     nothing for a search that is only spaces.
+/// 11. With moods and genres advertised, the list of them opens and holds
+///     at least one, and nothing else; each has a name and the provider's
+///     own id. The first one opens to a page with a title that holds only
+///     the provider's own ids, and with the catalogue advertised a playlist
+///     on that page opens. One with another provider's id is `NotFound`.
 ///
 /// Nobody must be signed in when this is called. [`check_account`] has the
 /// rules for a provider that can be signed in to.
@@ -884,6 +1002,8 @@ pub async fn check_conformance(provider: &dyn Provider, known_track: &TrackId) {
             assert_unsupported(page, capability);
         }
     }
+
+    check_moods(provider).await;
 
     if caps.has(Capability::Auth) {
         assert_eq!(
@@ -1043,8 +1163,86 @@ fn assert_own(id: &ProviderId, items: &[Item], what: &str) {
             Item::Album(album) => album.id.provider(),
             Item::Artist(artist) => artist.id.provider(),
             Item::Playlist(playlist) => playlist.id.provider(),
+            Item::Category(category) => category.id.provider(),
         };
         assert_eq!(provider, id, "{what} holds a foreign id");
+    }
+}
+
+/// Rule 9 of [`check_conformance`]: the moods and genres.
+async fn check_moods(provider: &dyn Provider) {
+    let id = provider.id().clone();
+    let caps = provider.capabilities();
+    let anything = CategoryId::new(id.clone(), "anything").expect("static id is valid");
+    if !caps.has(Capability::Moods) {
+        assert_unsupported(provider.moods().await, Capability::Moods);
+        assert_unsupported(provider.category(&anything).await, Capability::Moods);
+        return;
+    }
+    let list = provider
+        .moods()
+        .await
+        .expect("moods and genres are advertised, so the list must open");
+    let mut categories = Vec::new();
+    for shelf in &list.shelves {
+        assert_own(&id, &shelf.items, "the moods and genres");
+        for item in &shelf.items {
+            let Item::Category(category) = item else {
+                panic!("the moods and genres hold something that is not one: {item:?}");
+            };
+            assert!(
+                !category.title.trim().is_empty(),
+                "the mood or genre {} has no name",
+                category.id
+            );
+            assert!(
+                category.color.is_none_or(|color| color <= 0xFFFFFF),
+                "the colour of {} is not 0xRRGGBB",
+                category.id
+            );
+            categories.push(category);
+        }
+    }
+    let first = categories
+        .first()
+        .expect("moods and genres are advertised, so there must be one");
+    let page = provider
+        .category(&first.id)
+        .await
+        .expect("a mood or genre that is listed opens");
+    assert!(
+        !page.title.trim().is_empty(),
+        "the page of a mood or genre has no title"
+    );
+    for shelf in &page.shelves {
+        assert_own(&id, &shelf.items, "the page of a mood or genre");
+    }
+    let playlist = page
+        .shelves
+        .iter()
+        .flat_map(|shelf| &shelf.items)
+        .find_map(|item| match item {
+            Item::Playlist(playlist) => Some(&playlist.id),
+            _ => None,
+        });
+    if let Some(wanted) = playlist
+        && caps.has(Capability::Catalog)
+    {
+        let (playlist, _) = provider
+            .playlist(wanted)
+            .await
+            .expect("a playlist under a mood or genre opens");
+        assert_eq!(&playlist.id, wanted, "a different playlist came back");
+    }
+
+    let foreign = CategoryId::new(
+        ProviderId::new("someone-else").expect("static id is valid"),
+        first.id.raw(),
+    )
+    .expect("static id is valid");
+    match provider.category(&foreign).await {
+        Err(ProviderError::NotFound(_)) => {}
+        other => panic!("a foreign mood or genre must be NotFound, got {other:?}"),
     }
 }
 
@@ -1211,6 +1409,7 @@ async fn check_catalog(provider: &dyn Provider) {
                 Item::Album(album) => album.id.provider(),
                 Item::Artist(artist) => artist.id.provider(),
                 Item::Playlist(playlist) => playlist.id.provider(),
+                Item::Category(category) => category.id.provider(),
             };
             assert_eq!(provider, &id, "{what} holds a foreign id");
         }
@@ -1282,6 +1481,44 @@ mod tests {
         let known = provider.tracks()[0].id.clone();
         check_conformance(&provider, &known).await;
         check_account(&provider, FakeProvider::credentials(), &known).await;
+    }
+
+    #[tokio::test]
+    async fn every_mood_and_genre_leads_to_playlists_that_open() {
+        let provider = FakeProvider::new();
+        let list = provider.moods().await.unwrap();
+        let titles: Vec<_> = list.shelves.iter().map(|s| s.title.as_str()).collect();
+        assert_eq!(titles, ["Moods & moments", "Genres"]);
+        let mut seen = 0;
+        for item in list.shelves.iter().flat_map(|shelf| &shelf.items) {
+            let Item::Category(category) = item else {
+                panic!("a mood or a genre");
+            };
+            let page = provider.category(&category.id).await.unwrap();
+            assert_eq!(page.title, category.title);
+            assert_eq!(page.shelves.len(), 2);
+            for item in page.shelves.iter().flat_map(|shelf| &shelf.items) {
+                let Item::Playlist(listed) = item else {
+                    panic!("a playlist");
+                };
+                let (playlist, tracks) = provider.playlist(&listed.id).await.unwrap();
+                assert_eq!(&playlist, listed);
+                assert_eq!(tracks.len(), 4);
+                seen += 1;
+            }
+        }
+        assert_eq!(seen, CATEGORIES.len() * CATEGORY_PLAYLISTS.len());
+
+        let unknown = CategoryId::new(provider.id().clone(), "polka").unwrap();
+        assert!(matches!(
+            provider.category(&unknown).await,
+            Err(ProviderError::NotFound(_))
+        ));
+        let unknown = PlaylistId::new(provider.id().clone(), "mood-chill-9").unwrap();
+        assert!(matches!(
+            provider.playlist(&unknown).await,
+            Err(ProviderError::NotFound(_))
+        ));
     }
 
     #[tokio::test]

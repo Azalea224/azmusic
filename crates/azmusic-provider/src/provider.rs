@@ -5,8 +5,8 @@
 
 use async_trait::async_trait;
 use azmusic_model::{
-    Album, AlbumId, Artist, ArtistId, Item, LikeStatus, Lyrics, Page, Playlist, PlaylistId,
-    ProviderId, SearchQuery, SearchResults, SearchSuggestion, Track, TrackId,
+    Album, AlbumId, Artist, ArtistId, CategoryId, Item, LikeStatus, Lyrics, Page, Playlist,
+    PlaylistId, ProviderId, SearchQuery, SearchResults, SearchSuggestion, Track, TrackId,
 };
 use serde::{Deserialize, Serialize};
 
@@ -198,6 +198,18 @@ pub trait Provider: Send + Sync {
     /// every listener.
     async fn explore(&self) -> Result<Page> {
         Err(ProviderError::Unsupported(Capability::Explore))
+    }
+
+    /// The moods and genres the service sorts playlists under, in the
+    /// groups it shows them in: a page whose shelves hold nothing but
+    /// [`Item::Category`], each of which [`Self::category`] opens.
+    async fn moods(&self) -> Result<Page> {
+        Err(ProviderError::Unsupported(Capability::Moods))
+    }
+
+    /// One mood or genre: its name for a title, and shelves of playlists.
+    async fn category(&self, _id: &CategoryId) -> Result<Page> {
+        Err(ProviderError::Unsupported(Capability::Moods))
     }
 
     /// Searches the catalogue.

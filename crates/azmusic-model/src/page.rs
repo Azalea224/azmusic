@@ -5,7 +5,20 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Album, Artist, Playlist, Track};
+use crate::{Album, Artist, CategoryId, Playlist, Track};
+
+/// A mood or a genre: a heading the service sorts playlists under, which
+/// opens a page of them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Category {
+    /// Identifier.
+    pub id: CategoryId,
+    /// Name, such as "Chill" or "Jazz".
+    pub title: String,
+    /// The colour the service marks it with, as `0xRRGGBB`, when it has
+    /// one. It is decoration only: nothing depends on it.
+    pub color: Option<u32>,
+}
 
 /// Anything that can appear in a shelf or a search result.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -19,6 +32,8 @@ pub enum Item {
     Artist(Artist),
     /// A playlist.
     Playlist(Playlist),
+    /// A mood or a genre.
+    Category(Category),
 }
 
 /// A titled row of items, such as "Quick picks" on a home page.
