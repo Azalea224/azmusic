@@ -120,8 +120,8 @@ tab.
 - **Home and explore.** The sidebar opens the service's suggestions and its
   new releases, shown as lists under the service's own headings; azmusic
   starts on Home. Checked signed out against live YouTube Music. The
-  service's rows of tiles are lists here, not carousels, and its "moods and
-  genres" buttons are left out.
+  service's rows of tiles are lists here, not carousels. Explore's
+  "Moods & genres" button opens the full list of them (milestone 7).
 - **Search for everything.** A search returns songs, albums, artists and
   playlists together, the service's top result first, and can be narrowed
   to one kind.
@@ -148,13 +148,12 @@ tab.
   long to appear there; nothing is done about that yet.
 - **Playlist editing.** Add to playlist in a song's menu, and Remove from
   playlist on a playlist of the user's own.
-- **Not built**, and all of it now part of milestone 7: reading the
-  cookies straight from a browser; creating, renaming and deleting
-  playlists; disliking; telling the service what was played, so its
-  history and suggestions follow; choosing the audio quality, Premium's
-  higher one included; suggestions as a search is typed; the service's
-  own lyrics; comments; the "moods and genres" pages, podcasts and
-  uploads.
+- **Built since, in milestone 7**, and listed there with what has and
+  has not been tried: reading the cookies straight from a browser;
+  creating, renaming and deleting playlists; disliking; telling the
+  service what was played; choosing the audio quality; suggestions as a
+  search is typed; the service's own lyrics; comments; moods and genres,
+  podcasts and uploads.
 - **Fetching audio as the account.** A switch in the settings, off by
   default, gives the sign-in to yt-dlp for each song: for what only
   Premium members may hear, and for when YouTube asks an address for
@@ -188,8 +187,11 @@ catalogue and no audio device.
   count; it was not left to run out. The lyrics plugin was seen to ask
   LRCLIB (for a made-up song, and be told there are none) and its
   reading of synced lyrics is covered by tests; **real lyrics following
-  a real song have not been seen.** LRCLIB is its only source; NetEase,
-  which the Electron app's plugin also asked, is not built.
+  a real song have not been seen** in milestone 5. Since milestone 7
+  it asks NetEase Cloud Music first, LRCLIB second and the music service
+  last, and real lyrics were seen following the clock of one real song
+  from NetEase in a headless `--demo` window (2026-12-23), with a silent
+  file standing in for the audio.
 - **The plugin guide** walks from nothing to the example plugin, whose
   code it includes from `plugins/example`. It was followed in a scratch
   folder exactly as written, with the SDK taken from the published
@@ -283,13 +285,66 @@ it, and what that found:
 | 🟨 | **4. Theming and settings** | User themes with live reload; a *System* theme that follows the desktop's Qt colours as they change; a *Portal* theme; a set of built-in themes; KDE accent; font size; the full settings window; import of Electron settings. See [theming in milestone 4](#theming-in-milestone-4) | A theme file edited on disk restyles the running app, and so does a change to the desktop's colours |
 | 🟨 | **5. Plugins** | The plugin host and permissions, interface contributions, first-party lyrics overlay and sleep timer; built-in playback speed, fine volume, gapless playback and mini player | The example plugin can be built from the plugin guide alone |
 | ⬜ | **6. Rehearsal release** | `v0.2.0` cut through the release automation for x86_64 and aarch64, to find what is wrong with it while nobody depends on it; the plugin licence permission where the licence is stated; this roadmap and the parity checklist agreeing on what was tried | A published AppImage starts and plays on a second distribution, and `gh attestation verify` passes on it |
-| ⬜ | **7. Web app parity** | What the web app does and azmusic does not yet: disliking; creating, renaming and deleting playlists; search suggestions; telling the service what was played; the service's own lyrics; comments; moods and genres, podcasts and uploads; a choice of audio quality; reading the cookies straight from a browser; NetEase as the lyrics plugin's first source | Each has a row in the parity checklist that was tried by hand while signed in, and each signed-in page it reads has a recorded reply among the fixtures |
+| 🟨 | **7. Web app parity** | What the web app does and azmusic does not yet: disliking; creating, renaming and deleting playlists; search suggestions; telling the service what was played; the service's own lyrics; comments; moods and genres, podcasts and uploads; a choice of audio quality; reading the cookies straight from a browser; NetEase as the lyrics plugin's first source | Each has a row in the parity checklist that was tried by hand while signed in, and each signed-in page it reads has a recorded reply among the fixtures |
 | 🟨 | **8. Daily use** | Reordering the queue by dragging; shortcuts in the window; every control reachable from the keyboard; saying at start-up what is missing when yt-dlp or its JavaScript runtime is not there or is too old; a log and diagnostics page; an offer to switch on the plugins that ship with azmusic | Search, the lists and the transport can be worked without a mouse, and a machine without yt-dlp is told what to install |
 | 🟨 | **9. Integrations** | Discord Rich Presence over the local socket, published as azmusic and off until switched on; launch at login; a second launch raising the window on desktops that ask for an activation token | Discord's own client and Vesktop show the song and clear it on quit; azmusic is running again after logging out and in; a second launch raises the window on Plasma |
 | ⬜ | **10. Release** | Releases signed, and an updater that checks the signature; an AppImage built for the oldest distribution it is meant to run on, for x86_64 and aarch64; the Arch `PKGBUILD`; complete docs | Every row of the parity checklist is ticked on the release candidate's AppImage, and a `0.x` AppImage updates itself to **1.0.0** |
 
-**Where milestone 8 stands** (23 December 2026): built but for one part,
-and tried only in headless windows, in the demo.
+**Where milestone 7 stands** (24 December 2026): every part is built,
+and **neither exit check is met**. Nothing signed-in in it has met the
+service, no signed-in reply is recorded among the fixtures, and none of
+it has been tried by hand. What was read from the service was read from
+signed-out recordings made on 23 December; the rest was written from what
+the web app is known to send.
+
+- **Search suggestions.** The searches the service offers are listed
+  under the search field a fifth of a second after typing pauses, with
+  Down, Up, Enter and Escape. A search itself is now made on Enter or by
+  picking a suggestion, as in the web app, not at every pause. Read from
+  a signed-out recording; tried in the demo. The songs and artists the
+  web app lists under its suggestions are not shown.
+- **Moods and genres.** A button on Explore opens the service's moods and
+  genres as a grid of buttons in its two groups, each marked with its
+  colour; one opens its shelves of playlists. Read from signed-out
+  recordings. Headings inside a mood that lead to narrower ones do not
+  open.
+- **Where lyrics come from.** The service's own lyrics are read
+  (`Provider::lyrics`, `App::lyrics`) and offered to plugins behind a new
+  `service_lyrics` permission, only for the song that is loaded. Lyrics
+  Overlay asks NetEase, then LRCLIB, then the service, and says where the
+  lyrics came from. Seven requests went to `music.163.com` by hand while
+  it was built, and one real song's lyrics were seen in the window; the
+  YouTube Music lyrics pages are read from recordings only. Translations
+  and romanisations are not shown.
+- **Audio quality.** Low, normal or high under Playback: a wish given to
+  yt-dlp, with something to fall back on. High is above normal only for a
+  paying member with "Fetch audio with my sign-in" on. Holds from the
+  next song loaded. Tried against made-up format tables, not the service.
+- **Signing in from a browser.** The sign-in dialog lists the browsers
+  yt-dlp can read, and yt-dlp does the reading, with no address and so no
+  request. Tried against a made-up Firefox profile in a scratch home
+  directory; never against a real browser or a real keyring.
+- **Disliking, playlists and history.** A dislike beside every like;
+  making, renaming and deleting playlists, with a confirmation before a
+  deletion; and a switch, on by default, that tells the service what was
+  played so the account's history and suggestions follow. Tested against
+  the fake provider and hand-built replies only.
+- **Comments, podcasts and uploads.** A song's comments, read only and
+  twenty at a time, from a button in the player bar, fetched when asked
+  for. Podcasts: search for shows and episodes, a show's page, the saved
+  shows; an episode plays and queues as a song. The listener's uploaded
+  songs, as a part of the library. Comments, both podcast searches and a
+  show's page are read from signed-out recordings; the rest of a long
+  show, the saved podcasts and the uploads were written without a reply
+  to read.
+- **For the owner to decide**: whether telling the service what was
+  played should be on by default (it is, as in the web app, and an
+  update will start it for a signed-in user without asking); whether
+  searching as one types should come back beside the suggestions; and
+  whether writing comments is part of 1.0.
+
+**Where milestone 8 stands** (24 December 2026): built, and tried only in
+headless windows, in the demo.
 
 - **Saying what is missing.** azmusic looks at start-up, and when asked,
   for yt-dlp and for the JavaScript runtime yt-dlp would use (it asks
@@ -312,9 +367,16 @@ and tried only in headless windows, in the demo.
   click. It can be turned down for good. The settings list the plugins
   that come with azmusic first. Not yet tried with a song a lyrics
   source has lyrics for.
-- **Not merged yet:** reordering the queue by dragging, the window's
-  shortcuts and reaching every control from the keyboard, which the
-  exit check "worked without a mouse" waits for.
+- **The queue by dragging, and the keyboard.** A song is dragged to
+  another place in the queue, with a line where it will land and the
+  edges scrolling; Alt+Up, Alt+Down and Delete do the same from the
+  keyboard. The window has shortcuts for playing, getting about and the
+  window itself, listed at the end of the settings. Every control is
+  reached with Tab and shows a ring; a list is one stop and takes the
+  arrows. The exit check "search, the lists and the transport can be
+  worked without a mouse" was met with keys alone in a headless window
+  under Xvfb (2026-12-23); it has not been tried on Wayland, with a real
+  window manager or with a screen reader.
 
 **Where milestone 9 stands** (23 December 2026): built, and none of its
 three exit checks met, because each needs a real desktop.
@@ -346,9 +408,10 @@ three exit checks met, because each needs a real desktop.
   of the release automation has run; the features follow, then the
   integrations.
 - *Lyrics*: the lyrics plugin asks NetEase first and LRCLIB second, as the
-  Electron app's did. Which NetEase address it is to trust is **still
-  open**: the Electron app used somebody's own deployment of an
-  unofficial interface.
+  Electron app's did, and then the service's own lyrics. NetEase is asked
+  at `music.163.com` itself, through two addresses of its web player that
+  answer without signing; it publishes no interface for others, so this
+  can stop working without notice, and the plugin then goes on to LRCLIB.
 - *Plugins that ship with azmusic* stay off until switched on, and the
   settings and the empty lyrics layer offer them with one click.
 - *Discord*: off on a fresh install, and kept as it was for someone who

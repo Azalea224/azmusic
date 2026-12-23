@@ -48,6 +48,47 @@ From the first tagged release this file is generated from commit messages by
   that is moved.
 - A second launch from a launcher brings the running window to the front
   under Wayland: the activation token is passed on.
+- Dragging a song to another place in the queue, and Alt+Up, Alt+Down and
+  Delete for the same from the keyboard.
+- Keyboard shortcuts in the window: play and pause, next and previous,
+  seeking, volume, search, the sidebar's pages, settings, back, reload,
+  the mini player and quit. They are listed at the end of the settings
+  and in the user guide.
+- Every control can be reached with Tab and worked from the keyboard,
+  with a ring round whatever has it. Lists take the arrows, Home, End,
+  Page Up, Page Down, Enter, and Menu or Shift+F10 for a row's menu.
+- Search suggestions: the searches YouTube Music offers are listed under
+  the search field as you type, with Down, Up, Enter and Escape to move
+  through them, pick one or put the list away.
+- Moods and genres: a button on Explore opens the service's moods and
+  genres as a grid, and each opens its playlists.
+- Lyrics Overlay asks NetEase Cloud Music first, then LRCLIB, then the
+  music service's own lyrics, and says under the lyrics where they came
+  from. The service's lyrics have no times and are shown as plain text.
+- Plugins can read the music service's lyrics for the song that is
+  loaded, behind a new `service_lyrics` permission.
+- A choice of audio quality in the settings (low, normal, high). High
+  needs a paid membership and "Fetch audio with my sign-in".
+- Signing in by reading the cookies from a browser on the computer,
+  beside the cookies file and pasting.
+- A dislike button beside the like one, in the player bar, on song rows
+  and in a song's menu.
+- Making, renaming and deleting playlists: *New playlist* in the library
+  and at the top of *Add to playlist...*, *Rename* and *Delete* on a
+  playlist you made.
+- *Add what I play to my YouTube Music history*, in the playback settings
+  and **on by default**: while signed in, each song that starts is
+  reported to the service, as its own player does. Switch it off to tell
+  the service nothing.
+- Comments: what listeners wrote under the song that is playing, opened
+  from the player bar and fetched only when asked for.
+- Podcasts: search for shows and episodes, a show's page, and the shows
+  saved in the library. An episode plays and queues as a song does.
+- Uploads: the songs you uploaded to YouTube Music, in the library while
+  signed in.
+- Dislike, the playlist changes, the history switch, the uploads and the
+  browser sign-in were built without an account to try them with; please
+  report what fails.
 
 ### Changed
 
@@ -55,6 +96,11 @@ From the first tagged release this file is generated from commit messages by
   app's settings keeps what was set there.
 - Playing a song without yt-dlp installed now says how to get it, in the
   same words as the notice.
+- A search is made when you press Enter or pick a suggestion, not at
+  every pause in typing.
+- Lyrics Overlay asks for two more permissions (requests to
+  `music.163.com`, and the service's lyrics), so it has to be switched on
+  again after updating.
 - The licence is now GPL-3.0-or-later. Releases of the Electron app up to
   0.4.0-beta remain MIT.
 
@@ -62,3 +108,10 @@ From the first tagged release this file is generated from commit messages by
 
 - The Electron application. It continues in the
   [youtubemusic](https://github.com/Azalea224/youtubemusic) repository.
+
+### Fixed
+
+- An arrow key on the seek bar or the volume slider moved it from zero
+  instead of from where it was.
+- The arrow keys in a song's menu stopped on entries hidden while signed
+  out.

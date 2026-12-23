@@ -104,6 +104,35 @@ Environment notes:
   private bus starts offers light or dark through `gsettings set
   org.gnome.desktop.interface color-scheme` (kept in the scratch
   `XDG_CONFIG_HOME`), and no accent colour.
+- **`qmllint` on `PATH` may be Qt 5's** (`/usr/bin/qmllint`, "qmllint
+  1.0", on Arch with `qt5-declarative` installed): it checks syntax only
+  and passes anything else, a planted mistake included. Qt 6's is
+  `/usr/lib/qt6/bin/qmllint`. With Qt 6.12 it exits 0 and prints nearly 200
+  warnings for this tree, nearly all "Unqualified access" from delegates
+  and `Member "length" not found on type "QString"` on CXX-Qt
+  properties; read what it says about a file you changed instead of
+  trusting the exit code. A QML mistake that matters shows in a headless
+  run's log.
+- **The plugin host's tests build their guest beside the nearest
+  `CACHEDIR.TAG` above the test program**, so every build folder under
+  `target/` without a tag of its own shares `target/plugin-test-guest`,
+  and so do several git worktrees building into one target folder. Cargo
+  takes a guest built from another worktree's sources as up to date; the
+  tests then fail fourteen at a time with "waited a minute for the plugin
+  to run". Give a copied build folder its own `CACHEDIR.TAG`, or remove
+  `target/plugin-test-guest/wasm32-wasip2` and run again.
+- **A Unix socket's path is at most 107 bytes**, so the Discord socket
+  test fails with "path must be shorter than SUN_LEN" under a long
+  `TMPDIR`. Leave `TMPDIR` alone for the test run, or point it at a short
+  path.
+- Xvfb has no window manager: `xdotool windowfocus <id>` before sending
+  keys, and again for a second window such as the mini player.
+- `HTTPS_PROXY=http://127.0.0.1:9` keeps a headless run's plugins off the
+  network: every request fails at once and Lyrics Overlay falls through
+  to the service's lyrics. The fake provider has plain lyrics for its
+  first and fourth track, timed ones for its second, and none for the
+  rest; comments under its first two tracks; one podcast; and, signed
+  in, two uploaded songs.
 - **Run every such check inside `dbus-run-session`.** The developer usually
   has their own azmusic open. On the real session bus a test launch hands
   over to it, and anything the test then sends over MPRIS (a `Quit`, a
@@ -239,6 +268,16 @@ choice was made. The shape to keep in mind:
   the offer clears `overlayAway`, which is how every navigation closes
   it. An older `target/plugins` without the key shows no offer: run
   `just plugins` again.
+- **Lyrics are asked for only when someone is looking.** `App::lyrics`
+  passes through to `Provider::lyrics`; nothing in the core calls it. The
+  plugin host offers it to plugins as `lyrics.service` behind the
+  `service_lyrics` permission, only for the track that is loaded, keeps
+  what it heard and waits half a minute after a failure. Lyrics Overlay
+  asks NetEase (`music.163.com`, unsigned,
+  `plugins/lyrics-overlay/src/netease.rs`), then LRCLIB, then the
+  service. A NetEase result is taken only when title, an artist and the
+  length match. No song's real lyrics go into the repository: fixtures
+  keep the shape and the time tags with made-up lines.
 - **Plugins do not draw.** They describe widgets for four slots
   (`PluginSlot`); `extensions.rs` hands them to QML as JSON text and
   `PluginWidgets.qml` draws them, with `PluginOverlay.qml` for lines of
@@ -280,6 +319,18 @@ choice was made. The shape to keep in mind:
   keeps the engine from playing the wrong one. It asks the provider
   nothing. Engine state events are ignored while the core holds the
   engine unloaded (`State::unloaded`).
+- **A change of audio quality is a change of what follows.**
+  `Command::SetAudioQuality` clears the kept streams and calls
+  `prepare_next`, exactly as `SetSignedInStreams` does: the track playing
+  is never asked about again, and the next one is asked about after the
+  usual wait. The mapping to yt-dlp's format selection is `format_for` in
+  `ytdlp.rs`; every selector must end in a fallback.
+- **The service is told what was played by the core, once per load that
+  reaches "playing"** (`track_started`, `State::play_noted`): behind
+  `Capability::PlayReporting`, only signed in, only with
+  `playback.report_plays` on, on a task of its own, and a failure is
+  logged at debug and nothing more. It asks the provider nothing about
+  streams; keep it out of `stream_for` and `prepare_next`.
 - **Asking for a stream waits until the user has settled.** Every request
   to yt-dlp is one to YouTube, and a burst of them gets the address
   refused as a bot. A track whose stream is not at hand is asked about
@@ -298,6 +349,43 @@ choice was made. The shape to keep in mind:
   heading. Home, explore and the parts of the library are pages of
   `PageModel` too (`home`, `explore`, `library`), read through
   `App::home`, `App::explore` and `App::library`.
+- **The moods and genres are two more pages of `PageModel`** (`moods`,
+  `category`), read through `App::moods` and `App::category`, which ask
+  only a provider that advertises `Capability::Moods`. A mood or genre is
+  a row of its own kind (`Item::Category`); on the moods page the rows
+  are drawn by `CategoryGrid.qml` as buttons under the headings in
+  `PageModel.groups`, not as list rows. Its colour reaches QML only as
+  `#rrggbb` written from a number (role `stripe`) and is only ever a
+  stripe beside theme-coloured text: keep both.
+- **An episode of a podcast is a track.** `Item::Episode` wraps a `Track`
+  with the day it came out and what it is about; `Item::track()` gives
+  the track of either. To QML its `kind` is `track`, so it plays, queues
+  and is rated like one. Its artist is whoever makes the show and its
+  album the show's name with no id. A show is `Item::Podcast`, a page of
+  `PageModel` (`podcast`). A new kind of `Item` needs an arm in every
+  `match` on it, the test helpers `kinds` in `browse.rs` and `listing.rs`
+  included.
+- **Search suggestions are asked for by the interface and shown only for
+  the text they answer.** `App::search_suggestions` passes through to the
+  provider and asks nothing for a blank prefix. The `Suggestions`
+  singleton (`suggestions.rs`) numbers its requests and sets `rows` and
+  `prefix` together; `SearchSuggestions.qml` asks 200 ms after the last
+  key and shows the rows only while the field holds `prefix`. A failure
+  is silent. A search itself is made on Enter or a pick only: do not
+  bring back a search at every pause beside the suggestions. The
+  keyboard stays in the field, which forwards its keys to the list
+  (`Keys.forwardTo`) and answers a shortcut's claim to a key with
+  `suggestions.wants`; keep both when adding a window shortcut on
+  Escape, Up, Down or Enter.
+- **Comments are asked for only when the user opens them.**
+  `App::comments(track, more)` passes through to the provider and nothing
+  in the core calls it. `CommentsModel` (`comments.rs` in the interface)
+  holds one track's comments and keeps them while other tracks play;
+  `CommentsPage.qml` offers the playing track's with a button. Keep that:
+  asking per track would be a request to the service for every song.
+- **Words from outside are plain text.** A suggestion, a comment, a
+  commenter's name: every label that shows one is `Text.PlainText`, never
+  rich text.
 - **A page fetched in the last five minutes is shown again without
   asking** (`PageCache` in `pages.rs`): going back and switching library
   tabs would otherwise repeat requests the service answered seconds ago,
@@ -307,6 +395,15 @@ choice was made. The shape to keep in mind:
   account drops everything. `PageModel.reload` (the Try again button, F5)
   always asks. When adding a command that changes what a page lists,
   drop or mend the kept page too.
+- **Playlists are made, renamed and deleted through the core**
+  (`Command::CreatePlaylist`, `EditPlaylist`, `DeletePlaylist`), which
+  answers with `Event::PlaylistCreated`, `PlaylistEdited` and
+  `PlaylistDeleted`. Nothing re-reads the service's lists after one: the
+  page cache, `Account.playlistNames` and the search results are mended
+  from the event, and the provider keeps its own changes over the lagging
+  lists for ten minutes (`playlists.rs`, beside `ratings.rs`). Rename and
+  delete are offered only where `Playlist.editable` is set; the lists the
+  service keeps (`LM`, `SE`, `RD…`, `OLAK5uy_…`) are never editable.
 - **Who is signed in is the core's to know.** `App::account` answers from
   what the core last heard; `Command::SignIn` and `SignOut`, a provider
   answering `AuthExpired`, and `App::refresh_accounts` (spawned once at
@@ -392,6 +489,50 @@ without notice, and none of it can be exercised from CI.
   instead of following a fixed path, because the signed-in pages could
   not be recorded when it was written. Keep that when fixing it against
   real replies, and add a trimmed recording as a fixture when you can.
+- Search suggestions are read in `suggestions.rs` from
+  `music/get_search_suggestions`: `searchSuggestionRenderer` and
+  `historySuggestionRenderer` rows, the typed part marked `bold`. Rows
+  that are songs or artists are left out. The history rows have only met
+  a hand-built reply.
+- `moods.rs` reads the moods and genres (`FEmusic_moods_and_genres`,
+  searched for its grids of buttons) and one of them
+  (`FEmusic_moods_and_genres_category` with the `params` its button
+  carried, read by `listing.rs`). The `params` is the category's id and
+  comes back from the interface, so `is_category_params` checks it before
+  it goes into a request. Both were written from signed-out recordings
+  (2026-12-23); the recorded category has no continuation and none is
+  followed.
+- A song's lyrics are on a page of their own, named by the watch reply's
+  tab whose browse id starts with `MPLY` (`lyrics.rs`). `Catalog::watch`
+  notes that id whenever the queue after a track is asked for, so lyrics
+  for that track cost one more request, not two. Read from recordings
+  only; never tried against the live service.
+- **Comments come in two halves.** The token for a song's first comments
+  is built from its id (`comments::first_token`, a small protobuf message
+  as base64) and sent to `next` in the body; each reply carries the token
+  for the next twenty. The reply lists threads that hold only keys, and a
+  batch of records apart from them holds the words: `parse_comments`
+  matches the two by key. Each thread has a token of its own for its
+  replies and the header has one per sort order, so the token for more is
+  looked for outside both. The fixture's comments are made up: never put
+  a real commenter's words, name, channel or picture in the repository.
+- **A podcast is a page whose id starts `MPSP`**, and an episode's page
+  is `MPED` + its video id. A show's episodes are
+  `musicMultiRowListItemRenderer` rows, found wherever they sit
+  (`podcasts.rs`); the rest of a long show comes with the old style of
+  token, a few parts of it on opening. What continues a show, the saved
+  podcasts (`FEmusic_library_non_music_audio_list`) and the uploads
+  (`FEmusic_library_privately_owned_tracks`) were written without a
+  reply to read and have never met the service. Say so.
+- **The address a play is reported to comes from the service and is then
+  requested with the account's cookies** (`played.rs`). It is taken only
+  if it is `https`, on a host listed there, with the one path listed
+  there; it is never logged and never put in an error, and the ping's own
+  error is replaced by fixed words because the HTTP library's names the
+  address. Adding a host is a decision, not a fix.
+- Dislike, playlist create/rename/delete and play reporting were written
+  without an account to try them with (2026-12-23) and have no recorded
+  reply. Say so when changing them.
 - **"More" comes in two styles.** An old-style token (`nextContinuationData`)
   is sent as `ctoken` and `continuation` URL parameters with the same
   page asked for again; a new-style one (`continuationItemRenderer`) as
@@ -400,6 +541,17 @@ without notice, and none of it can be exercised from CI.
   must fetch a page and its continuation in one process. A playlist page
   also carries a section-level token for related playlists: `more_tracks_of`
   takes only the one inside the track list.
+- **A browser's cookies are read by yt-dlp, with no address**
+  (`browser.rs`): `--cookies-from-browser <name> --cookies <file>` makes
+  it write the jar as it closes and stop with a usage error, asking the
+  network nothing. That is yt-dlp's behaviour, not a promise;
+  `Failure::NothingRead` is what the user sees if it ends. The file holds
+  every site's cookies, so it lives in a 0700 folder of its own under the
+  runtime directory, with `TMPDIR` pointed there too, and is removed
+  before the result is judged. The browser's name comes from `Known`,
+  never from text; yt-dlp's output for this call is never logged. A test
+  of it uses a stand-in script or a made-up profile under a scratch
+  `HOME`, never the developer's.
 - **Sign-in is the browser's cookies** (`cookies.rs` turns a `cookies.txt`
   file or a pasted header into the header to send; its errors never
   repeat a value). The signed-in side (the account menu, the library and
@@ -438,7 +590,8 @@ without notice, and none of it can be exercised from CI.
 Things that cost time once and are not obvious from the code:
 
 - Bridge objects are exposed to QML as **singletons** (`App`, `Theme`,
-  `Preferences`, `Player`, `SearchModel`, `Plugins`, `Updates`, `Diagnostics`), and numeric properties as `f64`.
+  `Preferences`, `Player`, `SearchModel`, `Plugins`, `Updates`, `Diagnostics`,
+  `Suggestions`, `CommentsModel`), and numeric properties as `f64`.
   `qmllint` cannot check `i32` properties or CXX-Qt types used as child
   objects.
 - **`qmllint` can fail with exit code 255 and print nothing.** It did for
@@ -458,6 +611,36 @@ Things that cost time once and are not obvious from the code:
   `LC_NUMERIC` afterwards. Keep both.
 - A QML load failure must exit non-zero (see `run` in the UI crate's `lib.rs`);
   the start-up check in CI relies on it.
+- **Every window shortcut is in `Shortcuts.qml`**, used by the main
+  window and the mini player (but for `Ctrl+Shift+D`, which is in
+  `Main.qml` so it also works from the mini player). Add one there, then
+  to `ShortcutList.qml` and the user guide. They are off while a text
+  field has the keyboard, and Qt Quick Controls blocks them while a menu
+  or dialog is open. To ask whether something is a button, use
+  `QtQuick.Templates`' `AbstractButton`: the Basic style's
+  `AbstractButton` is a QML type that `Button` and `Switch` do not derive
+  from.
+- **Qt leaves the keyboard on a control that is hidden or destroyed.**
+  `settleKeyboard` in `Main.qml` moves it; `keyboardAdrift` says when. A
+  page that can be shown needs a `takeFocus()`, or a branch in
+  `focusPage()`.
+- **A list is one Tab stop.** `ItemDelegate` is not a Tab stop by
+  default, and the buttons inside a row (`TrackRow.qml`) are
+  `focusPolicy: Qt.NoFocus`: the row's menu has what they do. A
+  `ListView` filled by a model reset keeps its old `currentIndex`, which
+  may be past the end, and then has no current row; `WheelScroll.handOn`
+  mends that and `WheelScroll.takeKeyboard` is how a page gives a list
+  the keyboard.
+- **A `Binding` with `when: !slider.pressed` needs `restoreMode:
+  Binding.RestoreNone`**: a key press counts as a press, and the default
+  restores the value from before the binding.
+- **A hidden menu entry must also be disabled**, or the arrow keys stop
+  on it.
+- **A queue drag is kept by the model** (`dragRow`, `follow` in
+  `queue.rs`), so a drop never carries a row number from before a queue
+  change. Keep that when adding a `Change`. `move_row` lets one move
+  through at a time and refuses one the core would refuse, since a move
+  that changes nothing would never be shown and would hold up the next.
 - **Lists scroll through `WheelScroll.qml`**, not Qt Quick's own wheel
   handling, which is several times slower than other applications. It
   tells a wheel from a touchpad by the scroll phase: under Wayland a wheel
