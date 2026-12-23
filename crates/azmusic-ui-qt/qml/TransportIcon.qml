@@ -10,7 +10,8 @@ Item {
 
     // One of "play", "pause", "next", "previous", "repeat", "repeat-one",
     // "shuffle", "queue", "volume", "more", "remove", "back", "heart" (an
-    // outline), "heart-filled", "mini" (a small window in the corner of a
+    // outline), "heart-filled", "thumb-down" (an outline),
+    // "thumb-down-filled", "mini" (a small window in the corner of a
     // large one) or "window".
     property string glyph: "play"
     property color ink: "white"
@@ -135,6 +136,29 @@ Item {
                 if (shape.glyph === "heart-filled")
                     context.fill();
                 context.stroke();
+                break;
+            case "thumb-down":
+            case "thumb-down-filled":
+                // A fist with its thumb pointing down, and a cuff beside
+                // it.
+                context.lineWidth = width * 0.1;
+                context.lineJoin = "round";
+                context.beginPath();
+                context.moveTo(width * 0.36, height * 0.06);
+                context.lineTo(width * 0.36, height * 0.56);
+                context.lineTo(width * 0.56, height * 0.95);
+                context.lineTo(width * 0.7, height * 0.88);
+                context.lineTo(width * 0.64, height * 0.62);
+                context.lineTo(width * 0.95, height * 0.62);
+                context.lineTo(width * 0.86, height * 0.06);
+                context.closePath();
+                if (shape.glyph === "thumb-down-filled")
+                    context.fill();
+                context.stroke();
+                if (shape.glyph === "thumb-down-filled")
+                    context.fillRect(width * 0.02, height * 0.01, width * 0.2, height * 0.58);
+                else
+                    context.strokeRect(width * 0.07, height * 0.06, width * 0.1, height * 0.48);
                 break;
             case "mini":
                 // The outline of a window with a small one in its corner.

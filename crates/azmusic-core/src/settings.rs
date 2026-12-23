@@ -142,6 +142,11 @@ pub struct PlaybackSettings {
     /// How good a stream to ask for. A wish the provider follows as far
     /// as the service lets this listener.
     pub audio_quality: AudioQuality,
+    /// Tell the service what is played while signed in, so the account's
+    /// history and the service's suggestions follow, as they do when
+    /// listening in its own player. On unless the user switched it off;
+    /// while off, the service is asked nothing on this account.
+    pub report_plays: bool,
 }
 
 impl Default for PlaybackSettings {
@@ -152,6 +157,7 @@ impl Default for PlaybackSettings {
             autoplay: true,
             signed_in_streams: false,
             audio_quality: AudioQuality::Normal,
+            report_plays: true,
         }
     }
 }
@@ -511,6 +517,21 @@ mod tests {
         assert_eq!(s.appearance.theme, "system");
         assert_eq!(s.appearance.accent_color, "#b0b0b0");
         assert!(s.discord.show_buttons && !s.discord.use_arrpc);
+    }
+
+    #[test]
+    fn plays_are_told_unless_switched_off_and_a_file_keeps_what_it_says() {
+        // As the service's own player does.
+        assert!(Settings::default().playback.report_plays);
+        let s = Settings::from_toml("[playback]\nvolume = 0.5\n").expect("parses");
+        assert!(
+            s.playback.report_plays,
+            "a file from before the setting gets the default"
+        );
+        let s = Settings::from_toml("[playback]\nreport_plays = false\n").expect("parses");
+        assert!(!s.playback.report_plays);
+        let again = Settings::from_toml(&s.to_toml().expect("serialises")).expect("parses");
+        assert!(!again.playback.report_plays);
     }
 
     #[test]

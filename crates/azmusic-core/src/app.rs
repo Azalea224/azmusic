@@ -14,7 +14,8 @@ use azmusic_model::{
 };
 use azmusic_provider::{
     Account, AudioQuality, AuthState, Browser, Capability, Credentials, LibrarySection, LinkTarget,
-    Playback, Provider, ProviderError, Requirement, ResolveOptions, StreamDescriptor,
+    NewPlaylist, Playback, PlaylistPrivacy, Provider, ProviderError, Requirement, ResolveOptions,
+    StreamDescriptor,
 };
 use tokio::sync::broadcast;
 
@@ -303,6 +304,40 @@ pub enum Command {
         /// What to take out.
         tracks: Vec<TrackId>,
     },
+    /// Make a playlist in the signed-in user's library. The title and the
+    /// description are sent without the spaces around them. Listeners
+    /// hear [`Event::PlaylistCreated`]; a failure is sent as
+    /// [`Event::Error`], as for every change to a playlist.
+    CreatePlaylist {
+        /// The service to make it at.
+        provider: ProviderId,
+        /// Its title.
+        title: String,
+        /// What it says about itself. May be empty.
+        description: String,
+        /// Who may see it.
+        privacy: PlaylistPrivacy,
+        /// The tracks it starts with. May be none.
+        tracks: Vec<TrackId>,
+    },
+    /// Give a playlist of the user's own another title, another
+    /// description, or both; `None` leaves one as it is. Listeners hear
+    /// [`Event::PlaylistEdited`].
+    EditPlaylist {
+        /// The playlist.
+        playlist: PlaylistId,
+        /// Its new title.
+        title: Option<String>,
+        /// Its new description. An empty one takes the description away.
+        description: Option<String>,
+    },
+    /// Delete a playlist of the user's own, for good. Listeners hear
+    /// [`Event::PlaylistDeleted`].
+    DeletePlaylist(PlaylistId),
+    /// Tell the service what is played, so the account's history and the
+    /// service's suggestions follow, or stop telling it. See
+    /// [`crate::settings::PlaybackSettings::report_plays`].
+    SetReportPlays(bool),
 }
 
 /// Something that changed, or that one client asked of another.
@@ -377,6 +412,22 @@ pub enum Event {
     UpdateInstallRequested,
     /// A client asked for the application to close and start again.
     RestartRequested,
+    /// The service made a playlist for the signed-in user. Carries it, so
+    /// that lists of the user's playlists can add it without asking the
+    /// service, whose own lists lag behind a change.
+    PlaylistCreated(Playlist),
+    /// A playlist's title, its description or both were changed. Carries
+    /// what changed, as it is now.
+    PlaylistEdited {
+        /// The playlist.
+        playlist: PlaylistId,
+        /// Its title now, if that changed.
+        title: Option<String>,
+        /// Its description now, if that changed.
+        description: Option<String>,
+    },
+    /// A playlist was deleted.
+    PlaylistDeleted(PlaylistId),
 }
 
 /// Whether more tracks are being fetched for the end of the queue.
@@ -429,6 +480,18 @@ struct QueuedNext {
 }
 
 impl State {
+    /// Notes that the track now loaded has started to play, and gives it
+    /// the first time that is noted since it was loaded. A pause and a
+    /// resume, a seek and a wait for more of the stream all bring
+    /// "playing" round again; the load is still the same one.
+    fn play_started(&mut self) -> Option<TrackId> {
+        if self.status != PlayerStatus::Playing || self.play_noted == Some(self.load_generation) {
+            return None;
+        }
+        self.play_noted = Some(self.load_generation);
+        self.queue.current().map(|track| track.id.clone())
+    }
+
     /// Notes that the engine is being stopped, or has stopped by itself:
     /// it has nothing loaded and nothing queued.
     fn engine_unloaded(&mut self) {
@@ -500,6 +563,10 @@ struct State {
     /// [`AHEAD_DELAY`], apart from in tests.
     load_delay: Duration,
     ahead_delay: Duration,
+    /// The load ([`State::load_generation`]) whose track was last seen to
+    /// start playing. A track counts as played once for each load that
+    /// gets as far as playing, which is what the service is told.
+    play_noted: Option<u64>,
 }
 
 /// The application core. Cheap to clone; all clones share one state.
@@ -555,6 +622,7 @@ impl App {
             unloaded: true,
             load_delay: LOAD_DELAY,
             ahead_delay: AHEAD_DELAY,
+            play_noted: None,
         };
         Self {
             providers: Arc::new(providers),
@@ -1356,7 +1424,100 @@ impl App {
                 self.emit(Event::PlaylistChanged(playlist));
                 Ok(())
             }
+            Command::CreatePlaylist {
+                provider,
+                title,
+                description,
+                privacy,
+                tracks,
+            } => {
+                let new = NewPlaylist {
+                    title: title.trim().to_owned(),
+                    description: description.trim().to_owned(),
+                    privacy,
+                    tracks,
+                };
+                let answer = self.provider(&provider)?.playlist_create(&new).await;
+                let playlist = self.told(&provider, answer)?;
+                self.emit(Event::PlaylistCreated(playlist));
+                Ok(())
+            }
+            Command::EditPlaylist {
+                playlist,
+                title,
+                description,
+            } => {
+                let title = title.map(|title| title.trim().to_owned());
+                let description = description.map(|text| text.trim().to_owned());
+                if title.is_none() && description.is_none() {
+                    return Ok(());
+                }
+                let provider = self.provider(playlist.provider())?;
+                let answer = provider
+                    .playlist_edit(&playlist, title.as_deref(), description.as_deref())
+                    .await;
+                self.told(playlist.provider(), answer)?;
+                self.emit(Event::PlaylistEdited {
+                    playlist,
+                    title,
+                    description,
+                });
+                Ok(())
+            }
+            Command::DeletePlaylist(playlist) => {
+                let provider = self.provider(playlist.provider())?;
+                let answer = provider.playlist_delete(&playlist).await;
+                self.told(playlist.provider(), answer)?;
+                self.emit(Event::PlaylistDeleted(playlist));
+                Ok(())
+            }
+            Command::SetReportPlays(on) => {
+                self.change_settings(|settings| settings.playback.report_plays = on);
+                Ok(())
+            }
         }
+    }
+
+    /// Tells the service that the current track has started playing, so
+    /// the account's history and the service's suggestions follow, as
+    /// they do for its own player.
+    ///
+    /// Called whenever the engine says it is playing, and tells the
+    /// service the first time it does so after a load: once for a track
+    /// that started, never for one skipped past before it did, and again
+    /// only when the track is loaded again, as on repeat. Nothing is told
+    /// unless the user left the setting on and is signed in to a service
+    /// that takes it; with the setting off the service is asked nothing.
+    ///
+    /// It is told from a task of its own, so playback never waits for it,
+    /// and a failure is only logged: the listener asked for music.
+    fn track_started(&self) {
+        let track = {
+            let mut state = self.lock();
+            let Some(track) = state.play_started() else {
+                return;
+            };
+            let signed_in = matches!(
+                state.accounts.get(track.provider()),
+                Some(AuthState::SignedIn(_))
+            );
+            if !state.settings.playback.report_plays || !signed_in {
+                return;
+            }
+            track
+        };
+        let Some(provider) = self.providers.get(track.provider()) else {
+            return;
+        };
+        if !provider.capabilities().has(Capability::PlayReporting) {
+            return;
+        }
+        let provider = provider.clone();
+        tokio::spawn(async move {
+            if let Err(error) = provider.report_played(&track).await {
+                tracing::debug!(%track, %error, "could not tell the service what was played");
+            }
+        });
     }
 
     /// Feeds one audio engine event into the core. Called by the listener
@@ -1385,6 +1546,9 @@ impl App {
                     };
                 }
                 self.emit_player();
+                if engine_state == EngineState::Playing {
+                    self.track_started();
+                }
                 // The track has started, so the engine can now be told
                 // what follows it, if that is known and settled.
                 self.queue_ahead(None);
@@ -1457,6 +1621,8 @@ impl App {
                         tracing::debug!("the engine went straight on to the next track");
                         self.emit(Event::QueueChanged);
                         self.emit_player();
+                        // It is playing already, and may never say so.
+                        self.track_started();
                         // As after any load: if this is the last track,
                         // find what follows, and find the next stream.
                         self.request_extension(false, Then::Nothing);
@@ -1491,6 +1657,12 @@ impl App {
                     let current = state.queue.current().map(|track| track.id.clone());
                     match current {
                         Some(id) if stale => {
+                            // The same play, begun again with another
+                            // stream: if it was noted as started, the
+                            // load about to be made is noted too.
+                            if state.play_noted == Some(state.load_generation) {
+                                state.play_noted = Some(state.load_generation + 1);
+                            }
                             state.streams.forget(&id);
                             Some(state.status != PlayerStatus::Paused)
                         }
@@ -4278,5 +4450,503 @@ mod tests {
         assert_eq!(home.shelves[0].title, "Quick picks");
         let explore = fx.app.explore(&fake).await.expect("explore opens");
         assert_eq!(explore.shelves.len(), 2);
+    }
+
+    impl Fixture {
+        /// A fixture with somebody signed in, and the fake service behind
+        /// it, to see what the service was told.
+        async fn signed_in() -> (Self, FakeProvider) {
+            let provider = FakeProvider::new();
+            let service = provider.clone();
+            let tracks = provider.tracks().to_vec();
+            let engine = Arc::new(NullEngine::new());
+            let audio = engine.subscribe();
+            let app = App::new([Arc::new(provider) as Arc<dyn Provider>], engine.clone());
+            app.set_delays(Duration::ZERO, Duration::ZERO);
+            let mut settings = Settings::default();
+            settings.playback.autoplay = false;
+            app.restore(settings);
+            let mut fixture = Self {
+                app,
+                engine,
+                tracks,
+                audio,
+                asked: Arc::default(),
+            };
+            fixture
+                .send(Command::SignIn {
+                    provider: service.id().clone(),
+                    credentials: FakeProvider::credentials(),
+                })
+                .await;
+            (fixture, service)
+        }
+    }
+
+    /// What the fake service was told was played, by the tracks' names.
+    fn told(service: &FakeProvider) -> Vec<String> {
+        service
+            .played()
+            .iter()
+            .map(|track| track.raw().to_owned())
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn the_service_is_told_once_for_each_track_that_starts() {
+        let (mut fx, service) = Fixture::signed_in().await;
+        assert!(fx.app.settings().playback.report_plays, "on unless chosen");
+        let tracks = fx.tracks[..3].to_vec();
+        fx.send(Command::PlayTracks { tracks, start: 0 }).await;
+        fx.settle().await;
+        assert_eq!(told(&service), ["t1"]);
+
+        // Pausing and resuming, and seeking, are the same play.
+        fx.send(Command::Pause).await;
+        fx.send(Command::Play).await;
+        fx.send(Command::TogglePlayPause).await;
+        fx.send(Command::TogglePlayPause).await;
+        fx.send(Command::Seek(Duration::from_secs(30))).await;
+        // So is going back to the start of the track.
+        fx.send(Command::Previous).await;
+        // And so is the engine saying again that it plays, as it does
+        // when it has waited for more of the stream.
+        fx.app
+            .on_audio_event(AudioEvent::State(EngineState::Buffering))
+            .await;
+        fx.app
+            .on_audio_event(AudioEvent::State(EngineState::Playing))
+            .await;
+        fx.settle().await;
+        assert_eq!(told(&service), ["t1"]);
+
+        // The engine goes on to the next track by itself, without a load.
+        assert_eq!(fx.engine.queued_url().as_deref(), Some("fake://t2"));
+        fx.engine.finish();
+        fx.pump().await;
+        fx.settle().await;
+        assert_eq!(fx.playing().as_deref(), Some("t2"));
+        assert_eq!(told(&service), ["t1", "t2"]);
+
+        // A skip loads the one after.
+        fx.send(Command::Next).await;
+        fx.settle().await;
+        assert_eq!(told(&service), ["t1", "t2", "t3"]);
+
+        // Going back to one already played is another play of it.
+        fx.send(Command::JumpTo(0)).await;
+        fx.settle().await;
+        assert_eq!(told(&service), ["t1", "t2", "t3", "t1"]);
+    }
+
+    #[tokio::test]
+    async fn a_track_on_repeat_is_told_each_time_it_starts_over() {
+        let (mut fx, service) = Fixture::signed_in().await;
+        let tracks = vec![fx.tracks[0].clone()];
+        fx.send(Command::PlayTracks { tracks, start: 0 }).await;
+        fx.send(Command::SetRepeat(RepeatMode::One)).await;
+        fx.settle().await;
+        assert_eq!(told(&service), ["t1"]);
+        // Handed to the engine behind itself, it starts over without a
+        // load; the second time the queue is disturbed first, so it is
+        // loaded afresh. Either way it is a play.
+        fx.engine.finish();
+        fx.pump().await;
+        fx.settle().await;
+        assert_eq!(told(&service), ["t1", "t1"]);
+        fx.send(Command::SetRepeat(RepeatMode::One)).await;
+        assert_eq!(fx.engine.queued_url(), None);
+        fx.engine.finish();
+        fx.pump().await;
+        fx.settle().await;
+        assert_eq!(fx.app.snapshot().status, PlayerStatus::Playing);
+        assert_eq!(told(&service), ["t1", "t1", "t1"]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_track_skipped_past_before_it_played_is_never_told() {
+        let (mut fx, service) = Fixture::signed_in().await;
+        fx.app.set_delays(LOAD_DELAY, AHEAD_DELAY);
+        let tracks = fx.tracks[..5].to_vec();
+        fx.send(Command::PlayTracks { tracks, start: 0 }).await;
+        fx.settle().await;
+        assert_eq!(told(&service), ["t1"]);
+
+        // Three skips, each sooner after the last than the wait before a
+        // stream is asked for: t2 and t3 are never loaded.
+        let mut skips = Vec::new();
+        for _ in 0..3 {
+            let app = fx.app.clone();
+            skips.push(tokio::spawn(
+                async move { app.dispatch(Command::Next).await },
+            ));
+            tokio::time::sleep(LOAD_DELAY / 5).await;
+        }
+        for skip in skips {
+            skip.await
+                .expect("not cancelled")
+                .expect("command succeeds");
+        }
+        fx.pump().await;
+        fx.settle().await;
+        assert_eq!(fx.playing().as_deref(), Some("t4"));
+        assert_eq!(told(&service), ["t1", "t4"]);
+
+        // A track that is loaded but stopped before the engine plays it
+        // was not played either.
+        fx.app.set_delays(Duration::ZERO, Duration::ZERO);
+        fx.app
+            .dispatch(Command::Next)
+            .await
+            .expect("command succeeds");
+        fx.app
+            .dispatch(Command::Stop)
+            .await
+            .expect("command succeeds");
+        fx.pump().await;
+        fx.settle().await;
+        assert_eq!(fx.app.snapshot().status, PlayerStatus::Stopped);
+        assert_eq!(told(&service), ["t1", "t4"]);
+        // However long it is left.
+        tokio::time::sleep(Duration::from_secs(600)).await;
+        fx.settle().await;
+        assert_eq!(told(&service), ["t1", "t4"]);
+    }
+
+    #[tokio::test]
+    async fn a_track_loaded_paused_is_told_when_it_plays() {
+        let (mut fx, service) = Fixture::signed_in().await;
+        let tracks = fx.tracks[..2].to_vec();
+        fx.send(Command::PlayTracks { tracks, start: 0 }).await;
+        fx.send(Command::Pause).await;
+        // Taking the paused track out loads the next, still paused.
+        fx.send(Command::RemoveFromQueue(0)).await;
+        fx.settle().await;
+        assert_eq!(fx.playing().as_deref(), Some("t2"));
+        assert_eq!(fx.app.snapshot().status, PlayerStatus::Paused);
+        assert_eq!(told(&service), ["t1"]);
+        fx.send(Command::Play).await;
+        fx.settle().await;
+        assert_eq!(told(&service), ["t1", "t2"]);
+    }
+
+    #[tokio::test]
+    async fn nothing_is_told_with_the_setting_off_or_nobody_signed_in() {
+        let (mut fx, service) = Fixture::signed_in().await;
+        let fake = service.id().clone();
+        let mut events = fx.app.subscribe();
+        fx.send(Command::SetReportPlays(false)).await;
+        assert_eq!(events.try_recv().ok(), Some(Event::SettingsChanged));
+        assert!(!fx.app.settings().playback.report_plays);
+        // Saying the same again changes nothing and says nothing.
+        fx.send(Command::SetReportPlays(false)).await;
+        assert!(events.try_recv().is_err());
+
+        let tracks = fx.tracks[..4].to_vec();
+        fx.send(Command::PlayTracks { tracks, start: 0 }).await;
+        fx.settle().await;
+        fx.send(Command::Next).await;
+        fx.settle().await;
+        assert!(told(&service).is_empty());
+
+        // Switched on while a track plays, it holds from the next track:
+        // this one started while the user wanted nothing told.
+        fx.send(Command::SetReportPlays(true)).await;
+        fx.send(Command::Pause).await;
+        fx.send(Command::Play).await;
+        fx.settle().await;
+        assert!(told(&service).is_empty());
+        fx.send(Command::Next).await;
+        fx.settle().await;
+        assert_eq!(told(&service), ["t3"]);
+
+        // Signed out, there is nobody whose history it would be.
+        fx.send(Command::SignOut(fake)).await;
+        fx.send(Command::Next).await;
+        fx.settle().await;
+        assert_eq!(fx.playing().as_deref(), Some("t4"));
+        assert_eq!(told(&service), ["t3"]);
+    }
+
+    /// The fake catalogue behind a service that takes no word of what was
+    /// played, or fails when given one.
+    struct Deaf {
+        inner: FakeProvider,
+        /// Whether it says it takes word of what was played.
+        advertises: bool,
+        /// How often it was told all the same.
+        told: Arc<Mutex<u32>>,
+    }
+
+    #[async_trait::async_trait]
+    impl Provider for Deaf {
+        fn id(&self) -> &ProviderId {
+            self.inner.id()
+        }
+
+        fn display_name(&self) -> &str {
+            "Deaf"
+        }
+
+        fn capabilities(&self) -> azmusic_provider::Capabilities {
+            self.inner
+                .capabilities()
+                .iter()
+                .filter(|capability| self.advertises || *capability != Capability::PlayReporting)
+                .collect()
+        }
+
+        async fn auth_state(&self) -> AuthState {
+            self.inner.auth_state().await
+        }
+
+        async fn playback(
+            &self,
+            track: &TrackId,
+            options: &ResolveOptions,
+        ) -> azmusic_provider::Result<Playback> {
+            self.inner.playback(track, options).await
+        }
+
+        async fn report_played(&self, _: &TrackId) -> azmusic_provider::Result<()> {
+            *self.told.lock().expect("not poisoned") += 1;
+            Err(ProviderError::Network("no connection".into()))
+        }
+    }
+
+    #[tokio::test]
+    async fn a_service_that_cannot_be_told_changes_nothing_about_playback() {
+        for advertises in [true, false] {
+            let inner = FakeProvider::new();
+            inner
+                .sign_in(FakeProvider::credentials())
+                .await
+                .expect("signs in");
+            let tracks = inner.tracks()[..2].to_vec();
+            let told = Arc::<Mutex<u32>>::default();
+            let provider = Deaf {
+                inner,
+                advertises,
+                told: told.clone(),
+            };
+            let engine = Arc::new(NullEngine::new());
+            let mut audio = engine.subscribe();
+            let app = App::new([Arc::new(provider) as Arc<dyn Provider>], engine.clone());
+            app.set_delays(Duration::ZERO, Duration::ZERO);
+            app.refresh_accounts().await;
+            let mut events = app.subscribe();
+            app.dispatch(Command::PlayTracks { tracks, start: 0 })
+                .await
+                .expect("command succeeds");
+            while let Ok(event) = audio.try_recv() {
+                app.on_audio_event(event).await;
+            }
+            for _ in 0..8 {
+                tokio::task::yield_now().await;
+            }
+            // Asked only if it says it can be, and its failure is nobody's
+            // business but the log's.
+            assert_eq!(*told.lock().expect("not poisoned"), u32::from(advertises));
+            assert_eq!(app.snapshot().status, PlayerStatus::Playing);
+            while let Ok(event) = events.try_recv() {
+                assert!(!matches!(event, Event::Error(_)), "{event:?}");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_stream_looked_for_again_is_the_same_play() {
+        let (mut fx, service) = Fixture::signed_in().await;
+        let tracks = vec![fx.tracks[0].clone()];
+        fx.send(Command::PlayTracks { tracks, start: 0 }).await;
+        fx.send(Command::SetRepeat(RepeatMode::One)).await;
+        fx.settle().await;
+        // The second time round uses the stream found the first time.
+        fx.engine.finish();
+        fx.pump().await;
+        fx.settle().await;
+        assert_eq!(told(&service), ["t1", "t1"]);
+        // It stops working just after the engine said it was playing, and
+        // is looked for afresh: still the second play, not a third.
+        let refused = AudioEvent::Failed(AudioError::Stream("refused".into()));
+        fx.app.on_audio_event(refused).await;
+        fx.pump().await;
+        fx.settle().await;
+        assert_eq!(fx.app.snapshot().status, PlayerStatus::Playing);
+        assert_eq!(told(&service), ["t1", "t1"]);
+    }
+
+    #[tokio::test]
+    async fn a_dislike_takes_the_place_of_a_like_and_can_be_taken_back() {
+        let (mut fx, service) = Fixture::signed_in().await;
+        let fake = service.id().clone();
+        let tracks = fx.tracks[..2].to_vec();
+        let first = tracks[0].id.clone();
+        fx.send(Command::PlayTracks { tracks, start: 0 }).await;
+        fx.send(Command::Rate {
+            track: first.clone(),
+            status: LikeStatus::Liked,
+        })
+        .await;
+        let mut events = fx.app.subscribe();
+
+        fx.send(Command::Rate {
+            track: first.clone(),
+            status: LikeStatus::Disliked,
+        })
+        .await;
+        assert_eq!(
+            fx.app.snapshot().track.map(|track| track.like),
+            Some(LikeStatus::Disliked)
+        );
+        let heard: Vec<Event> = std::iter::from_fn(|| events.try_recv().ok()).collect();
+        assert!(heard.iter().any(|event| matches!(event, Event::Player(_))));
+        assert!(heard.contains(&Event::Rated {
+            track: first.clone(),
+            status: LikeStatus::Disliked
+        }));
+        // No longer liked, at the service too.
+        let liked = fx.app.library(&fake, LibrarySection::Liked).await.unwrap();
+        assert!(liked.is_empty());
+
+        fx.send(Command::Rate {
+            track: first.clone(),
+            status: LikeStatus::Indifferent,
+        })
+        .await;
+        assert_eq!(fx.app.queue()[0].like, LikeStatus::Indifferent);
+
+        // A dislike the service refuses is told, and nothing changes.
+        fx.send(Command::SignOut(fake)).await;
+        let mut events = fx.app.subscribe();
+        let refused = fx
+            .app
+            .dispatch(Command::Rate {
+                track: first,
+                status: LikeStatus::Disliked,
+            })
+            .await;
+        assert!(refused.is_err());
+        assert_eq!(
+            events.try_recv().ok(),
+            Some(Event::Error("sign in to use this".into()))
+        );
+        assert!(events.try_recv().is_err());
+        assert_eq!(fx.app.queue()[0].like, LikeStatus::Indifferent);
+    }
+
+    #[tokio::test]
+    async fn playlists_are_made_renamed_and_deleted_and_each_is_announced() {
+        let (mut fx, service) = Fixture::signed_in().await;
+        let fake = service.id().clone();
+        let track = fx.tracks[0].id.clone();
+        let mut events = fx.app.subscribe();
+
+        fx.send(Command::CreatePlaylist {
+            provider: fake.clone(),
+            title: "  Evening ".into(),
+            description: " Slow ones.  ".into(),
+            privacy: PlaylistPrivacy::Private,
+            tracks: vec![track],
+        })
+        .await;
+        let Some(Event::PlaylistCreated(made)) = events.try_recv().ok() else {
+            panic!("the new playlist is announced");
+        };
+        assert_eq!(made.title, "Evening");
+        assert!(made.editable);
+        assert_eq!(made.track_count, Some(1));
+        assert_eq!(
+            service.playlist_details(&made.id),
+            Some(("Slow ones.".to_owned(), PlaylistPrivacy::Private))
+        );
+        assert_eq!(fx.app.playlist(&made.id).await.unwrap().1.len(), 1);
+
+        fx.send(Command::EditPlaylist {
+            playlist: made.id.clone(),
+            title: Some(" Late evening ".into()),
+            description: None,
+        })
+        .await;
+        assert_eq!(
+            events.try_recv().ok(),
+            Some(Event::PlaylistEdited {
+                playlist: made.id.clone(),
+                title: Some("Late evening".into()),
+                description: None,
+            })
+        );
+        assert_eq!(
+            fx.app.playlist(&made.id).await.unwrap().0.title,
+            "Late evening"
+        );
+        // Only the description: the title stays.
+        fx.send(Command::EditPlaylist {
+            playlist: made.id.clone(),
+            title: None,
+            description: Some(String::new()),
+        })
+        .await;
+        assert_eq!(
+            events.try_recv().ok(),
+            Some(Event::PlaylistEdited {
+                playlist: made.id.clone(),
+                title: None,
+                description: Some(String::new()),
+            })
+        );
+        assert_eq!(
+            service.playlist_details(&made.id),
+            Some((String::new(), PlaylistPrivacy::Private))
+        );
+        // Nothing to change asks nothing and says nothing.
+        fx.send(Command::EditPlaylist {
+            playlist: made.id.clone(),
+            title: None,
+            description: None,
+        })
+        .await;
+        assert!(events.try_recv().is_err());
+
+        fx.send(Command::DeletePlaylist(made.id.clone())).await;
+        assert_eq!(
+            events.try_recv().ok(),
+            Some(Event::PlaylistDeleted(made.id.clone()))
+        );
+        assert!(fx.app.playlist(&made.id).await.is_err());
+
+        // What the service refuses is told in the window, and nothing is
+        // announced: a title of spaces, and a playlist that is not the
+        // user's own.
+        let nameless = Command::CreatePlaylist {
+            provider: fake.clone(),
+            title: "   ".into(),
+            description: String::new(),
+            privacy: PlaylistPrivacy::Private,
+            tracks: Vec::new(),
+        };
+        let theirs: PlaylistId = "fake:pl1".parse().unwrap();
+        let unnamed = Command::EditPlaylist {
+            playlist: theirs.clone(),
+            title: Some("Mine now".into()),
+            description: None,
+        };
+        for refused in [nameless, unnamed, Command::DeletePlaylist(theirs)] {
+            assert!(fx.app.dispatch(refused).await.is_err());
+            assert!(matches!(events.try_recv().ok(), Some(Event::Error(_))));
+            assert!(events.try_recv().is_err());
+        }
+        assert!(matches!(
+            fx.app
+                .dispatch(Command::CreatePlaylist {
+                    provider: ProviderId::new("nobody").unwrap(),
+                    title: "Evening".into(),
+                    description: String::new(),
+                    privacy: PlaylistPrivacy::Private,
+                    tracks: Vec::new(),
+                })
+                .await,
+            Err(CoreError::UnknownProvider(_))
+        ));
     }
 }

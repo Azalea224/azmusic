@@ -32,10 +32,11 @@ ItemDelegate {
     // of it.
     property bool movable: false
 
-    // Whether the row has a button for liking its track, and whether the
-    // track is liked.
+    // Whether the row has buttons for liking and disliking its track,
+    // and whether the track is liked or disliked. It is never both.
     property bool canLike: false
     property bool isLiked: false
+    property bool isDisliked: false
 
     // Sent when the user picks this track, by mouse or keyboard.
     signal activated
@@ -52,6 +53,8 @@ ItemDelegate {
     signal removeRequested
     // Sent when the user presses the like button.
     signal likeToggled
+    // Sent when the user presses the dislike button.
+    signal dislikeToggled
 
     implicitHeight: Theme.baseSize * 4
     leftPadding: Theme.spacing * 3
@@ -224,6 +227,24 @@ ItemDelegate {
             focusPolicy: Qt.NoFocus
             onClicked: row.likeToggled()
             Accessible.name: row.isLiked ? qsTr("Remove %1 from liked songs").arg(row.title) : qsTr("Like %1").arg(row.title)
+        }
+
+        // Kept out of sight until the row is pointed at or the keyboard
+        // reaches it, so a list is not a column of thumbs; a dislike that
+        // is set always shows, since it is the way to take it back.
+        TransportButton {
+            id: dislike
+
+            visible: row.canLike
+            glyph: row.isDisliked ? "thumb-down-filled" : "thumb-down"
+            subtle: !row.isDisliked
+            implicitWidth: Theme.baseSize * 2.2
+            // Like the heart, not a stop for Tab: a list is one stop, and
+            // the row's menu has the dislike for the keyboard.
+            focusPolicy: Qt.NoFocus
+            opacity: row.isDisliked || row.hovered || dislike.hovered || row.activeFocus ? 1 : 0
+            onClicked: row.dislikeToggled()
+            Accessible.name: row.isDisliked ? qsTr("Remove dislike from %1").arg(row.title) : qsTr("Dislike %1").arg(row.title)
         }
 
         Label {

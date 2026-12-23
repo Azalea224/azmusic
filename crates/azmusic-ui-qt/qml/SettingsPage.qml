@@ -501,6 +501,23 @@ Item {
                 text: qsTr("These are wishes: %1 decides what a song and a listener are given, and a song with no stream of the size asked for plays at the nearest there is. High is better than Normal only with a paid membership and \"Fetch audio with my sign-in\" switched on; everyone else is given nothing above Normal. A change holds from the next song that is loaded, and the one playing carries on as it is.").arg(Account.service)
             }
 
+            ThemedSwitch {
+                id: reportPlays
+
+                Layout.fillWidth: true
+                leftPadding: 0
+                text: qsTr("Add what I play to my YouTube Music history")
+                onToggled: Preferences.chooseReportPlays(checked)
+
+                Binding {
+                    reportPlays.checked: Preferences.reportPlays
+                }
+            }
+
+            Hint {
+                text: Account.state === "in" ? qsTr("Tells YouTube Music about each song as it starts playing here, as its own player does, so the song shows in your history and counts towards what the service suggests. Switched off, YouTube Music is told nothing about what you play.") : qsTr("Once you are signed in, tells YouTube Music about each song as it starts playing here, as its own player does, so the song shows in your history and counts towards what the service suggests. Switched off, or signed out, YouTube Music is told nothing about what you play.")
+            }
+
             // Showing the song on Discord. The switches go to the core by
             // way of `Preferences`, and the last line is how the part of
             // azmusic that talks to Discord says it stands.

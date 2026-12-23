@@ -30,7 +30,7 @@ pub use app::{App, Command, CoreError, Event, PageRef, PlayerSnapshot, PlayerSta
 // so they depend on the core alone.
 pub use azmusic_provider::{
     Account, AudioQuality, AuthState, Browser, Capability, Credentials, LibrarySection,
-    ProviderError, Requirement, RequirementState,
+    PlaylistPrivacy, ProviderError, Requirement, RequirementState,
 };
 pub use diagnostics::{LOG_LINES, LogBuffer, LogLevel, LogLine};
 pub use extras::{DiscordState, LYRICS_ROLE, PluginInfo, PluginSlot, PluginWidget, UpdateState};

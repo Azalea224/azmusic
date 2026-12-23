@@ -392,6 +392,21 @@ ApplicationWindow {
         id: signIn
     }
 
+    PlaylistDialog {
+        id: playlistDialog
+    }
+
+    // A playlist deleted while it was the only page open: back to what
+    // the window showed before it, as "back" would go.
+    Connections {
+        target: PageModel
+
+        function onPageGone() {
+            if (window.page === "browse")
+                window.page = window.pageBeforeBrowsing;
+        }
+    }
+
     font.pixelSize: Theme.baseSize
 
     // An empty family in the theme means "keep the system font".
@@ -446,6 +461,7 @@ ApplicationWindow {
                     id: searchPage
 
                     onPageRequested: (kind, id) => window.browse(kind, id)
+                    onNewPlaylistRequested: trackId => playlistDialog.openNew(trackId)
                 }
 
                 QueuePage {
@@ -458,6 +474,9 @@ ApplicationWindow {
                     canLeave: window.canGoBack
                     onBackRequested: window.goBack()
                     onSignInRequested: signIn.open()
+                    onNewPlaylistRequested: trackId => playlistDialog.openNew(trackId)
+                    onRenamePlaylistRequested: (id, title) => playlistDialog.openRename(id, title)
+                    onDeletePlaylistRequested: (id, title) => playlistDialog.openDelete(id, title)
                 }
 
                 SettingsPage {

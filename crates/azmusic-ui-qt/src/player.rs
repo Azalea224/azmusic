@@ -62,6 +62,7 @@ pub mod qobject {
         #[qproperty(QString, repeat)]
         #[qproperty(bool, shuffle)]
         #[qproperty(bool, liked)]
+        #[qproperty(bool, disliked)]
         #[qproperty(QString, error)]
         type Player = super::PlayerRust;
 
@@ -147,6 +148,8 @@ pub struct PlayerRust {
     shuffle: bool,
     /// Whether the signed-in user has liked the track that is playing.
     liked: bool,
+    /// Whether they have disliked it. Never set together with `liked`.
+    disliked: bool,
     error: QString,
 }
 
@@ -172,6 +175,7 @@ impl Default for PlayerRust {
             repeat_mode: RepeatMode::Off,
             shuffle: false,
             liked: false,
+            disliked: false,
             error: QString::default(),
         }
     }
@@ -297,6 +301,8 @@ impl qobject::Player {
         self.as_mut().set_track_id(QString::from(id));
         self.as_mut()
             .set_liked(track.is_some_and(|track| track.like == LikeStatus::Liked));
+        self.as_mut()
+            .set_disliked(track.is_some_and(|track| track.like == LikeStatus::Disliked));
         let artist = track
             .and_then(|track| track.artists.iter().find_map(|artist| artist.id.as_ref()))
             .map(ToString::to_string)

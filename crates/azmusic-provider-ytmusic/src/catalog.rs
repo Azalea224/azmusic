@@ -24,7 +24,7 @@ use azmusic_model::{
     Playlist, PlaylistId, ProviderId, SearchFilter, SearchResults, SearchSuggestion, Shelf,
     Thumbnail, Track, TrackId,
 };
-use azmusic_provider::{Account, LibrarySection, ProviderError, Result};
+use azmusic_provider::{Account, LibrarySection, PlaylistPrivacy, ProviderError, Result};
 use serde_json::Value;
 use tokio::sync::OnceCell;
 use ytmapi_rs::auth::BrowserToken;
@@ -37,8 +37,8 @@ use ytmapi_rs::query::search::{
 use ytmapi_rs::query::{GetAlbumQuery, GetArtistQuery, GetWatchPlaylistQuery, Query, SearchQuery};
 
 use crate::listing::{self, Listing, More};
-use crate::request::Post;
-use crate::{browse, is_video_id, lyrics, moods};
+use crate::request::{Ping, Post};
+use crate::{browse, is_page_id, is_video_id, lyrics, moods, played};
 
 /// The two pages of suggestions the service has.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -137,6 +137,32 @@ pub(crate) trait CatalogSource: Send + Sync + std::fmt::Debug {
 
     /// Takes every entry for these tracks out of a playlist.
     async fn playlist_remove(&self, playlist: &str, video_ids: &[&str]) -> Result<()>;
+
+    /// Makes a playlist and gives its id. The title and the description
+    /// have been checked by the caller, as have the ids given to this and
+    /// to the three below.
+    async fn playlist_create(
+        &self,
+        title: &str,
+        description: &str,
+        privacy: PlaylistPrivacy,
+        video_ids: &[&str],
+    ) -> Result<String>;
+
+    /// Gives a playlist another title, another description, or both.
+    async fn playlist_edit(
+        &self,
+        playlist: &str,
+        title: Option<&str>,
+        description: Option<&str>,
+    ) -> Result<()>;
+
+    /// Deletes a playlist.
+    async fn playlist_delete(&self, playlist: &str) -> Result<()>;
+
+    /// Tells the service the account has started playing a track: one
+    /// request about the track, and one for the address its reply names.
+    async fn report_played(&self, video_id: &str) -> Result<()>;
 
     /// Signs in with a `Cookie` header and says whose account it is.
     /// [`ProviderError::AuthExpired`] when the service does not take the
@@ -528,6 +554,69 @@ impl CatalogSource for Catalog {
         edit_outcome(&reply)
     }
 
+    async fn playlist_create(
+        &self,
+        title: &str,
+        description: &str,
+        privacy: PlaylistPrivacy,
+        video_ids: &[&str],
+    ) -> Result<String> {
+        let post = Post::playlist_create(title, description, privacy, video_ids);
+        let reply = self.send(post).await?;
+        created_playlist(&reply)
+    }
+
+    async fn playlist_edit(
+        &self,
+        playlist: &str,
+        title: Option<&str>,
+        description: Option<&str>,
+    ) -> Result<()> {
+        let post = Post::playlist_edit(playlist, title, description);
+        let reply = self.send(post).await?;
+        edit_outcome(&reply)
+    }
+
+    async fn playlist_delete(&self, playlist: &str) -> Result<()> {
+        let reply = self.send(Post::playlist_delete(playlist)).await?;
+        edit_outcome(&reply)
+    }
+
+    async fn report_played(&self, video_id: &str) -> Result<()> {
+        // Only ever as an account: a play is reported to somebody's
+        // history, and the address to report it at is theirs.
+        let Some(session) = self.session() else {
+            return Err(if self.expired() {
+                ProviderError::AuthExpired
+            } else {
+                ProviderError::AuthRequired
+            });
+        };
+        let asked = played::signature_timestamp(std::time::SystemTime::now());
+        let reply = session
+            .client
+            .raw_json_query::<Post>(Post::player(video_id, asked))
+            .await
+            .map_err(provider_error)
+            .and_then(|reply| match refusal(&reply) {
+                Some(error) => Err(error),
+                None => Ok(reply),
+            });
+        let reply = self.settle(true, reply)?;
+        let ping = played::tracking_address(&reply)?.ping(&played::playback_nonce());
+        // Whatever goes wrong is told in these words alone: the error the
+        // request itself gives names the address, which says whose play
+        // of what this is.
+        session
+            .client
+            .raw_json_query::<Ping>(ping)
+            .await
+            .map(|_| ())
+            .map_err(|_| {
+                ProviderError::Network("YouTube Music could not be told what was played".into())
+            })
+    }
+
     async fn sign_in(&self, cookie_header: &str) -> Result<Account> {
         let client = ytmapi_rs::YtMusic::from_cookie(cookie_header)
             .await
@@ -586,6 +675,22 @@ fn edit_outcome(reply: &str) -> Result<()> {
             "YouTube Music did not make the change to the playlist".into(),
         )),
     }
+}
+
+/// The id of the playlist the service says it has made.
+fn created_playlist(reply: &str) -> Result<String> {
+    let reply: Value = serde_json::from_str(reply).map_err(|_| {
+        ProviderError::Incompatible("the reply to making a playlist was not JSON".into())
+    })?;
+    reply
+        .get("playlistId")
+        .and_then(Value::as_str)
+        // It goes into requests from here on, so it has to look like one.
+        .filter(|raw| is_page_id(raw))
+        .map(str::to_owned)
+        .ok_or_else(|| {
+            ProviderError::Incompatible("YouTube Music did not say which playlist it made".into())
+        })
 }
 
 /// Reads the reply to a song search.
@@ -1011,6 +1116,37 @@ mod tests {
 
     fn provider() -> ProviderId {
         ProviderId::new(crate::PROVIDER_ID).unwrap()
+    }
+
+    #[test]
+    fn the_reply_to_making_a_playlist_gives_its_id() {
+        // Built by hand in the shape the web app is known to get: no
+        // reply from the service itself has been seen.
+        let reply = json!({ "playlistId": "PLx9_made-here" }).to_string();
+        assert_eq!(created_playlist(&reply).unwrap(), "PLx9_made-here");
+        for bad in [
+            json!({}).to_string(),
+            json!({ "playlistId": 7 }).to_string(),
+            json!({ "playlistId": "" }).to_string(),
+            // Not something to put in a request.
+            json!({ "playlistId": "PL1&list=PL2" }).to_string(),
+            "not json".to_owned(),
+        ] {
+            assert!(matches!(
+                created_playlist(&bad),
+                Err(ProviderError::Incompatible(_))
+            ));
+        }
+    }
+
+    #[test]
+    fn an_edit_the_service_did_not_make_is_an_error() {
+        let done = json!({ "status": "STATUS_SUCCEEDED" }).to_string();
+        assert!(edit_outcome(&done).is_ok());
+        // A reply that names no status is taken as done.
+        assert!(edit_outcome("{}").is_ok());
+        let failed = json!({ "status": "STATUS_FAILED" }).to_string();
+        assert!(edit_outcome(&failed).is_err());
     }
 
     #[test]

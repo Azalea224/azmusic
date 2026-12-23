@@ -139,8 +139,10 @@ pub mod qobject {
 }
 
 impl cxx_qt::Initialize for qobject::SearchModel {
-    /// Follows ratings for as long as the model lives, so a row says
-    /// whether its track is liked without the search being run again.
+    /// Follows ratings and changes to playlists for as long as the model
+    /// lives, so a row says whether its track is liked, and a playlist of
+    /// the user's own keeps its title or goes, without the search being
+    /// run again.
     fn initialize(self: Pin<&mut Self>) {
         let Some(context) = context::get() else {
             return;
@@ -149,30 +151,65 @@ impl cxx_qt::Initialize for qobject::SearchModel {
         let mut events = context.app.subscribe();
         context.runtime.spawn(async move {
             loop {
-                let (track, status) = match events.recv().await {
-                    Ok(Event::Rated { track, status }) => (track, status),
+                let event = match events.recv().await {
+                    Ok(
+                        event @ (Event::Rated { .. }
+                        | Event::PlaylistEdited { title: Some(_), .. }
+                        | Event::PlaylistDeleted(_)),
+                    ) => event,
                     Ok(_) | Err(RecvError::Lagged(_)) => continue,
                     Err(RecvError::Closed) => break,
                 };
-                let queued = qt_thread.queue(move |mut model| {
-                    let changed =
-                        items::mark_rated(&mut model.as_mut().rust_mut().rows, &track, status);
-                    let mut roles = QList::<i32>::default();
-                    roles.append(items::LIKED_ROLE);
-                    for row in changed
-                        .into_iter()
-                        .filter_map(|row| i32::try_from(row).ok())
-                    {
-                        let index = model.index(row, 0, &QModelIndex::default());
-                        model.as_mut().data_changed(&index, &index, &roles);
-                    }
-                });
                 // Queuing fails once the model is destroyed.
-                if queued.is_err() {
+                if qt_thread.queue(move |model| model.heard(event)).is_err() {
                     break;
                 }
             }
         });
+    }
+}
+
+impl qobject::SearchModel {
+    /// Shows what the core says changed on the rows it is on.
+    fn heard(mut self: Pin<&mut Self>, event: Event) {
+        let mut roles = QList::<i32>::default();
+        let changed = match event {
+            Event::Rated { track, status } => {
+                roles.append(items::LIKED_ROLE);
+                roles.append(items::DISLIKED_ROLE);
+                items::mark_rated(&mut self.as_mut().rust_mut().rows, &track, status)
+            }
+            Event::PlaylistEdited {
+                playlist,
+                title: Some(title),
+                ..
+            } => {
+                roles.append(items::TITLE_ROLE);
+                items::rename_playlist(&mut self.as_mut().rust_mut().rows, &playlist, &title)
+            }
+            Event::PlaylistDeleted(playlist) => {
+                let gone = items::rows_showing_playlist(&self.rows, &playlist);
+                if !gone.is_empty() {
+                    // SAFETY: begin and end are called as a pair around
+                    // the change, on the Qt thread, as QAbstractItemModel
+                    // requires.
+                    unsafe { self.as_mut().begin_reset_model() };
+                    for at in gone {
+                        self.as_mut().rust_mut().rows.remove(at);
+                    }
+                    unsafe { self.as_mut().end_reset_model() };
+                }
+                return;
+            }
+            _ => return,
+        };
+        for row in changed
+            .into_iter()
+            .filter_map(|row| i32::try_from(row).ok())
+        {
+            let index = self.index(row, 0, &QModelIndex::default());
+            self.as_mut().data_changed(&index, &index, &roles);
+        }
     }
 }
 

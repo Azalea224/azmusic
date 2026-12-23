@@ -8,7 +8,7 @@
 //! Both lists give QML the same roles, so one row component draws either.
 
 use azmusic_core::Command;
-use azmusic_model::{Artwork, Item, LikeStatus, SearchResults, Shelf, Track, TrackId};
+use azmusic_model::{Artwork, Item, LikeStatus, PlaylistId, SearchResults, Shelf, Track, TrackId};
 use cxx_qt_lib::{QByteArray, QHash, QHashPair_i32_QByteArray, QString, QVariant};
 
 use crate::{context, format};
@@ -38,6 +38,7 @@ mod role {
     pub(super) const TRACK_ID: i32 = 266;
     pub(super) const LIKED: i32 = 267;
     pub(super) const STRIPE: i32 = 268;
+    pub(super) const DISLIKED: i32 = 269;
 }
 
 /// The roles every row has, by the names QML uses.
@@ -49,10 +50,11 @@ mod role {
 /// is the heading the row belongs under; `pageId` is what to open for a row
 /// that is not a track; `artistId` and `albumId` are the pages a track or
 /// an album leads to, empty when there is none; `trackId` is a track's own
-/// id, for telling which row is playing; `liked` says whether the
-/// signed-in user has liked a track; `stripe` is the colour a mood or
-/// genre is marked with, as `#rrggbb`, empty when it has none and for
-/// every other kind of row.
+/// id, for telling which row is playing; `liked` and `disliked` say
+/// whether the signed-in user has liked or disliked a track, and are
+/// never both set; `stripe` is the colour a mood or genre is marked
+/// with, as `#rrggbb`, empty when it has none and for every other kind
+/// of row.
 pub(crate) fn role_names() -> QHash<QHashPair_i32_QByteArray> {
     let mut roles = QHash::<QHashPair_i32_QByteArray>::default();
     for (role, name) in [
@@ -69,6 +71,7 @@ pub(crate) fn role_names() -> QHash<QHashPair_i32_QByteArray> {
         (role::TRACK_ID, "trackId"),
         (role::LIKED, "liked"),
         (role::STRIPE, "stripe"),
+        (role::DISLIKED, "disliked"),
     ] {
         roles.insert_clone(&role, &QByteArray::from(name));
     }
@@ -165,6 +168,10 @@ pub(crate) fn data(row: &Row, role: i32) -> QVariant {
         (role::EXPLICIT, _) => QVariant::from(&false),
         (role::LIKED, Item::Track(track)) => QVariant::from(&(track.like == LikeStatus::Liked)),
         (role::LIKED, _) => QVariant::from(&false),
+        (role::DISLIKED, Item::Track(track)) => {
+            QVariant::from(&(track.like == LikeStatus::Disliked))
+        }
+        (role::DISLIKED, _) => QVariant::from(&false),
         (role::KIND, item) => text(kind(item)),
         (role::ART, Item::Track(track)) => text(&art_url(&track.artwork, ROW_ART_PX)),
         (role::ART, Item::Album(album)) => text(&art_url(&album.artwork, ROW_ART_PX)),
@@ -223,8 +230,38 @@ pub(crate) fn rows_of_search(results: SearchResults) -> Vec<Row> {
     top.into_iter().chain(rows_of(results.shelves)).collect()
 }
 
-/// The role a rating changes, for telling views which to read again.
+/// The roles a rating changes, for telling views which to read again.
 pub(crate) const LIKED_ROLE: i32 = role::LIKED;
+pub(crate) const DISLIKED_ROLE: i32 = role::DISLIKED;
+
+/// The role a new title changes.
+pub(crate) const TITLE_ROLE: i32 = role::TITLE;
+
+/// Records a playlist's new title on every row that shows the playlist,
+/// and says which rows those were.
+pub(crate) fn rename_playlist(rows: &mut [Row], playlist: &PlaylistId, title: &str) -> Vec<usize> {
+    rows.iter_mut()
+        .enumerate()
+        .filter_map(|(index, row)| match &mut row.item {
+            Item::Playlist(shown) if &shown.id == playlist && shown.title != title => {
+                title.clone_into(&mut shown.title);
+                Some(index)
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// The rows that show a playlist, last first, so they can be taken out
+/// one by one without the places of the rest changing.
+pub(crate) fn rows_showing_playlist(rows: &[Row], playlist: &PlaylistId) -> Vec<usize> {
+    rows.iter()
+        .enumerate()
+        .rev()
+        .filter(|(_, row)| matches!(&row.item, Item::Playlist(shown) if &shown.id == playlist))
+        .map(|(index, _)| index)
+        .collect()
+}
 
 /// Records a track's new rating on every row that shows the track, and
 /// says which rows those were.
@@ -304,7 +341,7 @@ pub(crate) fn send(commands: Vec<Command>) {
 
 #[cfg(test)]
 mod tests {
-    use azmusic_model::{Album, AlbumId, Category, CategoryId, ProviderId};
+    use azmusic_model::{Album, AlbumId, Category, CategoryId, Playlist, ProviderId};
 
     use super::*;
 
@@ -415,6 +452,58 @@ mod tests {
             section: String::new(),
         };
         assert_eq!(role(&other, role::STRIPE), text(""));
+    }
+
+    #[test]
+    fn a_dislike_shows_on_a_row_and_never_beside_a_like() {
+        let mut rows = rows_of(vec![shelf("Songs", vec![track("a"), album("x")])]);
+        let a = TrackId::new(provider(), "a").expect("valid");
+        let flags = |row: &Row| (data(row, LIKED_ROLE), data(row, DISLIKED_ROLE));
+        let (yes, no) = (QVariant::from(&true), QVariant::from(&false));
+        assert_eq!(flags(&rows[0]), (no.clone(), no.clone()));
+        assert_eq!(mark_rated(&mut rows, &a, LikeStatus::Disliked), [0]);
+        assert_eq!(flags(&rows[0]), (no.clone(), yes.clone()));
+        assert_eq!(mark_rated(&mut rows, &a, LikeStatus::Liked), [0]);
+        assert_eq!(flags(&rows[0]), (yes, no.clone()));
+        // An album is neither.
+        assert_eq!(flags(&rows[1]), (no.clone(), no));
+    }
+
+    #[test]
+    fn a_playlists_rows_are_found_and_renamed() {
+        let playlist = |raw: &str, title: &str| {
+            Item::Playlist(Playlist {
+                id: PlaylistId::new(provider(), raw).expect("valid"),
+                title: title.to_owned(),
+                owner: None,
+                track_count: None,
+                artwork: Artwork::default(),
+                editable: false,
+            })
+        };
+        let mut rows = rows_of(vec![
+            shelf("Playlists", vec![playlist("p1", "Evening"), track("a")]),
+            shelf(
+                "More",
+                vec![playlist("p2", "Morning"), playlist("p1", "Evening")],
+            ),
+        ]);
+        let p1 = PlaylistId::new(provider(), "p1").expect("valid");
+        assert_eq!(rename_playlist(&mut rows, &p1, "Late evening"), [0, 3]);
+        assert_eq!(
+            data(&rows[3], TITLE_ROLE),
+            QVariant::from(&QString::from("Late evening"))
+        );
+        assert_eq!(
+            data(&rows[2], TITLE_ROLE),
+            QVariant::from(&QString::from("Morning"))
+        );
+        // Nothing changes the second time, so no row is reported.
+        assert!(rename_playlist(&mut rows, &p1, "Late evening").is_empty());
+        // Taking the rows out starts from the end.
+        assert_eq!(rows_showing_playlist(&rows, &p1), [3, 0]);
+        let other = PlaylistId::new(provider(), "zz").expect("valid");
+        assert!(rows_showing_playlist(&rows, &other).is_empty());
     }
 
     #[test]

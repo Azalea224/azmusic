@@ -109,6 +109,32 @@ pub enum LibrarySection {
     History,
 }
 
+/// Who may see a playlist.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PlaylistPrivacy {
+    /// Its owner alone.
+    #[default]
+    Private,
+    /// Anyone who is given its address.
+    Unlisted,
+    /// Anyone.
+    Public,
+}
+
+/// What a playlist is made with.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct NewPlaylist {
+    /// Its title.
+    pub title: String,
+    /// What it says about itself. May be empty.
+    pub description: String,
+    /// Who may see it.
+    pub privacy: PlaylistPrivacy,
+    /// The tracks it starts with, in order. May be empty.
+    pub tracks: Vec<TrackId>,
+}
+
 /// What one of a service's web addresses points at.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LinkTarget {
@@ -263,6 +289,38 @@ pub trait Provider: Send + Sync {
     /// Removes tracks from a playlist.
     async fn playlist_remove(&self, _playlist: &PlaylistId, _tracks: &[TrackId]) -> Result<()> {
         Err(ProviderError::Unsupported(Capability::PlaylistEditing))
+    }
+
+    /// Makes a playlist in the signed-in user's library and says what it
+    /// became: its id above all, by which it can be opened and added to
+    /// from then on. A title the service would not take is refused in
+    /// words, before anything is sent.
+    async fn playlist_create(&self, _new: &NewPlaylist) -> Result<Playlist> {
+        Err(ProviderError::Unsupported(Capability::PlaylistEditing))
+    }
+
+    /// Gives a playlist of the user's own another title, another
+    /// description, or both. `None` leaves one as it is.
+    async fn playlist_edit(
+        &self,
+        _playlist: &PlaylistId,
+        _title: Option<&str>,
+        _description: Option<&str>,
+    ) -> Result<()> {
+        Err(ProviderError::Unsupported(Capability::PlaylistEditing))
+    }
+
+    /// Deletes a playlist of the user's own. It cannot be brought back.
+    async fn playlist_delete(&self, _playlist: &PlaylistId) -> Result<()> {
+        Err(ProviderError::Unsupported(Capability::PlaylistEditing))
+    }
+
+    /// Tells the service that the signed-in user has started playing a
+    /// track, so that their history and what the service suggests follow.
+    /// The core calls this once for each time a track starts, and only
+    /// while the user has not switched it off.
+    async fn report_played(&self, _track: &TrackId) -> Result<()> {
+        Err(ProviderError::Unsupported(Capability::PlayReporting))
     }
 
     /// Lyrics the service itself has for a track. `Ok(None)` means it has
