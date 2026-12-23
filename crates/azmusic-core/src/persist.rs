@@ -100,7 +100,9 @@ mod tests {
         tokio::task::yield_now().await;
 
         // Things that are not settings write nothing.
-        app.dispatch(Command::ShowWindow).await.expect("works");
+        app.dispatch(Command::ShowWindow(None))
+            .await
+            .expect("works");
         tokio::time::sleep(Duration::from_millis(120)).await;
         assert!(!file.path().exists());
 

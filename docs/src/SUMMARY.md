@@ -7,6 +7,7 @@
 - [User guide](user/index.md)
   - [Installing](user/install.md)
   - [Updating](user/updating.md)
+  - [Starting at login](user/launch-at-login.md)
   - [Signing in](user/signing-in.md)
   - [Coming from the Electron app](user/migrating.md)
 

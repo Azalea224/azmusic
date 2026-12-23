@@ -18,6 +18,7 @@ use azmusic_provider::{
 };
 use tokio::sync::broadcast;
 
+use crate::activation::ActivationToken;
 use crate::extras::{PluginInfo, PluginSlot, PluginWidget, UpdateState};
 use crate::settings::{Appearance, General};
 use crate::streams::{Kept, Streams};
@@ -177,8 +178,11 @@ pub enum Command {
     SetTrayPresent(bool),
     /// Bring the window to the front. Sent by clients with no window of
     /// their own, such as MPRIS, the tray or a second launch; the interface
-    /// hears it as [`Event::ShowWindowRequested`].
-    ShowWindow,
+    /// hears it as [`Event::ShowWindowRequested`]. A client the desktop
+    /// gave an activation token, as it does a second launch, passes it
+    /// on: without one a Wayland compositor may keep the window where it
+    /// is.
+    ShowWindow(Option<ActivationToken>),
     /// Hide the window when it is in front, and bring it to the front
     /// otherwise: what a click on the tray icon does. The interface hears
     /// it as [`Event::ToggleWindowRequested`].
@@ -189,6 +193,10 @@ pub enum Command {
     /// Close the application. The interface hears it as
     /// [`Event::QuitRequested`].
     Quit,
+    /// Tell the user, in words, that something failed. For clients that
+    /// do work the core does not see, such as the task that keeps the
+    /// desktop's autostart entry. Listeners hear [`Event::Error`].
+    ReportError(String),
     /// Switch a plugin on or off. Switching one on is the user agreeing to
     /// what it asks for at that moment, which is kept with the setting.
     /// The plugin host hears [`Event::SettingsChanged`] and starts or
@@ -299,8 +307,9 @@ pub enum Event {
     /// A track could not be loaded or played, whoever asked for it. Shown
     /// to the user as a notification.
     Error(String),
-    /// A client asked for the window to be brought to the front.
-    ShowWindowRequested,
+    /// A client asked for the window to be brought to the front, with
+    /// the desktop's token for doing so if it was given one.
+    ShowWindowRequested(Option<ActivationToken>),
     /// Someone asked for a page of the catalogue to be shown, by opening a
     /// link to it. The interface answers by showing the page.
     OpenPageRequested(PageRef),
@@ -1039,8 +1048,12 @@ impl App {
                 self.emit(Event::TrayChanged(present));
                 Ok(())
             }
-            Command::ShowWindow => {
-                self.emit(Event::ShowWindowRequested);
+            Command::ShowWindow(token) => {
+                self.emit(Event::ShowWindowRequested(token));
+                Ok(())
+            }
+            Command::ReportError(message) => {
+                self.emit(Event::Error(message));
                 Ok(())
             }
             Command::ToggleWindow => {
@@ -2417,12 +2430,36 @@ mod tests {
     async fn window_requests_are_passed_on_to_listeners() {
         let mut fx = Fixture::new();
         let mut events = fx.app.subscribe();
-        fx.send(Command::ShowWindow).await;
+        fx.send(Command::ShowWindow(None)).await;
         fx.send(Command::ToggleWindow).await;
         fx.send(Command::Quit).await;
-        assert_eq!(events.try_recv(), Ok(Event::ShowWindowRequested));
+        assert_eq!(events.try_recv(), Ok(Event::ShowWindowRequested(None)));
         assert_eq!(events.try_recv(), Ok(Event::ToggleWindowRequested));
         assert_eq!(events.try_recv(), Ok(Event::QuitRequested));
+    }
+
+    #[tokio::test]
+    async fn a_request_for_the_window_carries_its_activation_token() {
+        let mut fx = Fixture::new();
+        let mut events = fx.app.subscribe();
+        let token = ActivationToken::new("token-from-the-launcher");
+        assert!(token.is_some());
+        fx.send(Command::ShowWindow(token.clone())).await;
+        assert_eq!(events.try_recv(), Ok(Event::ShowWindowRequested(token)));
+    }
+
+    #[tokio::test]
+    async fn a_client_can_report_a_failure_in_words() {
+        let mut fx = Fixture::new();
+        let mut events = fx.app.subscribe();
+        fx.send(Command::ReportError(
+            "the autostart file is read-only".into(),
+        ))
+        .await;
+        assert_eq!(
+            events.try_recv(),
+            Ok(Event::Error("the autostart file is read-only".into()))
+        );
     }
 
     #[tokio::test]

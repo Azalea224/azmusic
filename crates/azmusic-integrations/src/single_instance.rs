@@ -15,17 +15,25 @@
 //! show the window becomes [`Command::ShowWindow`], and a link becomes
 //! [`Command::OpenLink`].
 //!
-//! Known limit: on Wayland the compositor decides whether a window asking
-//! for attention gets focus. The activation token a launcher hands the
-//! second process is not passed on yet, so the window may be marked as
-//! wanting attention instead of coming to the front.
+//! On Wayland a window comes to the front only with an *activation token*
+//! from the compositor. A launcher gives one to the program it starts, in
+//! `XDG_ACTIVATION_TOKEN` (and, the older way, in `DESKTOP_STARTUP_ID`).
+//! A later launch reads them ([`Launch::from_env`]) and passes them on in
+//! the call's platform data, under the keys the specification names; the
+//! running application reads them there, whoever called, and sends the
+//! token with [`Command::ShowWindow`] for the interface to give to its
+//! window. A token is a capability and is never logged.
+//!
+//! Known limit: a launch from a terminal, or from a launcher that gives no
+//! token, has none to pass on. The compositor then decides, and may mark
+//! the window as wanting attention instead of bringing it to the front.
 //!
 //! [`org.freedesktop.Application`]: https://specifications.freedesktop.org/desktop-entry-spec/latest/dbus.html
 
 use std::collections::HashMap;
 use std::time::Duration;
 
-use azmusic_core::{App, Command};
+use azmusic_core::{ActivationToken, App, Command};
 use tokio::sync::mpsc;
 use zbus::fdo::{self, RequestNameFlags, RequestNameReply};
 use zbus::{Connection, OwnedVariant, Variant, interface};
@@ -33,6 +41,15 @@ use zbus::{Connection, OwnedVariant, Variant, interface};
 use crate::deep_link;
 
 const INTERFACE: &str = "org.freedesktop.Application";
+
+/// Where a launcher puts the activation token for the program it starts,
+/// and the key it travels under in a call's platform data.
+const TOKEN_ENV: &str = "XDG_ACTIVATION_TOKEN";
+const TOKEN_KEY: &str = "activation-token";
+
+/// The same for the startup-notification id.
+const STARTUP_ID_ENV: &str = "DESKTOP_STARTUP_ID";
+const STARTUP_ID_KEY: &str = "desktop-startup-id";
 
 /// How long a launch waits for the running application to answer before
 /// deciding it cannot be reached.
@@ -67,6 +84,62 @@ impl Activation {
     }
 }
 
+/// What the desktop gave this launch to show the user asked for it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Launch {
+    /// The Wayland activation token, from `XDG_ACTIVATION_TOKEN`.
+    pub activation_token: Option<ActivationToken>,
+    /// The startup-notification id, from `DESKTOP_STARTUP_ID`. Under
+    /// Wayland some launchers put the activation token here instead.
+    pub startup_id: Option<ActivationToken>,
+}
+
+impl Launch {
+    /// What this process was started with.
+    ///
+    /// The variables are read and left in place: a launch that hands over
+    /// exits at once, and one that becomes the application needs them
+    /// where they are, for Qt to give to its first window.
+    pub fn from_env() -> Self {
+        Self::from_vars(
+            std::env::var(TOKEN_ENV).ok(),
+            std::env::var(STARTUP_ID_ENV).ok(),
+        )
+    }
+
+    fn from_vars(activation_token: Option<String>, startup_id: Option<String>) -> Self {
+        Self {
+            activation_token: activation_token.and_then(ActivationToken::new),
+            startup_id: startup_id.and_then(ActivationToken::new),
+        }
+    }
+
+    /// The platform data to send with a call: each id under the key the
+    /// specification gives it, and nothing for one that is missing.
+    fn platform_data(&self) -> HashMap<&'static str, Variant<'_>> {
+        let mut data = HashMap::new();
+        if let Some(token) = &self.activation_token {
+            data.insert(TOKEN_KEY, Variant::from(token.as_str()));
+        }
+        if let Some(id) = &self.startup_id {
+            data.insert(STARTUP_ID_KEY, Variant::from(id.as_str()));
+        }
+        data
+    }
+}
+
+/// The token in a call's platform data: the activation token, or failing
+/// that the startup id, which is where launchers put the token before the
+/// specification had a key for it.
+fn token_in(platform_data: &HashMap<String, OwnedVariant>) -> Option<ActivationToken> {
+    [TOKEN_KEY, STARTUP_ID_KEY].into_iter().find_map(|key| {
+        match platform_data.get(key).map(|value| &**value) {
+            Some(Variant::Str(token)) => ActivationToken::new(token.as_str()),
+            _ => None,
+        }
+    })
+}
+
 /// Why the session bus could not be used to find a running azmusic.
 #[derive(Debug, thiserror::Error)]
 pub enum InstanceError {
@@ -95,19 +168,42 @@ pub enum Claim {
 pub struct Primary {
     // Holds the name for as long as it lives.
     _connection: Connection,
-    requests: mpsc::UnboundedReceiver<Activation>,
+    requests: mpsc::UnboundedReceiver<Request>,
+}
+
+/// What a later launch, or a desktop that starts applications over the
+/// bus, asked of the running application.
+#[derive(Debug, PartialEq, Eq)]
+struct Request {
+    activation: Activation,
+    /// The desktop's token for bringing the window forward, if the caller
+    /// had one.
+    token: Option<ActivationToken>,
 }
 
 /// Becomes the running azmusic, or hands `activation` to the one that
-/// already is.
+/// already is, together with what the desktop gave this `launch`.
 ///
 /// `app_id` is the reverse-DNS application id, which is also the bus name.
 /// Call it from inside the Tokio runtime, before anything slow: the sooner
 /// the name is taken, the smaller the window in which two launches both
 /// start.
-pub async fn claim(app_id: &str, activation: &Activation) -> Result<Claim, InstanceError> {
+pub async fn claim(
+    app_id: &str,
+    activation: &Activation,
+    launch: &Launch,
+) -> Result<Claim, InstanceError> {
+    claim_on(Connection::session().await?, app_id, activation, launch).await
+}
+
+/// [`claim`], on a connection the caller made.
+async fn claim_on(
+    connection: Connection,
+    app_id: &str,
+    activation: &Activation,
+    launch: &Launch,
+) -> Result<Claim, InstanceError> {
     let (sender, requests) = mpsc::unbounded_channel();
-    let connection = Connection::session().await?;
     // Served before the name is asked for, so a launch that finds the name
     // taken always finds the object too. Requests wait in the channel until
     // `Primary::run` takes them.
@@ -132,7 +228,7 @@ pub async fn claim(app_id: &str, activation: &Activation) -> Result<Claim, Insta
             // bus's `Exists` reply; both mean azmusic is running.
             Ok(RequestNameReply::Exists | RequestNameReply::InQueue)
             | Err(zbus::Error::NameTaken) => {
-                match hand_over(&connection, app_id, activation).await {
+                match hand_over(&connection, app_id, activation, launch).await {
                     Ok(()) => return Ok(Claim::HandedOver),
                     // It may have quit in between; the next request for the
                     // name settles it.
@@ -150,8 +246,9 @@ async fn hand_over(
     connection: &Connection,
     app_id: &str,
     activation: &Activation,
+    launch: &Launch,
 ) -> Result<(), String> {
-    let platform_data: HashMap<&str, Variant<'_>> = HashMap::new();
+    let platform_data = launch.platform_data();
     let path = object_path(app_id);
     let call = async {
         match activation {
@@ -199,9 +296,13 @@ impl Primary {
     /// Carries out what later launches ask for, until the application
     /// closes.
     pub async fn run(mut self, app: App) {
-        while let Some(activation) = self.requests.recv().await {
-            tracing::debug!(?activation, "another launch handed over to this one");
-            if let Err(error) = app.dispatch(Command::ShowWindow).await {
+        while let Some(Request { activation, token }) = self.requests.recv().await {
+            tracing::debug!(
+                ?activation,
+                with_token = token.is_some(),
+                "another launch handed over to this one"
+            );
+            if let Err(error) = app.dispatch(Command::ShowWindow(token)).await {
                 tracing::warn!(%error, "could not show the window");
             }
             if let Activation::Open(uris) = &activation {
@@ -231,26 +332,27 @@ pub fn open_link(app: &App, link: url::Url) {
 
 /// The D-Bus object later launches talk to.
 struct Application {
-    requests: mpsc::UnboundedSender<Activation>,
+    requests: mpsc::UnboundedSender<Request>,
 }
 
 impl Application {
-    fn request(&self, activation: Activation) {
+    fn request(&self, activation: Activation, platform_data: &HashMap<String, OwnedVariant>) {
+        let token = token_in(platform_data);
         // Fails only while the application is closing.
-        let _ = self.requests.send(activation);
+        let _ = self.requests.send(Request { activation, token });
     }
 }
 
 #[interface(name = "org.freedesktop.Application")]
 impl Application {
     /// The application was launched again with nothing to open.
-    fn activate(&self, _platform_data: HashMap<String, OwnedVariant>) {
-        self.request(Activation::Show);
+    fn activate(&self, platform_data: HashMap<String, OwnedVariant>) {
+        self.request(Activation::Show, &platform_data);
     }
 
     /// The application was launched again with addresses to open.
-    fn open(&self, uris: Vec<String>, _platform_data: HashMap<String, OwnedVariant>) {
-        self.request(Activation::Open(uris));
+    fn open(&self, uris: Vec<String>, platform_data: HashMap<String, OwnedVariant>) {
+        self.request(Activation::Open(uris), &platform_data);
     }
 
     /// One of the desktop file's actions was chosen. azmusic declares none.
@@ -268,7 +370,138 @@ impl Application {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
+    use azmusic_audio::NullEngine;
+    use azmusic_core::Event;
+    use azmusic_provider::Provider;
+    use azmusic_provider::testkit::FakeProvider;
+
     use super::*;
+
+    fn token(text: &str) -> Option<ActivationToken> {
+        let token = ActivationToken::new(text);
+        assert!(token.is_some(), "{text} is a usable token");
+        token
+    }
+
+    fn data(entries: &[(&str, Variant<'static>)]) -> HashMap<String, OwnedVariant> {
+        entries
+            .iter()
+            .map(|(key, value)| {
+                let value = OwnedVariant::try_from(value).expect("an owned value");
+                ((*key).to_owned(), value)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_launch_takes_what_the_launcher_gave_it() {
+        let launch = Launch::from_vars(Some("wayland-token".into()), Some("host_TIME12".into()));
+        assert_eq!(launch.activation_token, token("wayland-token"));
+        assert_eq!(launch.startup_id, token("host_TIME12"));
+
+        // Started from a terminal: nothing, and an empty variable is
+        // nothing too.
+        assert_eq!(Launch::from_vars(None, None), Launch::default());
+        assert_eq!(
+            Launch::from_vars(Some(String::new()), Some(String::new())),
+            Launch::default()
+        );
+    }
+
+    #[test]
+    fn the_platform_data_names_each_id_as_the_specification_does() {
+        let launch = Launch::from_vars(Some("wayland-token".into()), Some("host_TIME12".into()));
+        let sent = launch.platform_data();
+        assert_eq!(sent.len(), 2);
+        assert_eq!(
+            sent.get("activation-token"),
+            Some(&Variant::from("wayland-token"))
+        );
+        assert_eq!(
+            sent.get("desktop-startup-id"),
+            Some(&Variant::from("host_TIME12"))
+        );
+        assert!(Launch::default().platform_data().is_empty());
+    }
+
+    #[test]
+    fn the_token_is_read_from_any_callers_platform_data() {
+        let both = data(&[
+            ("activation-token", Variant::from("wayland-token")),
+            ("desktop-startup-id", Variant::from("host_TIME12")),
+        ]);
+        assert_eq!(token_in(&both), token("wayland-token"));
+
+        // A launcher from before the key existed.
+        let old = data(&[("desktop-startup-id", Variant::from("host_TIME12"))]);
+        assert_eq!(token_in(&old), token("host_TIME12"));
+
+        // Nothing usable: no key, another type, an empty string, a value
+        // with a line break in it.
+        assert_eq!(token_in(&HashMap::new()), None);
+        assert_eq!(
+            token_in(&data(&[("activation-token", Variant::from(7_u32))])),
+            None
+        );
+        assert_eq!(
+            token_in(&data(&[("activation-token", Variant::from(""))])),
+            None
+        );
+        assert_eq!(
+            token_in(&data(&[("activation-token", Variant::from("two\nlines"))])),
+            None
+        );
+    }
+
+    /// A second launch on a real bus: the first becomes the application,
+    /// the second hands over, and the token it was started with reaches
+    /// the interface's side of the App.
+    ///
+    /// Passed over where there is no session bus. The name it takes is
+    /// its own, so on a developer's bus it meets no running azmusic.
+    #[tokio::test]
+    async fn a_second_launch_hands_its_token_to_the_running_one() {
+        let (Ok(first), Ok(second), Ok(third)) = (
+            Connection::session().await,
+            Connection::session().await,
+            Connection::session().await,
+        ) else {
+            eprintln!("no session bus: the hand-over is not tested");
+            return;
+        };
+        let app_id = format!("io.github.azalea224.azmusic.Test.p{}", std::process::id());
+        let nothing = Launch::default();
+
+        let claim = claim_on(first, &app_id, &Activation::Show, &nothing).await;
+        let Ok(Claim::Primary(primary)) = claim else {
+            panic!("the first launch is the application: {claim:?}");
+        };
+        let app = App::new(
+            [Arc::new(FakeProvider::new()) as Arc<dyn Provider>],
+            Arc::new(NullEngine::new()),
+        );
+        let mut events = app.subscribe();
+        let running = tokio::spawn(primary.run(app));
+
+        // From a launcher that gave it a token.
+        let launch = Launch::from_vars(Some("wayland-token".into()), Some("host_TIME12".into()));
+        let claim = claim_on(second, &app_id, &Activation::Show, &launch).await;
+        assert!(matches!(claim, Ok(Claim::HandedOver)), "{claim:?}");
+        assert_eq!(
+            events.recv().await,
+            Ok(Event::ShowWindowRequested(token("wayland-token")))
+        );
+
+        // From a terminal, with a link the application will not take.
+        let link = Activation::Open(vec!["https://example.org/".into()]);
+        let claim = claim_on(third, &app_id, &link, &nothing).await;
+        assert!(matches!(claim, Ok(Claim::HandedOver)), "{claim:?}");
+        assert_eq!(events.recv().await, Ok(Event::ShowWindowRequested(None)));
+
+        running.abort();
+    }
 
     #[test]
     fn the_object_path_follows_the_application_id() {

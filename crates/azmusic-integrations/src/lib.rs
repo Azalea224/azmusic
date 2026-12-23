@@ -16,9 +16,11 @@
 //! | Integration | Milestone | Planned crate |
 //! |---|---|---|
 //! | Discord over the local socket | 9 | `discord-rich-presence` |
-//! | Autostart | 9 | none: a file in `~/.config/autostart` |
 //! | Discord over arRPC's WebSocket ports | after 1.0 | a WebSocket client |
 //! | Global shortcut | after 1.0 | `ashpd` |
+//!
+//! [`autostart`] keeps the desktop's autostart entry, a file in
+//! `~/.config/autostart`, in step with the *Launch at login* setting.
 //!
 //! [`updater`] is how an AppImage replaces itself with a newer release; it
 //! talks to GitHub, and only when azmusic is an AppImage.
@@ -28,6 +30,7 @@
 //! `zbus`) or, where there is none, in a private file.
 
 pub mod appearance;
+pub mod autostart;
 pub mod deep_link;
 pub mod discord;
 pub mod file_chooser;

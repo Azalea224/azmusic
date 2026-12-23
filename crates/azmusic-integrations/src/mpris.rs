@@ -378,7 +378,8 @@ impl Service {
 
 impl RootInterface for Service {
     async fn raise(&self) -> fdo::Result<()> {
-        self.send(Command::ShowWindow);
+        // MPRIS has no way to pass an activation token on.
+        self.send(Command::ShowWindow(None));
         Ok(())
     }
 

@@ -109,7 +109,11 @@ in the tray menu to stop it. On a desktop without a tray, closing the
 window quits.
 
 Starting azmusic a second time brings the running window forward instead
-of opening another.
+of opening another. Under Wayland a window may only come forward with the
+compositor's leave, which a launcher (the application menu, a dock, a
+desktop shortcut) obtains for what it starts and azmusic passes on to its
+window. Started again from a terminal there is usually none to pass on,
+and the compositor may only mark the window as wanting attention.
 
 ## Settings
 
@@ -125,6 +129,8 @@ of opening another.
 - **Keep playing in the tray when the window is closed**, and **Start
   hidden in the tray**. Both need a tray icon to come back from, and do
   nothing on a desktop that shows none.
+- **Launch at login**: see [starting at login](launch-at-login.md) for
+  what it writes, and for the desktops that need a helper for it.
 - **Carry on with similar music when the queue ends** (autoplay, which
   the queue page also has).
 - **Fetch audio with my sign-in**, off unless you switch it on: gives

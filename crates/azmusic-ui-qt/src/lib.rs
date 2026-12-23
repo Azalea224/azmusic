@@ -14,6 +14,7 @@
 //! its answers into Qt properties.
 
 pub mod account;
+mod activation;
 pub mod bridge;
 mod context;
 pub mod diagnostics;
