@@ -54,7 +54,7 @@ plugins/ (a workspace of its own, built for WebAssembly) ─► azmusic-plugin-s
 | `azmusic-plugin-api` | The plugin API as a WIT file | Nothing else |
 | `azmusic-plugin-host` | Finds plugins, reads their manifests, and runs the ones switched on as WebAssembly components (wasmtime), each shut in with only what its manifest asks for. A client of the `App`; only the binary depends on it | plugin-api, core |
 | `azmusic-plugin-sdk` | What a plugin written in Rust is built on: a `Plugin` trait, `export!`, and the host's functions as modules | plugin-api |
-| `azmusic-integrations` | Deep links, Discord, MPRIS, tray, shortcuts, the desktop keyring, file chooser, appearance settings and the AppImage's updater | core, provider (for `SecretStore`) |
+| `azmusic-integrations` | Deep links, Discord, MPRIS, tray, shortcuts, the autostart entry, the desktop keyring, file chooser, appearance settings and the AppImage's updater | core, provider (for `SecretStore`) |
 | `azmusic-ui-qt` | The interface. QML files and the Rust types QML can see | theme, core, model, integrations (for the desktop's file chooser and appearance settings) |
 | `azmusic` | The executable: command line, logging, wiring | everything |
 

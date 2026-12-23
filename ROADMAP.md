@@ -89,8 +89,10 @@ brought the window to the front.
   A file that cannot be read is kept as `settings.toml.unreadable` and
   defaults are used.
 - **Single instance.** A second launch hands over to the running one, with
-  the link it was started with, and exits. No activation token is passed
-  on yet.
+  the link it was started with, and exits. The activation token a
+  launcher gives the second launch is passed on to the running window,
+  so a Wayland compositor lets it come forward (seen under a headless
+  sway, 2026-12-23; not yet on Plasma).
 - **Links.** `azmusic://`, `youtubemusic://open?url=` and
   `https://music.youtube.com/watch?v=` links to a song play it and start
   its radio, at start-up or handed over from a second launch. Links to an
@@ -282,9 +284,59 @@ it, and what that found:
 | 🟨 | **5. Plugins** | The plugin host and permissions, interface contributions, first-party lyrics overlay and sleep timer; built-in playback speed, fine volume, gapless playback and mini player | The example plugin can be built from the plugin guide alone |
 | ⬜ | **6. Rehearsal release** | `v0.2.0` cut through the release automation for x86_64 and aarch64, to find what is wrong with it while nobody depends on it; the plugin licence permission where the licence is stated; this roadmap and the parity checklist agreeing on what was tried | A published AppImage starts and plays on a second distribution, and `gh attestation verify` passes on it |
 | ⬜ | **7. Web app parity** | What the web app does and azmusic does not yet: disliking; creating, renaming and deleting playlists; search suggestions; telling the service what was played; the service's own lyrics; comments; moods and genres, podcasts and uploads; a choice of audio quality; reading the cookies straight from a browser; NetEase as the lyrics plugin's first source | Each has a row in the parity checklist that was tried by hand while signed in, and each signed-in page it reads has a recorded reply among the fixtures |
-| ⬜ | **8. Daily use** | Reordering the queue by dragging; shortcuts in the window; every control reachable from the keyboard; saying at start-up what is missing when yt-dlp or its JavaScript runtime is not there or is too old; a log and diagnostics page; an offer to switch on the plugins that ship with azmusic | Search, the lists and the transport can be worked without a mouse, and a machine without yt-dlp is told what to install |
-| ⬜ | **9. Integrations** | Discord Rich Presence over the local socket, published as azmusic and off until switched on; launch at login; a second launch raising the window on desktops that ask for an activation token | Discord's own client and Vesktop show the song and clear it on quit; azmusic is running again after logging out and in; a second launch raises the window on Plasma |
+| 🟨 | **8. Daily use** | Reordering the queue by dragging; shortcuts in the window; every control reachable from the keyboard; saying at start-up what is missing when yt-dlp or its JavaScript runtime is not there or is too old; a log and diagnostics page; an offer to switch on the plugins that ship with azmusic | Search, the lists and the transport can be worked without a mouse, and a machine without yt-dlp is told what to install |
+| 🟨 | **9. Integrations** | Discord Rich Presence over the local socket, published as azmusic and off until switched on; launch at login; a second launch raising the window on desktops that ask for an activation token | Discord's own client and Vesktop show the song and clear it on quit; azmusic is running again after logging out and in; a second launch raises the window on Plasma |
 | ⬜ | **10. Release** | Releases signed, and an updater that checks the signature; an AppImage built for the oldest distribution it is meant to run on, for x86_64 and aarch64; the Arch `PKGBUILD`; complete docs | Every row of the parity checklist is ticked on the release candidate's AppImage, and a `0.x` AppImage updates itself to **1.0.0** |
+
+**Where milestone 8 stands** (23 December 2026): built but for one part,
+and tried only in headless windows, in the demo.
+
+- **Saying what is missing.** azmusic looks at start-up, and when asked,
+  for yt-dlp and for the JavaScript runtime yt-dlp would use (it asks
+  yt-dlp itself which that is), without asking the network anything. A
+  notice at the top of the window names what is missing, too old or
+  unable to run, with how to get it and *Check again*; it downloads
+  neither. Tried in the demo with stand-ins for yt-dlp and with the real
+  programs on the developer's machine. The exit check "a machine without
+  yt-dlp is told what to install" is met there; it has not been seen on a
+  machine that really lacks it.
+- **A log and diagnostics page** under Settings → About and on
+  `Ctrl+Shift+D`: versions, what playback needs, the audio output, the
+  folders, plugins, the update state and the last 2,000 log lines, Qt's
+  own messages among them, with *Copy everything* for bug reports. It
+  says nothing of the account but signed in or not.
+- **The offer of the shipped plugins.** Until the Lyrics Overlay plugin
+  runs, the player bar has a *Lyrics* switch that opens the empty lyrics
+  layer, which lists what the plugin asks to be allowed and has the one
+  button that switches it on; the lyrics then show without a second
+  click. It can be turned down for good. The settings list the plugins
+  that come with azmusic first. Not yet tried with a song a lyrics
+  source has lyrics for.
+- **Not merged yet:** reordering the queue by dragging, the window's
+  shortcuts and reaching every control from the keyboard, which the
+  exit check "worked without a mouse" waits for.
+
+**Where milestone 9 stands** (23 December 2026): built, and none of its
+three exit checks met, because each needs a real desktop.
+
+- **Discord Rich Presence** speaks the local socket of Discord's client,
+  Vesktop and arRPC, and was tried against a stand-in for Discord only.
+  **No build shows anything yet**: the Discord application azmusic is to
+  appear as has to be made by the owner, and its id put in
+  `APPLICATION_ID` in `crates/azmusic-integrations/src/discord.rs`
+  ([Releasing](docs/src/maintainers/releasing.md#the-discord-application)).
+  It is off until switched on, but a settings file written before this
+  says on, since the old default was written out; only development
+  builds have such files.
+- **Launch at login** writes and removes the desktop's autostart entry
+  (marked as azmusic's own; a file of that name it did not write is left
+  alone) and rewrites it when the program has moved. Not under `--demo`
+  or `--new-instance`. The entry was read by GLib's launcher and
+  systemd's generator; nobody has logged out and in. A development build
+  run without `--demo` keeps the entry too, and then names itself.
+- **The activation token** of a second launch reaches the window: with
+  it a headless sway brought azmusic forward from another workspace.
+  Plasma, which the exit check names, has not been tried.
 
 **What was decided on 23 December 2026**, and where it is written:
 
@@ -340,9 +392,9 @@ to be tried: *Settings* in the tray menu, a Plasma or qt6ct desktop under
 the System theme, KDE's accent, a portal that offers an accent colour or
 asks for contrast, and the import against a real settings file.
 
-Not built: the Discord part of the settings, which arrives with what it
-configures (milestone 9), as does launch at login; and the log and
-diagnostics page (milestone 8). A title bar drawn by azmusic, with the
+The Discord part of the settings, the launch at login switch (both
+milestone 9) and the log and diagnostics page (milestone 8) are built;
+see where those milestones stand above. Not built: a title bar drawn by azmusic, with the
 Electron app's File and View menus, is put off until after 1.0: the
 system's title bar is used. The settings are a page of the main window,
 not a second window.
