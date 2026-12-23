@@ -180,8 +180,8 @@ is playing, the controls do nothing, and the log says so once.
 machine, so ordinary unit tests work for everything that does not call
 azmusic (`cargo test --target x86_64-unknown-linux-gnu`, or whatever your
 machine is, if you made WebAssembly the default target). The functions
-that call azmusic (`ui::render`, `storage`, `player`, `http::fetch`, the
-log) panic outside it. The Sleep Timer and Lyrics Overlay plugins in the
+that call azmusic (`ui::render`, `storage`, `player`, `http::fetch`,
+`lyrics::service`, the log) panic outside it. The Sleep Timer and Lyrics Overlay plugins in the
 repository keep their logic in separate modules for this reason.
 
 ## Limits

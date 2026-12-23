@@ -4,7 +4,7 @@ The plugins that are developed with azmusic, one folder each:
 
 | Plugin | What it does | Replaces, from the Electron app |
 |---|---|---|
-| `lyrics-overlay` | Shows lyrics from [LRCLIB](https://lrclib.net) over the page, in time with the music | Multi-Source Lyrics |
+| `lyrics-overlay` | Shows lyrics over the page, in time with the music where they come with times: from [NetEase Cloud Music](https://music.163.com), then [LRCLIB](https://lrclib.net), then the music service itself | Multi-Source Lyrics |
 | `sleep-timer` | Pauses playback after a chosen time, or when the song ends | Sleep Timer |
 | `example` | Counts the songs played. The smallest useful plugin, the one the [plugin guide](../docs/src/plugins/guide.md) builds | |
 
@@ -19,8 +19,20 @@ only for a plugin that ships with azmusic. When the offer is accepted
 azmusic also flips the first switch the plugin puts in the player bar, so
 the lyrics show without a second click: keep the *Lyrics* switch first.
 
-`lyrics-overlay` asks LRCLIB only. The Electron plugin also asked NetEase;
-that is not done here.
+`lyrics-overlay` asks NetEase first and LRCLIB second, as the Electron
+plugin did, and then the host for what the music service itself has
+(`lyrics::service`, the `service_lyrics` permission).
+
+NetEase is asked at `music.163.com` itself, through two addresses its own
+web player uses (`netease.rs` says which). It publishes no interface for
+others, so either may change or stop answering without notice; the plugin
+then goes on to LRCLIB, and says so in the log at `warn`. A search there
+finds something for nearly any words, which is why a result is only taken
+when its title, one of its artists and its length all match the track:
+the rules, and what counts as the same title, are in `netease.rs` with
+their tests. The recorded replies under `src/fixtures/` have made-up
+lines in place of the lyrics. **Keep it that way**: no song's real lyrics
+belong in the repository.
 
 ## Building
 
@@ -53,7 +65,8 @@ switch it on in Settings.
 ## Testing
 
 A plugin cannot be run outside azmusic, so each keeps the logic worth
-testing (the timer, the LRC parser, reading LRCLIB's replies) in modules
+testing (the timer, the LRC parser, reading LRCLIB's and NetEase's
+replies, telling whether a song NetEase found is the one playing) in modules
 that call nothing in azmusic, with unit tests that run on the build
 machine:
 

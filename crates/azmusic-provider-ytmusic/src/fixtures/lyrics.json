@@ -1,0 +1,26 @@
+{
+ "contents": {
+  "sectionListRenderer": {
+   "contents": [
+    {
+     "musicDescriptionShelfRenderer": {
+      "description": {
+       "runs": [
+        {
+         "text": "Paper boats along the gutter\nFolded from the morning news\n\nEvery one a little letter\nSailing off without its shoes\n\nRound the corner, down the drain\nPaper boats and summer rain"
+        }
+       ]
+      },
+      "footer": {
+       "runs": [
+        {
+         "text": "Source: Musixmatch"
+        }
+       ]
+      }
+     }
+    }
+   ]
+  }
+ }
+}

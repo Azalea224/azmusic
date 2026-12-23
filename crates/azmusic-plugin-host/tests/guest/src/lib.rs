@@ -15,7 +15,7 @@ wit_bindgen::generate!({
 
 use azmusic::plugin::types::{PlayerState, PlayerStatus};
 use azmusic::plugin::ui::{Button, Lines, Slider, Slot, Toggle, Widget};
-use azmusic::plugin::{http, log, player, storage, ui};
+use azmusic::plugin::{http, log, lyrics, player, storage, ui};
 
 struct Guest;
 
@@ -120,6 +120,24 @@ impl exports::azmusic::plugin::events::Guest for Guest {
                     Err(http::HttpError::Failed(why)) => format!("fetch:failed:{why}"),
                 });
             }
+            "lyrics" => answer(match lyrics::service(&value) {
+                Ok(Some(found)) => {
+                    let first = found.lines.first();
+                    format!(
+                        "lyrics:{} lines|{}|{}|{}",
+                        found.lines.len(),
+                        first.map_or("-", |line| line.text.as_str()),
+                        first
+                            .and_then(|line| line.at_ms)
+                            .map_or("untimed".to_owned(), |at| at.to_string()),
+                        found.source
+                    )
+                }
+                Ok(None) => "lyrics:none".into(),
+                Err(lyrics::LyricsError::NotAllowed) => "lyrics:not-allowed".into(),
+                Err(lyrics::LyricsError::NotCurrent) => "lyrics:not-current".into(),
+                Err(lyrics::LyricsError::Failed(why)) => format!("lyrics:failed:{why}"),
+            }),
             "set" => {
                 let (key, text) = value.split_once('=').unwrap_or((&value, ""));
                 storage::set(key, text);

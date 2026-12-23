@@ -49,6 +49,9 @@ pub struct Permissions {
     pub player: bool,
     /// May control playback: play, pause, skip, seek, volume, speed.
     pub player_control: bool,
+    /// May read the lyrics the music service has for the track that is
+    /// loaded.
+    pub service_lyrics: bool,
 }
 
 /// The contents of `plugin.toml`.
@@ -174,7 +177,11 @@ player = true
         assert_eq!(m.component, "plugin.wasm");
         assert_eq!(m.permissions.network, ["lrclib.net"]);
         assert!(m.permissions.player && !m.permissions.player_control);
+        assert!(!m.permissions.service_lyrics);
         assert_eq!(m.provides, ["lyrics"]);
+        let asking = LYRICS.replace("player = true", "player = true\nservice_lyrics = true");
+        let m = Manifest::from_toml(&asking).expect("valid manifest");
+        assert!(m.permissions.service_lyrics);
     }
 
     #[test]

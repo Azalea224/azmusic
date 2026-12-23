@@ -19,6 +19,7 @@ use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
 use async_trait::async_trait;
+use azmusic_model::Lyrics;
 use azmusic_model::{
     Album, AlbumId, AlbumRef, Artist, ArtistId, ArtistRef, Artwork, Item, LikeStatus, Page,
     Playlist, PlaylistId, ProviderId, SearchFilter, SearchResults, SearchSuggestion, Shelf,
@@ -38,7 +39,7 @@ use ytmapi_rs::query::{GetAlbumQuery, GetArtistQuery, GetWatchPlaylistQuery, Que
 
 use crate::listing::{self, Listing, More};
 use crate::request::Post;
-use crate::{browse, is_video_id, moods};
+use crate::{browse, is_video_id, lyrics, moods};
 
 /// The two pages of suggestions the service has.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -87,6 +88,10 @@ pub(crate) trait CatalogSource: Send + Sync + std::fmt::Debug {
     /// The queue the service plays from a track: the track itself first,
     /// then tracks like it. `video_id` has been checked by the caller.
     async fn watch_queue(&self, provider: &ProviderId, video_id: &str) -> Result<Vec<Track>>;
+
+    /// The lyrics the service has for a track, or `None` if it has none.
+    /// `video_id` has been checked by the caller.
+    async fn lyrics(&self, video_id: &str) -> Result<Option<Lyrics>>;
 
     /// Searches for everything at once (`filter` is `None`), or for albums,
     /// artists or playlists. Songs alone go through `search_songs`.
@@ -167,6 +172,8 @@ pub(crate) struct Catalog {
     anonymous: OnceCell<ytmapi_rs::YtMusic<NoAuthToken>>,
     session: RwLock<Option<Arc<Session>>>,
     expired: AtomicBool,
+    /// Where the lyrics of the songs lately asked about are.
+    lyrics_pages: lyrics::Pages,
 }
 
 impl std::fmt::Debug for Catalog {
@@ -302,6 +309,16 @@ impl Catalog {
         Ok(shelves)
     }
 
+    /// The reply to the request the web app makes when a song starts: what
+    /// plays after it, and the tabs beside that. Where the song's lyrics
+    /// are is noted on the way, for [`CatalogSource::lyrics`].
+    async fn watch(&self, video_id: &str) -> Result<String> {
+        let query = GetWatchPlaylistQuery::new_from_video_id(VideoID::from_raw(video_id));
+        let reply = self.send(query).await?;
+        self.lyrics_pages.note(video_id, lyrics::page_of(&reply));
+        Ok(reply)
+    }
+
     /// The first page of a playlist as the service sent it.
     async fn playlist_page(&self, raw_id: &str) -> Result<String> {
         // A playlist's page is asked for by the list's id with a prefix.
@@ -326,9 +343,26 @@ impl CatalogSource for Catalog {
     }
 
     async fn watch_queue(&self, provider: &ProviderId, video_id: &str) -> Result<Vec<Track>> {
-        let query = GetWatchPlaylistQuery::new_from_video_id(VideoID::from_raw(video_id));
-        let reply = self.send(query).await?;
+        let reply = self.watch(video_id).await?;
         parse_watch_queue(provider, &reply)
+    }
+
+    async fn lyrics(&self, video_id: &str) -> Result<Option<Lyrics>> {
+        // The reply that lists what plays after a song also says where its
+        // lyrics are. When the queue was asked for from this song that is
+        // known already, and one request is enough.
+        let page = match self.lyrics_pages.of(video_id) {
+            Some(page) => page,
+            None => {
+                self.watch(video_id).await?;
+                self.lyrics_pages.of(video_id).flatten()
+            }
+        };
+        let Some(page) = page else {
+            return Ok(None);
+        };
+        let reply = self.send(Post::browse(&page)).await?;
+        lyrics::parse(&reply)
     }
 
     async fn search(

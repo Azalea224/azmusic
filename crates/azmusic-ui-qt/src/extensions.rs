@@ -173,6 +173,7 @@ fn in_words(permission: &str) -> String {
     match permission {
         "player" => "See what is playing".to_owned(),
         "player_control" => "Play, pause, skip, seek and change the volume and speed".to_owned(),
+        "service_lyrics" => "Read the lyrics the music service has for the song".to_owned(),
         other => match other.strip_prefix("network:") {
             Some(host) => format!("Send requests to {host}"),
             None => other.to_owned(),
@@ -579,6 +580,10 @@ mod tests {
         assert_eq!(
             in_words("network:lrclib.net"),
             "Send requests to lrclib.net"
+        );
+        assert_eq!(
+            in_words("service_lyrics"),
+            "Read the lyrics the music service has for the song"
         );
         assert_eq!(in_words("something-new"), "something-new");
     }

@@ -1,6 +1,6 @@
 [package]
 name = "azmusic-plugin-lyrics-overlay"
-description = "Shows lyrics from LRCLIB over the page, in time with the music"
+description = "Shows lyrics from NetEase Cloud Music, LRCLIB or the music service over the page"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

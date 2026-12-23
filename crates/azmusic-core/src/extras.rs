@@ -94,8 +94,8 @@ pub struct PluginInfo {
     /// One line about it.
     pub description: String,
     /// What it asks to be allowed, as keys that stay the same between
-    /// runs: `player`, `player_control` and `network:<host>`. The interface
-    /// puts them into words.
+    /// runs: `player`, `player_control`, `service_lyrics` and
+    /// `network:<host>`. The interface puts them into words.
     pub permissions: Vec<String>,
     /// Whether it ships with azmusic.
     pub first_party: bool,

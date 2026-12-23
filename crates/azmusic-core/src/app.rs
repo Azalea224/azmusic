@@ -905,6 +905,20 @@ impl App {
         self.heard(provider, answer)
     }
 
+    /// The lyrics the track's own service has for it, or `None` when it
+    /// has none. They may come without times.
+    ///
+    /// Nothing in the core asks for these, and no client should for a
+    /// track nobody is looking at the lyrics of: each call is a request to
+    /// the service, or two.
+    pub async fn lyrics(
+        &self,
+        track: &TrackId,
+    ) -> Result<Option<azmusic_model::Lyrics>, CoreError> {
+        let answer = self.provider(track.provider())?.lyrics(track).await;
+        self.heard(track.provider(), answer)
+    }
+
     /// An album and its tracks.
     pub async fn album(&self, id: &AlbumId) -> Result<(Album, Vec<Track>), CoreError> {
         let answer = self.provider(id.provider())?.album(id).await;
@@ -4181,6 +4195,23 @@ mod tests {
         let elsewhere: CategoryId = "nowhere:chill".parse().unwrap();
         assert!(matches!(
             fx.app.category(&elsewhere).await,
+            Err(CoreError::UnknownProvider(_))
+        ));
+    }
+
+    #[tokio::test]
+    async fn the_services_lyrics_are_read_through_the_app() {
+        let fx = Fixture::new();
+        let lyrics = fx.app.lyrics(&fx.tracks[0].id).await.expect("it answers");
+        assert_eq!(
+            lyrics.map(|lyrics| lyrics.source).as_deref(),
+            Some("Source: Fake Music")
+        );
+        assert_eq!(fx.app.lyrics(&fx.tracks[2].id).await.unwrap(), None);
+
+        let foreign: TrackId = "someone-else:t1".parse().unwrap();
+        assert!(matches!(
+            fx.app.lyrics(&foreign).await,
             Err(CoreError::UnknownProvider(_))
         ));
     }

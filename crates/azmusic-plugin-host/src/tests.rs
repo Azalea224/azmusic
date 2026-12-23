@@ -138,14 +138,16 @@ fn build_guest() -> Option<PathBuf> {
 struct Asks {
     player: bool,
     control: bool,
+    lyrics: bool,
     network: &'static [&'static str],
 }
 
 fn manifest(id: &str, asks: Asks) -> String {
     format!(
         "id = \"{id}\"\nname = \"Plugin {id}\"\nversion = \"0.1.0\"\ndescription = \"For tests.\"\n\
-         kind = \"background\"\napi = \"0.1\"\n\n[permissions]\nplayer = {}\nplayer_control = {}\nnetwork = {:?}\n",
-        asks.player, asks.control, asks.network
+         kind = \"background\"\napi = \"0.1\"\n\n[permissions]\nplayer = {}\nplayer_control = {}\n\
+         service_lyrics = {}\nnetwork = {:?}\n",
+        asks.player, asks.control, asks.lyrics, asks.network
     )
 }
 
@@ -543,6 +545,53 @@ async fn playback_is_controlled_only_by_a_plugin_allowed_to() {
     assert_eq!(fx.app.snapshot().volume, 1.0);
     // Control does not come with sight.
     assert_eq!(fx.ask("driver", "state", "").await, "stopped|-|1.00");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_services_lyrics_go_only_to_a_plugin_allowed_them_and_only_for_the_loaded_track() {
+    let Some(wasm) = guest() else { return };
+    let mut fx = Fixture::new();
+    let reader = Asks {
+        lyrics: true,
+        ..Asks::default()
+    };
+    fx.install(wasm, "singer", reader);
+    fx.install(wasm, "blind", Asks::default());
+    fx.start();
+    fx.enable("singer").await;
+    fx.enable("blind").await;
+    assert_eq!(
+        fx.info("singer").expect("listed").permissions,
+        ["service_lyrics"]
+    );
+    let id = |n: usize| fx.tracks[n].id.to_string();
+
+    // Nothing is loaded, so there is no track to have the lyrics of.
+    assert_eq!(fx.ask("singer", "lyrics", &id(0)).await, "not-current");
+
+    // The first track of the made-up catalogue has words without times.
+    fx.send(Command::PlayTracks {
+        tracks: fx.tracks.clone(),
+        start: 0,
+    })
+    .await;
+    assert_eq!(
+        fx.ask("singer", "lyrics", &id(0)).await,
+        "5 lines|Static on the kitchen radio|untimed|Source: Fake Music"
+    );
+    // Not for any other track, and not without the permission.
+    assert_eq!(fx.ask("singer", "lyrics", &id(1)).await, "not-current");
+    assert_eq!(fx.ask("singer", "lyrics", "nonsense").await, "not-current");
+    assert_eq!(fx.ask("blind", "lyrics", &id(0)).await, "not-allowed");
+
+    // The second has the time of each line, and the third has none.
+    fx.send(Command::Next).await;
+    assert_eq!(
+        fx.ask("singer", "lyrics", &id(1)).await,
+        "8 lines|Paper lanterns on the water|2000|Source: Fake Music"
+    );
+    fx.send(Command::Next).await;
+    assert_eq!(fx.ask("singer", "lyrics", &id(2)).await, "none");
 }
 
 #[tokio::test(flavor = "multi_thread")]

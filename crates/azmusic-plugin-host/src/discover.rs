@@ -43,7 +43,8 @@ pub(crate) struct Found {
 
 impl Found {
     /// What the plugin asks to be allowed, as the keys the core keeps with
-    /// the user's agreement: `player`, `player_control`, `network:<host>`.
+    /// the user's agreement: `player`, `player_control`, `service_lyrics`,
+    /// `network:<host>`.
     pub(crate) fn permission_keys(&self) -> Vec<String> {
         let mut keys = Vec::new();
         if self.permissions.player {
@@ -51,6 +52,9 @@ impl Found {
         }
         if self.permissions.player_control {
             keys.push("player_control".to_owned());
+        }
+        if self.permissions.service_lyrics {
+            keys.push("service_lyrics".to_owned());
         }
         for host in &self.permissions.network {
             let key = format!("network:{}", host.to_ascii_lowercase());
@@ -336,6 +340,7 @@ mod tests {
                 network: vec!["b.example".into(), "a.example".into(), "B.example".into()],
                 player: true,
                 player_control: true,
+                service_lyrics: true,
             },
             component: Err(String::new()),
         };
@@ -344,6 +349,7 @@ mod tests {
             [
                 "player",
                 "player_control",
+                "service_lyrics",
                 "network:b.example",
                 "network:a.example"
             ]

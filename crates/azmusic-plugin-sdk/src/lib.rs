@@ -44,7 +44,8 @@
 //!   `plugin.toml`. Without `player` a plugin is not told about playback and
 //!   [`player::state`] says nothing is playing; without `player_control` the
 //!   control functions do nothing; [`http::fetch`] only reaches the hosts
-//!   listed under `network`.
+//!   listed under `network`; [`lyrics::service`] answers only with
+//!   `service_lyrics`.
 //!
 //! # Building
 //!
@@ -58,7 +59,7 @@
 //!
 //! The crate also compiles for the machine it is built on, so a plugin's
 //! own logic can have ordinary unit tests. The host functions ([`player`],
-//! [`http::fetch`], [`storage`], [`log`], [`ui::render`]) only exist inside
+//! [`http::fetch`], [`lyrics::service`], [`storage`], [`log`], [`ui::render`]) only exist inside
 //! azmusic and panic anywhere else: keep what you want to test apart from
 //! the code that calls them.
 
@@ -80,6 +81,7 @@ pub mod bindings {
 
 pub mod http;
 pub mod log;
+pub mod lyrics;
 pub mod player;
 mod plugin;
 pub mod storage;

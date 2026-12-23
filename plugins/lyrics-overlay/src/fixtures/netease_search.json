@@ -1,0 +1,89 @@
+{
+ "result": {
+  "songs": [
+   {
+    "id": 1868553,
+    "name": "Bohemian Rhapsody",
+    "duration": 355195,
+    "alias": [],
+    "artists": [
+     {
+      "id": 41906,
+      "name": "Queen"
+     }
+    ],
+    "album": {
+     "id": 188637,
+     "name": "Absolute Greatest"
+    }
+   },
+   {
+    "id": 18317325,
+    "name": "Bohemian Rhapsody (Live)",
+    "duration": 328960,
+    "alias": [],
+    "artists": [
+     {
+      "id": 41906,
+      "name": "Queen"
+     }
+    ],
+    "album": {
+     "id": 1681310,
+     "name": "Queen Rock Montreal"
+    }
+   },
+   {
+    "id": 471969753,
+    "name": "Bohemian Rhapsody",
+    "duration": 354320,
+    "alias": [],
+    "artists": [
+     {
+      "id": 41906,
+      "name": "Queen"
+     }
+    ],
+    "album": {
+     "id": 35369179,
+     "name": "A Night At The Opera"
+    }
+   },
+   {
+    "id": 26693228,
+    "name": "Bohemian Rhapsody",
+    "duration": 357093,
+    "alias": [],
+    "artists": [
+     {
+      "id": 41906,
+      "name": "Queen"
+     }
+    ],
+    "album": {
+     "id": 2545669,
+     "name": "The Platinum Collection (Greatest Hits I, II & III)"
+    }
+   },
+   {
+    "id": 1318816012,
+    "name": "Bohemian Rhapsody (Live Aid)",
+    "duration": 147840,
+    "alias": [],
+    "artists": [
+     {
+      "id": 41906,
+      "name": "Queen"
+     }
+    ],
+    "album": {
+     "id": 73977486,
+     "name": "Bohemian Rhapsody (The Original Soundtrack)"
+    }
+   }
+  ],
+  "hasMore": true,
+  "songCount": 331
+ },
+ "code": 200
+}

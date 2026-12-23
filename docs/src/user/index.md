@@ -150,11 +150,21 @@ everywhere, through the desktop. The list is also at the end of
 Plugins add to azmusic. Two come with it, both off until you switch them
 on in *Settings → Plugins*, where they are listed first:
 
-- **Lyrics Overlay** shows a song's lyrics over the page, in time with the
-  music, from [LRCLIB](https://lrclib.net). Switch them on and off with
-  *Lyrics* in the player bar. The song's title, artist, album and length
-  are sent to LRCLIB to find them, and nothing is sent while they are
-  switched off.
+- **Lyrics Overlay** shows a song's lyrics over the page. Switch them on
+  and off with *Lyrics* in the player bar. It looks in three places and
+  stops at the first that has the song:
+  [NetEase Cloud Music](https://music.163.com) and
+  [LRCLIB](https://lrclib.net), whose lyrics mostly say when each line is
+  sung, so the line being sung is picked out and kept in the middle; and
+  then the lyrics the music service itself has, which are plain text to
+  scroll through. Under the lyrics it says where they came from.
+
+  To find them, the song's title and first artist are sent to NetEase (a
+  service run from China, at `music.163.com`), and its title, artist,
+  album and length to LRCLIB. NetEase's lyrics are only taken when the
+  title, an artist and the length all match the song that is playing;
+  otherwise LRCLIB is asked. Nothing is sent to anyone while the lyrics
+  are switched off, and each song is asked about once.
 - **Sleep Timer** pauses the music after 15, 30, 45 or 60 minutes, or at
   the end of the song, from a panel in the sidebar.
 

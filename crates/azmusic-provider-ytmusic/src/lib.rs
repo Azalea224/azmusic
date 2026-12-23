@@ -29,6 +29,7 @@ mod browser;
 mod catalog;
 mod cookies;
 mod listing;
+mod lyrics;
 mod moods;
 mod ratings;
 mod request;
@@ -348,6 +349,7 @@ impl Provider for YtMusicProvider {
             .with(Capability::Rating)
             .with(Capability::PlaylistEditing)
             .with(Capability::Radio)
+            .with(Capability::Lyrics)
     }
 
     /// What the stream resolver needs: the catalogue needs nothing that
@@ -619,6 +621,13 @@ impl Provider for YtMusicProvider {
         self.catalog.playlist(id).await
     }
 
+    async fn lyrics(&self, track: &TrackId) -> Result<Option<azmusic_model::Lyrics>> {
+        if track.provider() != &self.id || !is_video_id(track.raw()) {
+            return Err(ProviderError::NotFound(track.to_string()));
+        }
+        self.catalog.lyrics(track.raw()).await
+    }
+
     async fn radio(&self, seed: &TrackId) -> Result<Vec<Track>> {
         let mut seen = std::collections::HashSet::from([seed.clone()]);
         Ok(self
@@ -729,6 +738,14 @@ mod tests {
                 stub_track(provider, "abcdefghijk", "Low Tide"),
             ])
         }
+        /// Made-up words for one track and none for any other.
+        async fn lyrics(&self, video_id: &str) -> Result<Option<azmusic_model::Lyrics>> {
+            Ok((video_id == "dQw4w9WgXcQ").then(|| azmusic_model::Lyrics {
+                body: azmusic_model::LyricsBody::Plain("one\ntwo".to_owned()),
+                source: "Source: A stub".to_owned(),
+            }))
+        }
+
         async fn search(
             &self,
             provider: &ProviderId,
@@ -1391,6 +1408,26 @@ mod tests {
             provider.track(&unknown).await,
             Err(ProviderError::NotFound(_))
         ));
+    }
+
+    #[tokio::test]
+    async fn lyrics_are_asked_for_only_with_ids_that_could_be_real() {
+        let provider = offline_provider();
+        assert!(provider.capabilities().has(Capability::Lyrics));
+        let with: TrackId = "ytmusic:dQw4w9WgXcQ".parse().expect("valid id");
+        let lyrics = provider.lyrics(&with).await.unwrap().expect("it has some");
+        assert_eq!(lyrics.source, "Source: A stub");
+        let without: TrackId = "ytmusic:abcdefghijk".parse().expect("valid id");
+        assert_eq!(provider.lyrics(&without).await.unwrap(), None);
+
+        let odd = TrackId::new(provider.id().clone(), "../../etc").expect("non-empty");
+        let foreign: TrackId = "someone-else:dQw4w9WgXcQ".parse().expect("valid id");
+        for id in [odd, foreign] {
+            assert!(
+                matches!(provider.lyrics(&id).await, Err(ProviderError::NotFound(_))),
+                "{id} must be refused"
+            );
+        }
     }
 
     #[tokio::test]

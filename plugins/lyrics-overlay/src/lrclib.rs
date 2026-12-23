@@ -7,37 +7,17 @@
 use azmusic_plugin_sdk::http;
 use serde_json::Value;
 
-use crate::lrc::{self, Line};
+use crate::lrc;
+use crate::{Lyrics, Wanted};
 
 /// How far a record's length may be from the track's, in seconds, for its
 /// timed lines to be trusted. LRCLIB's own matching allows two.
 const SAME_LENGTH: f64 = 3.0;
 
-/// The track to find lyrics for.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Wanted {
-    pub(crate) title: String,
-    /// The first artist, if the track names one.
-    pub(crate) artist: Option<String>,
-    pub(crate) album: Option<String>,
-    pub(crate) duration_s: Option<u64>,
-}
-
-/// Lyrics for a track.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Lyrics {
-    /// Lines with the time each is sung at.
-    Synced(Vec<Line>),
-    /// Lines without times.
-    Plain(Vec<String>),
-    /// The track is known to have no words.
-    Instrumental,
-}
-
 /// The address that answers with the one record matching the track, or
 /// with 404. `None` if the track names no artist, which the question needs.
 pub(crate) fn get_url(wanted: &Wanted) -> Option<String> {
-    let artist = wanted.artist.as_deref()?;
+    let artist = wanted.artist()?;
     let duration = wanted.duration_s.map(|seconds| seconds.to_string());
     let mut pairs = vec![
         ("track_name", wanted.title.as_str()),
@@ -58,7 +38,7 @@ pub(crate) fn get_url(wanted: &Wanted) -> Option<String> {
 /// The address that answers with a list of records that might be the track.
 pub(crate) fn search_url(wanted: &Wanted) -> String {
     let mut pairs = vec![("track_name", wanted.title.as_str())];
-    if let Some(artist) = &wanted.artist {
+    if let Some(artist) = wanted.artist() {
         pairs.push(("artist_name", artist));
     }
     format!("https://lrclib.net/api/search?{}", http::query(&pairs))
@@ -136,7 +116,7 @@ mod tests {
     fn wanted() -> Wanted {
         Wanted {
             title: "Rock & Roll".to_owned(),
-            artist: Some("AC/DC".to_owned()),
+            artists: vec!["AC/DC".to_owned()],
             album: Some("Back in Black".to_owned()),
             duration_s: Some(255),
         }
@@ -155,7 +135,7 @@ mod tests {
             "https://lrclib.net/api/search?track_name=Rock%20%26%20Roll&artist_name=AC%2FDC"
         );
         let bare = Wanted {
-            artist: None,
+            artists: Vec::new(),
             album: None,
             duration_s: None,
             ..wanted()
