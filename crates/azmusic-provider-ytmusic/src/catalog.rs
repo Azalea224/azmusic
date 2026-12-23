@@ -21,8 +21,8 @@ use std::time::Duration;
 use async_trait::async_trait;
 use azmusic_model::{
     Album, AlbumId, AlbumRef, Artist, ArtistId, ArtistRef, Artwork, Item, LikeStatus, Page,
-    Playlist, PlaylistId, ProviderId, SearchFilter, SearchResults, Shelf, Thumbnail, Track,
-    TrackId,
+    Playlist, PlaylistId, ProviderId, SearchFilter, SearchResults, SearchSuggestion, Shelf,
+    Thumbnail, Track, TrackId,
 };
 use azmusic_provider::{Account, LibrarySection, ProviderError, Result};
 use serde_json::Value;
@@ -96,6 +96,10 @@ pub(crate) trait CatalogSource: Send + Sync + std::fmt::Debug {
         text: &str,
         filter: Option<SearchFilter>,
     ) -> Result<SearchResults>;
+
+    /// The searches the service offers for a partly typed one. `typed` is
+    /// not blank.
+    async fn suggestions(&self, typed: &str) -> Result<Vec<SearchSuggestion>>;
 
     /// An album and its tracks. The id has been checked by the caller, as
     /// have the ids given to `artist` and `playlist`.
@@ -345,6 +349,11 @@ impl CatalogSource for Catalog {
             }
         }?;
         browse::parse_search(provider, &reply)
+    }
+
+    async fn suggestions(&self, typed: &str) -> Result<Vec<SearchSuggestion>> {
+        let reply = self.send(Post::suggestions(typed)).await?;
+        crate::suggestions::parse_suggestions(&reply)
     }
 
     async fn album(&self, id: &AlbumId) -> Result<(Album, Vec<Track>)> {

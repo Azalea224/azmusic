@@ -45,6 +45,22 @@ Item {
             }
             onTextEdited: typingPause.restart()
 
+            // The suggestions see the field's keys first, and take the
+            // ones that move through them or put them away.
+            Keys.forwardTo: [suggestions]
+            Keys.onShortcutOverride: event => event.accepted = suggestions.wants(event)
+
+            SearchSuggestions {
+                id: suggestions
+
+                input: field
+                onChosen: query => {
+                    typingPause.stop();
+                    field.text = query;
+                    SearchModel.search(query);
+                }
+            }
+
             background: Rectangle {
                 radius: Theme.radius
                 color: Theme.surface

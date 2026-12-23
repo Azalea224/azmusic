@@ -30,6 +30,7 @@ mod listing;
 mod ratings;
 mod request;
 mod requirements;
+mod suggestions;
 mod ytdlp;
 
 use std::sync::Arc;
@@ -37,7 +38,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use azmusic_model::{
     Album, AlbumId, Artist, ArtistId, Item, LikeStatus, Page, Playlist, PlaylistId, ProviderId,
-    SearchFilter, SearchQuery, SearchResults, Shelf, Track, TrackId,
+    SearchFilter, SearchQuery, SearchResults, SearchSuggestion, Shelf, Track, TrackId,
 };
 use azmusic_provider::{
     Account, AuthState, Capabilities, Capability, Credentials, LibrarySection, LinkTarget,
@@ -306,6 +307,7 @@ impl Provider for YtMusicProvider {
             .with(Capability::Home)
             .with(Capability::Explore)
             .with(Capability::Search)
+            .with(Capability::SearchSuggestions)
             .with(Capability::Catalog)
             .with(Capability::TrackInfo)
             .with(Capability::Library)
@@ -496,6 +498,13 @@ impl Provider for YtMusicProvider {
         })
     }
 
+    async fn search_suggestions(&self, prefix: &str) -> Result<Vec<SearchSuggestion>> {
+        if prefix.trim().is_empty() {
+            return Ok(Vec::new());
+        }
+        self.catalog.suggestions(prefix).await
+    }
+
     async fn track(&self, id: &TrackId) -> Result<Track> {
         // The queue that follows a track starts with the track itself.
         self.watch_queue(id)
@@ -659,6 +668,18 @@ mod tests {
                     }],
                 },
             })
+        }
+
+        /// What was typed, completed two ways. Asked for nothing, it
+        /// fails, as the provider must not ask.
+        async fn suggestions(&self, typed: &str) -> Result<Vec<SearchSuggestion>> {
+            if typed.trim().is_empty() {
+                return Err(ProviderError::Other("asked to complete nothing".into()));
+            }
+            Ok(["s", " live"]
+                .into_iter()
+                .map(|rest| SearchSuggestion::marking(format!("{typed}{rest}"), typed))
+                .collect())
         }
 
         async fn album(&self, id: &AlbumId) -> Result<(Album, Vec<Track>)> {
@@ -1071,6 +1092,21 @@ mod tests {
         let provider = offline_provider();
         let results = provider.search(&SearchQuery::new("   ")).await.unwrap();
         assert_eq!(results.tracks().count(), 0);
+    }
+
+    #[tokio::test]
+    async fn a_partly_typed_search_is_completed_and_nothing_typed_asks_nothing() {
+        let provider = offline_provider();
+        // As it was typed, the space at its end included.
+        let found = provider.search_suggestions("lantern ").await.unwrap();
+        let queries: Vec<&str> = found.iter().map(|s| s.query.as_str()).collect();
+        assert_eq!(queries, ["lantern s", "lantern  live"]);
+        assert!(found[0].parts[0].typed);
+
+        // The stub fails if it is asked.
+        for nothing in ["", "  "] {
+            assert_eq!(provider.search_suggestions(nothing).await.unwrap(), []);
+        }
     }
 
     #[tokio::test]

@@ -50,7 +50,10 @@ nothing else.
    search finds can be opened and comes back under the id asked for, if
    you advertise `Capability::Catalog`; that home and explore open, if you
    advertise them; and that everything belonging to an account answers
-   `AuthRequired` while nobody is signed in.
+   `AuthRequired` while nobody is signed in. If you advertise
+   `Capability::SearchSuggestions`, every search you offer for a partly
+   typed one must name the search to run and have something to show, and
+   nothing typed must offer nothing.
 
    A provider with accounts also runs `check_account`, with credentials
    your test configuration accepts:

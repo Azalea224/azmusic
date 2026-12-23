@@ -15,8 +15,8 @@ use std::time::Duration;
 use async_trait::async_trait;
 use azmusic_model::{
     Album, AlbumId, AlbumRef, Artist, ArtistId, ArtistRef, Artwork, Item, LikeStatus, Page,
-    Playlist, PlaylistId, ProviderId, SearchFilter, SearchQuery, SearchResults, Shelf, Track,
-    TrackId,
+    Playlist, PlaylistId, ProviderId, SearchFilter, SearchQuery, SearchResults, SearchSuggestion,
+    Shelf, Track, TrackId,
 };
 
 use crate::{
@@ -160,6 +160,10 @@ impl FakeProvider {
 
     /// The name of the account that signs in.
     pub const LISTENER: &'static str = "Demo Listener";
+
+    /// How many searches the fake service offers for a partly typed one
+    /// at most, which is about what a real one does.
+    pub const SUGGESTIONS: usize = 7;
 
     /// The credentials the fake service accepts.
     pub fn credentials() -> Credentials {
@@ -308,6 +312,7 @@ impl Provider for FakeProvider {
             .with(Capability::Home)
             .with(Capability::Explore)
             .with(Capability::Search)
+            .with(Capability::SearchSuggestions)
             .with(Capability::Catalog)
             .with(Capability::TrackInfo)
             .with(Capability::Library)
@@ -569,6 +574,45 @@ impl Provider for FakeProvider {
         })
     }
 
+    /// The names in the catalogue that hold what was typed, those that
+    /// start with it first: each is a search that finds something.
+    async fn search_suggestions(&self, prefix: &str) -> Result<Vec<SearchSuggestion>> {
+        let typed = prefix.trim_start();
+        if typed.is_empty() {
+            return Ok(Vec::new());
+        }
+        let needle = typed.to_lowercase();
+        let names = self
+            .tracks
+            .iter()
+            .map(|track| track.title.as_str())
+            .chain(self.albums.iter().map(|album| album.title.as_str()))
+            .chain(self.artists.iter().map(|artist| artist.name.as_str()))
+            .chain([self.playlist.title.as_str(), self.mix.title.as_str()]);
+        let mut starting: Vec<&str> = Vec::new();
+        let mut holding: Vec<&str> = Vec::new();
+        for name in names {
+            let lower = name.to_lowercase();
+            let list = if lower.starts_with(&needle) {
+                &mut starting
+            } else if lower.contains(&needle) {
+                &mut holding
+            } else {
+                continue;
+            };
+            // The generated tracks alone would fill both many times over.
+            if list.len() < Self::SUGGESTIONS && !list.contains(&name) {
+                list.push(name);
+            }
+        }
+        Ok(starting
+            .into_iter()
+            .chain(holding)
+            .take(Self::SUGGESTIONS)
+            .map(|name| SearchSuggestion::marking(name, typed))
+            .collect())
+    }
+
     async fn album(&self, id: &AlbumId) -> Result<(Album, Vec<Track>)> {
         let album = self
             .albums
@@ -665,6 +709,9 @@ impl Provider for FakeProvider {
 ///    ([`Provider::requirements`]) can be shown to a user as it is: see
 ///    [`check_requirements`]. A provider that needs nothing says nothing,
 ///    which passes.
+/// 9. Search suggestions that are advertised answer a partly typed search,
+///    each with a search to run and something to show for it, and offer
+///    nothing for a search that is only spaces.
 ///
 /// Nobody must be signed in when this is called. [`check_account`] has the
 /// rules for a provider that can be signed in to.
@@ -694,6 +741,36 @@ pub async fn check_conformance(provider: &dyn Provider, known_track: &TrackId) {
         assert_unsupported(
             provider.search(&SearchQuery::new("a")).await,
             Capability::Search,
+        );
+    }
+
+    if caps.has(Capability::SearchSuggestions) {
+        let suggestions = provider
+            .search_suggestions("a")
+            .await
+            .expect("search suggestions are advertised, so they must work");
+        for suggestion in &suggestions {
+            assert!(
+                !suggestion.query.trim().is_empty(),
+                "a suggestion has no search to run: {suggestion:?}"
+            );
+            assert!(
+                !suggestion.text().trim().is_empty(),
+                "a suggestion has nothing to show: {suggestion:?}"
+            );
+        }
+        let for_nothing = provider
+            .search_suggestions("  ")
+            .await
+            .expect("nothing typed is not an error");
+        assert!(
+            for_nothing.is_empty(),
+            "nothing typed must suggest nothing, got {for_nothing:?}"
+        );
+    } else {
+        assert_unsupported(
+            provider.search_suggestions("a").await,
+            Capability::SearchSuggestions,
         );
     }
 
@@ -1184,6 +1261,64 @@ mod tests {
             .await
             .expect("search");
         assert_eq!(by_artist.tracks().count(), 2);
+    }
+
+    #[tokio::test]
+    async fn suggestions_are_names_from_the_catalogue_that_hold_what_was_typed() {
+        let provider = FakeProvider::new();
+        let shown = |suggestions: &[SearchSuggestion]| -> Vec<String> {
+            suggestions
+                .iter()
+                .map(|suggestion| {
+                    // What was typed, in brackets.
+                    suggestion
+                        .parts
+                        .iter()
+                        .map(|part| match part.typed {
+                            true => format!("[{}]", part.text),
+                            false => part.text.clone(),
+                        })
+                        .collect()
+                })
+                .collect()
+        };
+        // Names that start with it come first.
+        let found = provider.search_suggestions("lan").await.unwrap();
+        assert_eq!(
+            shown(&found),
+            [
+                "[Lan]tern Song",
+                "[Lan]terns",
+                "Paper [Lan]terns",
+                "Static and [Lan]terns"
+            ]
+        );
+        // Each is a search that finds something.
+        for suggestion in &found {
+            let results = provider
+                .search(&SearchQuery::new(suggestion.query.as_str()))
+                .await
+                .unwrap();
+            assert!(!results.shelves[0].items.is_empty(), "{}", suggestion.query);
+        }
+        // A space typed after a word is part of what is looked for.
+        let found = provider.search_suggestions(" Paper ").await.unwrap();
+        assert_eq!(shown(&found), ["[Paper ]Lanterns"]);
+
+        assert_eq!(provider.search_suggestions("zzz").await.unwrap(), []);
+        assert_eq!(provider.search_suggestions("   ").await.unwrap(), []);
+    }
+
+    #[tokio::test]
+    async fn a_long_catalogue_still_suggests_only_a_few() {
+        let provider = FakeProvider::new().with_generated(500);
+        let found = provider.search_suggestions("track").await.unwrap();
+        assert_eq!(found.len(), FakeProvider::SUGGESTIONS);
+        assert_eq!(found[0].query, "Generated Track 1");
+        // A name from the catalogue proper that starts with it leads.
+        let found = provider.search_suggestions("t").await.unwrap();
+        assert_eq!(found.len(), FakeProvider::SUGGESTIONS);
+        assert_eq!(found[0].query, "Test Signals");
     }
 
     #[tokio::test]

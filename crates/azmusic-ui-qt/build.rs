@@ -22,6 +22,7 @@ fn main() {
         "qml/QueuePage.qml",
         "qml/RequirementsNotice.qml",
         "qml/SearchPage.qml",
+        "qml/SearchSuggestions.qml",
         "qml/SectionHeading.qml",
         "qml/SettingsPage.qml",
         "qml/Sidebar.qml",
@@ -48,6 +49,7 @@ fn main() {
         "src/preferences.rs",
         "src/queue.rs",
         "src/search.rs",
+        "src/suggestions.rs",
         "src/theme.rs",
     ])
     // Qt's version and its message handler, which have no Rust binding.

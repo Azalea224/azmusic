@@ -10,7 +10,7 @@ use std::time::Duration;
 use azmusic_audio::{AudioEngine, AudioError, AudioEvent, EngineState};
 use azmusic_model::{
     Album, AlbumId, Artist, ArtistId, Item, LikeStatus, Page, Playlist, PlaylistId, ProviderId,
-    SearchQuery, SearchResults, Track, TrackId,
+    SearchQuery, SearchResults, SearchSuggestion, Track, TrackId,
 };
 use azmusic_provider::{
     Account, AuthState, Capability, Credentials, LibrarySection, LinkTarget, Playback, Provider,
@@ -826,6 +826,22 @@ impl App {
         query: &SearchQuery,
     ) -> Result<SearchResults, CoreError> {
         let answer = self.provider(provider)?.search(query).await;
+        self.heard(provider, answer)
+    }
+
+    /// The searches a provider offers for a partly typed one, `prefix`
+    /// being what has been typed so far. For nothing, or nothing but
+    /// spaces, there are none and the provider is not asked.
+    pub async fn search_suggestions(
+        &self,
+        provider: &ProviderId,
+        prefix: &str,
+    ) -> Result<Vec<SearchSuggestion>, CoreError> {
+        let source = self.provider(provider)?;
+        if prefix.trim().is_empty() {
+            return Ok(Vec::new());
+        }
+        let answer = source.search_suggestions(prefix).await;
         self.heard(provider, answer)
     }
 
@@ -2118,6 +2134,107 @@ mod tests {
             };
             (fixture, gate)
         }
+    }
+
+    /// A provider that notes every prefix it is asked to complete, and
+    /// answers each with the prefix and an "s".
+    struct Completing {
+        id: ProviderId,
+        asked: Arc<Mutex<Vec<String>>>,
+    }
+
+    #[async_trait::async_trait]
+    impl Provider for Completing {
+        fn id(&self) -> &ProviderId {
+            &self.id
+        }
+
+        fn display_name(&self) -> &str {
+            "Completing"
+        }
+
+        fn capabilities(&self) -> azmusic_provider::Capabilities {
+            azmusic_provider::Capabilities::none().with(Capability::SearchSuggestions)
+        }
+
+        async fn playback(
+            &self,
+            track: &TrackId,
+            _: &ResolveOptions,
+        ) -> azmusic_provider::Result<Playback> {
+            Err(ProviderError::NotFound(track.to_string()))
+        }
+
+        async fn search_suggestions(
+            &self,
+            prefix: &str,
+        ) -> azmusic_provider::Result<Vec<SearchSuggestion>> {
+            self.asked
+                .lock()
+                .expect("not poisoned")
+                .push(prefix.to_owned());
+            Ok(vec![SearchSuggestion::marking(
+                format!("{prefix}s"),
+                prefix,
+            )])
+        }
+    }
+
+    #[tokio::test]
+    async fn suggestions_come_from_the_provider_and_nothing_typed_asks_nothing() {
+        let id = ProviderId::new("completing").expect("static id is valid");
+        let asked = Arc::<Mutex<Vec<String>>>::default();
+        let provider = Completing {
+            id: id.clone(),
+            asked: asked.clone(),
+        };
+        let app = App::new(
+            [Arc::new(provider) as Arc<dyn Provider>],
+            Arc::new(NullEngine::new()),
+        );
+
+        for nothing in ["", "   ", "\t"] {
+            let found = app.search_suggestions(&id, nothing).await;
+            assert_eq!(found.expect("not an error"), [], "{nothing:?}");
+        }
+        assert!(asked.lock().expect("not poisoned").is_empty());
+
+        // What was typed reaches the provider as it was typed: a space
+        // after a word is the start of the next one.
+        let found = app
+            .search_suggestions(&id, "lantern ")
+            .await
+            .expect("suggestions");
+        assert_eq!(found[0].query, "lantern s");
+        assert_eq!(*asked.lock().expect("not poisoned"), ["lantern "]);
+
+        let stranger = ProviderId::new("someone-else").expect("static id is valid");
+        assert!(matches!(
+            app.search_suggestions(&stranger, "lan").await,
+            Err(CoreError::UnknownProvider(_))
+        ));
+    }
+
+    #[tokio::test]
+    async fn a_provider_without_suggestions_says_so() {
+        // The awkward provider says it can do all the fake one can, and
+        // answers only some of it.
+        let (fx, _gate) = Fixture::awkward(None, false);
+        let provider = fx.tracks[0].id.provider().clone();
+        assert!(matches!(
+            fx.app.search_suggestions(&provider, "lan").await,
+            Err(CoreError::Provider(ProviderError::Unsupported(
+                Capability::SearchSuggestions
+            )))
+        ));
+        // The made-up catalogue has some, which is what `--demo` shows.
+        let fx = Fixture::new();
+        let found = fx
+            .app
+            .search_suggestions(&provider, "lan")
+            .await
+            .expect("suggestions");
+        assert_eq!(found[0].query, "Lantern Song");
     }
 
     #[tokio::test]

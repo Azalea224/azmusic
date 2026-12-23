@@ -56,6 +56,12 @@ impl Post {
         post
     }
 
+    /// The searches the service offers for a partly typed one. `typed` is
+    /// sent as it was typed, as the web app sends it.
+    pub(crate) fn suggestions(typed: &str) -> Self {
+        Self::new("music/get_search_suggestions", json!({ "input": typed }))
+    }
+
     /// Who is signed in.
     pub(crate) fn account() -> Self {
         Self::new("account/account_menu", json!({}))
@@ -166,6 +172,15 @@ mod tests {
         let params = post.params();
         assert!(params.contains(&("ctoken", "abc".into())));
         assert!(params.contains(&("continuation", "abc".into())));
+    }
+
+    #[test]
+    fn a_partly_typed_search_is_sent_as_it_was_typed() {
+        let post = Post::suggestions("daft pu ");
+        assert_eq!(post.path(), "music/get_search_suggestions");
+        assert_eq!(post.header()["input"], "daft pu ");
+        assert_eq!(post.header().len(), 1);
+        assert!(post.params().is_empty());
     }
 
     #[test]
