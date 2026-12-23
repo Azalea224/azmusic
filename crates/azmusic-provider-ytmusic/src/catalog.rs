@@ -19,9 +19,8 @@ use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use azmusic_model::Lyrics;
 use azmusic_model::{
-    Album, AlbumId, AlbumRef, Artist, ArtistId, ArtistRef, Artwork, Item, LikeStatus, Page,
+    Album, AlbumId, AlbumRef, Artist, ArtistId, ArtistRef, Artwork, Item, LikeStatus, Lyrics, Page,
     Playlist, PlaylistId, ProviderId, SearchFilter, SearchResults, SearchSuggestion, Shelf,
     Thumbnail, Track, TrackId,
 };
