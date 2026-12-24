@@ -26,12 +26,10 @@
           ]
          },
          "prepareAccountEndpoint": {
-          "clickTrackingParams": "CJ8BEMF1IhMI2rXCw67qmAMVouNJBx3siiJ-ygEE8zt7Zg==",
           "signInEndpoint": {
            "nextEndpoint": {
-            "clickTrackingParams": "CJ8BEMF1IhMI2rXCw67qmAMVouNJBx3siiJ-ygEE8zt7Zg==",
             "watchEndpoint": {
-             "videoId": "pzH_HcUfuiI"
+             "videoId": "madeupSng01"
             }
            }
           }

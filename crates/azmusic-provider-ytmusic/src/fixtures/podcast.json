@@ -14,7 +14,7 @@
              "thumbnail": {
               "thumbnails": [
                {
-                "url": "https://i.ytimg.com/vi/EigqiaQlGDs/hqdefault.jpg?sqp=-oaymwEWCJADEOEBIAQqCggAEOADGC0guwJIWg&rs=AMzJL3nCPj0FhwuYcacjOV65Bh_npvvSuw",
+                "url": "https://i.ytimg.example/vi/madeupEp001/hqdefault.jpg",
                 "width": 400,
                 "height": 225
                }
@@ -28,7 +28,7 @@
               "musicPlayButtonRenderer": {
                "playNavigationEndpoint": {
                 "watchEndpoint": {
-                 "videoId": "EigqiaQlGDs",
+                 "videoId": "madeupEp001",
                  "watchEndpointMusicSupportedConfigs": {
                   "watchEndpointMusicConfig": {
                    "musicVideoType": "MUSIC_VIDEO_TYPE_PODCAST_EPISODE"
@@ -42,7 +42,7 @@
            },
            "onTap": {
             "watchEndpoint": {
-             "videoId": "EigqiaQlGDs",
+             "videoId": "madeupEp001",
              "watchEndpointMusicSupportedConfigs": {
               "watchEndpointMusicConfig": {
                "musicVideoType": "MUSIC_VIDEO_TYPE_PODCAST_EPISODE"
@@ -53,13 +53,13 @@
            "subtitle": {
             "runs": [
              {
-              "text": "410K views"
+              "text": "12K views"
              },
              {
               "text": " • "
              },
              {
-              "text": "2d ago"
+              "text": "3d ago"
              }
             ]
            },
@@ -72,7 +72,7 @@
                 "text": " • "
                },
                {
-                "text": "44 min"
+                "text": "38 min"
                }
               ]
              }
@@ -81,10 +81,10 @@
            "title": {
             "runs": [
              {
-              "text": "The Day Rome Saw Seven Suns",
+              "text": "Why Old Tape Sounds Warm",
               "navigationEndpoint": {
                "browseEndpoint": {
-                "browseId": "MPEDEigqiaQlGDs",
+                "browseId": "MPEDmadeupEp001",
                 "browseEndpointContextSupportedConfigs": {
                  "browseEndpointContextMusicConfig": {
                   "pageType": "MUSIC_PAGE_TYPE_NON_MUSIC_AUDIO_TRACK_PAGE"
@@ -111,7 +111,7 @@
              "thumbnail": {
               "thumbnails": [
                {
-                "url": "https://i.ytimg.com/vi/Jr9KdqiQsdI/hqdefault.jpg?sqp=-oaymwEWCJADEOEBIAQqCggAEOADGC0guwJIWg&rs=AMzJL3mNZmgCthCZ-KI5zUYwHxefra9wxw",
+                "url": "https://i.ytimg.example/vi/madeupEp002/hqdefault.jpg",
                 "width": 400,
                 "height": 225
                }
@@ -125,7 +125,7 @@
               "musicPlayButtonRenderer": {
                "playNavigationEndpoint": {
                 "watchEndpoint": {
-                 "videoId": "Jr9KdqiQsdI",
+                 "videoId": "madeupEp002",
                  "watchEndpointMusicSupportedConfigs": {
                   "watchEndpointMusicConfig": {
                    "musicVideoType": "MUSIC_VIDEO_TYPE_PODCAST_EPISODE"
@@ -139,7 +139,7 @@
            },
            "onTap": {
             "watchEndpoint": {
-             "videoId": "Jr9KdqiQsdI",
+             "videoId": "madeupEp002",
              "watchEndpointMusicSupportedConfigs": {
               "watchEndpointMusicConfig": {
                "musicVideoType": "MUSIC_VIDEO_TYPE_PODCAST_EPISODE"
@@ -150,13 +150,13 @@
            "subtitle": {
             "runs": [
              {
-              "text": "527K views"
+              "text": "31K views"
              },
              {
               "text": " • "
              },
              {
-              "text": "Dec 13"
+              "text": "Dec 9"
              }
             ]
            },
@@ -178,10 +178,10 @@
            "title": {
             "runs": [
              {
-              "text": "How To Build A Nuclear Breeder Reactor At Home",
+              "text": "The Loudest Quiet Room",
               "navigationEndpoint": {
                "browseEndpoint": {
-                "browseId": "MPEDJr9KdqiQsdI",
+                "browseId": "MPEDmadeupEp002",
                 "browseEndpointContextSupportedConfigs": {
                  "browseEndpointContextMusicConfig": {
                   "pageType": "MUSIC_PAGE_TYPE_NON_MUSIC_AUDIO_TRACK_PAGE"
@@ -208,7 +208,7 @@
              "thumbnail": {
               "thumbnails": [
                {
-                "url": "https://i.ytimg.com/vi/4ZFvlY4wp6E/hqdefault.jpg?sqp=-oaymwEWCJADEOEBIAQqCggAEOADGC0guwJIWg&rs=AMzJL3m7oo-ZszWtD0HFW2nuaKxnJHl3sw",
+                "url": "https://i.ytimg.example/vi/madeupEp003/hqdefault.jpg",
                 "width": 400,
                 "height": 225
                }
@@ -222,7 +222,7 @@
               "musicPlayButtonRenderer": {
                "playNavigationEndpoint": {
                 "watchEndpoint": {
-                 "videoId": "4ZFvlY4wp6E",
+                 "videoId": "madeupEp003",
                  "watchEndpointMusicSupportedConfigs": {
                   "watchEndpointMusicConfig": {
                    "musicVideoType": "MUSIC_VIDEO_TYPE_PODCAST_EPISODE"
@@ -236,7 +236,7 @@
            },
            "onTap": {
             "watchEndpoint": {
-             "videoId": "4ZFvlY4wp6E",
+             "videoId": "madeupEp003",
              "watchEndpointMusicSupportedConfigs": {
               "watchEndpointMusicConfig": {
                "musicVideoType": "MUSIC_VIDEO_TYPE_PODCAST_EPISODE"
@@ -247,13 +247,13 @@
            "subtitle": {
             "runs": [
              {
-              "text": "794K views"
+              "text": "9.6K views"
              },
              {
               "text": " • "
              },
              {
-              "text": "Nov 29"
+              "text": "Nov 25"
              }
             ]
            },
@@ -266,7 +266,7 @@
                 "text": " • "
                },
                {
-                "text": "1 hr 3 min"
+                "text": "1 hr 7 min"
                }
               ]
              }
@@ -275,10 +275,10 @@
            "title": {
             "runs": [
              {
-              "text": "Aphantasia Is Connecting Our Minds",
+              "text": "A Click Track Keeps Its Own Time",
               "navigationEndpoint": {
                "browseEndpoint": {
-                "browseId": "MPED4ZFvlY4wp6E",
+                "browseId": "MPEDmadeupEp003",
                 "browseEndpointContextSupportedConfigs": {
                  "browseEndpointContextMusicConfig": {
                   "pageType": "MUSIC_PAGE_TYPE_NON_MUSIC_AUDIO_TRACK_PAGE"
@@ -302,7 +302,7 @@
         "continuations": [
          {
           "nextContinuationData": {
-           "continuation": "4qmFsgJREhFNUFNQUExkZ0NRd21wVklXQRo8ZWg1UVZEcERRbEZwUlVWUmVGRnJWVE5PUlVrd1RrVldRMDFVYkVkTmVtZVNBUU1JMlFqYUNBUUlBaEFC",
+           "continuation": "MadeUpNextEpisodesToken",
            "autoloadEnabled": true,
            "autoloadImmediately": true
           }
@@ -326,12 +326,12 @@
              "thumbnail": {
               "thumbnails": [
                {
-                "url": "https://i.ytimg.com/pl_c/PLdgCQwmpVIWA/studio_square_thumbnail.jpg?sqp=CP_csNkG-oaymwEICDwQPCAASFqi85f_AwYIsYWZ0gY&rs=AMzJL3k3WS2SqM1JWWQn0btGWE9BXhRwYA",
+                "url": "https://i.ytimg.example/pl_c/PLmadeupShow1/studio_square_thumbnail_60.jpg",
                 "width": 60,
                 "height": 60
                },
                {
-                "url": "https://i.ytimg.com/pl_c/PLdgCQwmpVIWA/studio_square_thumbnail.jpg?sqp=CP_csNkG-oaymwEICHgQeCAASFqi85f_AwYIsYWZ0gY&rs=AMzJL3mr10J4V-nY_jeZae9KGHRGd_B0zg",
+                "url": "https://i.ytimg.example/pl_c/PLmadeupShow1/studio_square_thumbnail_120.jpg",
                 "width": 120,
                 "height": 120
                }
@@ -375,7 +375,7 @@
            "title": {
             "runs": [
              {
-              "text": "The Rest Is Science"
+              "text": "Signal and Noise"
              }
             ]
            },
@@ -383,10 +383,10 @@
            "straplineTextOne": {
             "runs": [
              {
-              "text": "The Rest Is Science",
+              "text": "Vale & Finch",
               "navigationEndpoint": {
                "browseEndpoint": {
-                "browseId": "UCThg2IH7bNbIQF0hmXA9ECw",
+                "browseId": "UCmadeupValeAndFinch0001",
                 "browseEndpointContextSupportedConfigs": {
                  "browseEndpointContextMusicConfig": {
                   "pageType": "MUSIC_PAGE_TYPE_USER_CHANNEL"
@@ -402,7 +402,7 @@
              "header": {
               "runs": [
                {
-                "text": "The Rest Is Science"
+                "text": "Signal and Noise"
                }
               ]
              },

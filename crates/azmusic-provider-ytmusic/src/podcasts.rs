@@ -16,14 +16,13 @@
 use std::time::Duration;
 
 use azmusic_model::{
-    AlbumRef, ArtistId, ArtistRef, Episode, LikeStatus, Podcast, PodcastId, ProviderId, Track,
-    TrackId,
+    AlbumRef, ArtistId, ArtistRef, Episode, Podcast, PodcastId, ProviderId, Track, TrackId,
 };
 use azmusic_provider::{ProviderError, Result};
 use serde_json::Value;
 
 use crate::browse::{all_unreadable, read, text_of};
-use crate::catalog::{artwork, parse_clock, run_text};
+use crate::catalog::{artwork, fixed_column, length_of, like_status, parse_clock, run_text};
 use crate::is_video_id;
 use crate::listing::{More, more_in};
 
@@ -70,6 +69,7 @@ fn links_to(run: &Value) -> Option<&str> {
 
 /// Reads a length written in words, to the minute, which is all a list of
 /// episodes gives: `44 min`, `1 hr`, `1 hr 3 min`. A clock is read too.
+/// `None` for one over [`crate::catalog::LONGEST`], as for a clock.
 pub(crate) fn parse_length(text: &str) -> Option<Duration> {
     if let Some(clock) = parse_clock(text) {
         return Some(clock);
@@ -88,7 +88,10 @@ pub(crate) fn parse_length(text: &str) -> Option<Duration> {
         seconds = seconds.checked_add(number.checked_mul(each)?)?;
         parts += 1;
     }
-    (parts > 0).then(|| Duration::from_secs(seconds))
+    if parts == 0 {
+        return None;
+    }
+    length_of(seconds)
 }
 
 /// The first video id anywhere under `value`.
@@ -127,13 +130,14 @@ fn said(text: String) -> Option<String> {
 }
 
 /// The track an episode is, before the page it is on has said whose show
-/// it belongs to.
+/// it belongs to. `row` is the row it was read from, whose menu carries
+/// the signed-in user's rating as a song's does.
 fn episode_track(
     provider: &ProviderId,
     raw_id: &str,
     title: String,
     duration: Option<Duration>,
-    thumbnails: Option<&Value>,
+    row: &Value,
 ) -> Option<Track> {
     if title.trim().is_empty() || !is_video_id(raw_id) {
         return None;
@@ -144,9 +148,9 @@ fn episode_track(
         artists: Vec::new(),
         album: None,
         duration,
-        artwork: artwork(thumbnails),
+        artwork: artwork(row.pointer(THUMBNAILS)),
         explicit: false,
-        like: LikeStatus::Indifferent,
+        like: like_status(row),
     })
 }
 
@@ -161,7 +165,7 @@ pub(crate) fn episode_from_row(provider: &ProviderId, row: &Value) -> Option<Epi
         .and_then(Value::as_str)
         .or_else(|| id_from_title(title))
         .or_else(|| video_id_in(row.get("overlay")?))?;
-    // `410K views • 2d ago`: the date is the part that is not a figure.
+    // `12K views • 3d ago`: the date is the part that is not a figure.
     let published = runs_of(row.get("subtitle"))
         .split(is_bullet)
         .filter(|part| part.iter().all(|run| links_to(run).is_none()))
@@ -176,13 +180,7 @@ pub(crate) fn episode_from_row(provider: &ProviderId, row: &Value) -> Option<Epi
         .filter_map(run_text)
         .find_map(parse_length);
     Some(Episode {
-        track: episode_track(
-            provider,
-            raw_id,
-            text_of(title),
-            duration,
-            row.pointer(THUMBNAILS),
-        )?,
+        track: episode_track(provider, raw_id, text_of(title), duration, row)?,
         published,
         description: said(text_of(row.get("description"))),
     })
@@ -191,8 +189,10 @@ pub(crate) fn episode_from_row(provider: &ProviderId, row: &Value) -> Option<Epi
 /// A row of an ordinary list, such as a search's, when it is an episode:
 /// its title links to an episode's page. `None` for any other row.
 ///
-/// The line under the title is `Apr 3, 2025 • The Show`, which read as a
-/// song's would make the date the artist.
+/// The line under the title is `Mar 9, 2025 • The Show`, which read as a
+/// song's would make the date the artist. A search's row says no more; a
+/// playlist's has the length in a column of its own, as a song's has, and
+/// the listener's rating in its menu.
 pub(crate) fn episode_from_list_row(provider: &ProviderId, row: &Value) -> Option<Episode> {
     let column = |index: usize| {
         row.get("flexColumns")?
@@ -217,13 +217,10 @@ pub(crate) fn episode_from_list_row(provider: &ProviderId, row: &Value) -> Optio
         .map(|part| part.iter().filter_map(run_text).collect::<String>())
         .map(|part| part.trim().to_owned())
         .find(|part| !part.is_empty() && part != "Episode");
-    let mut track = episode_track(
-        provider,
-        raw_id,
-        text_of(title),
-        None,
-        row.pointer(THUMBNAILS),
-    )?;
+    // A clock, as a song's is; in words, should the service write an
+    // episode's here as it does in a show's own list.
+    let duration = fixed_column(row).and_then(parse_length);
+    let mut track = episode_track(provider, raw_id, text_of(title), duration, row)?;
     if let Some(show) = show {
         // The row names the show and not who makes it, so the show stands
         // in both places.
@@ -426,29 +423,33 @@ pub(crate) fn parse_more_episodes(
 
 #[cfg(test)]
 mod tests {
+    use azmusic_model::LikeStatus;
     use serde_json::json;
 
     use super::*;
+    use crate::catalog::LONGEST;
 
     fn provider() -> ProviderId {
         ProviderId::new(crate::PROVIDER_ID).unwrap()
     }
 
     fn show_id() -> PodcastId {
-        PodcastId::new(provider(), "MPSPPLdgCQwmpVIWA").unwrap()
+        PodcastId::new(provider(), "MPSPPLmadeupShow1").unwrap()
     }
 
-    /// A trimmed recording of a show's page, signed out: its header and
-    /// three of its episodes, with the prose the show wrote replaced by
-    /// made-up lines.
+    /// A show's page, signed out, trimmed to its header and three
+    /// episodes. The shape is the one the service sent; the show, its
+    /// maker, the episodes, every id, picture address, figure, date and
+    /// token were replaced with made-up ones, so nothing in it is
+    /// anybody's.
     const RECORDED: &str = include_str!("fixtures/podcast.json");
 
     #[test]
     fn reads_a_recorded_show() {
         let page = parse_podcast(&provider(), &show_id(), RECORDED).unwrap();
         assert_eq!(page.show.id, show_id());
-        assert_eq!(page.show.title, "The Rest Is Science");
-        assert_eq!(page.show.author.as_deref(), Some("The Rest Is Science"));
+        assert_eq!(page.show.title, "Signal and Noise");
+        assert_eq!(page.show.author.as_deref(), Some("Vale & Finch"));
         assert!(
             page.show
                 .description
@@ -457,7 +458,10 @@ mod tests {
         );
         assert!(!page.show.artwork.0.is_empty());
         // The older style of token, which goes back with the page's id.
-        assert!(matches!(page.more, Some(More::SamePage(_))));
+        assert_eq!(
+            page.more,
+            Some(More::SamePage("MadeUpNextEpisodesToken".into()))
+        );
 
         let titles: Vec<_> = page
             .episodes
@@ -465,11 +469,11 @@ mod tests {
             .map(|episode| episode.track.title.as_str())
             .collect();
         assert_eq!(titles.len(), 3);
-        assert_eq!(titles[0], "The Day Rome Saw Seven Suns");
+        assert_eq!(titles[0], "Why Old Tape Sounds Warm");
 
         let first = &page.episodes[0];
-        assert_eq!(first.track.id.to_string(), "ytmusic:EigqiaQlGDs");
-        assert_eq!(first.published.as_deref(), Some("2d ago"));
+        assert_eq!(first.track.id.to_string(), "ytmusic:madeupEp001");
+        assert_eq!(first.published.as_deref(), Some("3d ago"));
         assert!(first.description.is_some());
         assert!(!first.track.artwork.0.is_empty());
         // Lengths come to the minute.
@@ -478,22 +482,130 @@ mod tests {
             .iter()
             .map(|episode| episode.track.duration.map(|length| length.as_secs() / 60))
             .collect();
-        assert_eq!(lengths, [Some(44), Some(60), Some(63)]);
+        assert_eq!(lengths, [Some(38), Some(60), Some(67)]);
 
         // Whoever makes the show is the artist, with their channel, and
         // the show is the album, which opens nothing.
         for episode in &page.episodes {
-            assert_eq!(episode.track.artist_line(), "The Rest Is Science");
+            assert_eq!(episode.track.artist_line(), "Vale & Finch");
             assert_eq!(
                 episode.track.artists[0].id.as_ref().map(|id| id.raw()),
-                Some("UCThg2IH7bNbIQF0hmXA9ECw")
+                Some("UCmadeupValeAndFinch0001")
             );
             let album = episode.track.album.as_ref().unwrap();
             assert_eq!(
                 (album.title.as_str(), &album.id),
-                ("The Rest Is Science", &None)
+                ("Signal and Noise", &None)
             );
         }
+    }
+
+    /// An episode as a playlist lists it among its songs: the row a song
+    /// comes in, with its title leading to the episode's page. Built by
+    /// hand, since no playlist holding one could be recorded.
+    fn list_row(title: &str, video_id: &str) -> Value {
+        let page = |kind: &str, id: &str| {
+            json!({ "browseEndpoint": {
+                "browseId": id,
+                "browseEndpointContextSupportedConfigs": { "browseEndpointContextMusicConfig": {
+                    "pageType": kind } },
+            }})
+        };
+        let column = |runs: Value| json!({ "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": runs } } });
+        json!({
+            "flexColumns": [
+                column(json!([{
+                    "text": title,
+                    "navigationEndpoint": page(EPISODE_PAGE, &format!("{EPISODE_PREFIX}{video_id}")),
+                }])),
+                column(json!([
+                    { "text": "Mar 9, 2025" },
+                    { "text": " \u{2022} " },
+                    { "text": "Kettle Physics", "navigationEndpoint": page(SHOW_PAGE, "MPSPPLmadeupShow1") },
+                ])),
+            ],
+            "playlistItemData": { "videoId": video_id },
+        })
+    }
+
+    fn with_length(mut row: Value, length: &str) -> Value {
+        row["fixedColumns"] = json!([{ "musicResponsiveListItemFixedColumnRenderer": {
+            "text": { "runs": [{ "text": length }] } } }]);
+        row
+    }
+
+    fn with_rating(mut row: Value, status: &str) -> Value {
+        row["menu"] = json!({ "menuRenderer": { "topLevelButtons": [
+            { "likeButtonRenderer": { "likeStatus": status } },
+        ]}});
+        row
+    }
+
+    #[test]
+    fn an_episode_in_a_list_keeps_the_length_its_row_gives() {
+        let length = |row: &Value| {
+            episode_from_list_row(&provider(), row)
+                .unwrap()
+                .track
+                .duration
+        };
+        // A search's row has no such column.
+        let bare = list_row("Why a Watched Pot Does Boil", "aaaaaaaaaaa");
+        assert_eq!(length(&bare), None);
+        // A playlist's has, as a song's row has: a clock.
+        assert_eq!(
+            length(&with_length(bare.clone(), "1:02:03")),
+            Some(Duration::from_secs(3723))
+        );
+        assert_eq!(
+            length(&with_length(bare.clone(), "58:20")),
+            Some(Duration::from_secs(3500))
+        );
+        // In words, as a show's own list writes it.
+        assert_eq!(
+            length(&with_length(bare.clone(), "1 hr 7 min")),
+            Some(Duration::from_secs(67 * 60))
+        );
+        // What is no length leaves the episode without one, and is no
+        // reason to lose the episode.
+        for odd in ["", "soon", "18446744073709551615 sec", "99999:00:00"] {
+            let row = with_length(bare.clone(), odd);
+            let episode = episode_from_list_row(&provider(), &row).unwrap();
+            assert_eq!(episode.track.duration, None, "{odd:?}");
+            assert_eq!(episode.track.artist_line(), "Kettle Physics");
+            assert_eq!(episode.published.as_deref(), Some("Mar 9, 2025"));
+        }
+    }
+
+    #[test]
+    fn an_episode_keeps_the_rating_its_row_carries() {
+        let rating = |row: &Value| episode_from_list_row(&provider(), row).unwrap().track.like;
+        let bare = list_row("Why a Watched Pot Does Boil", "aaaaaaaaaaa");
+        assert_eq!(rating(&bare), LikeStatus::Indifferent);
+        assert_eq!(
+            rating(&with_rating(bare.clone(), "LIKE")),
+            LikeStatus::Liked
+        );
+        assert_eq!(
+            rating(&with_rating(bare.clone(), "DISLIKE")),
+            LikeStatus::Disliked
+        );
+        assert_eq!(
+            rating(&with_rating(bare, "INDIFFERENT")),
+            LikeStatus::Indifferent
+        );
+
+        // A row of a show's own list carries it in the same place.
+        let mut liked = episode_row("Fourth", "bbbbbbbbbbb", "29 min")[EPISODE_ROW].clone();
+        assert_eq!(
+            episode_from_row(&provider(), &liked).unwrap().track.like,
+            LikeStatus::Indifferent
+        );
+        liked["menu"] = with_rating(json!({}), "LIKE")["menu"].clone();
+        assert_eq!(
+            episode_from_row(&provider(), &liked).unwrap().track.like,
+            LikeStatus::Liked
+        );
     }
 
     fn episode_row(title: &str, video_id: &str, length: &str) -> Value {
@@ -530,10 +642,10 @@ mod tests {
         assert_eq!(episodes[1].track.duration, Some(Duration::from_secs(7500)));
         assert_eq!(episodes[0].published.as_deref(), Some("Nov 4"));
         // They are the same show's.
-        assert_eq!(episodes[0].track.artist_line(), "The Rest Is Science");
+        assert_eq!(episodes[0].track.artist_line(), "Vale & Finch");
         assert_eq!(
             episodes[0].track.album.as_ref().map(|a| a.title.as_str()),
-            Some("The Rest Is Science")
+            Some("Signal and Noise")
         );
 
         let newer = json!({ "onResponseReceivedActions": [{ "appendContinuationItemsAction": {
@@ -598,6 +710,30 @@ mod tests {
             "44",
             "44 parsecs",
             "x min",
+        ] {
+            assert_eq!(parse_length(bad), None, "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn a_length_over_a_thousand_hours_is_not_one() {
+        assert_eq!(parse_length("1000 hr"), Some(LONGEST));
+        assert_eq!(
+            parse_length("999 hr 59 min 59 sec"),
+            LONGEST.checked_sub(Duration::from_secs(1))
+        );
+        for bad in [
+            "1000 hr 1 sec",
+            "1001 hr",
+            "60001 min",
+            // The largest number there is, which fits until it is added to.
+            "18446744073709551615 sec",
+            "5124095576030431 hr 15 sec",
+            // And sums that do not fit at all.
+            "18446744073709551615 hr",
+            "18446744073709551615 sec 1 sec",
+            "5124095576030431 hr 16 sec",
+            "99999:00:00",
         ] {
             assert_eq!(parse_length(bad), None, "{bad:?}");
         }

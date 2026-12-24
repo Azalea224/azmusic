@@ -24,7 +24,7 @@
                 "thumbnail": {
                  "thumbnails": [
                   {
-                   "url": "https://i.ytimg.com/vi/f4cdu-QiKHo/hqdefault.jpg?sqp=-oaymwEWCJADEOEBIAQqCggAEOADGC0guwJIWg&rs=AMzJL3kWd6iNaB_hf1AHM1ezKDdQE9j4qw",
+                   "url": "https://i.ytimg.example/vi/madeupEp101/hqdefault.jpg",
                    "width": 400,
                    "height": 225
                   }
@@ -38,10 +38,10 @@
                  "text": {
                   "runs": [
                    {
-                    "text": "Lose Fat With Science-Based Tools | Huberman Lab Essentials",
+                    "text": "Why a Watched Pot Does Boil | Kettle Physics Shorts",
                     "navigationEndpoint": {
                      "browseEndpoint": {
-                      "browseId": "MPEDf4cdu-QiKHo",
+                      "browseId": "MPEDmadeupEp101",
                       "browseEndpointContextSupportedConfigs": {
                        "browseEndpointContextMusicConfig": {
                         "pageType": "MUSIC_PAGE_TYPE_NON_MUSIC_AUDIO_TRACK_PAGE"
@@ -59,16 +59,16 @@
                  "text": {
                   "runs": [
                    {
-                    "text": "Apr 3, 2025"
+                    "text": "Mar 9, 2025"
                    },
                    {
                     "text": " • "
                    },
                    {
-                    "text": "Huberman Lab",
+                    "text": "Kettle Physics",
                     "navigationEndpoint": {
                      "browseEndpoint": {
-                      "browseId": "MPSPPLPNW_gerXa4Pc8S2qoUQc5e8Ir97RLuVW",
+                      "browseId": "MPSPPLmadeupKettlePhysics0000000000003",
                       "browseEndpointContextSupportedConfigs": {
                        "browseEndpointContextMusicConfig": {
                         "pageType": "MUSIC_PAGE_TYPE_PODCAST_SHOW_DETAIL_PAGE"
@@ -83,7 +83,7 @@
                }
               ],
               "playlistItemData": {
-               "videoId": "f4cdu-QiKHo"
+               "videoId": "madeupEp101"
               }
              }
             },
@@ -94,7 +94,7 @@
                 "thumbnail": {
                  "thumbnails": [
                   {
-                   "url": "https://i.ytimg.com/vi/KPh0LOCWT5A/hqdefault.jpg?sqp=-oaymwEWCJADEOEBIAQqCggAEOADGC0guwJIWg&rs=AMzJL3kXWk1BdH05Xl-lJO5Yp4V_KuyX9A",
+                   "url": "https://i.ytimg.example/vi/madeupEp102/hqdefault.jpg",
                    "width": 400,
                    "height": 225
                   }
@@ -108,10 +108,10 @@
                  "text": {
                   "runs": [
                    {
-                    "text": "Neil deGrasse Tyson and Richard Dawkins Discuss Science, Religion & Evolution",
+                    "text": "Two Operators Argue About Party Lines, Static & Silence",
                     "navigationEndpoint": {
                      "browseEndpoint": {
-                      "browseId": "MPEDKPh0LOCWT5A",
+                      "browseId": "MPEDmadeupEp102",
                       "browseEndpointContextSupportedConfigs": {
                        "browseEndpointContextMusicConfig": {
                         "pageType": "MUSIC_PAGE_TYPE_NON_MUSIC_AUDIO_TRACK_PAGE"
@@ -129,16 +129,16 @@
                  "text": {
                   "runs": [
                    {
-                    "text": "Jun 18, 2024"
+                    "text": "Jul 21, 2024"
                    },
                    {
                     "text": " • "
                    },
                    {
-                    "text": "StarTalk Podcast",
+                    "text": "Dial Tone Almanac",
                     "navigationEndpoint": {
                      "browseEndpoint": {
-                      "browseId": "MPSPPLnaXrumrax3X8_6L1yL3cejSMH9oTpxiI",
+                      "browseId": "MPSPPLmadeupDialToneAlmanac00000000002",
                       "browseEndpointContextSupportedConfigs": {
                        "browseEndpointContextMusicConfig": {
                         "pageType": "MUSIC_PAGE_TYPE_PODCAST_SHOW_DETAIL_PAGE"
@@ -153,7 +153,7 @@
                }
               ],
               "playlistItemData": {
-               "videoId": "KPh0LOCWT5A"
+               "videoId": "madeupEp102"
               }
              }
             },
@@ -164,7 +164,7 @@
                 "thumbnail": {
                  "thumbnails": [
                   {
-                   "url": "https://i.ytimg.com/vi/JsICN9ZiSjA/hqdefault.jpg?sqp=-oaymwEWCJADEOEBIAQqCggAEOADGC0guwJIWg&rs=AMzJL3kfk6m7nJPgjnSdYcL63q61KppEiA",
+                   "url": "https://i.ytimg.example/vi/madeupEp103/hqdefault.jpg",
                    "width": 400,
                    "height": 225
                   }
@@ -178,10 +178,10 @@
                  "text": {
                   "runs": [
                    {
-                    "text": "Essentials: The Science & Practice of Movement | Ido Portal",
+                    "text": "Shorts: Steam, Whistles & the Speed of Sound | A Listener Asks",
                     "navigationEndpoint": {
                      "browseEndpoint": {
-                      "browseId": "MPEDJsICN9ZiSjA",
+                      "browseId": "MPEDmadeupEp103",
                       "browseEndpointContextSupportedConfigs": {
                        "browseEndpointContextMusicConfig": {
                         "pageType": "MUSIC_PAGE_TYPE_NON_MUSIC_AUDIO_TRACK_PAGE"
@@ -199,16 +199,16 @@
                  "text": {
                   "runs": [
                    {
-                    "text": "Feb 5"
+                    "text": "Feb 12"
                    },
                    {
                     "text": " • "
                    },
                    {
-                    "text": "Huberman Lab",
+                    "text": "Kettle Physics",
                     "navigationEndpoint": {
                      "browseEndpoint": {
-                      "browseId": "MPSPPLPNW_gerXa4Pc8S2qoUQc5e8Ir97RLuVW",
+                      "browseId": "MPSPPLmadeupKettlePhysics0000000000003",
                       "browseEndpointContextSupportedConfigs": {
                        "browseEndpointContextMusicConfig": {
                         "pageType": "MUSIC_PAGE_TYPE_PODCAST_SHOW_DETAIL_PAGE"
@@ -223,7 +223,7 @@
                }
               ],
               "playlistItemData": {
-               "videoId": "JsICN9ZiSjA"
+               "videoId": "madeupEp103"
               }
              }
             }

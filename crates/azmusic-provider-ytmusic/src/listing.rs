@@ -16,8 +16,9 @@ use azmusic_model::{Item, ProviderId, Shelf, Track};
 use azmusic_provider::{Account, ProviderError, Result};
 use serde_json::Value;
 
-use crate::browse::{all_unreadable, item_from_row, item_from_tile, read, text_of};
-use crate::catalog::track_from_item;
+use crate::browse::{all_unreadable, item_from_row, item_from_tile, read, text_of, track_row};
+use crate::catalog::is_picture_address;
+use crate::podcasts::EPISODE_ROW;
 
 /// The lists a page is made of: a carousel, a plain shelf, a grid, a
 /// playlist's tracks, and what each is called in the reply that continues
@@ -63,11 +64,12 @@ fn unescaped(token: &str) -> String {
     token.replace("%3D", "=").replace("%3d", "=")
 }
 
-/// The first token for more that `value` holds, rows and tiles aside.
+/// The first token for more that `value` holds, rows and tiles aside: a
+/// row's menu can hold a token of its own, which is not the list's.
 pub(crate) fn more_in(value: &Value) -> Option<More> {
     match value {
         Value::Object(map) => map.iter().find_map(|(key, inner)| match key.as_str() {
-            ROW | TILE => None,
+            ROW | TILE | EPISODE_ROW => None,
             "nextContinuationData" => inner
                 .get("continuation")
                 .and_then(Value::as_str)
@@ -204,6 +206,10 @@ pub(crate) fn parse_listing(provider: &ProviderId, reply: &str, what: &str) -> R
 
 /// Reads the reply that continues a playlist: its next tracks, and how to
 /// ask for the ones after.
+///
+/// Its rows are read as the first page's are (`browse::track_row`): an
+/// episode among the songs is an episode here too, whichever of its two
+/// kinds of row it comes in.
 pub(crate) fn parse_more_tracks(
     provider: &ProviderId,
     reply: &str,
@@ -225,13 +231,11 @@ fn collect_tracks(
     match value {
         Value::Object(map) => {
             for (key, inner) in map {
-                if key == ROW {
-                    match track_from_item(provider, inner) {
-                        Some(track) => tracks.push(track),
-                        None => *skipped += 1,
-                    }
-                } else if key != TILE {
-                    collect_tracks(provider, inner, tracks, skipped);
+                match track_row(provider, key, inner) {
+                    Some(Some(track)) => tracks.push(track),
+                    Some(None) => *skipped += 1,
+                    None if key != TILE => collect_tracks(provider, inner, tracks, skipped),
+                    None => {}
                 }
             }
         }
@@ -304,9 +308,12 @@ pub(crate) fn parse_account(reply: &str) -> Result<Option<Account>> {
     }
     Ok(Some(Account {
         name: name.unwrap_or_else(|| "your account".into()),
+        // The interface fetches it, so only an address a picture may be
+        // fetched from is passed on.
         avatar_url: header
             .and_then(|header| header.pointer("/accountPhoto/thumbnails/0/url"))
             .and_then(Value::as_str)
+            .filter(|url| is_picture_address(url))
             .map(str::to_owned),
         premium: None,
     }))
@@ -531,20 +538,145 @@ mod tests {
         assert_eq!(show.author.as_deref(), Some("Vale & Finch"));
     }
 
-    /// Nor could the uploads: a part of the library like the saved songs,
-    /// rows that play by their video id.
+    /// A link to a page of the given kind, as a run of text carries it.
+    fn link(text: &str, id: &str, kind: &str) -> Value {
+        json!({ "text": text, "navigationEndpoint": { "browseEndpoint": {
+            "browseId": id,
+            "browseEndpointContextSupportedConfigs": { "browseEndpointContextMusicConfig": {
+                "pageType": kind } },
+        }}})
+    }
+
+    /// No part of a playlist after the first that holds episodes could be
+    /// recorded. This one is built by hand: a song, an episode in the row
+    /// a song comes in, and an episode in the row a show's page has.
     #[test]
-    fn uploaded_songs_are_rows_like_any_other() {
-        let reply = json!({ "contents": { "singleColumnBrowseResultsRenderer": { "tabs": [{
-            "tabRenderer": { "content": { "sectionListRenderer": { "contents": [
-                { "musicShelfRenderer": { "contents": [
-                    row("Kitchen Demo", "aaaaaaaaaaa"),
-                    row("Rehearsal", "bbbbbbbbbbb"),
-                ]}},
-            ]}}}
-        }]}}});
-        let page = parse_listing(&provider(), &reply.to_string(), "library").unwrap();
-        assert_eq!(kinds(&page.shelves[0]), "tt");
+    fn the_next_part_of_a_playlist_reads_songs_and_episodes_as_the_first_part_does() {
+        let column = |runs: Value| json!({ "musicResponsiveListItemFlexColumnRenderer": { "text": { "runs": runs } } });
+        let length = |clock: &str| {
+            json!([{ "musicResponsiveListItemFixedColumnRenderer": {
+            "text": { "runs": [{ "text": clock }] } } }])
+        };
+        let mut song = row("Low Tide", "aaaaaaaaaaa");
+        song[ROW]["fixedColumns"] = length("3:07");
+        let episode = json!({ ROW: {
+            "flexColumns": [
+                column(json!([link(
+                    "Why a Watched Pot Does Boil",
+                    "MPEDbbbbbbbbbbb",
+                    "MUSIC_PAGE_TYPE_NON_MUSIC_AUDIO_TRACK_PAGE",
+                )])),
+                column(json!([
+                    { "text": "Mar 9, 2025" },
+                    { "text": " \u{2022} " },
+                    link(
+                        "Kettle Physics",
+                        "MPSPPLmadeupShow1",
+                        "MUSIC_PAGE_TYPE_PODCAST_SHOW_DETAIL_PAGE",
+                    ),
+                ])),
+            ],
+            "fixedColumns": length("1:02:03"),
+            "playlistItemData": { "videoId": "bbbbbbbbbbb" },
+        }});
+        let in_a_shows_row = json!({ EPISODE_ROW: {
+            "title": { "runs": [{ "text": "The Loudest Quiet Room" }] },
+            "onTap": { "watchEndpoint": { "videoId": "ccccccccccc" } },
+            "subtitle": { "runs": [{ "text": "Dec 9" }] },
+            "playbackProgress": { "musicPlaybackProgressRenderer": {
+                "durationText": { "runs": [{ "text": " \u{2022} " }, { "text": "29 min" }] } } },
+            // A row's menu can hold a token of its own.
+            "menu": { "continuationEndpoint": { "continuationCommand": { "token": "not this" } } },
+        }});
+        let reply = json!({ "onResponseReceivedActions": [{ "appendContinuationItemsAction": {
+            "continuationItems": [
+                song,
+                episode,
+                in_a_shows_row,
+                { "continuationItemRenderer": { "continuationEndpoint": {
+                    "continuationCommand": { "token": "next" } } } },
+            ],
+        }}]});
+        let (tracks, more) = parse_more_tracks(&provider(), &reply.to_string()).unwrap();
+        let titles: Vec<_> = tracks.iter().map(|track| track.title.as_str()).collect();
+        assert_eq!(
+            titles,
+            [
+                "Low Tide",
+                "Why a Watched Pot Does Boil",
+                "The Loudest Quiet Room"
+            ]
+        );
+        let seconds: Vec<_> = tracks
+            .iter()
+            .map(|track| track.duration.map(|length| length.as_secs()))
+            .collect();
+        assert_eq!(seconds, [Some(187), Some(3723), Some(29 * 60)]);
+
+        assert_eq!(tracks[0].artist_line(), "Somebody");
+        // The date is not who made it: the show is, and it is the album.
+        assert_eq!(tracks[1].id.raw(), "bbbbbbbbbbb");
+        assert_eq!(tracks[1].artist_line(), "Kettle Physics");
+        assert_eq!(
+            tracks[1]
+                .album
+                .as_ref()
+                .map(|album| (album.title.as_str(), &album.id)),
+            Some(("Kettle Physics", &None))
+        );
+        assert_eq!(tracks[2].id.raw(), "ccccccccccc");
+        // The list's own token, not the one in a row's menu.
+        assert_eq!(more, Some(More::Token("next".into())));
+
+        // The same rows on a first page read the same.
+        let rows = reply
+            .pointer("/onResponseReceivedActions/0/appendContinuationItemsAction/continuationItems")
+            .cloned()
+            .unwrap();
+        let first = json!({ "contents": { "twoColumnBrowseResultsRenderer": {
+            "secondaryContents": { "sectionListRenderer": { "contents": [
+                { "musicPlaylistShelfRenderer": { "contents": rows } },
+            ]}},
+            "tabs": [{ "tabRenderer": { "content": { "sectionListRenderer": { "contents": [
+                { "musicResponsiveHeaderRenderer": { "title": { "runs": [{ "text": "Mixed" }] } } },
+            ]}}}}],
+        }}});
+        let id = azmusic_model::PlaylistId::new(provider(), "PLmixed").unwrap();
+        let (_, on_first_page, first_more) =
+            crate::browse::parse_playlist(&provider(), &id, &first.to_string()).unwrap();
+        assert_eq!(on_first_page, tracks);
+        assert_eq!(first_more, more);
+    }
+
+    #[test]
+    fn a_part_made_of_a_shows_rows_alone_is_read_and_goes_on() {
+        let episode = |title: &str, id: &str| {
+            json!({ EPISODE_ROW: {
+                "title": { "runs": [{ "text": title }] },
+                "onTap": { "watchEndpoint": { "videoId": id } },
+            }})
+        };
+        let reply = json!({ "continuationContents": { "musicPlaylistShelfContinuation": {
+            "contents": [
+                episode("One", "aaaaaaaaaaa"),
+                episode("No id", "not an id"),
+                episode("Two", "bbbbbbbbbbb"),
+            ],
+            "continuations": [{ "nextContinuationData": { "continuation": "abc%3D" } }],
+        }}});
+        let (tracks, more) = parse_more_tracks(&provider(), &reply.to_string()).unwrap();
+        let titles: Vec<_> = tracks.iter().map(|track| track.title.as_str()).collect();
+        // The row that cannot be read is skipped and the rest kept.
+        assert_eq!(titles, ["One", "Two"]);
+        assert_eq!(more, Some(More::SamePage("abc=".into())));
+
+        // Rows of that kind that nobody can read are a changed layout.
+        let changed = json!({ "continuationContents": { "musicPlaylistShelfContinuation": {
+            "contents": [{ EPISODE_ROW: { "somethingNew": {} } }] } } });
+        assert!(matches!(
+            parse_more_tracks(&provider(), &changed.to_string()),
+            Err(ProviderError::Incompatible(_))
+        ));
     }
 
     #[test]
@@ -561,6 +693,21 @@ mod tests {
             account.avatar_url.as_deref(),
             Some("https://img.example/me")
         );
+
+        // A picture that is not fetched over https is not passed on; the
+        // account is still an account.
+        for address in [
+            "http://img.example/me",
+            "file:///home/me/face.png",
+            "qrc:/me",
+        ] {
+            let mut reply = signed_in.clone();
+            reply["actions"][0]["openPopupAction"]["popup"]["multiPageMenuRenderer"]["header"]["activeAccountHeaderRenderer"]
+                ["accountPhoto"]["thumbnails"][0]["url"] = json!(address);
+            let account = parse_account(&reply.to_string()).unwrap().unwrap();
+            assert_eq!(account.name, "Nadia");
+            assert_eq!(account.avatar_url, None, "{address}");
+        }
 
         // Signed in, but the menu has changed shape.
         let marked = json!({ "responseContext": { "serviceTrackingParams": [{
