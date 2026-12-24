@@ -577,6 +577,62 @@ part of what 1.0 is measured by.
   service's without written approval; the decision record has the
   wording. The owner decided to leave it out (24 December 2026).
 
+### Sources to come, in waves
+
+Chosen by the owner on 24 December 2026 from a reading of each service's
+own developer pages that day. The order of the waves is the plan; none
+has a date, and none is part of what 1.0 is measured by. The quoted
+terms of Spotify, SoundCloud, Deezer, Plex, Podcast Index and Radio
+Browser were read twice; the rest once, and a wave begins by reading
+its services' terms again.
+
+| Wave | Source | Size | What it waits for |
+|---|---|---|---|
+| 0 | Funkwhale, Koel and Ampache through the Subsonic source | Small: try each and write down what works | A server of each to try |
+| 1 | Internet radio, through the Radio Browser directory | Medium: a live stream has no length, no seeking and no next track | Nothing: no key, no registration |
+| 1 | Podcasts by their feeds | Medium: subscriptions, positions, looking for new episodes | The owner's choice of a directory (below) |
+| 2 | Emby | Small to medium: Jellyfin is a fork of it | A server to try; whether a third-party client needs Emby Premiere |
+| 2 | Audius | Medium | The owner registers an application and accepts its API terms |
+| 2 | Internet Archive | Medium: its descriptions are uneven | The owner's choice of collections, since rights differ item by item |
+| 3 | Plex | Large | The owner's decision on Plex's terms (below) |
+| 3 | iBroadcast, a locker for one's own uploads | Medium | The owner registers an application; no developer terms were found, which is not permission |
+| 3 | Jamendo | Small: reading only, no sign-in | Jamendo's word on a client id in public source |
+| 4, on request | UPnP/DLNA servers, Lyrion Music Server | Medium | Devices to try |
+
+Open with the owner:
+
+- **Plex.** Its terms have whoever publishes a client grant Plex the
+  right to license that client on to anyone "without restriction",
+  selling copies included, which nobody can grant over code other
+  contributors hold under the GPL; the terms offer a way to tell Plex
+  not to. They also forbid software "that performs substantially the
+  same functionality" as Plex. Better with Plex's word in writing.
+- **A directory for podcasts.** Podcast Index says "Developer
+  credentials may not be embedded in open source projects", so each user
+  would bring a key of their own. Apple's podcast search takes no key;
+  its conditions are still to be read. A feed's address typed in needs
+  neither.
+- **Nextcloud Music** speaks the Subsonic API but only takes the
+  password itself with every request, which the Subsonic source refuses
+  to keep or send. It stays out unless that changes.
+
+Not planned, each for what its own terms or its API say:
+
+| Service | Why not |
+|---|---|
+| Spotify | Its policy forbids a product "integrated with streams or any other content from another service", and one that replaces "a core user experience of Spotify". Its own Linux player for developers (2026) does not change that. The unofficial library is reverse-engineered, against its terms, and not used |
+| Apple Music | Playback only through MusicKit, which there is none of for a native Linux program |
+| Deezer | Audio "only authorised through the Deezer Widget" |
+| SoundCloud | No playback "with content from other services (e.g. SoundCloud with YouTube)" |
+| Amazon Music | A closed beta, and no playback on a device its user can install software on |
+| YouTube itself | The official API allows neither audio alone nor a player out of sight |
+| Pandora, Napster | Pandora takes no new developers; Napster's music service ended in January 2026 |
+| Bandcamp, Mixcloud | No API for listeners; no audio in the API. Music bought at Bandcamp plays as local files |
+| Qobuz | No API to sign up for, and credentials that may not be shared. Writing to them might change it |
+| Tidal | See above |
+| SomaFM | Has closed its API and asks not to be linked to |
+| MPD, Kodi | Players to be controlled, not places music comes from |
+
 ## After 1.0
 
 Roughly in this order. Each will get its own milestone when it starts.
@@ -589,8 +645,8 @@ Roughly in this order. Each will get its own milestone when it starts.
    permission prompt of its own. An unsigned plugin that asks for no files
    does not need the setting, only the usual permission prompt
 2. Freeze the plugin API at 1.0
-3. More providers. Local files, Jellyfin and Subsonic are built (see
-   above); Tidal
+3. More providers, in the waves set out above. Local files, Jellyfin and
+   Subsonic are built; Tidal
    ([requested](https://github.com/Azalea224/azmusic/issues/1)) is left
    out because of its terms. Whether a provider can be a plugin is a question for
    the plugin API
