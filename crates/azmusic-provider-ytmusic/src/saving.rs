@@ -134,6 +134,11 @@ pub(crate) async fn run(
         Command::new(program)
             .args(args)
             .current_dir(place.path())
+            // What it puts aside while it works goes with the folder,
+            // whatever ends it.
+            .env("TMPDIR", place.path())
+            .env("TMP", place.path())
+            .env("TEMP", place.path())
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -177,16 +182,30 @@ async fn end_of(output: Option<impl AsyncRead + Unpin>) -> String {
     String::from_utf8_lossy(&kept).into_owned()
 }
 
+/// What yt-dlp is told to print for the file it ends up with: the id of
+/// the song it fetched, a tab, and where the file is.
+pub(crate) const SAID: &str = "after_move:%(id)s\t%(filepath)s";
+
 /// The file yt-dlp wrote into `place` and its extension in lowercase,
-/// from the names it printed. The last one that is there counts: a
-/// configuration that prints names of its own does so before.
+/// from the lines it printed ([`SAID`]). The last one that is there
+/// counts: a configuration that prints names of its own does so before.
 ///
 /// Only the name is taken from what was printed. A file that is not in
 /// `place`, is not called after `stem`, is empty or is no regular file is
-/// not the song.
-pub(crate) fn written(stdout: &str, place: &Path, stem: &str) -> Option<(PathBuf, String)> {
+/// not the song, and neither is one yt-dlp says is another song than
+/// `id`: its configuration can name a song of its own to fetch.
+pub(crate) fn written(
+    stdout: &str,
+    place: &Path,
+    stem: &str,
+    id: &str,
+) -> Option<(PathBuf, String)> {
     stdout.lines().rev().find_map(|line| {
-        let name = Path::new(line.trim()).file_name()?.to_str()?;
+        let (of, path) = line.split_once('\t')?;
+        if of != id {
+            return None;
+        }
+        let name = Path::new(path.trim()).file_name()?.to_str()?;
         let extension = name.strip_prefix(stem)?.strip_prefix('.')?;
         let path = place.join(name);
         let found = std::fs::symlink_metadata(&path).ok()?;
@@ -242,14 +261,29 @@ mod tests {
         std::fs::write(scratch.0.join("abc.flac"), "outside").unwrap();
         std::os::unix::fs::symlink(scratch.0.join("abc.flac"), place.join("abc.flac")).unwrap();
 
-        let found = |said: &str| written(said, &place, "abc");
+        // Each line as yt-dlp says it: the song's id, a tab, the file.
+        let said = |names: &str| -> String {
+            names
+                .lines()
+                .map(|name| format!("song\t{name}\n"))
+                .collect()
+        };
+        let found = |names: &str| written(&said(names), &place, "abc", "song");
         let is = |name: &str, extension: &str| Some((place.join(name), extension.to_owned()));
-        assert_eq!(found("abc.opus\n"), is("abc.opus", "opus"));
-        assert_eq!(found("./abc.WebM\n"), is("abc.WebM", "webm"));
+        assert_eq!(found("abc.opus"), is("abc.opus", "opus"));
+        assert_eq!(found("./abc.WebM"), is("abc.WebM", "webm"));
         // The last one that is there.
         assert_eq!(
-            found("abc.WebM\nabc.opus\nabc.gone\n"),
+            found("abc.WebM\nabc.opus\nabc.gone"),
             is("abc.opus", "opus")
+        );
+        // Another song's file is not this one's, whatever it is called,
+        // and neither is a name with no song said before it.
+        assert_eq!(written("other\tabc.opus\n", &place, "abc", "song"), None);
+        assert_eq!(written("abc.opus\n", &place, "abc", "song"), None);
+        assert_eq!(
+            written("song\tabc.WebM\nother\tabc.opus\n", &place, "abc", "song"),
+            is("abc.WebM", "webm")
         );
         for not_it in [
             "",

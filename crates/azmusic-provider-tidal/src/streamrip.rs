@@ -131,6 +131,24 @@ pub(crate) struct Streamrip {
 /// not walked for each.
 const SEEN_FOR: Duration = Duration::from_secs(5);
 
+/// How much of a program is read to tell whether it is streamrip.
+const READ_OF_IT: u64 = 64 * 1024;
+
+/// Whether the program at `path` is streamrip, as far as reading the
+/// start of it tells: it is installed as a few lines that start
+/// streamrip's own code, and those name it. Other programs are called
+/// `rip` too (one that removes files, for one), and such a program is
+/// neither offered to save with nor started with streamrip's arguments.
+/// Nothing is run to find out.
+fn is_streamrip(path: &Path) -> bool {
+    use std::io::Read;
+
+    let mut start = Vec::new();
+    let read =
+        std::fs::File::open(path).and_then(|file| file.take(READ_OF_IT).read_to_end(&mut start));
+    read.is_ok() && start.windows(9).any(|part| part == b"streamrip")
+}
+
 impl Streamrip {
     /// Whether the program is there to run, so that saving is offered
     /// only where it can work. Nothing is started to find out.
@@ -144,9 +162,14 @@ impl Streamrip {
         {
             return there;
         }
-        let there = find_program(Path::new(PROGRAM), self.path.as_deref()).is_some();
+        let there = self.program().is_some();
         *seen = Some((Instant::now(), there));
         there
+    }
+
+    /// The program, if what is called `rip` here is streamrip.
+    fn program(&self) -> Option<PathBuf> {
+        find_program(Path::new(PROGRAM), self.path.as_deref()).filter(|found| is_streamrip(found))
     }
 
     /// Where this desktop has it. The one place that reads the real
@@ -197,7 +220,7 @@ impl Streamrip {
         if number.is_empty() || !number.bytes().all(|byte| byte.is_ascii_digit()) {
             return Err(crate::pages::not_found("track"));
         }
-        let Some(program) = find_program(Path::new(PROGRAM), self.path.as_deref()) else {
+        let Some(program) = self.program() else {
             return Err(other(MISSING));
         };
         if self.config.as_deref().and_then(is_signed_in) == Some(false) {

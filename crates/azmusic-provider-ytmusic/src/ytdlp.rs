@@ -47,15 +47,30 @@ const MAX_AVAILABILITY_WAIT: Duration = Duration::from_secs(120);
 
 /// What of a yt-dlp configuration is overruled when a song is saved. The
 /// configuration is read first, so these win.
-const OVERRULED: [&str; 14] = [
+///
+/// The list was tried against yt-dlp 2026.12.12 itself, with a made-up
+/// song in a file and no network (2026-12-25): every option is one it
+/// knows, and a configuration with `--max-downloads 1`,
+/// `--embed-thumbnail` and `--batch-file` no longer spoils a save.
+const OVERRULED: [&str; 19] = [
     // These would leave the song out: pretending, a list of what was
     // fetched before, and filters meant for something else.
     "--no-simulate",
     "--no-download-archive",
     "--no-match-filters",
     "--no-break-match-filters",
+    // A list of other addresses is fetched before this one, into a file
+    // of the same name, and all of it as the account.
+    "--no-batch-file",
+    // A limit of one makes yt-dlp end as if it had failed, the song
+    // saved. There is one song, so two is no limit.
+    "--max-downloads",
+    "2",
     // These would put other files beside it, or the song in pieces.
     "--no-write-thumbnail",
+    // A picture cannot be put into every kind of file, and yt-dlp then
+    // ends in an error with the song saved. The cover is fetched apart.
+    "--no-embed-thumbnail",
     "--no-write-info-json",
     "--no-write-description",
     "--no-write-subs",
@@ -66,6 +81,9 @@ const OVERRULED: [&str; 14] = [
     "--no-write-comments",
     // A command run on every download could move the file away.
     "--no-exec",
+    // A browser's whole jar would be read, mixed with the account's
+    // cookies and written into the file they were handed over in.
+    "--no-cookies-from-browser",
     // Said for every call: the address may name a playlist too.
     "--no-playlist",
 ];
@@ -148,9 +166,10 @@ impl YtDlpResolver {
                 "--output",
                 &output,
                 // Said once the file has its last name, after whatever a
-                // configuration had done to it.
+                // configuration had done to it, with the song it is: a
+                // configuration can make yt-dlp fetch another one.
                 "--print",
-                "after_move:filepath",
+                saving::SAID,
             ]
             .map(String::from),
         );
@@ -299,7 +318,7 @@ impl StreamResolver for YtDlpResolver {
             ));
         }
         let Some((written, extension)) =
-            saving::written(&finished.stdout, place.path(), &target.stem)
+            saving::written(&finished.stdout, place.path(), &target.stem, track.raw())
         else {
             tracing::warn!(%track, "yt-dlp ended well and left no file of the song");
             return Err(ProviderError::Other(
@@ -772,7 +791,11 @@ mod tests {
                 "--no-download-archive",
                 "--no-match-filters",
                 "--no-break-match-filters",
+                "--no-batch-file",
+                "--max-downloads",
+                "2",
                 "--no-write-thumbnail",
+                "--no-embed-thumbnail",
                 "--no-write-info-json",
                 "--no-write-description",
                 "--no-write-subs",
@@ -781,6 +804,7 @@ mod tests {
                 "--no-keep-video",
                 "--no-write-comments",
                 "--no-exec",
+                "--no-cookies-from-browser",
                 "--no-playlist",
                 "--no-warnings",
                 "--no-progress",
@@ -793,7 +817,7 @@ mod tests {
                 "--output",
                 "a1-b2.%(ext)s",
                 "--print",
-                "after_move:filepath",
+                "after_move:%(id)s\t%(filepath)s",
                 "--cookies",
                 "/tmp/cookies.txt",
                 "--",
@@ -815,9 +839,13 @@ mod tests {
 
     /// Saves the song with a stand-in for yt-dlp that runs `script`, which
     /// is started in the folder yt-dlp is to write into.
+    ///
+    /// `say` in a script prints a file's name as yt-dlp is told to: the
+    /// song's id and a tab before it.
     async fn save_with(scratch: &Scratch, script: &str) -> Result<PathBuf> {
+        let script = format!("say() {{ printf 'dQw4w9WgXcQ\\t%s\\n' \"$1\"; }}\n{script}");
         YtDlpResolver::new()
-            .with_program(scratch.yt_dlp(script))
+            .with_program(scratch.yt_dlp(&script))
             .download(&track(), &target(scratch), &ResolveOptions::default())
             .await
     }
@@ -826,7 +854,7 @@ mod tests {
     async fn a_song_is_saved_under_the_name_asked_for() {
         let _alone = requirements::ONE_AT_A_TIME.lock().await;
         let scratch = Scratch::new("save");
-        let saved = save_with(&scratch, "printf sound > abc.webm; echo ./abc.webm")
+        let saved = save_with(&scratch, "printf sound > abc.webm; say ./abc.webm")
             .await
             .unwrap();
         assert_eq!(saved, scratch.private().join("abc.webm"));
@@ -841,7 +869,7 @@ mod tests {
         // the file yt-dlp ended up with is the one kept. Saved again, it
         // takes the place of the one before.
         let script = "printf sound > abc.webm; printf music > abc.WEBM; printf pic > abc.png\n\
-                      echo abc.webm; echo \"$PWD/abc.WEBM\"";
+                      say abc.webm; say \"$PWD/abc.WEBM\"";
         let saved = save_with(&scratch, script).await.unwrap();
         assert_eq!(saved, scratch.private().join("abc.webm"));
         assert_eq!(std::fs::read_to_string(&saved).unwrap(), "music");
@@ -854,7 +882,7 @@ mod tests {
         let scratch = Scratch::new("save-fails");
         let error = save_with(
             &scratch,
-            "printf half > abc.webm.part; printf sound > abc.webm; echo abc.webm\n\
+            "printf half > abc.webm.part; printf sound > abc.webm; say abc.webm\n\
              echo \"ERROR: [youtube] x: Sign in to confirm you're not a bot\" >&2; exit 1",
         )
         .await
@@ -875,14 +903,18 @@ mod tests {
         let outside = scratch.0.join("abc.webm");
         for script in [
             // Somewhere else, said so, and under the name expected.
-            format!("printf theirs > '{0}'; echo '{0}'", outside.display()),
+            format!("printf theirs > '{0}'; say '{0}'", outside.display()),
             // A link out of the folder.
-            format!("ln -s '{}' abc.webm; echo abc.webm", outside.display()),
-            "printf sound > 'abc.we bm'; echo 'abc.we bm'".into(),
-            "printf sound > abc.part; echo abc.part".into(),
-            "printf sound > abc.webm.sh; echo abc.webm.sh".into(),
-            "printf sound > -rf; echo -- -rf".into(),
-            "mkdir abc.webm; echo abc.webm".into(),
+            format!("ln -s '{}' abc.webm; say abc.webm", outside.display()),
+            "printf sound > 'abc.we bm'; say 'abc.we bm'".into(),
+            "printf sound > abc.part; say abc.part".into(),
+            "printf sound > abc.webm.sh; say abc.webm.sh".into(),
+            "printf sound > -rf; say -rf".into(),
+            "mkdir abc.webm; say abc.webm".into(),
+            // The file of another song than the one asked for.
+            "printf sound > abc.webm; printf 'another0000\\t%s\\n' abc.webm".into(),
+            // And a name with no song said before it.
+            "printf sound > abc.webm; echo abc.webm".into(),
         ] {
             assert!(save_with(&scratch, &script).await.is_err(), "{script}");
             assert_eq!(scratch.left_behind(), 0, "{script}");

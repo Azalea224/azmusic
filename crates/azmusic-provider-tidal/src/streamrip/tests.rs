@@ -318,7 +318,8 @@ async fn a_streamrip_that_is_missing_or_does_not_start_is_said_so() {
     assert_eq!(place.refusal().await, MISSING);
     // As pipx leaves one when Python has moved on.
     let program = place.0.join("rip");
-    std::fs::write(&program, "#!/nowhere/python\n").unwrap();
+    let left = "#!/nowhere/python\nfrom streamrip.rip import rip\nrip()\n";
+    std::fs::write(&program, left).unwrap();
     let mode = std::os::unix::fs::PermissionsExt::from_mode(0o755);
     std::fs::set_permissions(&program, mode).unwrap();
     assert_eq!(place.refusal().await, BROKEN);
@@ -476,4 +477,23 @@ async fn nothing_it_prints_is_shown_or_logged() {
         assert!(!text.contains(SECRET), "{text}");
         assert!(!text.contains("tidal.example"), "{text}");
     }
+}
+
+#[tokio::test]
+async fn another_program_called_rip_is_not_taken_for_streamrip() {
+    let place = Place::new("namesake", SONG);
+    assert!(place.streamrip(AMPLE).installed());
+    // A program of the same name that is something else: one that
+    // removes files is called this too.
+    std::fs::remove_file(place.0.join("rip")).unwrap();
+    let namesake = "#!/bin/sh\nprintf run > \"$(dirname \"$0\")/asked\"\n";
+    std::fs::write(place.0.join("rip"), namesake).unwrap();
+    let mode = std::os::unix::fs::PermissionsExt::from_mode(0o755);
+    std::fs::set_permissions(place.0.join("rip"), mode).unwrap();
+
+    assert!(!place.streamrip(AMPLE).installed());
+    let refusal = place.refusal().await;
+    assert!(refusal.contains("streamrip"), "{refusal}");
+    // It was not started.
+    assert!(!place.0.join("asked").exists());
 }

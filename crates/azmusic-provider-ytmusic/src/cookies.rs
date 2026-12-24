@@ -161,6 +161,10 @@ impl CookieFile {
             .recursive(true)
             .mode(0o700)
             .create(dir)?;
+        // Once for each run, before its first file: what a run that was
+        // killed left behind.
+        static SWEPT: std::sync::Once = std::sync::Once::new();
+        SWEPT.call_once(|| sweep(dir));
         let name = format!(
             "yt-dlp-{}-{}.txt",
             std::process::id(),
@@ -183,6 +187,43 @@ impl CookieFile {
     /// Where the file is.
     pub(crate) fn path(&self) -> &Path {
         &self.path
+    }
+}
+
+/// The number of the azmusic that wrote a cookie file of this name.
+fn writer_of(name: &str) -> Option<u32> {
+    let (process, count) = name
+        .strip_prefix("yt-dlp-")?
+        .strip_suffix(".txt")?
+        .split_once('-')?;
+    count.parse::<u64>().ok()?;
+    process.parse().ok()
+}
+
+/// Removes the cookie files of runs of azmusic that are no longer there.
+///
+/// A file is removed when its call ends, but nothing is when azmusic is
+/// killed: the file then stayed until the user logged out, with the
+/// sign-in in it. Another azmusic that is running keeps its files.
+fn sweep(dir: &Path) {
+    let running = |process: u32| Path::new("/proc").join(process.to_string()).exists();
+    // With no way to tell who is running, nothing is taken for left
+    // behind.
+    if !running(std::process::id()) {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        if name
+            .to_str()
+            .and_then(writer_of)
+            .is_some_and(|process| !running(process))
+        {
+            let _ = std::fs::remove_file(entry.path());
+        }
     }
 }
 
@@ -268,6 +309,32 @@ mod tests {
         // And reads back as the header it was made from.
         let header = cookie_header(&text, NOW).expect("a cookies file");
         assert_eq!(header, "SAPISID=abc/def; __Secure-3PSID=x.y; __Host-A=1");
+    }
+
+    #[test]
+    fn cookie_files_of_a_run_that_is_gone_are_cleared_away() {
+        let dir = std::env::temp_dir().join(format!("azmusic-cookie-sweep-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("made");
+        // No process has a number this high.
+        let gone = "yt-dlp-4000000000-3.txt";
+        let own = format!("yt-dlp-{}-7.txt", std::process::id());
+        // The first process of the system is always there.
+        let kept = [
+            own.as_str(),
+            "yt-dlp-1-0.txt",
+            "yt-dlp-x-1.txt",
+            "notes.txt",
+        ];
+        for name in kept.iter().chain([&gone]) {
+            std::fs::write(dir.join(name), "").expect("written");
+        }
+        sweep(&dir);
+        assert!(!dir.join(gone).exists());
+        for name in kept {
+            assert!(dir.join(name).exists(), "{name}");
+        }
+        std::fs::remove_dir_all(&dir).expect("removed");
     }
 
     #[test]
