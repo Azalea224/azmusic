@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     Capabilities, Capability, Playback, ProviderError, Requirement, ResolveOptions, Result,
+    SaveTarget, SavedFile,
 };
 
 /// The signed-in user, as far as the service tells us.
@@ -271,6 +272,24 @@ pub trait Provider: Send + Sync {
 
     /// Makes a track playable. This is the one thing every provider must do.
     async fn playback(&self, track: &TrackId, options: &ResolveOptions) -> Result<Playback>;
+
+    /// Saves a track's audio as a file, and its cover when one can be
+    /// had, so that it plays later with no network. `target` says where
+    /// and under which name: see [`SaveTarget`] for what a provider may
+    /// write and what it must leave behind. `options` are as for
+    /// [`Self::playback`]; the quality is the one to save at.
+    ///
+    /// This is asked for one track at a time and may take minutes. A
+    /// provider that runs a program for it ends that program when the
+    /// future is dropped.
+    async fn save(
+        &self,
+        _track: &Track,
+        _target: &SaveTarget,
+        _options: &ResolveOptions,
+    ) -> Result<SavedFile> {
+        Err(ProviderError::Unsupported(Capability::Saving))
+    }
 
     /// Who is signed in.
     async fn auth_state(&self) -> AuthState {

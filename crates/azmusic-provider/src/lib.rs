@@ -19,6 +19,7 @@ mod playback;
 mod provider;
 mod requirement;
 mod resolver;
+mod save;
 mod secrets;
 
 #[cfg(any(test, feature = "testkit"))]
@@ -33,4 +34,5 @@ pub use provider::{
 };
 pub use requirement::{Requirement, RequirementState, find_program};
 pub use resolver::{AudioQuality, ResolveOptions, StreamResolver};
+pub use save::{SaveTarget, SavedFile, is_extension};
 pub use secrets::{MemorySecrets, SecretError, SecretStore};
