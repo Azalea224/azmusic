@@ -146,7 +146,7 @@ checksum = "107d767ae7f210ff0fc54d5c3a5b82d419af40bac5d038cc0a8a85c1c9720d0c"
 
 [[package]]
 name = "azmusic"
-version = "0.2.0"
+version = "0.2.0-rc.1"
 dependencies = [
  "async-trait",
  "azmusic-audio",
@@ -164,7 +164,7 @@ dependencies = [
 
 [[package]]
 name = "azmusic-audio"
-version = "0.2.0"
+version = "0.2.0-rc.1"
 dependencies = [
  "azmusic-provider",
  "libmpv2",
@@ -174,7 +174,7 @@ dependencies = [
 
 [[package]]
 name = "azmusic-core"
-version = "0.2.0"
+version = "0.2.0-rc.1"
 dependencies = [
  "async-trait",
  "azmusic-audio",
@@ -190,7 +190,7 @@ dependencies = [
 
 [[package]]
 name = "azmusic-integrations"
-version = "0.2.0"
+version = "0.2.0-rc.1"
 dependencies = [
  "async-trait",
  "azmusic-audio",
@@ -214,7 +214,7 @@ dependencies = [
 
 [[package]]
 name = "azmusic-model"
-version = "0.2.0"
+version = "0.2.0-rc.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -227,7 +227,7 @@ version = "0.1.0"
 
 [[package]]
 name = "azmusic-plugin-host"
-version = "0.2.0"
+version = "0.2.0-rc.1"
 dependencies = [
  "azmusic-audio",
  "azmusic-core",
@@ -256,7 +256,7 @@ dependencies = [
 
 [[package]]
 name = "azmusic-provider"
-version = "0.2.0"
+version = "0.2.0-rc.1"
 dependencies = [
  "async-trait",
  "azmusic-model",
@@ -267,7 +267,7 @@ dependencies = [
 
 [[package]]
 name = "azmusic-provider-ytmusic"
-version = "0.2.0"
+version = "0.2.0-rc.1"
 dependencies = [
  "async-trait",
  "azmusic-model",
@@ -284,7 +284,7 @@ dependencies = [
 
 [[package]]
 name = "azmusic-theme"
-version = "0.2.0"
+version = "0.2.0-rc.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -294,7 +294,7 @@ dependencies = [
 
 [[package]]
 name = "azmusic-ui-qt"
-version = "0.2.0"
+version = "0.2.0-rc.1"
 dependencies = [
  "azmusic-audio",
  "azmusic-core",
