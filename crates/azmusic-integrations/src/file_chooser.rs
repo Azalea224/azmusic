@@ -104,6 +104,21 @@ async fn listen<'a>(
 /// The chooser is not tied to azmusic's window, because the integrations
 /// do not know the window; it opens as a window of its own.
 pub async fn choose_file(title: &str, filters: &[Filter]) -> Result<Option<PathBuf>, ChooserError> {
+    choose(title, filters, false).await
+}
+
+/// Shows the desktop's chooser for a folder and waits for the user, as
+/// [`choose_file`] does for a file. The folder is only named: nothing
+/// in it is opened here.
+pub async fn choose_folder(title: &str) -> Result<Option<PathBuf>, ChooserError> {
+    choose(title, &[], true).await
+}
+
+async fn choose(
+    title: &str,
+    filters: &[Filter],
+    folder: bool,
+) -> Result<Option<PathBuf>, ChooserError> {
     let connection = Connection::session()
         .await
         .map_err(|error| failed(&error))?;
@@ -124,6 +139,9 @@ pub async fn choose_file(title: &str, filters: &[Filter]) -> Result<Option<PathB
     let mut options: HashMap<&str, Variant<'_>> = HashMap::new();
     options.insert("handle_token", Variant::from(token.as_str()));
     options.insert("modal", Variant::from(true));
+    if folder {
+        options.insert("directory", Variant::from(true));
+    }
     if !filters.is_empty() {
         // Each kind is a name and its patterns; the 0 marks a pattern as
         // a glob rather than a media type.

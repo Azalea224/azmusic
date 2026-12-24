@@ -1,0 +1,448 @@
+// SPDX-FileCopyrightText: 2026 Azalea224 and azmusic contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! The music sources: which there are, which are switched on, and which
+//! one the window is showing.
+//!
+//! [`qobject::Sources`] keeps nothing of its own. It reads the core
+//! ([`azmusic_core::App::sources`]) and sends what the user changes as
+//! commands; what it shows follows the core's events.
+
+// The CXX bridge declares foreign C++ types, which needs `unsafe` blocks.
+#![allow(unsafe_code)]
+// The signal types the bridge generates have no `Debug`.
+#![allow(missing_debug_implementations)]
+
+use std::pin::Pin;
+
+use azmusic_core::{App, AuthState, Capability, Command, Event, Source};
+use azmusic_integrations::file_chooser;
+use azmusic_model::ProviderId;
+use cxx_qt::Threading;
+use cxx_qt_lib::{QList, QString, QStringList};
+use serde_json::{Value, json};
+use tokio::sync::broadcast::error::RecvError;
+
+use crate::account::method_name;
+use crate::context;
+
+#[cxx_qt::bridge]
+pub mod qobject {
+    unsafe extern "C++" {
+        include!("cxx-qt-lib/qstring.h");
+        /// Qt's string type.
+        type QString = cxx_qt_lib::QString;
+        include!("cxx-qt-lib/qstringlist.h");
+        /// Qt's list of strings.
+        type QStringList = cxx_qt_lib::QStringList;
+    }
+
+    extern "RustQt" {
+        /// The music sources. QML reaches it as the singleton `Sources`.
+        ///
+        /// `rows` is JSON text: an array with, for each source there is,
+        /// its `id`, its `name`, whether it is switched `on`, whether it
+        /// is the one on show (`current`), the ways it is signed in to
+        /// (`signIn`: `browser`, `cookies`, `server`, `link`; none for a
+        /// source without accounts), how its account stands (`state`:
+        /// `out`, `in` or `expired`) and the `account`'s name when `in`.
+        ///
+        /// `current` and `currentName` are the id and the name of the
+        /// source on show, and `count` is how many are switched on.
+        /// `hasHome`, `hasExplore`, `hasSearch` and `hasLibrary` say
+        /// which pages the source on show has, and `landing` is the one
+        /// to open when it comes on show (`home`, `library` or
+        /// `search`).
+        ///
+        /// `folders` are the folders local music is played from, and
+        /// `choosing` is set while the desktop's folder chooser is open.
+        #[qobject]
+        #[qml_element = "Sources"]
+        #[qml_singleton]
+        #[qproperty(QString, rows)]
+        #[qproperty(QString, current)]
+        #[qproperty(QString, current_name, cxx_name = "currentName")]
+        #[qproperty(f64, count)]
+        #[qproperty(bool, has_home, cxx_name = "hasHome")]
+        #[qproperty(bool, has_explore, cxx_name = "hasExplore")]
+        #[qproperty(bool, has_search, cxx_name = "hasSearch")]
+        #[qproperty(bool, has_library, cxx_name = "hasLibrary")]
+        #[qproperty(QString, landing)]
+        #[qproperty(QStringList, folders)]
+        #[qproperty(bool, choosing)]
+        type Sources = super::SourcesRust;
+
+        /// Switches the source with this id on or off.
+        #[qinvokable]
+        #[cxx_name = "setEnabled"]
+        fn set_enabled(self: Pin<&mut Sources>, id: &QString, enabled: bool);
+
+        /// Puts the source with this id on show. It has to be on.
+        #[qinvokable]
+        fn show(self: Pin<&mut Sources>, id: &QString);
+
+        /// Signs out of the source with this id and forgets its sign-in.
+        #[qinvokable]
+        #[cxx_name = "signOut"]
+        fn sign_out(self: Pin<&mut Sources>, id: &QString);
+
+        /// Adds a folder to play local music from. A path that is
+        /// already there, or blank, changes nothing.
+        #[qinvokable]
+        #[cxx_name = "addFolder"]
+        fn add_folder(self: Pin<&mut Sources>, path: &QString);
+
+        /// Takes a folder off the list. Nothing on disk is touched.
+        #[qinvokable]
+        #[cxx_name = "removeFolder"]
+        fn remove_folder(self: Pin<&mut Sources>, path: &QString);
+
+        /// Asks the desktop for a folder, with its own chooser, and adds
+        /// the one picked. `chooserUnavailable` follows if this desktop
+        /// has no chooser to ask, in which case QML shows Qt's.
+        #[qinvokable]
+        #[cxx_name = "chooseFolder"]
+        fn choose_folder(self: Pin<&mut Sources>, title: &QString);
+
+        /// The desktop has no folder chooser to ask.
+        #[qsignal]
+        #[cxx_name = "chooserUnavailable"]
+        fn chooser_unavailable(self: Pin<&mut Sources>);
+    }
+
+    impl cxx_qt::Initialize for Sources {}
+    impl cxx_qt::Threading for Sources {}
+}
+
+/// Backing data for [`qobject::Sources`].
+#[derive(Debug)]
+pub struct SourcesRust {
+    rows: QString,
+    current: QString,
+    current_name: QString,
+    count: f64,
+    has_home: bool,
+    has_explore: bool,
+    has_search: bool,
+    has_library: bool,
+    landing: QString,
+    folders: QStringList,
+    choosing: bool,
+}
+
+impl Default for SourcesRust {
+    fn default() -> Self {
+        Self {
+            rows: QString::from("[]"),
+            current: QString::default(),
+            current_name: QString::default(),
+            count: 0.0,
+            has_home: true,
+            has_explore: true,
+            has_search: true,
+            has_library: true,
+            landing: QString::from("home"),
+            folders: QStringList::default(),
+            choosing: false,
+        }
+    }
+}
+
+/// What QML is shown, read from the core in one go.
+#[derive(Debug, Clone, PartialEq)]
+struct Shown {
+    rows: String,
+    current: String,
+    current_name: String,
+    count: usize,
+    pages: Pages,
+    folders: Vec<String>,
+}
+
+/// The pages a source has.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Pages {
+    pub(crate) home: bool,
+    pub(crate) explore: bool,
+    pub(crate) search: bool,
+    pub(crate) library: bool,
+}
+
+impl Pages {
+    /// The pages of a provider, by what it says it can do.
+    pub(crate) fn of(app: &App, source: &ProviderId) -> Self {
+        Self {
+            home: app.can(source, Capability::Home),
+            explore: app.can(source, Capability::Explore),
+            search: app.can(source, Capability::Search),
+            library: app.can(source, Capability::Library),
+        }
+    }
+
+    /// The page to open when the source comes on show: what it
+    /// suggests, or failing that what it holds, or the search.
+    pub(crate) fn landing(self) -> &'static str {
+        if self.home {
+            "home"
+        } else if self.library {
+            "library"
+        } else {
+            "search"
+        }
+    }
+}
+
+/// The sources as the JSON text QML draws from.
+fn rows_json(sources: &[Source]) -> String {
+    let rows = sources.iter().map(|source| {
+        let (state, account) = match &source.account {
+            AuthState::SignedIn(account) => ("in", account.name.as_str()),
+            AuthState::Expired => ("expired", ""),
+            AuthState::SignedOut => ("out", ""),
+        };
+        let sign_in: Vec<&str> = source.sign_in.iter().copied().map(method_name).collect();
+        json!({
+            "id": source.id.as_str(),
+            "name": source.name,
+            "on": source.on,
+            "current": source.current,
+            "signIn": sign_in,
+            "state": state,
+            "account": account,
+        })
+    });
+    Value::Array(rows.collect()).to_string()
+}
+
+fn read(app: &App) -> Shown {
+    let sources = app.sources();
+    let current = sources.iter().find(|source| source.current);
+    let pages = match current {
+        Some(source) => Pages::of(app, &source.id),
+        None => Pages {
+            home: false,
+            explore: false,
+            search: false,
+            library: false,
+        },
+    };
+    Shown {
+        rows: rows_json(&sources),
+        current: current
+            .map(|s| s.id.as_str().to_owned())
+            .unwrap_or_default(),
+        current_name: current.map(|s| s.name.clone()).unwrap_or_default(),
+        count: sources.iter().filter(|source| source.on).count(),
+        pages,
+        folders: app.settings().sources.local_folders,
+    }
+}
+
+fn string_list(strings: &[String]) -> QStringList {
+    let mut list = QList::<QString>::default();
+    for string in strings {
+        list.append(QString::from(string.as_str()));
+    }
+    QStringList::from(&list)
+}
+
+impl qobject::Sources {
+    fn put(mut self: Pin<&mut Self>, shown: Shown) {
+        // What the source has comes before its id: whoever follows
+        // `current` then reads the pages of the new one.
+        self.as_mut().set_has_home(shown.pages.home);
+        self.as_mut().set_has_explore(shown.pages.explore);
+        self.as_mut().set_has_search(shown.pages.search);
+        self.as_mut().set_has_library(shown.pages.library);
+        self.as_mut()
+            .set_landing(QString::from(shown.pages.landing()));
+        self.as_mut().set_rows(QString::from(shown.rows));
+        // A count is small enough to be exact as a float.
+        #[allow(clippy::cast_precision_loss)]
+        self.as_mut().set_count(shown.count as f64);
+        self.as_mut().set_folders(string_list(&shown.folders));
+        self.as_mut()
+            .set_current_name(QString::from(shown.current_name));
+        self.as_mut().set_current(QString::from(shown.current));
+    }
+
+    /// Switches a source on or off. See the bridge declaration.
+    pub fn set_enabled(self: Pin<&mut Self>, id: &QString, enabled: bool) {
+        if let Ok(provider) = ProviderId::new(id.to_string()) {
+            crate::items::send(vec![Command::SetSourceEnabled {
+                provider,
+                on: enabled,
+            }]);
+        }
+    }
+
+    /// Puts a source on show. See the bridge declaration.
+    pub fn show(self: Pin<&mut Self>, id: &QString) {
+        if let Ok(provider) = ProviderId::new(id.to_string()) {
+            crate::items::send(vec![Command::SetCurrentSource(provider)]);
+        }
+    }
+
+    /// Signs out of a source. See the bridge declaration.
+    pub fn sign_out(self: Pin<&mut Self>, id: &QString) {
+        if let Ok(provider) = ProviderId::new(id.to_string()) {
+            crate::items::send(vec![Command::SignOut(provider)]);
+        }
+    }
+
+    /// Adds a local folder. See the bridge declaration.
+    pub fn add_folder(self: Pin<&mut Self>, path: &QString) {
+        let Some(context) = context::get() else {
+            return;
+        };
+        let path = path.to_string().trim().to_owned();
+        let mut folders = context.app.settings().sources.local_folders;
+        if path.is_empty() || folders.contains(&path) {
+            return;
+        }
+        folders.push(path);
+        crate::items::send(vec![Command::SetLocalFolders(folders)]);
+    }
+
+    /// Takes a local folder off the list. See the bridge declaration.
+    pub fn remove_folder(self: Pin<&mut Self>, path: &QString) {
+        let Some(context) = context::get() else {
+            return;
+        };
+        let path = path.to_string();
+        let mut folders = context.app.settings().sources.local_folders;
+        let before = folders.len();
+        folders.retain(|folder| folder != &path);
+        if folders.len() != before {
+            crate::items::send(vec![Command::SetLocalFolders(folders)]);
+        }
+    }
+
+    /// Asks the desktop for a folder. See the bridge declaration.
+    pub fn choose_folder(mut self: Pin<&mut Self>, title: &QString) {
+        let Some(context) = context::get() else {
+            self.chooser_unavailable();
+            return;
+        };
+        if self.choosing {
+            return;
+        }
+        self.as_mut().set_choosing(true);
+        let title = title.to_string();
+        let qt_thread = self.qt_thread();
+        context.runtime.spawn(async move {
+            let chosen = file_chooser::choose_folder(&title).await;
+            let _ = qt_thread.queue(move |mut sources| {
+                sources.as_mut().set_choosing(false);
+                match chosen {
+                    Ok(Some(folder)) => {
+                        let path = folder.to_string_lossy().into_owned();
+                        sources.as_mut().add_folder(&QString::from(path));
+                    }
+                    // Closed without a choice.
+                    Ok(None) => {}
+                    Err(error) => {
+                        tracing::info!(%error, "falling back to Qt's folder chooser");
+                        sources.as_mut().chooser_unavailable();
+                    }
+                }
+            });
+        });
+    }
+}
+
+impl cxx_qt::Initialize for qobject::Sources {
+    /// Shows the sources as they stand, then follows the core for as
+    /// long as the object lives.
+    fn initialize(mut self: Pin<&mut Self>) {
+        let Some(context) = context::get() else {
+            return;
+        };
+        let mut shown = read(&context.app);
+        self.as_mut().put(shown.clone());
+
+        let qt_thread = self.qt_thread();
+        let mut events = context.app.subscribe();
+        context.runtime.spawn(async move {
+            loop {
+                match events.recv().await {
+                    Ok(
+                        Event::SettingsChanged | Event::SourceChanged | Event::AccountChanged(_),
+                    )
+                    | Err(RecvError::Lagged(_)) => {}
+                    Ok(_) => continue,
+                    Err(RecvError::Closed) => break,
+                }
+                let now = read(&context.app);
+                if now == shown {
+                    continue;
+                }
+                shown = now.clone();
+                // Queuing fails once the object is destroyed.
+                if qt_thread.queue(move |sources| sources.put(now)).is_err() {
+                    break;
+                }
+            }
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use azmusic_core::SignInMethod;
+
+    use super::*;
+
+    fn source(id: &str, on: bool, current: bool, account: AuthState) -> Source {
+        Source {
+            id: ProviderId::new(id).expect("a provider id"),
+            name: format!("{id} music"),
+            on,
+            current,
+            sign_in: vec![SignInMethod::Server, SignInMethod::Link],
+            account,
+        }
+    }
+
+    #[test]
+    fn a_source_is_listed_with_how_it_stands() {
+        let account = azmusic_core::Account {
+            name: "Nadia".into(),
+            avatar_url: None,
+            premium: None,
+        };
+        let rows = rows_json(&[
+            source("one", true, true, AuthState::SignedIn(account)),
+            source("two", false, false, AuthState::Expired),
+        ]);
+        let rows: Value = serde_json::from_str(&rows).expect("JSON");
+        assert_eq!(rows[0]["id"], "one");
+        assert_eq!(rows[0]["name"], "one music");
+        assert_eq!(rows[0]["on"], true);
+        assert_eq!(rows[0]["current"], true);
+        assert_eq!(rows[0]["signIn"], json!(["server", "link"]));
+        assert_eq!(rows[0]["state"], "in");
+        assert_eq!(rows[0]["account"], "Nadia");
+        assert_eq!(rows[1]["on"], false);
+        assert_eq!(rows[1]["state"], "expired");
+        assert_eq!(rows[1]["account"], "");
+    }
+
+    #[test]
+    fn a_source_opens_on_what_it_has() {
+        let all = Pages {
+            home: true,
+            explore: true,
+            search: true,
+            library: true,
+        };
+        assert_eq!(all.landing(), "home");
+        assert_eq!(Pages { home: false, ..all }.landing(), "library");
+        let bare = Pages {
+            home: false,
+            library: false,
+            ..all
+        };
+        assert_eq!(bare.landing(), "search");
+    }
+}

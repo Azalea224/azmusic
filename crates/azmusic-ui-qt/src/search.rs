@@ -278,7 +278,7 @@ impl qobject::SearchModel {
         };
         let qt_thread = self.qt_thread();
         context.runtime.spawn(async move {
-            let result = context.app.search(&context.provider, &query).await;
+            let result = context.app.search(&context.source(), &query).await;
             // The closure runs on the Qt thread. Queuing fails only if the
             // model is gone, in which case there is nobody to tell.
             let _ = qt_thread.queue(move |mut model| {

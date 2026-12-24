@@ -20,7 +20,8 @@ pub struct Context {
     pub app: App,
     /// Where async work runs, so the Qt thread never blocks.
     pub runtime: Handle,
-    /// The provider searches go to.
+    /// The provider the window shows where the core names none, which
+    /// it only does with no provider at all. Use [`Context::source`].
     pub provider: ProviderId,
     /// Where the user puts plugins, to tell them; `None` when there is
     /// no such place.
@@ -31,6 +32,14 @@ pub struct Context {
     /// The files and folders azmusic uses, each with what it is, for the
     /// diagnostics page to list.
     pub places: Vec<(String, PathBuf)>,
+}
+
+impl Context {
+    /// The music source the window is showing: whose home, search,
+    /// library and account it is. The core keeps which.
+    pub fn source(&self) -> ProviderId {
+        self.app.source().unwrap_or_else(|| self.provider.clone())
+    }
 }
 
 static CONTEXT: OnceLock<Context> = OnceLock::new();

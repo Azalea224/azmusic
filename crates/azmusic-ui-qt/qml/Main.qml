@@ -125,6 +125,32 @@ ApplicationWindow {
         }
     }
 
+    // Whether the music source on show has this main page. The pages
+    // that are azmusic's own are always there.
+    function sourceHas(name) {
+        if (name === "home")
+            return Sources.hasHome;
+        if (name === "explore")
+            return Sources.hasExplore;
+        if (name === "search")
+            return Sources.hasSearch;
+        if (name === "library")
+            return Sources.hasLibrary;
+        return true;
+    }
+
+    // Another music source came on show: its first page takes the place
+    // of what was open, unless that is a page of azmusic's own.
+    Connections {
+        target: Sources
+
+        function onCurrentChanged() {
+            if (window.page === "settings" || window.page === "diagnostics")
+                return;
+            window.showMainPage(Sources.landing);
+        }
+    }
+
     // What a press in the sidebar does. Every entry starts afresh, except
     // the queue, which only covers what is open.
     function showMainPage(name) {
@@ -139,6 +165,10 @@ ApplicationWindow {
                 window.toggleQueue();
             return;
         }
+        // A page the source on show does not have, as a shortcut can
+        // ask for.
+        if (!window.sourceHas(name))
+            return;
         window.root = name;
         PageModel.close();
         if (name === "search" || name === "settings") {
@@ -169,7 +199,7 @@ ApplicationWindow {
     // The first thing shown is what the service suggests.
     Component.onCompleted: {
         window.handPaletteOver();
-        window.showMainPage("home");
+        window.showMainPage(Sources.landing);
     }
 
     // The keys that work anywhere in the window: Shortcuts.qml has them
@@ -474,7 +504,7 @@ ApplicationWindow {
                 page: pluginOverlay.visible || pluginOffer.visible ? "overlay" : window.page === "queue" ? "queue" : window.root
                 overlayName: pluginOffer.visible ? qsTr("Lyrics") : pluginOverlay.showing ? pluginOverlay.title : ""
                 onPageRequested: name => window.showMainPage(name)
-                onSignInRequested: signIn.open()
+                onSignInRequested: signIn.openFor("")
             }
 
             Rectangle {
@@ -510,7 +540,7 @@ ApplicationWindow {
 
                     canLeave: window.canGoBack
                     onBackRequested: window.goBack()
-                    onSignInRequested: signIn.open()
+                    onSignInRequested: signIn.openFor("")
                     onNewPlaylistRequested: trackId => playlistDialog.openNew(trackId)
                     onRenamePlaylistRequested: (id, title) => playlistDialog.openRename(id, title)
                     onDeletePlaylistRequested: (id, title) => playlistDialog.openDelete(id, title)
@@ -520,6 +550,7 @@ ApplicationWindow {
                     id: settingsPage
 
                     onDiagnosticsRequested: window.showDiagnostics()
+                    onSignInRequested: id => signIn.openFor(id)
                 }
 
                 DiagnosticsPage {

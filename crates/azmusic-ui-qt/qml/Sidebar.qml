@@ -1,8 +1,9 @@
 // SPDX-FileCopyrightText: 2026 Azalea224 and azmusic contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// The left column: the app's name, the way to each main page, who is
-// signed in, and the settings.
+// The left column: the app's name, the music source on show where there
+// is more than one, the way to each main page, who is signed in, and the
+// settings.
 
 import QtQuick
 import QtQuick.Controls.Basic
@@ -25,6 +26,16 @@ Rectangle {
     signal pageRequested(string name)
     // Sent when the user asks to sign in.
     signal signInRequested
+
+    // The music sources that are switched on, from the `Sources`
+    // singleton's JSON.
+    readonly property var sources: {
+        try {
+            return JSON.parse(Sources.rows).filter(source => source.on === true);
+        } catch (error) {
+            return [];
+        }
+    }
 
     // A button as wide as the sidebar, with a border.
     component WideButton: Button {
@@ -113,24 +124,131 @@ Rectangle {
             Layout.preferredHeight: Theme.spacing * 2
         }
 
+        // Which source the pages below are of, and the way to another.
+        // With one source switched on there is nothing to pick.
+        WideButton {
+            id: sourceButton
+
+            visible: sidebar.sources.length > 1
+            text: Sources.currentName
+            Accessible.name: qsTr("Music source: %1").arg(Sources.currentName)
+            Accessible.description: qsTr("Shows another music source")
+            onClicked: sourceMenu.popupFor(sourceButton)
+
+            contentItem: RowLayout {
+                spacing: Theme.spacing
+
+                Label {
+                    textFormat: Text.PlainText
+                    Layout.fillWidth: true
+                    Layout.leftMargin: Theme.spacing
+                    text: sourceButton.text
+                    color: Theme.text
+                    font.weight: Font.DemiBold
+                    verticalAlignment: Text.AlignVCenter
+                    elide: Text.ElideRight
+                }
+
+                // A mark that this opens a list.
+                Label {
+                    textFormat: Text.PlainText
+                    Layout.rightMargin: Theme.spacing
+                    text: "\u25be"
+                    color: Theme.textMuted
+                    verticalAlignment: Text.AlignVCenter
+                    Accessible.ignored: true
+                }
+            }
+
+            ThemedMenu {
+                id: sourceMenu
+
+                width: sourceButton.width
+
+                Repeater {
+                    model: sidebar.sources
+
+                    delegate: MenuItem {
+                        id: sourceEntry
+
+                        required property var modelData
+
+                        readonly property bool current: sourceEntry.modelData.id === Sources.current
+
+                        implicitHeight: Theme.baseSize * 2.4
+                        leftPadding: Theme.spacing * 1.5
+                        rightPadding: Theme.spacing * 1.5
+                        text: sourceEntry.modelData.name
+                        checkable: true
+                        checked: sourceEntry.current
+                        Accessible.name: sourceEntry.text
+                        onTriggered: Sources.show(sourceEntry.modelData.id)
+
+                        // No tick box: the mark is drawn below.
+                        indicator: null
+
+                        contentItem: RowLayout {
+                            spacing: Theme.spacing
+
+                            // The source on show is marked with a dot and
+                            // heavier text, not by colour alone.
+                            Item {
+                                Layout.preferredWidth: Theme.spacing
+                                Layout.preferredHeight: Theme.spacing
+
+                                Rectangle {
+                                    anchors.centerIn: parent
+                                    visible: sourceEntry.current
+                                    width: Theme.spacing * 0.75
+                                    height: width
+                                    radius: width / 2
+                                    color: Theme.accent
+                                }
+                            }
+
+                            Label {
+                                textFormat: Text.PlainText
+                                Layout.fillWidth: true
+                                text: sourceEntry.text
+                                color: Theme.text
+                                font.weight: sourceEntry.current ? Font.DemiBold : Font.Normal
+                                verticalAlignment: Text.AlignVCenter
+                                elide: Text.ElideRight
+                            }
+                        }
+
+                        background: Rectangle {
+                            radius: Theme.radius / 2
+                            color: sourceEntry.highlighted ? Theme.border : "transparent"
+                        }
+                    }
+                }
+            }
+        }
+
+        // A page the source on show does not have is left out.
         PageEntry {
             name: "home"
             text: qsTr("Home")
+            visible: Sources.hasHome
         }
 
         PageEntry {
             name: "explore"
             text: qsTr("Explore")
+            visible: Sources.hasExplore
         }
 
         PageEntry {
             name: "search"
             text: qsTr("Search")
+            visible: Sources.hasSearch
         }
 
         PageEntry {
             name: "library"
             text: qsTr("Library")
+            visible: Sources.hasLibrary
         }
 
         PageEntry {

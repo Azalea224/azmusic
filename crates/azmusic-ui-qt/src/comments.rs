@@ -16,12 +16,13 @@
 
 use std::pin::Pin;
 
-use azmusic_core::Capability;
+use azmusic_core::{Capability, Event};
 use azmusic_model::{Comment, TrackId};
 use cxx_qt::{CxxQtType, Threading};
 use cxx_qt_lib::{QByteArray, QHash, QHashPair_i32_QByteArray, QModelIndex, QString, QVariant};
+use tokio::sync::broadcast::error::RecvError;
 
-use crate::context;
+use crate::context::{self, Context};
 
 #[cxx_qt::bridge]
 pub mod qobject {
@@ -392,14 +393,48 @@ impl qobject::CommentsModel {
 }
 
 impl cxx_qt::Initialize for qobject::CommentsModel {
-    /// Says whether the service has comments to read.
-    fn initialize(self: Pin<&mut Self>) {
+    /// Says whether there are comments to read, and goes on saying so
+    /// as the track and the source on show change.
+    fn initialize(mut self: Pin<&mut Self>) {
         let Some(context) = context::get() else {
             return;
         };
-        let available = context.app.can(&context.provider, Capability::Comments);
-        self.set_available(available);
+        let mut available = offered(context);
+        self.as_mut().set_available(available);
+        let qt_thread = self.qt_thread();
+        let mut events = context.app.subscribe();
+        context.runtime.spawn(async move {
+            loop {
+                match events.recv().await {
+                    Ok(Event::Player(_) | Event::SourceChanged) | Err(RecvError::Lagged(_)) => {}
+                    Ok(_) => continue,
+                    Err(RecvError::Closed) => break,
+                }
+                let now = offered(context);
+                if now == available {
+                    continue;
+                }
+                available = now;
+                // Queuing fails once the model is destroyed.
+                let queued = qt_thread.queue(move |model| model.set_available(now));
+                if queued.is_err() {
+                    break;
+                }
+            }
+        });
     }
+}
+
+/// Whether comments can be read: those under the track that is playing
+/// are its own source's to give, and with nothing playing it is the
+/// source on show that is asked.
+fn offered(context: &Context) -> bool {
+    let source = context
+        .app
+        .snapshot()
+        .track
+        .map_or_else(|| context.source(), |track| track.id.provider().clone());
+    context.app.can(&source, Capability::Comments)
 }
 
 #[cfg(test)]

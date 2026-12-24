@@ -57,6 +57,7 @@ fn main() {
         "src/preferences.rs",
         "src/queue.rs",
         "src/search.rs",
+        "src/sources.rs",
         "src/suggestions.rs",
         "src/theme.rs",
     ])

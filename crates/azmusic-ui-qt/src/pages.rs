@@ -570,7 +570,7 @@ async fn load(context: &Context, page: &Open) -> Result<Shown, CoreError> {
     let page = match page {
         Open::Catalogue(page) => page,
         Open::Moods => {
-            let page = context.app.moods(&context.provider).await?;
+            let page = context.app.moods(&context.source()).await?;
             return Ok(Shown {
                 title: page.title,
                 // Only what a press can open is drawn as a button.
@@ -590,7 +590,7 @@ async fn load(context: &Context, page: &Open) -> Result<Shown, CoreError> {
             });
         }
         Open::Home => {
-            let page = context.app.home(&context.provider).await?;
+            let page = context.app.home(&context.source()).await?;
             return Ok(Shown {
                 title: "Home".to_owned(),
                 rows: items::rows_of(page.shelves),
@@ -598,7 +598,7 @@ async fn load(context: &Context, page: &Open) -> Result<Shown, CoreError> {
             });
         }
         Open::Explore => {
-            let page = context.app.explore(&context.provider).await?;
+            let page = context.app.explore(&context.source()).await?;
             return Ok(Shown {
                 title: "Explore".to_owned(),
                 rows: items::rows_of(page.shelves),
@@ -606,7 +606,7 @@ async fn load(context: &Context, page: &Open) -> Result<Shown, CoreError> {
             });
         }
         Open::Library(section) => {
-            let items = context.app.library(&context.provider, *section).await?;
+            let items = context.app.library(&context.source(), *section).await?;
             return Ok(Shown {
                 title: "Library".to_owned(),
                 rows: items
@@ -887,6 +887,27 @@ impl qobject::PageModel {
                 self.as_mut().rust_mut().cache.playlist_deleted(&playlist);
                 self.gone(&playlist);
             }
+            Event::SourceChanged => {
+                let Some(context) = context::get() else {
+                    return;
+                };
+                // Every page kept, and every page before this one, is
+                // the other source's.
+                self.as_mut().rust_mut().cache.clear();
+                self.as_mut().rust_mut().history.clear();
+                let source = context.source();
+                let has_moods = context.app.can(&source, Capability::Moods);
+                self.as_mut().set_has_moods(has_moods);
+                // With a page open, the new source's first page takes
+                // its place: the window goes there too (`Sources.landing`).
+                if self.as_mut().rust_mut().current.take().is_some() {
+                    let landing = crate::sources::Pages::of(&context.app, &source).landing();
+                    match page_named(landing, "") {
+                        Some(page) => self.show(page),
+                        None => self.close(),
+                    }
+                }
+            }
             Event::AccountChanged(_) => {
                 self.as_mut().rust_mut().cache.clear();
                 // What these pages hold depends on who is asking.
@@ -1084,7 +1105,7 @@ impl qobject::PageModel {
         context::get().is_some_and(|context| {
             needed_for(*section)
                 .iter()
-                .all(|capability| context.app.can(&context.provider, *capability))
+                .all(|capability| context.app.can(&context.source(), *capability))
         })
     }
 
@@ -1111,8 +1132,9 @@ impl cxx_qt::Initialize for qobject::PageModel {
         let Some(context) = context::get() else {
             return;
         };
-        // What a provider can do does not change while azmusic runs.
-        let has_moods = context.app.can(&context.provider, Capability::Moods);
+        // What a provider can do does not change while azmusic runs,
+        // but which provider is on show does: see `heard`.
+        let has_moods = context.app.can(&context.source(), Capability::Moods);
         self.as_mut().set_has_moods(has_moods);
         let qt_thread = self.qt_thread();
         let mut events = context.app.subscribe();
@@ -1125,7 +1147,8 @@ impl cxx_qt::Initialize for qobject::PageModel {
                         | Event::PlaylistCreated(_)
                         | Event::PlaylistEdited { .. }
                         | Event::PlaylistDeleted(_)
-                        | Event::AccountChanged(_)),
+                        | Event::AccountChanged(_)
+                        | Event::SourceChanged),
                     ) => event,
                     Ok(_) | Err(RecvError::Lagged(_)) => continue,
                     Err(RecvError::Closed) => break,

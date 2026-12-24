@@ -1,16 +1,17 @@
 // SPDX-FileCopyrightText: 2026 Azalea224 and azmusic contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// The settings: how azmusic looks, how its window behaves, what plays
-// when the queue ends, whether the song is shown on Discord, which
-// plugins run and how azmusic is updated.
+// The settings: where music comes from, how azmusic looks, how its
+// window behaves, what plays when the queue ends, whether the song is
+// shown on Discord, which plugins run and how azmusic is updated.
 //
-// Nothing here keeps a setting. Each control shows what `Theme` or
-// `Preferences` says and asks them for a change, which goes to the core
-// and comes back to every part of the interface.
+// Nothing here keeps a setting. Each control shows what `Sources`,
+// `Theme` or `Preferences` says and asks them for a change, which goes
+// to the core and comes back to every part of the interface.
 
 import QtQuick
 import QtQuick.Controls.Basic
+import QtQuick.Dialogs
 import QtQuick.Layouts
 import io.github.azalea224.azmusic
 
@@ -19,6 +20,40 @@ Item {
 
     // Asked for by the button under "About".
     signal diagnosticsRequested
+    // Asked for by a music source's "Sign in": the source's id.
+    signal signInRequested(string sourceId)
+
+    // The music sources there are, from the `Sources` singleton's JSON.
+    readonly property var sources: {
+        try {
+            return JSON.parse(Sources.rows);
+        } catch (error) {
+            return [];
+        }
+    }
+    // Their ids, as text that only changes when a source comes or
+    // goes: the list below is then built once, and a switch keeps the
+    // keyboard while what it shows changes.
+    readonly property string sourceIdText: page.sources.map(source => source.id).join(" ")
+    readonly property var sourceIds: page.sourceIdText.length > 0 ? page.sourceIdText.split(" ") : []
+
+    // Only used where the desktop has no folder chooser of its own to
+    // ask: see `Sources.chooseFolder`.
+    FolderDialog {
+        id: folderChooser
+
+        title: qsTr("Choose a folder of music")
+        // The folder comes as an address, with spaces and the like escaped.
+        onAccepted: Sources.addFolder(decodeURIComponent(folderChooser.selectedFolder.toString().replace(/^file:\/\//, "")))
+    }
+
+    Connections {
+        target: Sources
+
+        function onChooserUnavailable() {
+            folderChooser.open();
+        }
+    }
 
     // The plugins there are, from the `Plugins` singleton's JSON.
     readonly property var plugins: {
@@ -97,6 +132,131 @@ Item {
                 font.pixelSize: Theme.baseSize * 1.8
                 font.weight: Font.DemiBold
                 Accessible.role: Accessible.Heading
+            }
+
+            Heading {
+                text: qsTr("Music sources")
+            }
+
+            Hint {
+                text: qsTr("Where the music comes from. A source that is switched off is not shown and is asked nothing. With more than one switched on, the list at the top of the sidebar picks the one whose home, search and library are on show; the queue can hold songs from all of them.")
+            }
+
+            Repeater {
+                model: page.sourceIds
+
+                ColumnLayout {
+                    id: source
+
+                    required property string modelData
+
+                    // How this source stands now.
+                    readonly property var row: page.sources.find(candidate => candidate.id === source.modelData) ?? ({})
+                    readonly property bool switchedOn: source.row.on === true
+                    readonly property bool hasAccount: (source.row.signIn ?? []).length > 0
+                    readonly property string account: source.row.state ?? "out"
+                    // The one source that is on cannot be switched off.
+                    readonly property bool onlyOne: source.switchedOn && Sources.count <= 1
+
+                    Layout.fillWidth: true
+                    Layout.topMargin: Theme.spacing
+                    spacing: Theme.spacing / 2
+
+                    ThemedSwitch {
+                        id: sourceSwitch
+
+                        Layout.fillWidth: true
+                        leftPadding: 0
+                        text: source.row.name ?? ""
+                        enabled: !source.onlyOne
+                        onToggled: Sources.setEnabled(source.modelData, checked)
+
+                        Binding {
+                            sourceSwitch.checked: source.switchedOn
+                        }
+                    }
+
+                    Hint {
+                        visible: source.onlyOne && page.sourceIds.length > 1
+                        text: qsTr("This is the only source switched on. Switch another on to switch this one off.")
+                    }
+
+                    Hint {
+                        visible: source.switchedOn && source.hasAccount
+                        text: source.account === "in" ? qsTr("Signed in as %1").arg(source.row.account ?? "") : source.account === "expired" ? qsTr("Your sign-in is no longer accepted") : qsTr("Not signed in")
+                        color: source.account === "expired" ? Theme.danger : Theme.textMuted
+                    }
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        visible: source.switchedOn && source.hasAccount
+                        spacing: Theme.spacing
+
+                        PageButton {
+                            visible: source.account !== "in"
+                            text: source.account === "expired" ? qsTr("Sign in again") : qsTr("Sign in")
+                            Accessible.name: qsTr("Sign in to %1").arg(source.row.name ?? "")
+                            onClicked: page.signInRequested(source.modelData)
+                        }
+
+                        PageButton {
+                            visible: source.account !== "out"
+                            text: qsTr("Sign out")
+                            Accessible.name: qsTr("Sign out of %1").arg(source.row.name ?? "")
+                            onClicked: Sources.signOut(source.modelData)
+                        }
+
+                        Item {
+                            Layout.fillWidth: true
+                        }
+                    }
+
+                    // The folders local music is played from.
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        visible: source.switchedOn && source.modelData === "local"
+                        spacing: Theme.spacing / 2
+
+                        Hint {
+                            text: Sources.folders.length > 0 ? qsTr("Music is played from these folders and the folders inside them:") : qsTr("No folder has been added yet. Add the folders your music is in.")
+                        }
+
+                        Repeater {
+                            model: Sources.folders
+
+                            RowLayout {
+                                id: folder
+
+                                required property string modelData
+
+                                Layout.fillWidth: true
+                                spacing: Theme.spacing
+
+                                Label {
+                                    textFormat: Text.PlainText
+                                    Layout.fillWidth: true
+                                    text: folder.modelData
+                                    color: Theme.text
+                                    elide: Text.ElideMiddle
+                                    verticalAlignment: Text.AlignVCenter
+                                }
+
+                                PageButton {
+                                    text: qsTr("Remove")
+                                    Accessible.name: qsTr("Remove the folder %1").arg(folder.modelData)
+                                    Accessible.description: qsTr("Nothing on disk is deleted")
+                                    onClicked: Sources.removeFolder(folder.modelData)
+                                }
+                            }
+                        }
+
+                        PageButton {
+                            text: qsTr("Add a folder...")
+                            enabled: !Sources.choosing
+                            onClicked: Sources.chooseFolder(qsTr("Choose a folder of music"))
+                        }
+                    }
+                }
             }
 
             Heading {
