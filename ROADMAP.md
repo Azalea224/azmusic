@@ -236,8 +236,11 @@ Milestone 6 is where it first meets a real release, and before 1.0 it is
 to check a signature too
 ([decision record 10](docs/src/adr/0010-signed-releases.md)).
 
-**Where milestone 6 stands** (23 December 2026): prepared, and not cut.
-Cutting `v0.2.0` is the owner's to do: it needs the `RUN_RELEASE_PLZ`
+**Where milestone 6 stands** (24 December 2026): a release candidate,
+`v0.2.0-rc.1`, went through the release workflow and is published as a
+pre-release for early testing
+([what that showed](docs/src/maintainers/releasing.md#the-release-candidate)).
+`v0.2.0` itself is not cut. Cutting it is the owner's to do: it needs the `RUN_RELEASE_PLZ`
 variable and the `RELEASE_PLZ_TOKEN` secret
 ([CI and automation](docs/src/maintainers/ci.md#setting-up-release-plz)),
 and then the steps in
@@ -271,9 +274,10 @@ it, and what that found:
   the README, the plugin documentation, and inside the Arch packages and
   the AppImage. The settings' About section does not state a licence
   yet.
-- **Not done, and the exit check:** no release is published, so nothing
-  was verified with `gh attestation verify`, the release workflow has
-  not run, and no AppImage has updated itself.
+- **Not done, and the exit check:** no release proper is published, so
+  no AppImage has updated itself. With the release candidate the release
+  workflow has run and `gh attestation verify` has passed on both
+  AppImages.
 
 | | Milestone | What you get | Done when |
 |---|---|---|---|

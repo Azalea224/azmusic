@@ -1,7 +1,9 @@
 # Installing
 
-> **Status:** no release exists yet. The first, `v0.2.0`, comes with milestone 6.
-> Until then, [build from source](../contributing/index.md).
+> **Status:** there is one release candidate for early testing,
+> `v0.2.0-rc.1`, under *Pre-release* on the releases page. The first
+> release proper, `v0.2.0`, comes with milestone 6. You can also
+> [build from source](../contributing/index.md).
 
 ## AppImage
 

@@ -1,11 +1,14 @@
 # Releasing
 
-> **Status:** no release has been cut yet. The first, `v0.2.0`, is a
+> **Status:** one release candidate is out, `v0.2.0-rc.1` (24 December
+> 2026), published as a pre-release: see
+> [The release candidate](#the-release-candidate) for how it was cut and
+> what that showed. The first release proper, `v0.2.0`, is still a
 > rehearsal ([roadmap](https://github.com/Azalea224/azmusic/blob/main/ROADMAP.md),
 > milestone 6): fix this page with what it turns up. What has run: `ci.yml`,
-> and release-plz as a dry run on a developer's machine, which is where
-> [The first release](#the-first-release) comes from. What has not: the
-> release-plz workflow and the release workflow.
+> the release workflow, and release-plz as a dry run on a developer's
+> machine, which is where [The first release](#the-first-release) comes
+> from. What has not: the release-plz workflow.
 
 Releases are mostly automatic. A maintainer's job is to merge one pull
 request and check the result.
@@ -78,6 +81,39 @@ To try a change to `release-plz.toml`, clone the repository into a scratch
 folder, run `release-plz update --allow-dirty` there and read what it did
 to `CHANGELOG.md`. A tag made up in that clone (`git tag v0.2.0 <an older
 commit>`) shows what a later release would look like. Nothing is pushed.
+
+## The release candidate
+
+`v0.2.0-rc.1` was cut by hand, without release-plz: the workspace
+version set to `0.2.0-rc.1` in a commit on `main`, an annotated tag on
+that commit, and the tag pushed. The release workflow started by itself
+and passed at its first run, in about ten minutes; the draft it made was
+marked a pre-release because of the tag's `-`. To cut another, do the
+same with the next number.
+
+What that run showed:
+
+- The draft held the two AppImages, a `.zsync` for each, the bill of
+  materials and `SHA256SUMS`, and `sha256sum --check` passed on all of
+  them as downloaded.
+- `gh attestation verify` passed on both AppImages with the three
+  stricter flags of [Signing a release](#signing-a-release), and failed
+  when asked about another tag.
+- The x86_64 AppImage, on a machine it was not built on (Arch, headless,
+  `--demo`): it says its version, starts, plays, and loads the plugins
+  shipped inside it. Not tried: a real desktop session, sound, the real
+  service, and the aarch64 AppImage, which has still never been started.
+- A published pre-release is not "the latest release" to GitHub, so the
+  updater of an installed AppImage is still answered "not found" and
+  offers nothing.
+- The notes `--generate-notes` writes list merged pull requests only,
+  and nearly everything so far was pushed without one: write the notes
+  by hand before publishing.
+
+**`main` now says `0.2.0-rc.1`.** Set it to `0.2.0` when that release is
+cut. What release-plz makes of a tag with a pre-release part has not
+been tried: run it in a scratch clone first
+([The first release](#the-first-release)).
 
 ## Manual checks before publishing
 
@@ -394,9 +430,10 @@ tag, and the commit that **your own checkout** has for that tag, which
 should be one you have looked at: a tag can be moved. If the draft was
 made by running the workflow by hand instead of by pushing the tag, the
 attestation names the branch it was run from; leave `--source-ref` out
-then and keep `--source-digest`. These command lines were written from
-`gh`'s own help and have not been run against a release: the rehearsal
-is where to find out.
+then and keep `--source-digest`. The `gh attestation verify` line has
+been run against `v0.2.0-rc.1` and passes; the lines around it (the
+download of a draft, `sign`, the upload) have not been run against a
+release.
 
 **Pre-releases are not signed.** An azmusic with the key installs no
 alpha or beta whatever it carries, so a signature on one buys nothing
