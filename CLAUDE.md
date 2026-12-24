@@ -331,6 +331,11 @@ choice was made. The shape to keep in mind:
   `playback.report_plays` on, on a task of its own, and a failure is
   logged at debug and nothing more. It asks the provider nothing about
   streams; keep it out of `stream_for` and `prepare_next`.
+- **A track that does not say its length is taken for a long one** when
+  a kept stream is judged (`UNKNOWN_LENGTH` in `streams.rs`, two hours):
+  what says nothing is as a rule a podcast episode. And no track asks for
+  more than `MOST_NEEDED` of a stream, or one longer than a stream lasts
+  would be asked about afresh at every turn.
 - **Asking for a stream waits until the user has settled.** Every request
   to yt-dlp is one to YouTube, and a burst of them gets the address
   refused as a bot. A track whose stream is not at hand is asked about
@@ -385,9 +390,20 @@ choice was made. The shape to keep in mind:
   holds one track's comments and keeps them while other tracks play;
   `CommentsPage.qml` offers the playing track's with a button. Keep that:
   asking per track would be a request to the service for every song.
-- **Words from outside are plain text.** A suggestion, a comment, a
-  commenter's name: every label that shows one is `Text.PlainText`, never
-  rich text.
+- **Words from outside are plain text.** Every `Label` and `Text` in the
+  interface says `textFormat: Text.PlainText`: left to itself Qt guesses,
+  and draws a title, a name, a comment or a plugin's words as markup when
+  they look like it, pictures included. A new label says so too. And a
+  picture's address is only passed on when it starts with `https://`
+  (`is_picture_address` in the YouTube Music provider), since QML's
+  `Image` would load a `file:` one as readily.
+- **A control inside a list must not be disabled while it has the
+  keyboard.** Qt then hands the keyboard to the list, `WheelScroll` hands
+  it to the current row, and the view jumps there. The comments' *More*
+  stays enabled while it loads (the model ignores a second press), and
+  the page puts the first new comment at the top itself (`moreFrom` in
+  `CommentsPage.qml`). A `ListView` hears of new rows a moment after the
+  model has them, so nothing there may be reset on the model's signal.
 - **A page fetched in the last five minutes is shown again without
   asking** (`PageCache` in `pages.rs`): going back and switching library
   tabs would otherwise repeat requests the service answered seconds ago,
@@ -576,6 +592,14 @@ without notice, and none of it can be exercised from CI.
   over what a part of the library lists, so a song does not come back
   when the tab is opened again. Expect the same lag of any list re-read
   right after an edit.
+- **A fixture is a recording with the people taken out.** Released
+  music's titles, artists and ids stay as recorded. What names a person
+  does not: a commenter, a playlist's owner, an uploader, a podcast and
+  whoever makes it, with their ids and picture addresses, are made up,
+  keeping each value's shape (an id's length and prefix), and so is
+  every tracking value. Three listeners' names were in fixtures that
+  reached `main` on 2026-12-23 and were replaced the day after; they are
+  still in that history.
 - Streams come from the external `yt-dlp` program (`ytdlp.rs`). It is not
   bundled on purpose, so users can update it without an azmusic release. Ids are
   validated (`is_video_id`) before reaching its command line.

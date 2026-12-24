@@ -34,6 +34,7 @@ Item {
 
     // The name of a group of settings.
     component Heading: Label {
+        textFormat: Text.PlainText
         Layout.fillWidth: true
         Layout.topMargin: Theme.spacing * 2
         color: Theme.text
@@ -44,6 +45,7 @@ Item {
 
     // The name of one setting.
     component Name: Label {
+        textFormat: Text.PlainText
         Layout.fillWidth: true
         Layout.topMargin: Theme.spacing
         color: Theme.text
@@ -52,6 +54,7 @@ Item {
 
     // A sentence about a setting.
     component Hint: Label {
+        textFormat: Text.PlainText
         Layout.fillWidth: true
         color: Theme.textMuted
         wrapMode: Text.WordWrap
@@ -87,6 +90,7 @@ Item {
             spacing: Theme.spacing
 
             Label {
+                textFormat: Text.PlainText
                 Layout.fillWidth: true
                 text: qsTr("Settings")
                 color: Theme.text
@@ -170,6 +174,7 @@ Item {
                             }
 
                             Label {
+                                textFormat: Text.PlainText
                                 anchors.left: parent.left
                                 anchors.right: dot.left
                                 anchors.verticalCenter: parent.verticalCenter

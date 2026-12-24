@@ -152,6 +152,7 @@ Item {
                 spacing: Theme.spacing * 2
 
                 Label {
+                    textFormat: Text.PlainText
                     Layout.fillWidth: true
                     // A mood or genre is called what the service calls it,
                     // which is not known until its page has come.
@@ -237,6 +238,7 @@ Item {
                     spacing: Theme.spacing
 
                     Label {
+                        textFormat: Text.PlainText
                         Layout.fillWidth: true
                         text: PageModel.title
                         color: Theme.text
@@ -249,6 +251,7 @@ Item {
                     }
 
                     Label {
+                        textFormat: Text.PlainText
                         Layout.fillWidth: true
                         visible: text.length > 0
                         text: PageModel.subtitle
@@ -317,6 +320,7 @@ Item {
             }
 
             Label {
+                textFormat: Text.PlainText
                 Layout.fillWidth: true
                 Layout.leftMargin: Theme.spacing * 3
                 Layout.rightMargin: Theme.spacing * 3

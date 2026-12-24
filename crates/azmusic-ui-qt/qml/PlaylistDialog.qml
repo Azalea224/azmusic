@@ -159,6 +159,7 @@ Popup {
         spacing: Theme.spacing * 2
 
         Label {
+            textFormat: Text.PlainText
             Layout.fillWidth: true
             text: dialog.mode === "new" ? qsTr("New playlist") : dialog.mode === "rename" ? qsTr("Rename playlist") : qsTr("Delete this playlist?")
             color: Theme.text
@@ -224,6 +225,7 @@ Popup {
             }
 
             Label {
+                textFormat: Text.PlainText
                 Layout.fillWidth: true
                 text: (dialog.privacies.find(entry => entry.name === dialog.privacy) ?? dialog.privacies[0]).hint
                 color: Theme.textMuted
@@ -231,6 +233,7 @@ Popup {
             }
 
             Label {
+                textFormat: Text.PlainText
                 Layout.fillWidth: true
                 visible: dialog.trackId.length > 0
                 text: qsTr("The song you picked will be its first.")
@@ -240,6 +243,7 @@ Popup {
         }
 
         Label {
+            textFormat: Text.PlainText
             Layout.fillWidth: true
             visible: text.length > 0
             text: {
@@ -286,6 +290,7 @@ Popup {
                 onClicked: dialog.submit()
 
                 contentItem: Label {
+                    textFormat: Text.PlainText
                     text: confirm.text
                     color: Theme.danger
                     horizontalAlignment: Text.AlignHCenter

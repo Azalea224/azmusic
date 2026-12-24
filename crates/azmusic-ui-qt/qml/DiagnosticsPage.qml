@@ -136,6 +136,7 @@ Item {
                 spacing: Theme.spacing / 4
 
                 Label {
+                    textFormat: Text.PlainText
                     text: qsTr("Diagnostics")
                     color: Theme.text
                     font.pixelSize: Theme.baseSize * 1.6
@@ -144,6 +145,7 @@ Item {
                 }
 
                 Label {
+                    textFormat: Text.PlainText
                     Layout.fillWidth: true
                     text: qsTr("How azmusic is running, and its recent log. Nothing here is secret: no cookies, and nothing about your account beyond whether you are signed in.")
                     color: Theme.textMuted
@@ -276,6 +278,7 @@ Item {
             }
 
             Label {
+                textFormat: Text.PlainText
                 text: Diagnostics.count === 1 ? qsTr("1 line") : qsTr("%L1 lines").arg(Diagnostics.count)
                 color: Theme.textMuted
                 font.pixelSize: Theme.baseSize * 0.9
@@ -412,6 +415,7 @@ Item {
             }
 
             Label {
+                textFormat: Text.PlainText
                 anchors.centerIn: parent
                 visible: Diagnostics.count === 0
                 text: Diagnostics.errorsOnly ? qsTr("No errors or warnings.") : qsTr("The log is empty.")

@@ -23,6 +23,7 @@ use azmusic_provider::Result;
 use serde_json::Value;
 
 use crate::browse::{all_unreadable, read, text_of};
+use crate::catalog::is_picture_address;
 
 /// One comment and its replies, in the list of comments.
 const THREAD: &str = "commentThreadRenderer";
@@ -152,7 +153,7 @@ fn comment_from_record(record: &Value) -> Option<Comment> {
         // A picture is fetched by the interface, so only an address that
         // is one is passed on.
         author_avatar: text("/author/avatarThumbnailUrl")
-            .filter(|url| url.starts_with("https://"))
+            .filter(|url| is_picture_address(url))
             .map(str::to_owned),
         by_artist: flag("/author/isArtist") || flag("/author/isCreator"),
         text: text("/properties/content/content")?.to_owned(),
@@ -269,13 +270,16 @@ mod tests {
     /// service's and nothing in it is anybody's.
     const RECORDED: &str = include_str!("fixtures/comments.json");
 
+    /// The token was seen for a real song. This is the same message with
+    /// a made-up id of the same length in the two places the song's stood,
+    /// written out by other code than what is tested.
     #[test]
     fn builds_the_first_token_as_the_web_app_does() {
         assert_eq!(
-            first_token("pzH_HcUfuiI"),
-            "Eg0SC3B6SF9IY1VmdWlJGAYyJyIRIgtwekhfSGNVZnVpSTAAeAIwAEIQY29tbWVudHMtc2VjdGlvbg=="
+            first_token("madeupSng01"),
+            "Eg0SC21hZGV1cFNuZzAxGAYyJyIRIgttYWRldXBTbmcwMTAAeAIwAEIQY29tbWVudHMtc2VjdGlvbg=="
         );
-        assert!(is_token(&first_token("pzH_HcUfuiI")));
+        assert!(is_token(&first_token("madeupSng01")));
     }
 
     #[test]

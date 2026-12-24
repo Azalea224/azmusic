@@ -188,7 +188,12 @@ ApplicationWindow {
             window.overlayAway = true;
             searchPage.takeFocus();
         }
-        onReloadRequested: PageModel.reload()
+        onReloadRequested: {
+            if (window.page === "comments")
+                CommentsModel.reload();
+            else
+                PageModel.reload();
+        }
         onBackRequested: window.goBack()
         onCloseRequested: {
             if (pluginOverlay.visible || pluginOffer.visible)

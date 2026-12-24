@@ -35,6 +35,7 @@ Rectangle {
         Keys.onEnterPressed: wide.click()
 
         contentItem: Label {
+            textFormat: Text.PlainText
             text: wide.text
             color: Theme.text
             horizontalAlignment: Text.AlignHCenter
@@ -72,6 +73,7 @@ Rectangle {
         Keys.onEnterPressed: entry.click()
 
         contentItem: Label {
+            textFormat: Text.PlainText
             text: entry.text
             color: entry.highlighted ? Theme.text : Theme.textMuted
             verticalAlignment: Text.AlignVCenter
@@ -92,6 +94,7 @@ Rectangle {
         spacing: Theme.spacing
 
         Label {
+            textFormat: Text.PlainText
             text: App.name
             color: Theme.text
             font.pixelSize: Theme.baseSize * 1.6
@@ -99,6 +102,7 @@ Rectangle {
         }
 
         Label {
+            textFormat: Text.PlainText
             text: qsTr("Version %1").arg(App.version)
             color: Theme.textMuted
             font.pixelSize: Theme.baseSize * 0.85
@@ -187,6 +191,7 @@ Rectangle {
             spacing: Theme.spacing / 2
 
             Label {
+                textFormat: Text.PlainText
                 Layout.fillWidth: true
                 visible: Account.state !== "out"
                 text: Account.state === "expired" ? qsTr("Your sign-in is no longer accepted") : qsTr("Signed in as")
@@ -196,6 +201,7 @@ Rectangle {
             }
 
             Label {
+                textFormat: Text.PlainText
                 Layout.fillWidth: true
                 visible: Account.state === "in"
                 text: Account.name

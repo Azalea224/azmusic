@@ -128,6 +128,7 @@ GridLayout {
             rowSpacing: Theme.spacing / 2
 
             Label {
+                textFormat: Text.PlainText
                 Layout.fillWidth: true
                 Layout.columnSpan: entry.columns
                 visible: root.named
@@ -158,6 +159,7 @@ GridLayout {
                         id: words
 
                         Label {
+                            textFormat: Text.PlainText
                             text: slot.modelData.text ?? ""
                             color: Theme.textMuted
                             wrapMode: root.inRow ? Text.NoWrap : Text.WordWrap
@@ -211,6 +213,7 @@ GridLayout {
                             spacing: Theme.spacing / 2
 
                             Label {
+                                textFormat: Text.PlainText
                                 Layout.fillWidth: true
                                 text: slot.modelData.label ?? ""
                                 color: Theme.text
@@ -253,6 +256,7 @@ GridLayout {
                                 model: slot.modelData.items ?? []
 
                                 Label {
+                                    textFormat: Text.PlainText
                                     required property int index
                                     required property string modelData
 

@@ -148,6 +148,35 @@ Item {
             Accessible.role: Accessible.List
             Accessible.name: qsTr("Comments")
 
+            // How many comments there were when more were asked for, or
+            // -1: the first of the new ones is put at the top of the view
+            // when they come, wherever the list would have settled.
+            property int moreFrom: -1
+            // Whether they were asked for with a key: the keyboard then
+            // goes to the first new comment too.
+            property bool moreByKey: false
+
+            // The list hears of new rows a moment after the model has
+            // them, so the mark is only ever taken back here: by the rows
+            // it was made for, or by a list asked for afresh.
+            onCountChanged: {
+                if (list.count < list.moreFrom)
+                    list.moreFrom = -1;
+                if (list.moreFrom < 0 || list.count <= list.moreFrom)
+                    return;
+                const first = list.moreFrom;
+                list.moreFrom = -1;
+                Qt.callLater(() => {
+                    // The button that was pressed is now far below, and
+                    // nothing is to bring it back into view.
+                    scroller.placed.stop();
+                    list.currentIndex = first;
+                    list.positionViewAtIndex(first, ListView.Beginning);
+                    if (list.moreByKey && list.currentItem)
+                        list.currentItem.forceActiveFocus(Qt.TabFocusReason);
+                });
+            }
+
             // A list that has just been filled has no current row, and
             // the keyboard's place is drawn on the current row.
             onActiveFocusChanged: {
@@ -248,6 +277,7 @@ Item {
 
                             // Whoever made the track wrote this one.
                             Label {
+                                textFormat: Text.PlainText
                                 visible: comment.byArtist
                                 leftPadding: Theme.spacing
                                 rightPadding: Theme.spacing
@@ -319,10 +349,20 @@ Item {
                     Layout.leftMargin: Theme.spacing * 3
                     Layout.bottomMargin: Theme.spacing * 3
                     visible: CommentsModel.hasMore
-                    enabled: !CommentsModel.loadingMore
+                    // Never disabled while it loads: a control that loses
+                    // the keyboard hands it to the list, which goes back
+                    // to its current row, the first, and the new comments
+                    // would arrive out of sight. A second press is
+                    // ignored by the model.
                     text: CommentsModel.loadingMore ? qsTr("Loading...") : CommentsModel.moreError.length > 0 ? qsTr("Try again") : qsTr("More")
                     Accessible.name: CommentsModel.moreError.length > 0 ? qsTr("Try again to read more comments") : qsTr("More comments")
-                    onClicked: CommentsModel.more()
+                    onClicked: {
+                        if (!CommentsModel.loadingMore) {
+                            list.moreFrom = list.count;
+                            list.moreByKey = visualFocus;
+                        }
+                        CommentsModel.more();
+                    }
                     // Reached with Tab it may be far below what is on
                     // show: the end of the list comes into view with it.
                     onActiveFocusChanged: {
@@ -337,6 +377,8 @@ Item {
             }
 
             WheelScroll {
+                id: scroller
+
                 view: list
             }
         }

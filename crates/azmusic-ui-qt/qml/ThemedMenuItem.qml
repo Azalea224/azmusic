@@ -16,6 +16,7 @@ MenuItem {
     rightPadding: Theme.spacing * 1.5
 
     contentItem: Label {
+        textFormat: Text.PlainText
         text: entry.text
         color: entry.enabled ? Theme.text : Theme.textMuted
         verticalAlignment: Text.AlignVCenter

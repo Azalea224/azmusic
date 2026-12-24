@@ -24,12 +24,12 @@
                 "thumbnail": {
                  "thumbnails": [
                   {
-                   "url": "https://i.ytimg.com/pl_c/PLdgCQwmpVIWA/studio_square_thumbnail.jpg?sqp=CP_csNkG-oaymwEICDwQPCAASFqi85f_AwYIsYWZ0gY&rs=AMzJL3k3WS2SqM1JWWQn0btGWE9BXhRwYA",
+                   "url": "https://i.ytimg.example/pl_c/PLmadeupShow1/studio_square_thumbnail_60.jpg",
                    "width": 60,
                    "height": 60
                   },
                   {
-                   "url": "https://i.ytimg.com/pl_c/PLdgCQwmpVIWA/studio_square_thumbnail.jpg?sqp=CP_csNkG-oaymwEICHgQeCAASFqi85f_AwYIsYWZ0gY&rs=AMzJL3mr10J4V-nY_jeZae9KGHRGd_B0zg",
+                   "url": "https://i.ytimg.example/pl_c/PLmadeupShow1/studio_square_thumbnail_120.jpg",
                    "width": 120,
                    "height": 120
                   }
@@ -43,7 +43,7 @@
                  "text": {
                   "runs": [
                    {
-                    "text": "The Rest Is Science"
+                    "text": "Signal and Noise"
                    }
                   ]
                  }
@@ -54,10 +54,10 @@
                  "text": {
                   "runs": [
                    {
-                    "text": "The Rest Is Science",
+                    "text": "Vale & Finch",
                     "navigationEndpoint": {
                      "browseEndpoint": {
-                      "browseId": "UCThg2IH7bNbIQF0hmXA9ECw",
+                      "browseId": "UCmadeupValeAndFinch0001",
                       "browseEndpointContextSupportedConfigs": {
                        "browseEndpointContextMusicConfig": {
                         "pageType": "MUSIC_PAGE_TYPE_USER_CHANNEL"
@@ -73,7 +73,7 @@
               ],
               "navigationEndpoint": {
                "browseEndpoint": {
-                "browseId": "MPSPPLdgCQwmpVIWA",
+                "browseId": "MPSPPLmadeupShow1",
                 "browseEndpointContextSupportedConfigs": {
                  "browseEndpointContextMusicConfig": {
                   "pageType": "MUSIC_PAGE_TYPE_PODCAST_SHOW_DETAIL_PAGE"
@@ -90,12 +90,12 @@
                 "thumbnail": {
                  "thumbnails": [
                   {
-                   "url": "https://i.ytimg.com/pl_c/PLBbc7V0C-xH9cYBWeRx5UD4jqtBov4VSB/studio_square_thumbnail.jpg?sqp=CP_csNkG-oaymwEICDwQPCAASFqi85f_AwYI8OG0rwY&rs=AMzJL3n76r0trnqlU3oumVc59Bsg7KKgeQ",
+                   "url": "https://i.ytimg.example/pl_c/PLmadeupDialToneAlmanac00000000002/studio_square_thumbnail_60.jpg",
                    "width": 60,
                    "height": 60
                   },
                   {
-                   "url": "https://i.ytimg.com/pl_c/PLBbc7V0C-xH9cYBWeRx5UD4jqtBov4VSB/studio_square_thumbnail.jpg?sqp=CP_csNkG-oaymwEICHgQeCAASFqi85f_AwYI8OG0rwY&rs=AMzJL3l9OGoSFtjEbnfsGF-5HccmXP1TQA",
+                   "url": "https://i.ytimg.example/pl_c/PLmadeupDialToneAlmanac00000000002/studio_square_thumbnail_120.jpg",
                    "width": 120,
                    "height": 120
                   }
@@ -109,7 +109,7 @@
                  "text": {
                   "runs": [
                    {
-                    "text": "The Complete History of Science"
+                    "text": "Dial Tone Almanac"
                    }
                   ]
                  }
@@ -120,10 +120,10 @@
                  "text": {
                   "runs": [
                    {
-                    "text": "The Complete History of Science Podcast",
+                    "text": "Harbour Lane Audio",
                     "navigationEndpoint": {
                      "browseEndpoint": {
-                      "browseId": "UCwnvaUR2YYH0g4vI7SPwF2g",
+                      "browseId": "UCmadeupHarbourLane00002",
                       "browseEndpointContextSupportedConfigs": {
                        "browseEndpointContextMusicConfig": {
                         "pageType": "MUSIC_PAGE_TYPE_USER_CHANNEL"
@@ -139,7 +139,7 @@
               ],
               "navigationEndpoint": {
                "browseEndpoint": {
-                "browseId": "MPSPPLBbc7V0C-xH9cYBWeRx5UD4jqtBov4VSB",
+                "browseId": "MPSPPLmadeupDialToneAlmanac00000000002",
                 "browseEndpointContextSupportedConfigs": {
                  "browseEndpointContextMusicConfig": {
                   "pageType": "MUSIC_PAGE_TYPE_PODCAST_SHOW_DETAIL_PAGE"
@@ -156,12 +156,12 @@
                 "thumbnail": {
                  "thumbnails": [
                   {
-                   "url": "https://i.ytimg.com/pl_c/PL4h1_iN6XG3R-j4CLr6ErSEFV4f15AL_D/studio_square_thumbnail.jpg?sqp=CP_csNkG-oaymwEICDwQPCAASFqi85f_AwYIhcWq0wY&rs=AMzJL3mgzj11E72-__ljDlt6WZPUnGqNFw",
+                   "url": "https://i.ytimg.example/pl_c/PLmadeupKettlePhysics0000000000003/studio_square_thumbnail_60.jpg",
                    "width": 60,
                    "height": 60
                   },
                   {
-                   "url": "https://i.ytimg.com/pl_c/PL4h1_iN6XG3R-j4CLr6ErSEFV4f15AL_D/studio_square_thumbnail.jpg?sqp=CP_csNkG-oaymwEICHgQeCAASFqi85f_AwYIhcWq0wY&rs=AMzJL3meZfesjWJOQedgmqC0eErkBGpoVQ",
+                   "url": "https://i.ytimg.example/pl_c/PLmadeupKettlePhysics0000000000003/studio_square_thumbnail_120.jpg",
                    "width": 120,
                    "height": 120
                   }
@@ -175,7 +175,7 @@
                  "text": {
                   "runs": [
                    {
-                    "text": "Science Vs"
+                    "text": "Kettle Physics"
                    }
                   ]
                  }
@@ -186,10 +186,10 @@
                  "text": {
                   "runs": [
                    {
-                    "text": "Science Vs",
+                    "text": "Kettle Physics",
                     "navigationEndpoint": {
                      "browseEndpoint": {
-                      "browseId": "UCrI5P30o8eLX6W3laJCpk3A",
+                      "browseId": "UCmadeupKettlePhysics003",
                       "browseEndpointContextSupportedConfigs": {
                        "browseEndpointContextMusicConfig": {
                         "pageType": "MUSIC_PAGE_TYPE_USER_CHANNEL"
@@ -205,7 +205,7 @@
               ],
               "navigationEndpoint": {
                "browseEndpoint": {
-                "browseId": "MPSPPL4h1_iN6XG3R-j4CLr6ErSEFV4f15AL_D",
+                "browseId": "MPSPPLmadeupKettlePhysics0000000000003",
                 "browseEndpointContextSupportedConfigs": {
                  "browseEndpointContextMusicConfig": {
                   "pageType": "MUSIC_PAGE_TYPE_PODCAST_SHOW_DETAIL_PAGE"

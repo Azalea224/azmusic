@@ -20,7 +20,7 @@ pub(crate) fn clock(duration: Duration) -> String {
 /// is how a list of podcast episodes gives it, since the service says no
 /// more than the minute; under a minute is `1 min`.
 pub(crate) fn minutes(duration: Duration) -> String {
-    let total = (duration.as_secs() + 30) / 60;
+    let total = duration.as_secs().saturating_add(30) / 60;
     match (total / 60, total % 60) {
         (0, minutes) => format!("{} min", minutes.max(1)),
         (hours, 0) => format!("{hours} hr"),

@@ -11,6 +11,7 @@ import QtQuick.Controls.Basic
 import io.github.azalea224.azmusic
 
 Label {
+    textFormat: Text.PlainText
     id: sentence
 
     // What the plugin asks for, each in words.

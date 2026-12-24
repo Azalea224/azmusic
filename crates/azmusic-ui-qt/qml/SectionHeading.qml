@@ -17,6 +17,7 @@ Item {
     height: heading.section.length > 0 ? Theme.baseSize * 3.2 : Theme.spacing
 
     Label {
+        textFormat: Text.PlainText
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.bottom: parent.bottom

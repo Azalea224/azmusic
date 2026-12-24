@@ -308,26 +308,44 @@ fn items_in(provider: &ProviderId, contents: Option<&Value>) -> (Vec<Item>, usiz
     (items, skipped)
 }
 
+/// A row of a list of tracks, read as the kind of row `kind` names:
+/// `None` when that is no kind of row a track comes in, `Some(None)` when
+/// it is one and the row cannot be read.
+///
+/// Every part of a list of tracks is read through this, the first and
+/// the ones that continue it, so a row means the same wherever it comes.
+pub(crate) fn track_row(provider: &ProviderId, kind: &str, row: &Value) -> Option<Option<Track>> {
+    match kind {
+        // A playlist can hold episodes of podcasts among its songs.
+        "musicResponsiveListItemRenderer" => Some(
+            podcasts::episode_from_list_row(provider, row)
+                .map(|episode| episode.track)
+                .or_else(|| track_from_item(provider, row)),
+        ),
+        // A list of nothing but episodes, such as the ones saved for
+        // later, may use the rows a show's page has. Never seen.
+        podcasts::EPISODE_ROW => {
+            Some(podcasts::episode_from_row(provider, row).map(|episode| episode.track))
+        }
+        _ => None,
+    }
+}
+
 /// The tracks among rows, and how many rows were not readable as one.
 fn tracks_in(provider: &ProviderId, contents: Option<&Value>) -> (Vec<Track>, usize) {
     let mut tracks = Vec::new();
     let mut skipped = 0;
     for entry in contents.and_then(Value::as_array).into_iter().flatten() {
-        let track = if let Some(row) = entry.get("musicResponsiveListItemRenderer") {
-            // A playlist can hold episodes of podcasts among its songs.
-            podcasts::episode_from_list_row(provider, row)
-                .map(|episode| episode.track)
-                .or_else(|| track_from_item(provider, row))
-        } else if let Some(row) = entry.get(podcasts::EPISODE_ROW) {
-            // A list of nothing but episodes, such as the ones saved for
-            // later, may use the rows a show's page has. Never seen.
-            podcasts::episode_from_row(provider, row).map(|episode| episode.track)
-        } else {
-            continue;
-        };
-        match track {
-            Some(track) => tracks.push(track),
-            None => skipped += 1,
+        let read = entry
+            .as_object()
+            .into_iter()
+            .flatten()
+            .find_map(|(kind, row)| track_row(provider, kind, row));
+        match read {
+            Some(Some(track)) => tracks.push(track),
+            Some(None) => skipped += 1,
+            // A divider, a message, the token for more: not a row.
+            None => {}
         }
     }
     (tracks, skipped)
@@ -729,6 +747,8 @@ mod tests {
             .collect()
     }
 
+    /// Both replies keep the shape the service sent them in; every show,
+    /// maker, episode, id, date and picture address in them is made up.
     #[test]
     fn reads_recorded_searches_for_podcasts_and_for_episodes() {
         let shows =
@@ -739,9 +759,9 @@ mod tests {
         let Item::Podcast(show) = &shows.shelves[0].items[0] else {
             unreachable!()
         };
-        assert_eq!(show.title, "The Rest Is Science");
-        assert_eq!(show.id.raw(), "MPSPPLdgCQwmpVIWA");
-        assert_eq!(show.author.as_deref(), Some("The Rest Is Science"));
+        assert_eq!(show.title, "Signal and Noise");
+        assert_eq!(show.id.raw(), "MPSPPLmadeupShow1");
+        assert_eq!(show.author.as_deref(), Some("Vale & Finch"));
         assert_eq!(show.description, None, "only its own page says");
         assert!(!show.artwork.0.is_empty());
 
@@ -752,19 +772,19 @@ mod tests {
         let Item::Episode(episode) = &episodes.shelves[0].items[0] else {
             unreachable!()
         };
-        assert_eq!(episode.track.id.raw(), "f4cdu-QiKHo");
+        assert_eq!(episode.track.id.raw(), "madeupEp101");
         assert!(
             episode
                 .track
                 .title
-                .starts_with("Lose Fat With Science-Based Tools")
+                .starts_with("Why a Watched Pot Does Boil")
         );
         // The date is the date, and the show stands where a song has its
         // artist and its album.
-        assert_eq!(episode.published.as_deref(), Some("Apr 3, 2025"));
-        assert_eq!(episode.track.artist_line(), "Huberman Lab");
+        assert_eq!(episode.published.as_deref(), Some("Mar 9, 2025"));
+        assert_eq!(episode.track.artist_line(), "Kettle Physics");
         let album = episode.track.album.as_ref().unwrap();
-        assert_eq!((album.title.as_str(), &album.id), ("Huberman Lab", &None));
+        assert_eq!((album.title.as_str(), &album.id), ("Kettle Physics", &None));
         assert_eq!(episode.track.duration, None, "a search does not say");
         // Every one of them plays.
         assert_eq!(episodes.tracks().count(), 3);
@@ -782,7 +802,8 @@ mod tests {
             .unwrap();
         let (tracks, skipped) = tracks_in(&provider(), Some(rows));
         assert_eq!((tracks.len(), skipped), (3, 0));
-        assert_eq!(tracks[0].artist_line(), "Huberman Lab");
+        assert_eq!(tracks[0].artist_line(), "Kettle Physics");
+        assert_eq!(tracks[1].artist_line(), "Dial Tone Almanac");
     }
 
     #[test]
@@ -833,8 +854,8 @@ mod tests {
             unreachable!()
         };
         assert_eq!(playlist.title, "Green Day - Greatest Hits");
-        assert_eq!(playlist.id.raw(), "PLUwsfagaCki_t8Anqjmp7_XN7bybwWyK5");
-        assert_eq!(playlist.owner.as_deref(), Some("Ali Aideel Ismail"));
+        assert_eq!(playlist.id.raw(), "PLmadeupListenersGreatestHits00001");
+        assert_eq!(playlist.owner.as_deref(), Some("A Made-Up Listener"));
 
         let Item::Artist(artist) = &mixed.items[own + 4] else {
             unreachable!()
@@ -893,13 +914,13 @@ mod tests {
 
     #[test]
     fn reads_a_recorded_playlist() {
-        let id = PlaylistId::new(provider(), "PLUwsfagaCki_t8Anqjmp7_XN7bybwWyK5").unwrap();
+        let id = PlaylistId::new(provider(), "PLmadeupListenersGreatestHits00001").unwrap();
         let (playlist, tracks, more) =
             parse_playlist(&provider(), &id, include_str!("fixtures/playlist.json")).unwrap();
         assert_eq!(more, None);
         assert!(!playlist.editable);
         assert_eq!(playlist.title, "Green Day - Greatest Hits");
-        assert_eq!(playlist.owner.as_deref(), Some("Ali Aideel Ismail"));
+        assert_eq!(playlist.owner.as_deref(), Some("A Made-Up Listener"));
         assert_eq!(playlist.track_count, Some(57));
         assert!(!playlist.editable);
 
@@ -1015,7 +1036,7 @@ mod tests {
         assert_eq!(track_count("1,204 songs"), Some(1204));
         assert_eq!(track_count("203K views"), None);
         assert!(is_figure("203K views"));
-        assert!(!is_figure("Ali Aideel Ismail"));
+        assert!(!is_figure("A Made-Up Listener"));
     }
 
     #[test]

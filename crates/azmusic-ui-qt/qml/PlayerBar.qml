@@ -60,6 +60,7 @@ Rectangle {
             spacing: Theme.spacing * 2
 
             Label {
+                textFormat: Text.PlainText
                 Layout.fillWidth: true
                 text: Player.error
                 color: Theme.danger
@@ -75,6 +76,7 @@ Rectangle {
                 Keys.onEnterPressed: dismiss.click()
 
                 contentItem: Label {
+                    textFormat: Text.PlainText
                     text: dismiss.text
                     color: Theme.text
                     horizontalAlignment: Text.AlignHCenter
@@ -115,6 +117,7 @@ Rectangle {
                     // the artist, when the track says where they are:
                     // with a click, or with Tab and then Enter.
                     Label {
+                        textFormat: Text.PlainText
                         id: titleLink
 
                         Layout.fillWidth: true
@@ -148,6 +151,7 @@ Rectangle {
                     }
 
                     Label {
+                        textFormat: Text.PlainText
                         id: artistLink
 
                         Layout.fillWidth: true
@@ -262,6 +266,7 @@ Rectangle {
                 spacing: Theme.spacing * 1.5
 
                 Label {
+                    textFormat: Text.PlainText
                     text: Player.positionText
                     color: Theme.textMuted
                     font.pixelSize: Theme.baseSize * 0.85
@@ -295,6 +300,7 @@ Rectangle {
                 }
 
                 Label {
+                    textFormat: Text.PlainText
                     text: Player.durationText
                     color: Theme.textMuted
                     font.pixelSize: Theme.baseSize * 0.85
@@ -361,6 +367,7 @@ Rectangle {
                     // Drawn in the accent colour, and heavier, while the
                     // speed is not the normal one.
                     contentItem: Label {
+                        textFormat: Text.PlainText
                         text: speed.text
                         color: speed.changed ? Theme.accent : Theme.textMuted
                         font.pixelSize: Theme.baseSize * 0.85

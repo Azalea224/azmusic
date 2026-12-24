@@ -40,6 +40,7 @@ Switch {
     }
 
     contentItem: Label {
+        textFormat: Text.PlainText
         leftPadding: control.indicator.width + control.spacing
         text: control.text
         color: Theme.text

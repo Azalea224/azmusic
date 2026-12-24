@@ -179,6 +179,7 @@ Column {
         Keys.onDownPressed: grid.step(button, 0, 1)
 
         contentItem: Label {
+            textFormat: Text.PlainText
             id: label
 
             text: button.text
@@ -249,6 +250,7 @@ Column {
             bottomPadding: Theme.spacing * 3
 
             Label {
+                textFormat: Text.PlainText
                 width: parent.width
                 visible: group.modelData.length > 0
                 bottomPadding: Theme.spacing * 1.5

@@ -158,6 +158,7 @@ ItemDelegate {
             Layout.fillHeight: true
 
             Label {
+                textFormat: Text.PlainText
                 anchors.fill: parent
                 visible: !row.current
                 text: row.index + 1
@@ -183,6 +184,7 @@ ItemDelegate {
             spacing: Theme.spacing / 4
 
             Label {
+                textFormat: Text.PlainText
                 Layout.fillWidth: true
                 text: row.title
                 color: Theme.text
@@ -197,6 +199,7 @@ ItemDelegate {
                 spacing: Theme.spacing
 
                 Label {
+                    textFormat: Text.PlainText
                     visible: row.explicit
                     leftPadding: Theme.spacing / 2
                     rightPadding: Theme.spacing / 2
@@ -213,6 +216,7 @@ ItemDelegate {
                 }
 
                 Label {
+                    textFormat: Text.PlainText
                     Layout.fillWidth: true
                     text: row.artists
                     color: Theme.textMuted
@@ -263,6 +267,7 @@ ItemDelegate {
         }
 
         Label {
+            textFormat: Text.PlainText
             text: row.duration
             color: Theme.textMuted
             font.pixelSize: Theme.baseSize * 0.9
