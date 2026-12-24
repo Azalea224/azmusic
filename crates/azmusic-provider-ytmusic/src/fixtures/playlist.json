@@ -6,7 +6,7 @@
      "contents": [
       {
        "musicPlaylistShelfRenderer": {
-        "playlistId": "PLUwsfagaCki_t8Anqjmp7_XN7bybwWyK5",
+        "playlistId": "PLmadeupListenersGreatestHits00001",
         "header": {
          "musicSideAlignedItemRenderer": {
           "startItems": [
@@ -119,7 +119,7 @@
                  "navigationEndpoint": {
                   "watchEndpoint": {
                    "videoId": "gS86jipcKzw",
-                   "playlistId": "PLUwsfagaCki_t8Anqjmp7_XN7bybwWyK5",
+                   "playlistId": "PLmadeupListenersGreatestHits00001",
                    "watchEndpointMusicSupportedConfigs": {
                     "watchEndpointMusicConfig": {
                      "musicVideoType": "MUSIC_VIDEO_TYPE_ATV"
@@ -233,7 +233,7 @@
                  "navigationEndpoint": {
                   "watchEndpoint": {
                    "videoId": "U0XcqF7rqHk",
-                   "playlistId": "PLUwsfagaCki_t8Anqjmp7_XN7bybwWyK5",
+                   "playlistId": "PLmadeupListenersGreatestHits00001",
                    "watchEndpointMusicSupportedConfigs": {
                     "watchEndpointMusicConfig": {
                      "musicVideoType": "MUSIC_VIDEO_TYPE_ATV"
@@ -347,7 +347,7 @@
                  "navigationEndpoint": {
                   "watchEndpoint": {
                    "videoId": "ulRXvH8VOl8",
-                   "playlistId": "PLUwsfagaCki_t8Anqjmp7_XN7bybwWyK5",
+                   "playlistId": "PLmadeupListenersGreatestHits00001",
                    "watchEndpointMusicSupportedConfigs": {
                     "watchEndpointMusicConfig": {
                      "musicVideoType": "MUSIC_VIDEO_TYPE_ATV"
@@ -450,12 +450,12 @@
              "thumbnail": {
               "thumbnails": [
                {
-                "url": "https://yt3.googleusercontent.com/tXaidRJK8cXgaqV9xB2mFXc2RpNs3pQQY9QO0IhYzbyffaAApJLHDhh0yCdkDsrtTnDTRWTZM7I=s192",
+                "url": "https://yt3.googleusercontent.example/made-up-playlist-cover-1=s192",
                 "width": 192,
                 "height": 192
                },
                {
-                "url": "https://yt3.googleusercontent.com/tXaidRJK8cXgaqV9xB2mFXc2RpNs3pQQY9QO0IhYzbyffaAApJLHDhh0yCdkDsrtTnDTRWTZM7I=s576",
+                "url": "https://yt3.googleusercontent.example/made-up-playlist-cover-1=s576",
                 "width": 576,
                 "height": 576
                }
@@ -512,7 +512,7 @@
                 "image": {
                  "sources": [
                   {
-                   "url": "https://yt3.ggpht.com/ytc/AIdro_mJxin2sRVfR3gTdgLafOvLlFJG1K9t33FBbMv9sftV8oI=s48-c-k-c0x00000000-no-cc-rj-rp"
+                   "url": "https://yt3.ggpht.example/made-up-listener=s48"
                   }
                  ],
                  "processor": {
@@ -526,11 +526,11 @@
               }
              ],
              "text": {
-              "content": "Ali Aideel Ismail"
+              "content": "A Made-Up Listener"
              },
              "rendererContext": {
               "accessibilityContext": {
-               "label": "Ali Aideel Ismail"
+               "label": "A Made-Up Listener"
               },
               "commandContext": {}
              }

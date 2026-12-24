@@ -26,12 +26,12 @@
                 "thumbnail": {
                  "thumbnails": [
                   {
-                   "url": "https://yt3.googleusercontent.com/tXaidRJK8cXgaqV9xB2mFXc2RpNs3pQQY9QO0IhYzbyffaAApJLHDhh0yCdkDsrtTnDTRWTZM7I=s192",
+                   "url": "https://yt3.googleusercontent.example/made-up-playlist-cover-1=s192",
                    "width": 192,
                    "height": 192
                   },
                   {
-                   "url": "https://yt3.googleusercontent.com/tXaidRJK8cXgaqV9xB2mFXc2RpNs3pQQY9QO0IhYzbyffaAApJLHDhh0yCdkDsrtTnDTRWTZM7I=s576",
+                   "url": "https://yt3.googleusercontent.example/made-up-playlist-cover-1=s576",
                    "width": 576,
                    "height": 576
                   }
@@ -59,10 +59,10 @@
                  "text": {
                   "runs": [
                    {
-                    "text": "Ali Aideel Ismail",
+                    "text": "A Made-Up Listener",
                     "navigationEndpoint": {
                      "browseEndpoint": {
-                      "browseId": "UCdHX_1N1QgNP7Zn5JwMAGfA",
+                      "browseId": "UCmadeupListener00000001",
                       "browseEndpointContextSupportedConfigs": {
                        "browseEndpointContextMusicConfig": {
                         "pageType": "MUSIC_PAGE_TYPE_USER_CHANNEL"
@@ -86,7 +86,7 @@
               "flexColumnDisplayStyle": "MUSIC_RESPONSIVE_LIST_ITEM_FLEX_COLUMN_DISPLAY_STYLE_TWO_LINE_STACK",
               "navigationEndpoint": {
                "browseEndpoint": {
-                "browseId": "VLPLUwsfagaCki_t8Anqjmp7_XN7bybwWyK5",
+                "browseId": "VLPLmadeupListenersGreatestHits00001",
                 "browseEndpointContextSupportedConfigs": {
                  "browseEndpointContextMusicConfig": {
                   "pageType": "MUSIC_PAGE_TYPE_PLAYLIST"
@@ -103,12 +103,12 @@
                 "thumbnail": {
                  "thumbnails": [
                   {
-                   "url": "https://yt3.ggpht.com/TYbBz62DIxO1IWeLFurigiEAZQ-FVZnpaSja8BvpxNvGPOOo6NYdMlSTFV0HXBrnuWnaVSpjk-A=s192",
+                   "url": "https://yt3.ggpht.example/made-up-playlist-cover-2=s192",
                    "width": 192,
                    "height": 192
                   },
                   {
-                   "url": "https://yt3.ggpht.com/TYbBz62DIxO1IWeLFurigiEAZQ-FVZnpaSja8BvpxNvGPOOo6NYdMlSTFV0HXBrnuWnaVSpjk-A=s576",
+                   "url": "https://yt3.ggpht.example/made-up-playlist-cover-2=s576",
                    "width": 576,
                    "height": 576
                   }
@@ -136,10 +136,10 @@
                  "text": {
                   "runs": [
                    {
-                    "text": "Nicola Figueiredo",
+                    "text": "Another Listener",
                     "navigationEndpoint": {
                      "browseEndpoint": {
-                      "browseId": "UCr6grpA9Sui5DgoJ-KjbzaA",
+                      "browseId": "UCmadeupListener00000002",
                       "browseEndpointContextSupportedConfigs": {
                        "browseEndpointContextMusicConfig": {
                         "pageType": "MUSIC_PAGE_TYPE_USER_CHANNEL"
@@ -163,7 +163,7 @@
               "flexColumnDisplayStyle": "MUSIC_RESPONSIVE_LIST_ITEM_FLEX_COLUMN_DISPLAY_STYLE_TWO_LINE_STACK",
               "navigationEndpoint": {
                "browseEndpoint": {
-                "browseId": "VLPLCNe_tW48zixiNq-ym1BaOOXRlExIkmjR",
+                "browseId": "VLPLmadeupListenersSecondList0000002",
                 "browseEndpointContextSupportedConfigs": {
                  "browseEndpointContextMusicConfig": {
                   "pageType": "MUSIC_PAGE_TYPE_PLAYLIST"
@@ -180,12 +180,12 @@
                 "thumbnail": {
                  "thumbnails": [
                   {
-                   "url": "https://yt3.googleusercontent.com/frHTIETEXCXsB_hTG_zQ6AcbwZHZEbbCyN_43g3sf3k1fysnhVvnhxJBY74witIM92R1Kl7y7DnW=s192",
+                   "url": "https://yt3.googleusercontent.example/made-up-playlist-cover-3=s192",
                    "width": 192,
                    "height": 192
                   },
                   {
-                   "url": "https://yt3.googleusercontent.com/frHTIETEXCXsB_hTG_zQ6AcbwZHZEbbCyN_43g3sf3k1fysnhVvnhxJBY74witIM92R1Kl7y7DnW=s576",
+                   "url": "https://yt3.googleusercontent.example/made-up-playlist-cover-3=s576",
                    "width": 576,
                    "height": 576
                   }
@@ -213,10 +213,10 @@
                  "text": {
                   "runs": [
                    {
-                    "text": "ShinGodzilla",
+                    "text": "third_listener",
                     "navigationEndpoint": {
                      "browseEndpoint": {
-                      "browseId": "UCRfMRx9cQoQGF7ZD4KG9giQ",
+                      "browseId": "UCmadeupListener00000003",
                       "browseEndpointContextSupportedConfigs": {
                        "browseEndpointContextMusicConfig": {
                         "pageType": "MUSIC_PAGE_TYPE_USER_CHANNEL"
@@ -240,7 +240,7 @@
               "flexColumnDisplayStyle": "MUSIC_RESPONSIVE_LIST_ITEM_FLEX_COLUMN_DISPLAY_STYLE_TWO_LINE_STACK",
               "navigationEndpoint": {
                "browseEndpoint": {
-                "browseId": "VLPLbhCb28wMi8g",
+                "browseId": "VLPLmadeupList3",
                 "browseEndpointContextSupportedConfigs": {
                  "browseEndpointContextMusicConfig": {
                   "pageType": "MUSIC_PAGE_TYPE_PLAYLIST"

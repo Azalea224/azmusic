@@ -854,8 +854,8 @@ mod tests {
             unreachable!()
         };
         assert_eq!(playlist.title, "Green Day - Greatest Hits");
-        assert_eq!(playlist.id.raw(), "PLUwsfagaCki_t8Anqjmp7_XN7bybwWyK5");
-        assert_eq!(playlist.owner.as_deref(), Some("Ali Aideel Ismail"));
+        assert_eq!(playlist.id.raw(), "PLmadeupListenersGreatestHits00001");
+        assert_eq!(playlist.owner.as_deref(), Some("A Made-Up Listener"));
 
         let Item::Artist(artist) = &mixed.items[own + 4] else {
             unreachable!()
@@ -914,13 +914,13 @@ mod tests {
 
     #[test]
     fn reads_a_recorded_playlist() {
-        let id = PlaylistId::new(provider(), "PLUwsfagaCki_t8Anqjmp7_XN7bybwWyK5").unwrap();
+        let id = PlaylistId::new(provider(), "PLmadeupListenersGreatestHits00001").unwrap();
         let (playlist, tracks, more) =
             parse_playlist(&provider(), &id, include_str!("fixtures/playlist.json")).unwrap();
         assert_eq!(more, None);
         assert!(!playlist.editable);
         assert_eq!(playlist.title, "Green Day - Greatest Hits");
-        assert_eq!(playlist.owner.as_deref(), Some("Ali Aideel Ismail"));
+        assert_eq!(playlist.owner.as_deref(), Some("A Made-Up Listener"));
         assert_eq!(playlist.track_count, Some(57));
         assert!(!playlist.editable);
 
@@ -1036,7 +1036,7 @@ mod tests {
         assert_eq!(track_count("1,204 songs"), Some(1204));
         assert_eq!(track_count("203K views"), None);
         assert!(is_figure("203K views"));
-        assert!(!is_figure("Ali Aideel Ismail"));
+        assert!(!is_figure("A Made-Up Listener"));
     }
 
     #[test]

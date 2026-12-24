@@ -551,7 +551,7 @@
                 "thumbnail": {
                  "thumbnails": [
                   {
-                   "url": "https://i.ytimg.com/vi/5_A7VlJEspI/hqdefault.jpg?sqp=-oaymwEWCJADEOEBIAQqCggAEOADGC0guwJIWg&rs=AMzJL3lKpo2ncDyQX0PfAc0UW1GeTIla9Q",
+                   "url": "https://i.ytimg.example/vi/madeupVid01/hqdefault.jpg",
                    "width": 400,
                    "height": 225
                   }
@@ -570,7 +570,7 @@
                     "text": "Green Day - Last Night on Earth",
                     "navigationEndpoint": {
                      "watchEndpoint": {
-                      "videoId": "5_A7VlJEspI",
+                      "videoId": "madeupVid01",
                       "watchEndpointMusicSupportedConfigs": {
                        "watchEndpointMusicConfig": {
                         "musicVideoType": "MUSIC_VIDEO_TYPE_UGC"
@@ -589,10 +589,10 @@
                  "text": {
                   "runs": [
                    {
-                    "text": "Cakes & Eclairs",
+                    "text": "Somebody's Uploads",
                     "navigationEndpoint": {
                      "browseEndpoint": {
-                      "browseId": "UC4XJeGGdXj0vA4CxDDJ8J_A",
+                      "browseId": "UCmadeupUploader00000001",
                       "browseEndpointContextSupportedConfigs": {
                        "browseEndpointContextMusicConfig": {
                         "pageType": "MUSIC_PAGE_TYPE_USER_CHANNEL"
@@ -620,7 +620,7 @@
                }
               ],
               "playlistItemData": {
-               "videoId": "5_A7VlJEspI"
+               "videoId": "madeupVid01"
               },
               "flexColumnDisplayStyle": "MUSIC_RESPONSIVE_LIST_ITEM_FLEX_COLUMN_DISPLAY_STYLE_TWO_LINE_STACK"
              }
@@ -638,12 +638,12 @@
                 "thumbnail": {
                  "thumbnails": [
                   {
-                   "url": "https://yt3.googleusercontent.com/tXaidRJK8cXgaqV9xB2mFXc2RpNs3pQQY9QO0IhYzbyffaAApJLHDhh0yCdkDsrtTnDTRWTZM7I=s192",
+                   "url": "https://yt3.googleusercontent.example/made-up-playlist-cover-1=s192",
                    "width": 192,
                    "height": 192
                   },
                   {
-                   "url": "https://yt3.googleusercontent.com/tXaidRJK8cXgaqV9xB2mFXc2RpNs3pQQY9QO0IhYzbyffaAApJLHDhh0yCdkDsrtTnDTRWTZM7I=s576",
+                   "url": "https://yt3.googleusercontent.example/made-up-playlist-cover-1=s576",
                    "width": 576,
                    "height": 576
                   }
@@ -671,10 +671,10 @@
                  "text": {
                   "runs": [
                    {
-                    "text": "Ali Aideel Ismail",
+                    "text": "A Made-Up Listener",
                     "navigationEndpoint": {
                      "browseEndpoint": {
-                      "browseId": "UCdHX_1N1QgNP7Zn5JwMAGfA",
+                      "browseId": "UCmadeupListener00000001",
                       "browseEndpointContextSupportedConfigs": {
                        "browseEndpointContextMusicConfig": {
                         "pageType": "MUSIC_PAGE_TYPE_USER_CHANNEL"
@@ -698,7 +698,7 @@
               "flexColumnDisplayStyle": "MUSIC_RESPONSIVE_LIST_ITEM_FLEX_COLUMN_DISPLAY_STYLE_TWO_LINE_STACK",
               "navigationEndpoint": {
                "browseEndpoint": {
-                "browseId": "VLPLUwsfagaCki_t8Anqjmp7_XN7bybwWyK5",
+                "browseId": "VLPLmadeupListenersGreatestHits00001",
                 "browseEndpointContextSupportedConfigs": {
                  "browseEndpointContextMusicConfig": {
                   "pageType": "MUSIC_PAGE_TYPE_PLAYLIST"
