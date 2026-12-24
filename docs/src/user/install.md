@@ -27,7 +27,10 @@ it](index.md#when-something-is-missing).
 One more program is optional: [TIDAL
 Hi-Fi](https://github.com/Mastermindzh/tidal-hifi), version 9 or newer,
 which plays the songs of the [Tidal source](sources.md#tidal). You need it
-only if you switch that source on.
+only if you switch that source on. And
+[streamrip](https://github.com/nathom/streamrip), 2.2 or newer, is what
+[saves a Tidal song](offline.md#tidal-and-streamrip) for offline playback;
+without it azmusic does not offer that, and nothing else is missing.
 
 It also expects what a desktop already has: glibc 2.39 or newer (Ubuntu
 24.04, Debian 13, Fedora 40 and what came after them), the graphics,

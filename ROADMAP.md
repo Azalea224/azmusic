@@ -659,18 +659,30 @@ Roughly in this order. Each will get its own milestone when it starts.
 5. A built-in stream resolver alongside yt-dlp
 6. Scrobbling, equaliser
 7. Saving songs for offline playback
-   ([requested](https://github.com/Azalea224/azmusic/issues/1)), as
-   ordinary local files that the local files provider plays. azmusic calls
-   programs the user installs, never bundled, and offers saving only where
-   the one it needs is there:
+   ([requested](https://github.com/Azalea224/azmusic/issues/1)): **built
+   on 25 December 2026**, with offline playlists that mix songs of every
+   source ([decision record 13](docs/src/adr/0013-saving.md), [the user
+   guide](docs/src/user/offline.md)). azmusic calls programs the user
+   installs, never bundled, and offers saving only where the one it needs
+   is there:
    - yt-dlp for YouTube Music, one song at a time, never in parallel. It
      needs a sign-in, but not Premium, and always uses it, even with "Fetch
-     audio with my sign-in" off; a warning says so the first time. Going by
-     what yt-dlp's users report, the risk to the account is low short of
-     saving hundreds of songs an hour for days on end, and what follows is
-     nearly always a temporary block, very rarely a permanent ban
-   - [streamrip](https://github.com/nathom/streamrip) for the services it
-     covers, Tidal among them
+     audio with my sign-in" off; a notice says so the first time and
+     nothing is saved before the user agrees. Going by what yt-dlp's users
+     report, the risk to the account is low short of saving hundreds of
+     songs an hour for days on end, and what follows is nearly always a
+     temporary block, very rarely a permanent ban
+   - [streamrip](https://github.com/nathom/streamrip) for Tidal. The
+     other services it covers are not sources of azmusic
+   - a Jellyfin or Subsonic server's own download
+
+   It differs from the first sketch in one thing: a saved song is not
+   handed to the Local files provider as a new song. It stays the song it
+   was, with its likes, radio and pages, and plays from the file; the
+   saved songs and the offline playlists are shown as a source of their
+   own, *Offline*. The files are still ordinary audio files, named after
+   artist and title. None of it has met the real YouTube, Tidal,
+   streamrip or a real server: the savers were tried against stand-ins
 8. Translations
 9. AUR package, Flatpak, then Windows
 

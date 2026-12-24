@@ -25,6 +25,8 @@ application, and audio is played by its own player.
 | Discord Rich Presence | Milestone 9 (built; needs a build with a Discord application of its own) |
 | Start at login | Milestone 9 |
 | [Other music sources](sources.md): folders on this computer, a Jellyfin or Subsonic server, Tidal | Built (2026-12-24) |
+| [Saving songs to play offline](offline.md), and offline playlists that mix songs of every source | Built (2026-12-25) |
+| A song's link, copied from its menu | Built (2026-12-25) |
 
 ## Searching and browsing
 
@@ -432,6 +434,13 @@ listener is given, so azmusic cannot promise a number:
 Links to `music.youtube.com`, and `azmusic://` and `youtubemusic://` links,
 open in azmusic. A link to a song plays it, and its radio follows. A link
 to an album, an artist or a playlist opens its page.
+
+**Share: copy link** in a song's menu puts the song's own address on the
+clipboard, to paste wherever you like. It is made from the song's id and
+nothing else: it carries none of the tracking a service's own *Share*
+adds to a link (YouTube's `si=...`), so it says nothing about who shared
+it. A song with no public page, such as a local file or a song on your
+own server, has no such entry.
 
 ## Good to know
 

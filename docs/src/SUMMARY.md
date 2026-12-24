@@ -10,6 +10,7 @@
   - [Starting at login](user/launch-at-login.md)
   - [Signing in](user/signing-in.md)
   - [Music sources](user/sources.md)
+  - [Saving songs and offline playlists](user/offline.md)
   - [Coming from the Electron app](user/migrating.md)
 
 # Customising
