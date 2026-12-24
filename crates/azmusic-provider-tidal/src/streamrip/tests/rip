@@ -1,0 +1,18 @@
+#!/bin/sh
+# SPDX-FileCopyrightText: 2026 Azalea224 and azmusic contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# The stand-in for streamrip. A test puts a link to it into a folder of its
+# own, with what it is to do in a file called "script" beside the link. The
+# program itself is never written by a test: one that is open for writing
+# while another thread starts something cannot be run ("text file busy").
+
+here=$(dirname "$0")
+printf '%s\n' "$@" > "$here/asked"
+printf '%s\n' "$TMPDIR" "$PWD" "$APPIMAGE" > "$here/around"
+folder=
+while [ $# -gt 0 ]; do
+    [ "$1" = --folder ] && folder=$2
+    shift
+done
+. "$here/script"

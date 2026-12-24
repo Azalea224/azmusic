@@ -58,11 +58,20 @@
 //! that was given neither way to play. Nothing here gets around copy
 //! protection, and nothing ever will.
 //!
+//! # Saving
+//!
+//! A song is saved as a file by streamrip, another program the user
+//! installs, with a Tidal sign-in of its own ([`Provider::save`],
+//! `streamrip.rs`). It is told a track's number, a folder and a quality,
+//! and nothing about the account or the application. It does not need
+//! TIDAL Hi-Fi, and is no requirement: that it is missing is said when a
+//! song is to be saved, not to someone who only listens.
+//!
 //! # What has never met the real thing
 //!
 //! All of it. This was written from Tidal's published documentation and
 //! API description (the version of 22 December 2026) and from the source
-//! of TIDAL Hi-Fi (9.1.0), without an account, an application id or a
+//! of TIDAL Hi-Fi (9.1.0) and streamrip (2.2.0), without an account, an application id or a
 //! single request to Tidal. Every answer the tests read comes from
 //! stand-ins on `127.0.0.1` that were written from the same sources, with
 //! made-up music and people. Expect the first run against Tidal to find
@@ -75,6 +84,7 @@ mod hifi;
 mod http;
 mod oauth;
 mod pages;
+mod streamrip;
 mod tokens;
 
 #[cfg(test)]
@@ -91,7 +101,7 @@ use azmusic_model::{
 use azmusic_provider::{
     Account, Application, AuthState, Capabilities, Capability, Credentials, LibrarySection,
     LinkSignIn, LinkTarget, NewPlaylist, Playback, Provider, ProviderError, Requirement,
-    RequirementState, ResolveOptions, Result, SecretStore, SignInMethod,
+    RequirementState, ResolveOptions, Result, SaveTarget, SavedFile, SecretStore, SignInMethod,
 };
 use serde_json::Value;
 use tokio::sync::{MutexGuard, watch};
@@ -100,6 +110,7 @@ use hifi::Hifi;
 pub use hifi::{PLAYER_ADDRESS, PlayerPlaces};
 pub use oauth::Redirect;
 use oauth::{Pending, Redirected};
+use streamrip::Streamrip;
 use tokens::{Denied, Kept};
 
 /// The provider's id, which prefixes every id it produces and names its
@@ -219,6 +230,7 @@ pub struct TidalProvider {
     client_secret: Option<String>,
     redirect: Redirect,
     plays: Plays,
+    saves: Streamrip,
     country: Option<String>,
     endpoints: Endpoints,
     sign_in_time: Duration,
@@ -268,6 +280,7 @@ impl TidalProvider {
             client_secret: None,
             redirect: Redirect::default(),
             plays: Plays::Nothing,
+            saves: Streamrip::of_this_desktop(),
             country: None,
             endpoints: Endpoints::default(),
             sign_in_time: SIGN_IN_TIME,
@@ -861,6 +874,7 @@ impl Provider for TidalProvider {
             Capability::Rating,
             Capability::PlaylistEditing,
             Capability::Radio,
+            Capability::Saving,
         ]
         .into_iter()
         .chain(matches!(self.plays, Plays::InHifi(_)).then_some(Capability::OwnPlayer))
@@ -910,7 +924,8 @@ impl Provider for TidalProvider {
     }
 
     /// The application id, when there is none: nothing works without it.
-    /// And the program that plays, whether it runs or not.
+    /// And the program that plays, whether it runs or not. The one that
+    /// saves is not among them: it is missed only by who saves a song.
     async fn requirements(&self) -> Vec<Requirement> {
         let mut needed = Vec::new();
         if self.client_id().is_err() {
@@ -951,6 +966,20 @@ impl Provider for TidalProvider {
             }
             Plays::InHifi(hifi) => Ok(Playback::Session(hifi.session(track.raw(), options.length))),
         }
+    }
+
+    /// Leaves it to streamrip, whoever is signed in here and whatever
+    /// plays the songs.
+    async fn save(
+        &self,
+        track: &Track,
+        target: &SaveTarget,
+        options: &ResolveOptions,
+    ) -> Result<SavedFile> {
+        if !self.is_mine(track.id.provider(), track.id.raw()) {
+            return Err(pages::not_found("track"));
+        }
+        self.saves.save(track.id.raw(), target, options).await
     }
 
     /// Who is signed in, from what is kept. A sign-in whose token has run
