@@ -160,10 +160,12 @@ tab.
   proof that it is not a bot. Built and tested against a stand-in for
   yt-dlp; **not yet tried against the real service.**
 
-**Where milestone 5 stands** (23 December 2026): built, and checked in
-headless runs only. Nothing in it has been tried by hand on a real
-desktop yet, and none of it has made a sound: the runs used the made-up
-catalogue and no audio device.
+**Where milestone 5 stands** (24 December 2026): built, and checked in
+headless runs with the made-up catalogue and no audio device. On 24
+December the owner used the installed package for a day: the shipped
+plugins, the lyrics, the sleep timer, the mini player and one song
+running into the next all worked. The volume and speed controls were
+not reported on.
 
 - **Plugins run.** A plugin is a folder with a `plugin.toml` and a
   WebAssembly component, in `~/.local/share/azmusic/plugins` or shipped
@@ -293,10 +295,14 @@ it, and what that found:
 | 🟨 | **9. Integrations** | Discord Rich Presence over the local socket, published as azmusic and off until switched on; launch at login; a second launch raising the window on desktops that ask for an activation token | Discord's own client and Vesktop show the song and clear it on quit; azmusic is running again after logging out and in; a second launch raises the window on Plasma |
 | 🟨 | **10. Release** | Releases signed, and an updater that checks the signature; an AppImage built on the oldest distribution it is meant to run on, which is Ubuntu 24.04, for x86_64 and aarch64; the Arch `PKGBUILD`; complete docs | Every row of the parity checklist is ticked on the release candidate's AppImage, and a `0.x` AppImage updates itself to **1.0.0** |
 
-**Where milestone 7 stands** (24 December 2026): every part is built,
-and **neither exit check is met**. Nothing signed-in in it has met the
-service, no signed-in reply is recorded among the fixtures, and none of
-it has been tried by hand. What was read from the service was read from
+**Where milestone 7 stands** (24 December 2026): every part is built
+and **the owner has tried it by hand against a real account** (the same
+day, in the installed package): dislike, making, renaming and deleting
+a playlist, plays reaching the history, suggestions, the moods,
+comments, lyrics and podcasts all passed
+([the round](docs/src/contributing/parity.md)). Still no signed-in
+reply is recorded among the fixtures, so the tests do not cover how
+those pages are read. What was read from the service was read from
 signed-out recordings made on 23 December; the rest was written from what
 the web app is known to send. All of it was tried together against the
 made-up catalogue in a headless window (24 December): suggestions and a
@@ -385,8 +391,10 @@ headless windows, in the demo.
   under Xvfb (2026-12-23); it has not been tried on Wayland, with a real
   window manager or with a screen reader.
 
-**Where milestone 9 stands** (23 December 2026): built, and none of its
-three exit checks met, because each needs a real desktop.
+**Where milestone 9 stands** (24 December 2026): built. The owner saw
+the presence on a real profile through Vesktop and started azmusic
+hidden; launch at login has not been tried on a real desktop, nor has
+Discord's own client.
 
 - **Discord Rich Presence** speaks the local socket of Discord's client,
   Vesktop and arRPC, and was tried against a stand-in for Discord only.

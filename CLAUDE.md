@@ -574,7 +574,9 @@ without notice, and none of it can be exercised from CI.
   token, a few parts of it on opening. What continues a show, the saved
   podcasts (`FEmusic_library_non_music_audio_list`) and the uploads
   (`FEmusic_library_privately_owned_tracks`) were written without a
-  reply to read and have never met the service. Say so.
+  reply to read. The owner's round of 2026-12-24 reported them fine
+  without saying what the account holds, and nothing is recorded. Say
+  so.
 - **The address a play is reported to comes from the service and is then
   requested with the account's cookies** (`played.rs`). It is taken only
   if it is `https`, on a host listed there, with the one path listed
@@ -582,8 +584,10 @@ without notice, and none of it can be exercised from CI.
   error is replaced by fixed words because the HTTP library's names the
   address. Adding a host is a decision, not a fix.
 - Dislike, playlist create/rename/delete and play reporting were written
-  without an account to try them with (2026-12-23) and have no recorded
-  reply. Say so when changing them.
+  without an account to try them with (2026-12-23). The owner tried
+  them by hand against a real account on 2026-12-24 and they worked;
+  they still have no recorded reply, so a change to them can only be
+  proved the same way. Say so when changing them.
 - **"More" comes in two styles.** An old-style token (`nextContinuationData`)
   is sent as `ctoken` and `continuation` URL parameters with the same
   page asked for again; a new-style one (`continuationItemRenderer`) as
@@ -615,7 +619,8 @@ without notice, and none of it can be exercised from CI.
   my sign-in" (`playback.signed_in_streams`, off by default): the core
   then sets `ResolveOptions::as_account`, and the provider writes them to
   a 0600 file under `$XDG_RUNTIME_DIR/azmusic` for the length of that one
-  call (`CookieFile`). That path has only met the fake resolver.
+  call (`CookieFile`). In tests that path only meets the fake resolver;
+  the owner tried it against the service on 2026-12-24 and songs played.
 - **The service's lists lag behind a change.** Asked for the liked songs
   straight after a like is taken back, it still lists the song. So the
   Liked tab takes the row out itself on `Event::Rated` instead of
