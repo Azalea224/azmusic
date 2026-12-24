@@ -89,6 +89,13 @@ Environment notes:
   socket is looked for there, and a portal the private bus starts would
   otherwise try to mount over the developer's real runtime folder. Keep
   the scratch path short: a Unix socket's path may be 108 bytes.
+- **A headless run must point `XDG_DATA_HOME` at scratch too**: the
+  saved songs live in `$XDG_DATA_HOME/azmusic/offline` (`demo-offline`
+  under `--demo`), and a run that saves or removes would otherwise do it
+  in the developer's own library. A second azmusic on the same folder
+  finds it locked and runs with no offline library at all (saving
+  answers `CoreError::NoOfflineLibrary`): give a `--new-instance` test a
+  folder of its own if it is to save.
 - **With YouTube Music switched off in the scratch settings an ordinary
   run asks YouTube nothing**: `[sources] enabled = ["local", "jellyfin"]`
   and `[sources.folders] local = ["/a/folder"]`. That is how the Jellyfin
@@ -277,6 +284,76 @@ choice was made. The shape to keep in mind:
   against stand-ins at a faster pace: run them several times side by side
   after a change. Neither Tidal nor the real TIDAL Hi-Fi has been met
   (2026-12-24). Say so when changing it.
+- **A saved song stays the song it was** (decision record 13,
+  2026-12-25). The core keeps an offline library (`offline/store.rs`:
+  `library.json` and `files/` under the folder `App::with_offline` is
+  given; `App::new` has none). A track that is saved keeps its id and
+  its provider, so likes, radio and pages go on as before; only
+  `resolve` changes, which asks `saved_stream` first and plays the
+  file, the provider asked nothing. That holds for a Tidal song too: a
+  saved one plays in the engine, not in TIDAL Hi-Fi
+  (`plays_by_itself` is false for it). A file that has gone is noticed
+  there, the save forgotten, and the song comes from its source again. The saved songs and the offline playlists are listed by a
+  provider of the core's own, id `offline` (`offline/source.rs`,
+  `OFFLINE_SOURCE`), which the core registers itself and switches on the
+  first time the library stops being empty. An offline playlist's id is
+  `offline:<16 hex>` and its tracks are of any source; it is made and
+  filled with `Command::CreateOfflinePlaylist` and
+  `AddToOfflinePlaylist`, and renamed, emptied and deleted with the
+  ordinary playlist commands. Adding to one also saves, where the
+  track's provider can.
+- **A provider saves; the core believes nothing it says**
+  (`Provider::save`, `Capability::Saving`, `SaveTarget` in
+  `azmusic-provider/src/save.rs`). A provider writes inside the target's
+  scratch folder (`<stem>.part`) and hands back `<stem>.<ext>` in the
+  target's folder; the core takes it only if `SaveTarget::holds` says
+  so and it is a regular file that is not empty, never a link, and then
+  gives it a readable name (`offline/names.rs`). The stem is a digest of
+  the track's id, never the id itself or a title: nothing from outside
+  is ever a path. A new saver keeps to the limits the others have: a
+  time limit, a size limit, its program ended as a group, its scratch
+  folder removed whatever happens, and no secret in an error.
+- **Saves go one at a time, slowly, and give up early**
+  (`app/saving.rs`): one song at a time, `SAVE_GAP` between two,
+  `SAVE_LIMIT` for one, and after `FAILURES_IN_A_ROW` failures the rest
+  of what waits is marked not tried and nothing more is asked. Only the
+  first failure of a run goes through `emit_error`; the rest are read
+  from `App::saves`. What waits is not kept across a restart. Do not
+  add a retry, a second save at a time, or anything that saves without
+  the user asking for those tracks: every save is a request to a
+  service, and a burst of them is what gets an address refused.
+- **A YouTube Music save is always made as the account**, whatever
+  `playback.signed_in_streams` says, and so is offered only signed in.
+  The provider says so in `Provider::save_notice`; the core holds the
+  tracks (`App::save_notice`, `Event::SaveNoticeChanged`) until the
+  user has answered once (`Command::AnswerSaveNotice`, kept as
+  `settings.offline.agreed`), and a no drops them. A provider whose
+  saving carries a risk the user should hear of says it the same way.
+  The save runs yt-dlp in the scratch folder with every option that
+  could write or run something else switched off (`saving.rs` in the
+  provider); keep that list when changing the command.
+- **Tidal is saved by streamrip, which the user installs and signs in
+  to** (`streamrip.rs`). It is an optional dependency like yt-dlp:
+  never downloaded or bundled, and `Capability::Saving` is there only
+  while `rip` is found (looked for at most every five seconds). azmusic
+  hands it a track number, a folder and a quality, and never a token,
+  the user's application or anything about the account. streamrip
+  carries a Tidal application id of its own and decrypts what Tidal
+  sends encrypted; the owner was told, and decision record 13 has what
+  was found. azmusic itself still does neither: do not move any of that
+  into the crate, and do not read streamrip's token. Its command line
+  was read from streamrip 2.2.0's source and has never been run
+  (2026-12-25). Say so when changing it.
+- **Jellyfin saves through `Items/<id>/Download`**, which the server
+  refuses for an account that may not download, and Subsonic through
+  `download`: the file the server has, untouched. Both keep their
+  crates' rules about the key and the address, and the leak tests read
+  a save too. Neither has met a real server.
+- **A song's link is made from its id** (`Provider::track_url`,
+  `Sources.trackLink`), never taken from the service's own share
+  answer, so it carries no tracker. `LinkClipboard.qml` copies it and
+  `App.say` shows a passing notice (`Notice.qml`), which is for words
+  that need no answer; a failure still goes through `emit_error`.
 - **What plays may be a provider's own player** (`Capability::OwnPlayer`,
   `Playback::Session`). `App::steer` is how a transport command reaches
   the engine or that player: never call the engine directly for the
