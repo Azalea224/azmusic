@@ -43,7 +43,9 @@ and a Tidal song has none until streamrip is installed.
 
 Saving from YouTube Music **always asks YouTube as your account**, even
 with *Fetch audio with my sign-in* switched off, and needs no paid plan.
-azmusic says so the first time and saves nothing until you agree.
+azmusic says so the first time and saves nothing until you press
+**Save**; **Not now** drops the songs that waited, and you are asked
+again the next time.
 
 YouTube's terms do not allow downloading outside its own apps. People
 who save with yt-dlp report that an account is at little risk short of
@@ -133,4 +135,4 @@ they take, and sets the quality to save at.
 - What waits to be saved is forgotten when azmusic closes. Ask for it
   again.
 - A song played from its file is still reported to its service as played
-  when you are signed in and *Tell the service what I play* is on.
+  when you are signed in and *Add what I play to my history* is on.

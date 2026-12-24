@@ -278,6 +278,8 @@ and the compositor may only mark the window as wanting attention.
   Subsonic and Tidal, the folders local music is played from, the
   application Tidal is asked with, and each source's sign-in. See [music
   sources](sources.md).
+- **Offline**: the quality songs are [saved](offline.md) at, how many
+  are saved, how much room they take and where they are kept.
 - **Theme.** *System* follows your desktop's Qt colours and *Portal* its
   light or dark setting, both while azmusic runs; then come the built-in
   themes and any [theme files](../themes/index.md) of your own. Each is
