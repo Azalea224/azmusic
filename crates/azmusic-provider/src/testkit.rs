@@ -9,6 +9,7 @@
 //! against itself in its tests.
 
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -23,8 +24,8 @@ use azmusic_model::{LyricLine, Lyrics, LyricsBody};
 use crate::{
     Account, AudioQuality, AuthState, Browser, Capabilities, Capability, Credentials,
     LibrarySection, LinkTarget, NewPlaylist, Playback, PlayerSession, PlaylistPrivacy, Provider,
-    ProviderError, Requirement, RequirementState, ResolveOptions, Result, SessionCommand,
-    SessionEvent, SignInMethod, StreamDescriptor, StreamResolver,
+    ProviderError, Requirement, RequirementState, ResolveOptions, Result, SaveTarget, SavedFile,
+    SessionCommand, SessionEvent, SignInMethod, StreamDescriptor, StreamResolver,
 };
 
 /// What the fake service knows about its one listener.
@@ -59,6 +60,13 @@ struct OwnList {
 /// in takes [`FakeProvider::SIGN_IN`]; the listener has saved the podcast
 /// and uploaded two songs. It keeps what it was told was played
 /// ([`FakeProvider::played`]).
+///
+/// Every track can be saved as a file ([`Provider::save`]): a quarter of
+/// a second of silence and a small square for a cover, written at once
+/// and without a network. [`FakeProvider::set_saves`] makes saving go
+/// wrong in the ways a real one can, and
+/// [`FakeProvider::with_save_notice`] gives it something to tell the user
+/// first.
 #[derive(Debug, Clone)]
 pub struct FakeProvider {
     id: ProviderId,
@@ -85,6 +93,93 @@ pub struct FakeProvider {
     asked: Arc<Mutex<Vec<(TrackId, AudioQuality)>>>,
     /// When set, tracks play in this player and not in azmusic's engine.
     player: Option<FakePlayer>,
+    /// How saving goes, and what was asked to be saved. Shared by every
+    /// copy of the provider.
+    saving: Arc<Mutex<FakeSaving>>,
+    /// Lets a save that waits ([`FakeSave::Waits`]) go on, one for each
+    /// time it is told.
+    save_gate: Arc<tokio::sync::Notify>,
+    /// When set, what the user is to be told before the first save.
+    save_notice: Option<String>,
+}
+
+/// How a [`FakeProvider`] answers when asked to save a track.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum FakeSave {
+    /// It writes the audio and a cover where it was told to.
+    #[default]
+    Works,
+    /// It fails with these words and writes nothing.
+    Fails(String),
+    /// It waits until [`FakeProvider::let_a_save_go`] is called, then
+    /// saves. A save given up meanwhile leaves nothing behind.
+    Waits,
+    /// It writes the audio beside the folder it was told to use, and says
+    /// so: what a provider must never do, and the core must not believe.
+    Outside,
+    /// It writes the audio elsewhere and leaves a link to it under the
+    /// name it was told to use.
+    Link,
+    /// It says it saved the audio and leaves an empty file.
+    Empty,
+}
+
+/// What a [`FakeProvider`] keeps about saving.
+#[derive(Debug, Default)]
+struct FakeSaving {
+    /// How every save goes that `of` does not say otherwise about.
+    how: FakeSave,
+    /// How the saves of single tracks go.
+    of: HashMap<TrackId, FakeSave>,
+    /// Every save asked for, and the quality it was asked for at.
+    asked: Vec<(TrackId, AudioQuality)>,
+}
+
+/// Removes what a save had in hand when it is given up or fails.
+struct InHand(PathBuf);
+
+impl Drop for InHand {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+/// A quarter of a second of silence as a WAV file: one channel, eight
+/// bits, 8000 samples a second.
+fn silent_wav() -> Vec<u8> {
+    const RATE: u32 = 8000;
+    const SAMPLES: u32 = RATE / 4;
+    let mut wav = Vec::with_capacity(44 + SAMPLES as usize);
+    wav.extend_from_slice(b"RIFF");
+    wav.extend_from_slice(&(36 + SAMPLES).to_le_bytes());
+    wav.extend_from_slice(b"WAVEfmt ");
+    // The format block: its length, PCM, one channel, the rate, bytes a
+    // second, bytes a sample of all channels, bits a sample.
+    wav.extend_from_slice(&16u32.to_le_bytes());
+    wav.extend_from_slice(&1u16.to_le_bytes());
+    wav.extend_from_slice(&1u16.to_le_bytes());
+    wav.extend_from_slice(&RATE.to_le_bytes());
+    wav.extend_from_slice(&RATE.to_le_bytes());
+    wav.extend_from_slice(&1u16.to_le_bytes());
+    wav.extend_from_slice(&8u16.to_le_bytes());
+    wav.extend_from_slice(b"data");
+    wav.extend_from_slice(&SAMPLES.to_le_bytes());
+    // Eight-bit samples are unsigned: the middle is silence.
+    wav.resize(44 + SAMPLES as usize, 0x80);
+    wav
+}
+
+/// A square of one colour, eight pixels a side, as a PNG file.
+const COVER_PNG: [u8; 74] = [
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+    0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00, 0x08, 0x08, 0x02, 0x00, 0x00, 0x00, 0x4b, 0x6d, 0x29,
+    0xdc, 0x00, 0x00, 0x00, 0x11, 0x49, 0x44, 0x41, 0x54, 0x78, 0xda, 0x63, 0xf0, 0xaa, 0xe9, 0xc1,
+    0x8a, 0x18, 0x86, 0x96, 0x04, 0x00, 0xf4, 0x28, 0x54, 0x81, 0x2a, 0xd8, 0x38, 0x10, 0x00, 0x00,
+    0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+];
+
+fn not_written(error: std::io::Error) -> ProviderError {
+    ProviderError::Other(format!("the file could not be written: {error}"))
 }
 
 /// A stand-in for a player of the provider's own, one that plays outside
@@ -398,6 +493,9 @@ impl FakeProvider {
             needs: None,
             asked: Arc::default(),
             player: None,
+            saving: Arc::default(),
+            save_gate: Arc::default(),
+            save_notice: None,
         }
     }
 
@@ -437,6 +535,49 @@ impl FakeProvider {
         self.listener
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn saving(&self) -> MutexGuard<'_, FakeSaving> {
+        self.saving
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// The saves asked for so far, each with the quality it was asked
+    /// for at, in order. A stream asked for is not among them: see
+    /// [`FakeProvider::asked`].
+    pub fn saves_asked(&self) -> Vec<(TrackId, AudioQuality)> {
+        self.saving().asked.clone()
+    }
+
+    /// Makes every save from now on go this way, but for the tracks
+    /// [`FakeProvider::set_save_of`] says otherwise about.
+    pub fn set_saves(&self, how: FakeSave) {
+        self.saving().how = how;
+    }
+
+    /// Makes the saves of one track go this way from now on.
+    pub fn set_save_of(&self, track: &TrackId, how: FakeSave) {
+        self.saving().of.insert(track.clone(), how);
+    }
+
+    /// Lets one save that waits ([`FakeSave::Waits`]) go on: the one
+    /// waiting now, or else the next to wait.
+    pub fn let_a_save_go(&self) {
+        self.save_gate.notify_one();
+    }
+
+    /// The file every track plays, when [`FakeProvider::with_stream_url`]
+    /// named one on this computer that is there, and the ending to save a
+    /// copy of it under.
+    fn audio_on_disk(&self) -> Option<(PathBuf, String)> {
+        let url = self.stream_url.as_deref()?;
+        let path = Path::new(url.strip_prefix("file://").unwrap_or(url));
+        if !path.is_absolute() || !path.is_file() {
+            return None;
+        }
+        let ending = path.extension()?.to_str()?.to_ascii_lowercase();
+        crate::is_extension(&ending).then(|| (path.to_owned(), ending))
     }
 
     /// The listener, if signed in.
@@ -579,6 +720,15 @@ impl FakeProvider {
     #[must_use]
     pub fn with_player(mut self, player: FakePlayer) -> Self {
         self.player = Some(player);
+        self
+    }
+
+    /// Gives the provider something the user is to be told, and to agree
+    /// to, before it saves a track for the first time
+    /// ([`Provider::save_notice`]). Without this it has nothing to say.
+    #[must_use]
+    pub fn with_save_notice(mut self, words: impl Into<String>) -> Self {
+        self.save_notice = Some(words.into());
         self
     }
 
@@ -741,6 +891,7 @@ impl Provider for FakeProvider {
             .with(Capability::Comments)
             .with(Capability::Podcasts)
             .with(Capability::Uploads)
+            .with(Capability::Saving)
     }
 
     async fn auth_state(&self) -> AuthState {
@@ -1093,6 +1244,78 @@ impl Provider for FakeProvider {
         Ok(Playback::Stream(StreamDescriptor::from_url(url)))
     }
 
+    fn save_notice(&self) -> Option<String> {
+        self.save_notice.clone()
+    }
+
+    /// Writes a quarter of a second of silence as the track's audio, or a
+    /// copy of the file every track plays where there is one
+    /// ([`FakeProvider::with_stream_url`]), and a small square as its
+    /// cover. [`FakeProvider::set_saves`] has it go wrong.
+    async fn save(
+        &self,
+        track: &Track,
+        target: &SaveTarget,
+        options: &ResolveOptions,
+    ) -> Result<SavedFile> {
+        self.track(&track.id).await?;
+        let how = {
+            let mut saving = self.saving();
+            saving.asked.push((track.id.clone(), options.quality));
+            saving.of.get(&track.id).unwrap_or(&saving.how).clone()
+        };
+        let unusable = || ProviderError::Other("the place to save to cannot be used".into());
+        match &how {
+            FakeSave::Fails(why) => return Err(ProviderError::Other(why.clone())),
+            FakeSave::Waits => {
+                // What a real one has in hand while it fetches. Gone
+                // again when the wait is over or given up.
+                let in_hand = InHand(target.scratch());
+                std::fs::write(&in_hand.0, b"half a song").map_err(not_written)?;
+                self.save_gate.notified().await;
+            }
+            _ => {}
+        }
+        let (bytes, ending) = match self.audio_on_disk() {
+            Some((path, ending)) => (std::fs::read(path).map_err(not_written)?, ending),
+            None => (silent_wav(), "wav".to_owned()),
+        };
+        let audio = target.audio(&ending).ok_or_else(unusable)?;
+        // Where a provider must never write: beside the folder it was
+        // given.
+        let beside = || {
+            let folder = target.folder.parent().ok_or_else(unusable)?;
+            Ok::<_, ProviderError>(folder.join(format!("{}.{ending}", target.stem)))
+        };
+        match how {
+            FakeSave::Outside => {
+                let beside = beside()?;
+                std::fs::write(&beside, &bytes).map_err(not_written)?;
+                return Ok(SavedFile {
+                    audio: beside,
+                    cover: None,
+                });
+            }
+            FakeSave::Link => {
+                let beside = beside()?;
+                std::fs::write(&beside, &bytes).map_err(not_written)?;
+                std::os::unix::fs::symlink(&beside, &audio).map_err(not_written)?;
+                return Ok(SavedFile { audio, cover: None });
+            }
+            FakeSave::Empty => {
+                std::fs::write(&audio, b"").map_err(not_written)?;
+                return Ok(SavedFile { audio, cover: None });
+            }
+            FakeSave::Works | FakeSave::Waits | FakeSave::Fails(_) => {}
+        }
+        std::fs::write(&audio, &bytes).map_err(not_written)?;
+        // A cover that cannot be written is no reason for a save to fail.
+        let cover = target
+            .cover("png")
+            .filter(|cover| std::fs::write(cover, COVER_PNG).is_ok());
+        Ok(SavedFile { audio, cover })
+    }
+
     async fn search(&self, query: &SearchQuery) -> Result<SearchResults> {
         let needle = query.text.to_lowercase();
         let has = |text: &str| text.to_lowercase().contains(&needle);
@@ -1433,6 +1656,30 @@ pub async fn check_conformance(provider: &dyn Provider, known_track: &TrackId) {
     check_track_extras(provider, known_track).await;
     check_surroundings(provider).await;
     check_playing(provider, known_track).await;
+}
+
+/// The rules of [`check_conformance`] for a source that has no tracks of
+/// its own: one that lists what others play, as the source of what was
+/// saved for offline does. Everything holds for it but what needs a track
+/// of the provider's own: it plays nothing (any track is `NotFound`,
+/// under its own id or another's), and rule 4 has nothing to look up.
+///
+/// Call it while the provider lists nothing. What it lists carries the
+/// ids of the providers that play it, and rule 1 is about a provider's
+/// own; whoever writes such a provider checks what it lists by hand.
+pub async fn check_trackless(provider: &dyn Provider) {
+    let nothing = TrackId::new(provider.id().clone(), "nothing").expect("static id is valid");
+    check_browsing(provider, &nothing).await;
+    check_signed_out(provider, &nothing).await;
+    check_track_extras(provider, &nothing).await;
+    check_surroundings(provider).await;
+    let foreign: TrackId = "someone-else:nothing".parse().expect("static id is valid");
+    for track in [&nothing, &foreign] {
+        match provider.playback(track, &ResolveOptions::default()).await {
+            Err(ProviderError::NotFound(_)) => {}
+            other => panic!("a source with no tracks plays nothing, but said {other:?}"),
+        }
+    }
 }
 
 /// The rules of [`check_conformance`] for a service that answers nobody
@@ -2484,6 +2731,188 @@ mod tests {
                 (track, AudioQuality::High)
             ]
         );
+    }
+
+    /// A folder of a test's own under the system's temporary one, gone
+    /// when the test is.
+    struct Folder(PathBuf);
+
+    impl Folder {
+        fn new(name: &str) -> Self {
+            let path =
+                std::env::temp_dir().join(format!("azmusic-fake-{}-{name}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&path);
+            std::fs::create_dir_all(path.join("files")).expect("a folder to save into");
+            Self(path)
+        }
+
+        fn target(&self) -> SaveTarget {
+            SaveTarget::new(self.0.join("files"), "abc").expect("a plain target")
+        }
+
+        /// The names of what is in the folder saves go into.
+        fn names(&self) -> Vec<String> {
+            let mut names: Vec<String> = std::fs::read_dir(self.0.join("files"))
+                .expect("lists")
+                .map(|entry| {
+                    entry
+                        .expect("entry")
+                        .file_name()
+                        .into_string()
+                        .expect("text")
+                })
+                .collect();
+            names.sort();
+            names
+        }
+    }
+
+    impl Drop for Folder {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_track_is_saved_as_audio_and_a_cover_where_it_was_told() {
+        let folder = Folder::new("saves");
+        let provider = FakeProvider::new();
+        let track = provider.tracks()[0].clone();
+        let target = folder.target();
+        let high = ResolveOptions {
+            quality: AudioQuality::High,
+            ..ResolveOptions::default()
+        };
+        let saved = provider.save(&track, &target, &high).await.expect("saves");
+        assert_eq!(Some(saved.audio.clone()), target.audio("wav"));
+        assert_eq!(saved.cover, target.cover("png"));
+        assert!(target.holds(&saved.audio));
+        let audio = std::fs::read(&saved.audio).expect("the audio is there");
+        assert_eq!(&audio[..4], b"RIFF");
+        assert_eq!(&audio[8..12], b"WAVE");
+        assert_eq!(audio.len(), 44 + 2000);
+        let cover = std::fs::read(saved.cover.expect("a cover")).expect("the cover is there");
+        assert_eq!(&cover[1..4], b"PNG");
+        assert_eq!(folder.names(), ["abc.cover.png", "abc.wav"]);
+        // What was asked is kept apart from the streams asked for.
+        assert_eq!(
+            provider.saves_asked(),
+            [(track.id.clone(), AudioQuality::High)]
+        );
+        assert!(provider.asked().is_empty());
+
+        // A track of somebody else's is not the fake service's to save.
+        let mut foreign = track;
+        foreign.id = "someone-else:t1".parse().unwrap();
+        assert!(matches!(
+            provider.save(&foreign, &target, &high).await,
+            Err(ProviderError::NotFound(_))
+        ));
+    }
+
+    #[tokio::test]
+    async fn a_save_copies_the_file_every_track_plays_when_there_is_one() {
+        let folder = Folder::new("copies");
+        let played = folder.0.join("Played.FLAC");
+        std::fs::write(&played, b"not really flac").unwrap();
+        for url in [
+            played.display().to_string(),
+            format!("file://{}", played.display()),
+        ] {
+            let provider = FakeProvider::new().with_stream_url(url);
+            let track = provider.tracks()[0].clone();
+            let target = folder.target();
+            let saved = provider
+                .save(&track, &target, &ResolveOptions::default())
+                .await
+                .expect("saves");
+            assert_eq!(Some(saved.audio.clone()), target.audio("flac"));
+            assert_eq!(std::fs::read(saved.audio).unwrap(), b"not really flac");
+        }
+        // An address elsewhere, or a file that is not there, is not
+        // fetched: the silence is saved.
+        for url in ["https://music.example/a.flac", "/nowhere/at/all.flac"] {
+            let provider = FakeProvider::new().with_stream_url(url);
+            let track = provider.tracks()[0].clone();
+            let saved = provider
+                .save(&track, &folder.target(), &ResolveOptions::default())
+                .await
+                .expect("saves");
+            assert_eq!(Some(saved.audio), folder.target().audio("wav"));
+        }
+    }
+
+    #[tokio::test]
+    async fn saving_can_be_made_to_go_wrong_and_to_wait() {
+        let folder = Folder::new("wrong");
+        let provider = FakeProvider::new();
+        let (first, second) = (provider.tracks()[0].clone(), provider.tracks()[1].clone());
+        let target = folder.target();
+        let options = ResolveOptions::default();
+
+        provider.set_saves(FakeSave::Fails("no connection".into()));
+        let failed = provider.save(&first, &target, &options).await;
+        assert!(matches!(failed, Err(ProviderError::Other(why)) if why == "no connection"));
+        assert!(folder.names().is_empty());
+
+        // One track can go another way than the rest.
+        provider.set_save_of(&second.id, FakeSave::Outside);
+        let outside = provider.save(&second, &target, &options).await.unwrap();
+        assert!(!target.holds(&outside.audio));
+        assert!(outside.audio.is_file());
+
+        provider.set_save_of(&second.id, FakeSave::Link);
+        let link = provider.save(&second, &target, &options).await.unwrap();
+        assert!(target.holds(&link.audio), "the name is right");
+        assert!(link.audio.symlink_metadata().unwrap().is_symlink());
+        std::fs::remove_file(&link.audio).unwrap();
+
+        provider.set_save_of(&second.id, FakeSave::Empty);
+        let empty = provider.save(&second, &target, &options).await.unwrap();
+        assert_eq!(empty.audio.metadata().unwrap().len(), 0);
+        std::fs::remove_file(&empty.audio).unwrap();
+
+        // A save that waits has something in hand, and leaves nothing
+        // when it is given up.
+        provider.set_saves(FakeSave::Waits);
+        {
+            let waiting = provider.save(&first, &target, &options);
+            tokio::pin!(waiting);
+            assert!(poll_once(waiting.as_mut()).await.is_none(), "it waits");
+            assert_eq!(folder.names(), ["abc.part"]);
+        }
+        assert!(folder.names().is_empty());
+        // Let go, it saves.
+        provider.let_a_save_go();
+        let saved = provider.save(&first, &target, &options).await.unwrap();
+        assert!(saved.audio.is_file());
+        assert_eq!(folder.names(), ["abc.cover.png", "abc.wav"]);
+    }
+
+    /// Polls a future once and gives what it answered, if it did.
+    async fn poll_once<F: std::future::Future>(future: std::pin::Pin<&mut F>) -> Option<F::Output> {
+        let mut future = Some(future);
+        std::future::poll_fn(move |context| {
+            let polled = future.take().expect("polled once").poll(context);
+            std::task::Poll::Ready(match polled {
+                std::task::Poll::Ready(output) => Some(output),
+                std::task::Poll::Pending => None,
+            })
+        })
+        .await
+    }
+
+    #[tokio::test]
+    async fn the_fake_provider_has_a_notice_about_saving_only_when_given_one() {
+        assert_eq!(FakeProvider::new().save_notice(), None);
+        let provider = FakeProvider::new().with_save_notice("Saving asks as your account.");
+        assert_eq!(
+            provider.save_notice().as_deref(),
+            Some("Saving asks as your account.")
+        );
+        // Having something to say changes nothing else about it.
+        let known = provider.tracks()[0].id.clone();
+        check_conformance(&provider, &known).await;
     }
 
     #[tokio::test]
