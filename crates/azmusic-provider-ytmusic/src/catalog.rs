@@ -554,25 +554,12 @@ impl CatalogSource for Catalog {
                 ProviderError::AuthRequired
             });
         }
-        let page = match section {
-            LibrarySection::Playlists => "FEmusic_liked_playlists",
-            LibrarySection::Tracks => "FEmusic_liked_videos",
-            LibrarySection::Albums => "FEmusic_liked_albums",
-            LibrarySection::Artists => "FEmusic_library_corpus_artists",
-            LibrarySection::History => "FEmusic_history",
-            // The shows the listener saved. The page also lists the
-            // service's own lists of episodes, which are playlists.
-            LibrarySection::Podcasts => "FEmusic_library_non_music_audio_list",
-            // The songs the listener uploaded. Their albums and artists
-            // have pages of their own that azmusic does not read.
-            LibrarySection::Uploads => "FEmusic_library_privately_owned_tracks",
-            LibrarySection::Liked => {
-                // The liked songs are a playlist with an id of its own.
-                let id = PlaylistId::new(provider.clone(), "LM")
-                    .map_err(|_| ProviderError::Other("the liked songs have no id".into()))?;
-                let (_, tracks) = self.playlist(&id).await?;
-                return Ok(liked_tracks(tracks));
-            }
+        let Some(page) = library_page(section) else {
+            // The liked songs are a playlist with an id of its own.
+            let id = PlaylistId::new(provider.clone(), "LM")
+                .map_err(|_| ProviderError::Other("the liked songs have no id".into()))?;
+            let (_, tracks) = self.playlist(&id).await?;
+            return Ok(liked_tracks(tracks));
         };
         let shelves = self
             .listing(provider, page, "library", LIBRARY_PARTS)
@@ -737,6 +724,25 @@ impl CatalogSource for Catalog {
     }
 }
 
+/// The page a part of the library is asked for as. `None` for the liked
+/// songs, which are a playlist and not a page of lists.
+fn library_page(section: LibrarySection) -> Option<&'static str> {
+    Some(match section {
+        LibrarySection::Playlists => "FEmusic_liked_playlists",
+        LibrarySection::Tracks => "FEmusic_liked_videos",
+        LibrarySection::Albums => "FEmusic_liked_albums",
+        LibrarySection::Artists => "FEmusic_library_corpus_artists",
+        LibrarySection::History => "FEmusic_history",
+        // The shows the listener saved. The page also lists the
+        // service's own lists of episodes, which are playlists.
+        LibrarySection::Podcasts => "FEmusic_library_non_music_audio_list",
+        // The songs the listener uploaded. Their albums and artists
+        // have pages of their own that azmusic does not read.
+        LibrarySection::Uploads => "FEmusic_library_privately_owned_tracks",
+        LibrarySection::Liked => return None,
+    })
+}
+
 /// Whether the service says a playlist edit was made.
 fn edit_outcome(reply: &str) -> Result<()> {
     let reply: Value = serde_json::from_str(reply).map_err(|_| {
@@ -865,11 +871,7 @@ pub(crate) fn track_from_item(provider: &ProviderId, item: &Value) -> Option<Tra
     let album = album.or_else(|| read_byline(provider, &runs(columns.get(2)?)).1);
     // On an album's or a playlist's page the length has a column of its
     // own instead of a place in the line under the title.
-    let duration = duration.or_else(|| {
-        item.pointer("/fixedColumns/0/musicResponsiveListItemFixedColumnRenderer/text/runs/0/text")
-            .and_then(Value::as_str)
-            .and_then(parse_clock)
-    });
+    let duration = duration.or_else(|| fixed_column(item).and_then(parse_clock));
 
     Some(Track {
         id,
@@ -881,6 +883,13 @@ pub(crate) fn track_from_item(provider: &ProviderId, item: &Value) -> Option<Tra
         explicit: is_explicit(item),
         like: like_status(item),
     })
+}
+
+/// What a row's column of its own says, which on an album's or a
+/// playlist's page is the length.
+pub(crate) fn fixed_column(item: &Value) -> Option<&str> {
+    item.pointer("/fixedColumns/0/musicResponsiveListItemFixedColumnRenderer/text/runs/0/text")
+        .and_then(Value::as_str)
 }
 
 /// The liked songs as library items. Being on that list is what makes a
@@ -898,7 +907,7 @@ fn liked_tracks(tracks: Vec<Track>) -> Vec<Item> {
 }
 
 /// The signed-in user's rating of a row, which the row's menu carries.
-fn like_status(item: &Value) -> LikeStatus {
+pub(crate) fn like_status(item: &Value) -> LikeStatus {
     let status = item
         .pointer("/menu/menuRenderer/topLevelButtons")
         .and_then(Value::as_array)
@@ -1026,6 +1035,17 @@ pub(crate) fn run_text(run: &Value) -> Option<&str> {
     run.get("text").and_then(Value::as_str)
 }
 
+/// Whether `url` is an address a picture may be fetched from. The
+/// interface loads whatever address it is handed, so one that names a
+/// file, something built into the program, or a page sent in the clear
+/// is not passed on: only `https://`.
+pub(crate) fn is_picture_address(url: &str) -> bool {
+    url.starts_with("https://")
+}
+
+/// One picture of a list of them. `None` when it has no address or one
+/// that is not [`is_picture_address`]; a row whose pictures are all
+/// refused has no picture.
 fn thumbnail(value: &Value) -> Option<Thumbnail> {
     let size = |key| {
         value
@@ -1033,8 +1053,9 @@ fn thumbnail(value: &Value) -> Option<Thumbnail> {
             .and_then(Value::as_u64)
             .and_then(|n| u32::try_from(n).ok())
     };
+    let url = value.get("url")?.as_str()?;
     Some(Thumbnail {
-        url: value.get("url")?.as_str()?.to_owned(),
+        url: is_picture_address(url).then(|| url.to_owned())?,
         width: size("width"),
         height: size("height"),
     })
@@ -1108,7 +1129,19 @@ fn is_joiner(text: &str) -> bool {
     matches!(text.trim(), "" | "&" | ",")
 }
 
-/// Reads a length written as a clock: `3:07` or `1:02:03`.
+/// The longest a song or an episode is taken to be: a thousand hours.
+/// A reply can name any figure, and a length near the largest a number
+/// holds overflows wherever it is next added to.
+pub(crate) const LONGEST: Duration = Duration::from_secs(1000 * 60 * 60);
+
+/// `seconds` as a length, unless it is longer than [`LONGEST`].
+pub(crate) fn length_of(seconds: u64) -> Option<Duration> {
+    let length = Duration::from_secs(seconds);
+    (length <= LONGEST).then_some(length)
+}
+
+/// Reads a length written as a clock: `3:07` or `1:02:03`. `None` for
+/// one over [`LONGEST`].
 pub(crate) fn parse_clock(text: &str) -> Option<Duration> {
     let mut seconds: u64 = 0;
     let mut parts = 0;
@@ -1122,9 +1155,10 @@ pub(crate) fn parse_clock(text: &str) -> Option<Duration> {
         seconds = seconds.checked_mul(60)?.checked_add(value)?;
         parts += 1;
     }
-    (2..=3)
-        .contains(&parts)
-        .then(|| Duration::from_secs(seconds))
+    if !(2..=3).contains(&parts) {
+        return None;
+    }
+    length_of(seconds)
 }
 
 /// Sorts a `ytmapi-rs` error into the kinds the interface reacts to.
@@ -1392,6 +1426,93 @@ mod tests {
         assert_eq!(parse_clock("0:45"), Some(Duration::from_secs(45)));
         assert_eq!(parse_clock("1:02:03"), Some(Duration::from_secs(3723)));
         assert_eq!(parse_clock(" 10:00 "), Some(Duration::from_secs(600)));
+    }
+
+    #[test]
+    fn a_clock_over_a_thousand_hours_is_not_a_length() {
+        assert_eq!(parse_clock("1000:00:00"), Some(LONGEST));
+        for bad in [
+            "1000:00:01",
+            "60001:00",
+            "18446744073709551615:00",
+            "5124095576030431:00:15",
+            "18446744073709551615:59:59",
+        ] {
+            assert_eq!(parse_clock(bad), None, "{bad:?} was accepted");
+        }
+    }
+
+    #[test]
+    fn only_a_picture_sent_over_https_is_passed_on() {
+        let pictures = json!([
+            { "url": "file:///home/someone/.ssh/id_ed25519", "width": 60, "height": 60 },
+            { "url": "qrc:/qt/qml/Main.qml" },
+            { "url": "http://i.ytimg.example/vi/aaaaaaaaaaa/default.jpg" },
+            { "url": "HTTPS://i.ytimg.example/shouting.jpg" },
+            { "url": " https://i.ytimg.example/led-by-a-space.jpg" },
+            { "url": "//i.ytimg.example/no-scheme.jpg" },
+            { "url": "javascript:alert(1)" },
+            { "url": "data:image/png;base64,AAAA" },
+            { "url": 7 },
+            { "width": 120 },
+            { "url": "https://i.ytimg.example/vi/aaaaaaaaaaa/hqdefault.jpg", "width": 400, "height": 225 },
+        ]);
+        let kept = artwork(Some(&pictures));
+        assert_eq!(
+            kept.0,
+            [Thumbnail {
+                url: "https://i.ytimg.example/vi/aaaaaaaaaaa/hqdefault.jpg".into(),
+                width: Some(400),
+                height: Some(225),
+            }]
+        );
+
+        // A row whose pictures are all refused is still a row, with none.
+        let mut refused = row("Low Tide", "abcdefghijk", json!([{ "text": "Someone" }]));
+        refused["musicResponsiveListItemRenderer"]["thumbnail"] = json!({
+        "musicThumbnailRenderer": { "thumbnail": { "thumbnails": [
+            { "url": "file:///etc/passwd" },
+            { "url": "http://i.ytimg.example/a.jpg" },
+        ]}}});
+        let tracks = parse_song_search(&provider(), &reply_with(json!([refused]))).unwrap();
+        assert_eq!(tracks.len(), 1);
+        assert_eq!(tracks[0].artwork, Artwork::default());
+        // And a queue's rows, whose pictures sit elsewhere, are held to it.
+        let mut queued = queue_row("Plain", "aaaaaaaaaaa");
+        queued["thumbnail"] = json!({ "thumbnails": [
+            { "url": "http://i.ytimg.example/a.jpg" },
+            { "url": "https://i.ytimg.example/b.jpg" },
+        ]});
+        let reply = queue_with(json!([{ "playlistPanelVideoRenderer": queued }]));
+        let tracks = parse_watch_queue(&provider(), &reply).unwrap();
+        let addresses: Vec<_> = tracks[0].artwork.0.iter().map(|p| p.url.as_str()).collect();
+        assert_eq!(addresses, ["https://i.ytimg.example/b.jpg"]);
+    }
+
+    /// No reply for the uploads could be recorded, so what is held to is
+    /// what azmusic asks: the page the web app opens for uploaded songs,
+    /// and no other part's.
+    #[test]
+    fn the_uploads_are_asked_for_as_a_page_of_their_own() {
+        assert_eq!(
+            library_page(LibrarySection::Uploads),
+            Some("FEmusic_library_privately_owned_tracks")
+        );
+        let others = [
+            LibrarySection::Playlists,
+            LibrarySection::Tracks,
+            LibrarySection::Albums,
+            LibrarySection::Artists,
+            LibrarySection::History,
+            LibrarySection::Podcasts,
+        ];
+        for other in others {
+            let page = library_page(other);
+            assert!(page.is_some(), "{other:?}");
+            assert_ne!(page, library_page(LibrarySection::Uploads), "{other:?}");
+        }
+        // The liked songs are a playlist, not a page of lists.
+        assert_eq!(library_page(LibrarySection::Liked), None);
     }
 
     #[test]

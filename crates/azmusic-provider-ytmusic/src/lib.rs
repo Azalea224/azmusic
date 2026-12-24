@@ -1922,7 +1922,7 @@ mod tests {
     async fn comments_are_asked_for_with_the_songs_own_token_and_then_with_the_one_given() {
         let catalog = Arc::new(StubCatalog::default());
         let provider = YtMusicProvider::with_catalog(Arc::new(StubResolver), catalog.clone());
-        let song: TrackId = "ytmusic:pzH_HcUfuiI".parse().unwrap();
+        let song: TrackId = "ytmusic:madeupSng01".parse().unwrap();
 
         let first = provider.comments(&song, None).await.unwrap();
         assert_eq!(first.comments.len(), 2);
@@ -1932,7 +1932,7 @@ mod tests {
         assert_eq!(
             catalog.state().tokens,
             [
-                "Eg0SC3B6SF9IY1VmdWlJGAYyJyIRIgtwekhfSGNVZnVpSTAAeAIwAEIQY29tbWVudHMtc2VjdGlvbg==",
+                "Eg0SC21hZGV1cFNuZzAxGAYyJyIRIgttYWRldXBTbmcwMTAAeAIwAEIQY29tbWVudHMtc2VjdGlvbg==",
                 "next"
             ]
         );
@@ -2105,13 +2105,13 @@ mod tests {
                 "album ytmusic:MPREb_bSAQXEE4uF4",
             ),
             (
-                "https://music.youtube.com/browse/MPSPPLdgCQwmpVIWA",
-                "podcast ytmusic:MPSPPLdgCQwmpVIWA",
+                "https://music.youtube.com/browse/MPSPPLmadeupShow1",
+                "podcast ytmusic:MPSPPLmadeupShow1",
             ),
             // An episode's page plays the episode.
             (
-                "https://music.youtube.com/browse/MPEDEigqiaQlGDs",
-                "track ytmusic:EigqiaQlGDs",
+                "https://music.youtube.com/browse/MPEDmadeupEp001",
+                "track ytmusic:madeupEp001",
             ),
             ("https://music.youtube.com/browse/MPSP", "nothing"),
             ("https://music.youtube.com/browse/MPED--exec=rm", "nothing"),
