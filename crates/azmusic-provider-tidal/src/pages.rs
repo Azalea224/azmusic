@@ -31,14 +31,14 @@ const MOST_PAGES: usize = 50;
 const MOST_ADDED: usize = 50;
 
 /// Why playback is off, in the words the user sees.
-const PLAYBACK_OFF: &str = "Tidal lets other applications play its music only through Tidal's \
+pub(crate) const PLAYBACK_OFF: &str = "Tidal lets other applications play its music only through Tidal's \
      own player, which azmusic is not. Tidal's catalogue and your collection can be looked \
      through here; to listen, open the track in Tidal";
 
 /// A track's and an album's relationships, as a track row needs them.
 const TRACK_PARTS: &str = "artists,albums.coverArt";
 
-fn not_found(what: &str) -> ProviderError {
+pub(crate) fn not_found(what: &str) -> ProviderError {
     ProviderError::NotFound(format!("Tidal has no such {what}"))
 }
 
@@ -656,20 +656,14 @@ impl TidalProvider {
         Ok(tracks)
     }
 
-    /// A stream for a track, if this application may ask and Tidal gives
-    /// the whole track without copy protection. See the crate's own
-    /// words on playing.
+    /// A stream for a track, if Tidal gives this application the whole
+    /// track without copy protection. See the crate's own words on
+    /// playing.
     pub(crate) async fn stream(
         &self,
         track: &TrackId,
         options: &ResolveOptions,
     ) -> Result<StreamDescriptor> {
-        if !self.is_mine(track.provider(), track.raw()) {
-            return Err(not_found("track"));
-        }
-        if !self.playback {
-            return Err(ProviderError::Unplayable(PLAYBACK_OFF.to_owned()));
-        }
         // What may come, the best first; Tidal gives what the account
         // may hear of it.
         let formats: &[&str] = match options.quality {

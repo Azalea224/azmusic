@@ -15,18 +15,30 @@ use azmusic_provider::testkit::{check_account, check_conformance, check_requirem
 use azmusic_provider::{
     AudioQuality, AuthState, Capability, Credentials, LibrarySection, LinkTarget, MemorySecrets,
     Playback, Provider, ProviderError, RequirementState, ResolveOptions, SecretStore,
+    SessionCommand, SessionEvent,
 };
 
 use super::*;
+use crate::hifi::tests::stand as window;
 use stand::{CLIENT_ID, CLIENT_SECRET, CODE, Manifest, Stand, browse};
 
 /// A provider for the stand-in's application, with nowhere but memory to
-/// keep a sign-in.
+/// keep a sign-in. The browser comes back to any port, since several
+/// tests sign in at once.
 fn provider(stand: &Stand) -> (TidalProvider, Arc<MemorySecrets>) {
     let secrets = Arc::new(MemorySecrets::new());
     let provider = TidalProvider::new(Some(CLIENT_ID.to_owned()), secrets.clone())
+        .with_redirect(Redirect::parse("http://127.0.0.1/callback").unwrap())
         .with_endpoints(stand.endpoints());
     (provider, secrets)
+}
+
+/// The same with a stand-in for TIDAL Hi-Fi to play in.
+fn player(stand: &Stand, window: &window::Stand) -> TidalProvider {
+    let mut provider = provider(stand).0;
+    let hifi = Hifi::new(&window.address(), PlayerPlaces::default());
+    provider.plays = Plays::InHifi(hifi.with_second(window.second));
+    provider
 }
 
 fn track_id(raw: &str) -> TrackId {
@@ -222,6 +234,48 @@ async fn signing_in_goes_through_the_browser_and_is_kept() {
     next.sign_out().await.unwrap();
     assert_eq!(secrets.load(PROVIDER_ID).await.unwrap(), None);
     assert_eq!(next.auth_state().await, AuthState::SignedOut);
+}
+
+#[tokio::test]
+async fn another_application_has_a_sign_in_of_its_own() {
+    let stand = Stand::start().await;
+    let secrets = Arc::new(MemorySecrets::new());
+    // Built with no application, and given one by the user.
+    let provider = TidalProvider::new(None, secrets.clone()).with_endpoints(stand.endpoints());
+    assert!(!provider.set_client_id(Some("  ".to_owned())).await);
+    assert!(provider.sign_in_link().await.is_err());
+    assert!(provider.set_client_id(Some(CLIENT_ID.to_owned())).await);
+    assert!(!provider.set_client_id(Some(CLIENT_ID.to_owned())).await);
+    assert!(provider.requirements().await.is_empty());
+    sign_in(&provider, &stand).await;
+    assert!(matches!(
+        provider.auth_state().await,
+        AuthState::SignedIn(_)
+    ));
+
+    // Nobody is signed in to the next one, a sign-in begun for the one
+    // before is given up, and Tidal is not asked to renew anything.
+    let link = provider.sign_in_link().await.unwrap();
+    let back = parameter(&link.url, "redirect_uri").unwrap();
+    let before = stand.world().asked.len();
+    assert!(provider.set_client_id(Some("another".to_owned())).await);
+    assert!(closed(&back).await);
+    assert!(provider.sign_in(Credentials::Link).await.is_err());
+    assert_eq!(provider.auth_state().await, AuthState::SignedOut);
+    assert_eq!(stand.world().asked.len(), before);
+
+    // Going back to the first finds its sign-in again.
+    assert!(provider.set_client_id(Some(CLIENT_ID.to_owned())).await);
+    assert!(matches!(
+        provider.auth_state().await,
+        AuthState::SignedIn(_)
+    ));
+
+    // Taking the user's away goes back to the one that was built in.
+    let built = TidalProvider::new(Some(CLIENT_ID.to_owned()), secrets);
+    assert!(built.set_client_id(Some("another".to_owned())).await);
+    assert!(built.set_client_id(None).await);
+    assert_eq!(built.client_id().unwrap(), CLIENT_ID);
 }
 
 #[tokio::test]
@@ -1092,23 +1146,90 @@ async fn with_the_secret_the_catalogue_opens_to_nobody_in_particular() {
     assert!(!said.contains("not-the-secret"));
 }
 
+/// How fast the music goes in the stand-in for TIDAL Hi-Fi.
+const SECOND: Duration = Duration::from_millis(100);
+
 #[tokio::test]
-async fn conforms_to_the_provider_rules() {
-    // The suite takes the catalogue and playback to be open to everyone,
-    // so it is run as an application with its secret that Tidal lets
-    // play: the most this provider can be.
+async fn playing_is_left_to_tidal_hi_fi() {
     let stand = Stand::start().await;
-    let (provider, _) = provider(&stand);
-    let provider = provider
-        .with_client_secret(Some(CLIENT_SECRET.to_owned()))
-        .with_playback(true);
+    let window = window::Stand::start(SECOND, window::Nature::default()).await;
+    let provider = player(&stand, &window);
+    assert!(provider.capabilities().has(Capability::OwnPlayer));
+    let needed = provider.requirements().await;
+    check_requirements(&needed);
+    assert_eq!(needed.len(), 1);
+    assert_eq!(needed[0].name, "TIDAL Hi-Fi");
+    assert_eq!(needed[0].state, RequirementState::Ok);
+    // Signing in asks for nothing it does not need.
+    let link = provider.sign_in_link().await.unwrap();
+    let scopes = parameter(&link.url, "scope").unwrap();
+    assert!(!scopes.contains("playback"), "{scopes}");
+
+    let options = ResolveOptions::default();
+    let given = provider.playback(&track_id("101"), &options).await;
+    let Playback::Session(session) = given.unwrap() else {
+        panic!("a stream, which nobody asked for");
+    };
+    session.command(SessionCommand::Play).await.unwrap();
+    while !matches!(session.next_event().await, SessionEvent::Playing) {}
+    let (id, _) = window.world().playing().expect("it plays there");
+    assert_eq!(id, "101");
+    assert!(stand.world().asked.is_empty(), "Tidal itself is not asked");
+
+    // Only a number is a track there, and nothing else is said to it.
+    let requests = window.world().requests;
+    for other in ["tidal:abc", "tidal:1/../../stop", "elsewhere:101"] {
+        let refused = provider.playback(&other.parse().unwrap(), &options).await;
+        assert!(
+            matches!(refused, Err(ProviderError::NotFound(_))),
+            "{other}"
+        );
+    }
+    session.command(SessionCommand::Stop).await.unwrap();
+    assert!(window.world().requests < requests + 10);
+    assert_eq!(window.world().playing(), None);
+}
+
+#[tokio::test]
+async fn without_an_application_id_the_player_is_named_as_well() {
+    let window = window::Stand::start(SECOND, window::Nature::default()).await;
+    let address = window.address();
+    let provider = TidalProvider::new(None, Arc::new(MemorySecrets::new()))
+        .with_player(&address, PlayerPlaces::default());
+    let needed = provider.requirements().await;
+    check_requirements(&needed);
+    let names: Vec<_> = needed.iter().map(|one| one.name.as_str()).collect();
+    assert_eq!(names, ["Tidal application id", "TIDAL Hi-Fi"]);
+    window.close();
+    window.wait(1.0).await;
+    let needed = provider.requirements().await;
+    assert_eq!(needed[1].state, RequirementState::Missing);
+}
+
+/// The suite takes the catalogue and playback to be open to everyone, so
+/// it is run as an application with its secret: the most this provider
+/// can be. Then with someone signed in.
+async fn conforms(provider: TidalProvider, stand: &Stand) {
+    let provider = provider.with_client_secret(Some(CLIENT_SECRET.to_owned()));
     let known = track_id("101");
     check_conformance(&provider, &known).await;
 
-    // And then with someone signed in.
-    let (back, state) = begin(&provider, &stand).await;
+    let (back, state) = begin(&provider, stand).await;
     browse(&format!("{back}?code={CODE}&state={state}"))
         .await
         .unwrap();
     check_account(&provider, Credentials::Link, &known).await;
+}
+
+#[tokio::test]
+async fn conforms_to_the_provider_rules() {
+    let stand = Stand::start().await;
+    let window = window::Stand::start(SECOND, window::Nature::default()).await;
+    conforms(player(&stand, &window), &stand).await;
+}
+
+#[tokio::test]
+async fn conforms_to_them_with_streams_as_well() {
+    let stand = Stand::start().await;
+    conforms(provider(&stand).0.with_playback(true), &stand).await;
 }

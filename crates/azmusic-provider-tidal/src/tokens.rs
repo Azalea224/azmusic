@@ -133,6 +133,8 @@ pub(crate) struct Kept {
     pub(crate) name: String,
     /// The country the account is in, which catalogue requests name.
     pub(crate) country: Option<String>,
+    /// The application the sign-in was given to. No other can use it.
+    pub(crate) client_id: String,
 }
 
 impl std::fmt::Debug for Kept {

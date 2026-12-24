@@ -1,6 +1,6 @@
 [package]
 name = "azmusic-provider-tidal"
-description = "The built-in Tidal provider: sign-in, catalogue and library through Tidal's developer platform"
+description = "The built-in Tidal provider: catalogue and library through Tidal's developer platform, songs through TIDAL Hi-Fi"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -21,7 +21,7 @@ openssl.workspace = true
 reqwest.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "sync", "time"] }
+tokio = { workspace = true, features = ["io-util", "macros", "net", "process", "rt", "sync", "time"] }
 tracing.workspace = true
 url.workspace = true
 

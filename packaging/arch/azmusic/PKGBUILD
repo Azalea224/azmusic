@@ -30,6 +30,7 @@ makedepends=('cargo' 'rust-wasm')
 optdepends=(
   'deno: the JavaScript runtime yt-dlp needs for YouTube'
   'qt6-wayland: run natively on Wayland'
+  'tidal-hifi: plays songs from Tidal (9.0 or newer)'
 )
 source=("$pkgname-$_pkgver.tar.gz::$url/archive/refs/tags/v$_pkgver.tar.gz")
 # Replaced with the real checksum at each release.

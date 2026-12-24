@@ -29,14 +29,17 @@ const MOST_REQUEST: usize = 16 * 1024;
 const REQUEST_TIME: Duration = Duration::from_secs(5);
 /// The longest authorization code taken.
 const LONGEST_CODE: usize = 4096;
+/// The port the browser comes back to unless another is named. It is one
+/// no known service has, below those the system hands out by itself.
+const PORT: u16 = 28417;
 
 /// Where Tidal sends the browser back to: an address on this computer.
 ///
 /// It has to be one the application is registered with on Tidal's
-/// developer dashboard. Tidal says it implements OAuth 2.1, under which a
-/// loopback address is matched without its port, so the default leaves
-/// the port to the system; should Tidal match the port too, give the one
-/// that was registered.
+/// developer dashboard, letter by letter. OAuth 2.1, which Tidal says it
+/// implements, matches such an address without its port; whether Tidal
+/// does is not known, and other programs registered with it name a port
+/// and keep to it. So the default has a port of its own.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Redirect {
     localhost: bool,
@@ -45,11 +48,11 @@ pub struct Redirect {
 }
 
 impl Default for Redirect {
-    /// `http://127.0.0.1:<any free port>/callback`.
+    /// `http://127.0.0.1:28417/callback`.
     fn default() -> Self {
         Self {
             localhost: false,
-            port: 0,
+            port: PORT,
             path: "/callback".to_owned(),
         }
     }
@@ -82,6 +85,20 @@ impl Redirect {
             port: url.port().unwrap_or(0),
             path: url.path().to_owned(),
         })
+    }
+
+    /// The address as it is to be registered with Tidal. Without a port
+    /// of its own any port will do, and none is named.
+    pub(crate) fn address(&self) -> String {
+        let name = if self.localhost {
+            "localhost"
+        } else {
+            "127.0.0.1"
+        };
+        match self.port {
+            0 => format!("http://{name}{}", self.path),
+            port => format!("http://{name}:{port}{}", self.path),
+        }
     }
 
     /// The address as Tidal is told it, with the port that was bound.
@@ -386,7 +403,11 @@ mod tests {
         let any = Redirect::parse("http://localhost/callback").unwrap();
         assert_eq!(any.port, 0);
         assert_eq!(any.uri(5000), "http://localhost:5000/callback");
-        assert_eq!(Redirect::default().uri(9), "http://127.0.0.1:9/callback");
+        assert_eq!(any.address(), "http://localhost/callback");
+        // What the user is told to register is what Tidal is told.
+        let usual = Redirect::default();
+        assert_eq!(usual.address(), "http://127.0.0.1:28417/callback");
+        assert_eq!(usual.uri(usual.port), usual.address());
         for refused in [
             "https://127.0.0.1/callback",
             "http://192.168.1.2:80/callback",
