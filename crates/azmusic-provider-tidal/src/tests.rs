@@ -27,9 +27,11 @@ use stand::{CLIENT_ID, CLIENT_SECRET, CODE, Manifest, Stand, browse};
 /// tests sign in at once.
 fn provider(stand: &Stand) -> (TidalProvider, Arc<MemorySecrets>) {
     let secrets = Arc::new(MemorySecrets::new());
-    let provider = TidalProvider::new(Some(CLIENT_ID.to_owned()), secrets.clone())
+    let mut provider = TidalProvider::new(Some(CLIENT_ID.to_owned()), secrets.clone())
         .with_redirect(Redirect::parse("http://127.0.0.1/callback").unwrap())
         .with_endpoints(stand.endpoints());
+    // Never the developer's.
+    provider.saves = Streamrip::only("/nowhere".as_ref(), "/nowhere".as_ref(), Duration::ZERO);
     (provider, secrets)
 }
 
