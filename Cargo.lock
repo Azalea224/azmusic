@@ -199,6 +199,7 @@ dependencies = [
  "azmusic-provider",
  "ksni",
  "mpris-server",
+ "openssl",
  "reqwest",
  "semver",
  "serde",

@@ -33,7 +33,15 @@
 //! `SHA256SUMS` file. Both come from the same release as the AppImage, so
 //! they catch a download that was cut short or damaged, and nothing else.
 //! Someone able to publish a release could publish matching checksums.
-//! What is trusted is HTTPS to GitHub and the project's account there.
+//!
+//! So a release is signed as well (decision record 10): `SHA256SUMS.sig`
+//! is a signature of `SHA256SUMS` by a key whose public half is built into
+//! azmusic ([`signature`]). A build with a key in it installs nothing the
+//! key has not signed, and only an AppImage named for the very version the
+//! release claims, so that an old signed release cannot be offered again
+//! under a newer number. **A build with no key in it** (every build until
+//! the project's owner has made the key) asks for no signature and trusts
+//! HTTPS to GitHub and the project's account there.
 //!
 //! Which versions are offered: the newest release that is not marked as a
 //! pre-release (GitHub's "latest"), when it is newer than this build by
@@ -59,6 +67,10 @@ use tokio::io::AsyncWriteExt;
 use tokio::runtime::Handle;
 use tokio::sync::broadcast::{self, error::RecvError};
 use url::Url;
+
+mod signature;
+
+use signature::Keys;
 
 /// Set to anything but `0` or nothing, azmusic does not update itself even
 /// when it is an AppImage. For packagers who ship the AppImage some other
@@ -141,6 +153,7 @@ pub fn spawn(runtime: &Handle, app: App) -> Updater {
             current,
             arch: std::env::consts::ARCH.to_owned(),
             start_delay: START_DELAY,
+            keys: Keys::built_in(),
         },
     )
 }
@@ -157,6 +170,8 @@ struct Setup {
     /// The processor, as release assets name it.
     arch: String,
     start_delay: Duration,
+    /// The keys a release has to be signed with, if any.
+    keys: Keys,
 }
 
 fn spawn_with(runtime: &Handle, app: App, setup: Setup) -> Updater {
@@ -190,6 +205,7 @@ fn spawn_with(runtime: &Handle, app: App, setup: Setup) -> Updater {
         current: setup.current,
         arch: setup.arch,
         appimage,
+        keys: setup.keys,
         found: None,
         restart,
     };
@@ -205,6 +221,7 @@ struct Task {
     current: Version,
     arch: String,
     appimage: PathBuf,
+    keys: Keys,
     /// The newer release the last look found.
     found: Option<Found>,
     restart: Arc<AtomicBool>,
@@ -255,7 +272,15 @@ impl Task {
             return;
         }
         self.report(UpdateState::Checking).await;
-        let state = match look(&self.client, &self.source, &self.current, &self.arch).await {
+        let looked = look(&self.client, &self.source, &self.current, &self.arch)
+            .await
+            .and_then(|found| match found {
+                // Said now, not when the user presses Update: a release
+                // this build will not install is not one to offer.
+                Some(found) => signed(found, &self.keys).map(Some),
+                None => Ok(None),
+            });
+        let state = match looked {
             Ok(Some(found)) => {
                 tracing::info!(version = %found.version, "a newer azmusic is out");
                 let state = UpdateState::Available {
@@ -313,6 +338,7 @@ impl Task {
             &self.source,
             &found,
             &self.appimage,
+            &self.keys,
             Some(&self.app),
         )
         .await;
@@ -368,6 +394,14 @@ enum Failure {
     Checksum,
     #[error("What was downloaded is not an AppImage. Nothing was changed.")]
     NotAnAppImage,
+    #[error(
+        "Version {0} is not signed, and this azmusic installs only signed releases. Nothing was changed."
+    )]
+    NoSignature(String),
+    #[error("The release's signature is not azmusic's. Nothing was changed.")]
+    Signature,
+    #[error("The release's AppImage is named for another version. Nothing was changed.")]
+    NotThisVersion,
     #[error("The new version could not be written beside the AppImage ({0}). Nothing was changed.")]
     File(io::ErrorKind),
 }
@@ -501,6 +535,11 @@ struct Found {
     /// The SHA-256 GitHub itself gives for the file, when it gives one.
     digest: Option<String>,
     checksums_url: String,
+    /// Where the signature of the checksums is, when the release has one.
+    signature_url: Option<String>,
+    /// Whether the AppImage is called exactly what this version's is.
+    /// Only a signed release is held to it: see [`signed`].
+    exact_name: bool,
 }
 
 /// The version a release's tag names: `v1.2.3` or `1.2.3`.
@@ -542,6 +581,12 @@ fn offer(release: &Release, current: &Version, arch: &str) -> Result<Option<Foun
         .iter()
         .find(|asset| asset.name == CHECKSUMS)
         .ok_or_else(|| Failure::NoChecksums(version.clone()))?;
+    let signature_url = release
+        .assets
+        .iter()
+        .find(|asset| asset.name == signature::SIGNATURE)
+        .map(|asset| asset.browser_download_url.clone());
+    let exact_name = appimage.name == format!("azmusic-{version}-{arch}.AppImage");
     // The address is shown to the user and opened in their browser, so
     // one that is not GitHub's is not passed on.
     let notes_url = match Url::parse(&release.html_url) {
@@ -562,7 +607,31 @@ fn offer(release: &Release, current: &Version, arch: &str) -> Result<Option<Foun
             .and_then(|digest| digest.strip_prefix("sha256:"))
             .map(str::to_ascii_lowercase),
         checksums_url: checksums.browser_download_url.clone(),
+        signature_url,
+        exact_name,
     }))
+}
+
+/// `found`, if this build may install it: with keys built in, only a
+/// release that carries a signature and whose AppImage is named for the
+/// version the release claims.
+///
+/// The name matters because the signature covers the list of checksums
+/// and nothing else. The list names `azmusic-<version>-<arch>.AppImage`,
+/// so a list signed for 1.0.0 can only ever vouch for a file of that
+/// name. Without this check an old, signed release could be published
+/// again under a newer tag and be taken as an update.
+fn signed(found: Found, keys: &Keys) -> Result<Found, Failure> {
+    if !keys.required() {
+        return Ok(found);
+    }
+    if found.signature_url.is_none() {
+        return Err(Failure::NoSignature(found.version));
+    }
+    if !found.exact_name {
+        return Err(Failure::NotThisVersion);
+    }
+    Ok(found)
 }
 
 /// The SHA-256 a `SHA256SUMS` file gives for the file called `name`, in
@@ -691,6 +760,7 @@ async fn download_and_replace(
     source: &Source,
     found: &Found,
     appimage: &Path,
+    keys: &Keys,
     listener: Option<&App>,
 ) -> Result<(), Failure> {
     if found.size < ELF_MAGIC.len() as u64 || found.size > MAX_APPIMAGE {
@@ -702,6 +772,24 @@ async fn download_and_replace(
         return Err(Failure::Status(response.status().as_u16()));
     }
     let checksums = read_all(response, MAX_ANSWER).await?;
+    if keys.required() {
+        // Before a byte of the AppImage is asked for: the list is only
+        // believed once the project's key says it is the project's.
+        if !found.exact_name {
+            return Err(Failure::NotThisVersion);
+        }
+        let Some(address) = found.signature_url.as_deref() else {
+            return Err(Failure::NoSignature(found.version.clone()));
+        };
+        let response = source.get(client, address).await?;
+        if !response.status().is_success() {
+            return Err(Failure::Status(response.status().as_u16()));
+        }
+        let signatures = read_all(response, signature::MAX_SIGNATURE).await?;
+        if !keys.verify(&checksums, &String::from_utf8_lossy(&signatures)) {
+            return Err(Failure::Signature);
+        }
+    }
     let expected = checksum_for(&String::from_utf8_lossy(&checksums), &found.name)
         .ok_or(Failure::NotInChecksums)?;
     if found
@@ -995,6 +1083,7 @@ mod tests {
     use tokio::io::AsyncReadExt;
     use tokio::net::TcpListener;
 
+    use super::signature::testing::TestKey;
     use super::*;
 
     /// A release as GitHub's API gives it, cut down to a few fields more
@@ -1056,6 +1145,21 @@ mod tests {
         RELEASE
             .replace("{base}", base)
             .replace("{size}", &size.to_string())
+    }
+
+    /// The same release with a signature among its files.
+    fn signed_release_json(base: &str, size: usize) -> String {
+        let signature = format!(
+            r#""assets": [
+            {{
+                "name": "SHA256SUMS.sig",
+                "size": 89,
+                "browser_download_url": "{base}/SHA256SUMS.sig"
+            }},"#
+        );
+        let json = release_json(base, size);
+        assert!(json.contains(r#""assets": ["#));
+        json.replacen(r#""assets": ["#, &signature, 1)
     }
 
     fn version(text: &str) -> Version {
@@ -1489,6 +1593,9 @@ mod tests {
         answers: Arc<Mutex<HashMap<String, Answer>>>,
         /// The paths asked for, in order.
         asked: Arc<Mutex<Vec<String>>>,
+        /// The keys the azmusic that asks has built in: none, unless
+        /// [`Stand::trusting`] gave it one.
+        keys: Keys,
     }
 
     impl Stand {
@@ -1543,7 +1650,25 @@ mod tests {
                 base: format!("http://127.0.0.1:{port}"),
                 answers,
                 asked,
+                keys: Keys::from_base64(&[]),
             }
+        }
+
+        /// The same stand, asked by an azmusic with `key` built in.
+        fn trusting(mut self, key: &TestKey) -> Self {
+            self.keys = key.keys();
+            self
+        }
+
+        /// Publishes version 0.2.0 as [`Stand::publish`] does, with
+        /// `signatures` as its `SHA256SUMS.sig`.
+        fn publish_signed(&self, appimage: &[u8], checksums: &str, signatures: &str) {
+            self.publish(appimage, checksums);
+            self.answer(
+                "/latest",
+                Answer::ok(signed_release_json(&self.base, appimage.len())),
+            );
+            self.answer("/SHA256SUMS.sig", Answer::ok(signatures));
         }
 
         fn answer(&self, path: &str, answer: Answer) {
@@ -1585,10 +1710,15 @@ mod tests {
                 .expect("newer")
         }
 
+        /// What an azmusic with this stand's keys makes of that look.
+        async fn offered(&self) -> Result<Found, Failure> {
+            signed(self.found().await, &self.keys)
+        }
+
         async fn install(&self, found: &Found, appimage: &Path) -> Result<(), Failure> {
             let source = self.source();
             let client = source.client().expect("a client");
-            download_and_replace(&client, &source, found, appimage, None).await
+            download_and_replace(&client, &source, found, appimage, &self.keys, None).await
         }
     }
 
@@ -1776,9 +1906,16 @@ mod tests {
         let scratch = Scratch::new("plain-http");
         let appimage = scratch.old_appimage(0o755);
         let before = stand.asked().len();
-        let failure = download_and_replace(&client, &source, &found, &appimage, None)
-            .await
-            .expect_err("refused");
+        let failure = download_and_replace(
+            &client,
+            &source,
+            &found,
+            &appimage,
+            &Keys::from_base64(&[]),
+            None,
+        )
+        .await
+        .expect_err("refused");
         assert!(matches!(failure, Failure::Elsewhere));
         assert_eq!(stand.asked().len(), before);
         assert_eq!(scratch.files(), ["azmusic-0.1.0-x86_64.AppImage"]);
@@ -1814,6 +1951,206 @@ mod tests {
             .await
             .expect_err("a failure");
         assert!(matches!(failure, Failure::Unreadable(_)));
+    }
+
+    #[tokio::test]
+    async fn a_signed_release_is_installed_by_a_build_with_the_key() {
+        let key = TestKey::new();
+        let stand = Stand::start().await.trusting(&key);
+        let new = new_appimage();
+        let list = checksums(&new);
+        stand.publish_signed(&new, &list, &key.sign(list.as_bytes()));
+        let scratch = Scratch::new("signed");
+        let appimage = scratch.old_appimage(0o755);
+        let found = stand.offered().await.expect("offered");
+        stand.install(&found, &appimage).await.expect("installed");
+        assert_eq!(std::fs::read(&appimage).expect("readable"), new);
+        // The signature is asked for after the list and before the file.
+        assert_eq!(
+            stand.asked(),
+            [
+                "/latest",
+                "/SHA256SUMS",
+                "/SHA256SUMS.sig",
+                "/azmusic-0.2.0-x86_64.AppImage"
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_build_with_no_key_asks_for_no_signature() {
+        let stand = Stand::start().await;
+        let new = new_appimage();
+        let list = checksums(&new);
+        // Signed by somebody, which a build with no key cannot judge.
+        stand.publish_signed(&new, &list, &TestKey::new().sign(list.as_bytes()));
+        let scratch = Scratch::new("no-key");
+        let appimage = scratch.old_appimage(0o755);
+        let found = stand.offered().await.expect("offered");
+        stand.install(&found, &appimage).await.expect("installed");
+        assert!(!stand.asked().contains(&"/SHA256SUMS.sig".to_owned()));
+    }
+
+    #[tokio::test]
+    async fn an_unsigned_release_is_not_offered_to_a_build_with_a_key() {
+        let key = TestKey::new();
+        let stand = Stand::start().await.trusting(&key);
+        let new = new_appimage();
+        stand.publish(&new, &checksums(&new));
+        let failure = stand.offered().await.expect_err("refused");
+        assert!(matches!(&failure, Failure::NoSignature(version) if version == "0.2.0"));
+        assert!(failure.to_string().contains("Nothing was changed"));
+        // And were it asked for all the same, nothing would be fetched
+        // past the list.
+        let found = stand.found().await;
+        let failure = fails_and_changes_nothing("unsigned", &stand, found).await;
+        assert!(matches!(failure, Failure::NoSignature(_)));
+        assert!(!stand.asked().iter().any(|path| path.ends_with(".AppImage")));
+    }
+
+    #[tokio::test]
+    async fn a_release_signed_by_someone_else_changes_nothing() {
+        let key = TestKey::new();
+        let stand = Stand::start().await.trusting(&key);
+        let new = new_appimage();
+        let list = checksums(&new);
+        stand.publish_signed(&new, &list, &TestKey::new().sign(list.as_bytes()));
+        let found = stand.offered().await.expect("it has a signature");
+        let failure = fails_and_changes_nothing("other-key", &stand, found).await;
+        assert!(matches!(failure, Failure::Signature));
+        // The AppImage was never asked for.
+        assert!(!stand.asked().iter().any(|path| path.ends_with(".AppImage")));
+    }
+
+    #[tokio::test]
+    async fn a_list_changed_after_it_was_signed_changes_nothing() {
+        // Whoever can publish a release can swap the AppImage and write a
+        // list that matches it. They cannot sign that list.
+        let key = TestKey::new();
+        let stand = Stand::start().await.trusting(&key);
+        let real = new_appimage();
+        let signature = key.sign(checksums(&real).as_bytes());
+        let mut theirs = new_appimage();
+        theirs.extend_from_slice(b" and something else");
+        stand.publish_signed(&theirs, &checksums(&theirs), &signature);
+        let found = stand.offered().await.expect("it has a signature");
+        let failure = fails_and_changes_nothing("swapped", &stand, found).await;
+        assert!(matches!(failure, Failure::Signature));
+        assert!(!stand.asked().iter().any(|path| path.ends_with(".AppImage")));
+    }
+
+    #[tokio::test]
+    async fn a_signature_that_cannot_be_fetched_or_read_changes_nothing() {
+        let key = TestKey::new();
+        let stand = Stand::start().await.trusting(&key);
+        let new = new_appimage();
+        let list = checksums(&new);
+        stand.publish_signed(&new, &list, "");
+        let found = stand.offered().await.expect("it has a signature");
+        let failure = fails_and_changes_nothing("empty-sig", &stand, found.clone()).await;
+        assert!(matches!(failure, Failure::Signature));
+
+        stand.answer("/SHA256SUMS.sig", Answer::status(404));
+        let scratch = Scratch::new("no-sig-file");
+        let appimage = scratch.old_appimage(0o755);
+        let failure = stand
+            .install(&found, &appimage)
+            .await
+            .expect_err("must fail");
+        assert!(matches!(failure, Failure::Status(404)));
+        assert_eq!(scratch.files(), ["azmusic-0.1.0-x86_64.AppImage"]);
+
+        // Far longer than a signature file is: given up on, not read.
+        stand.answer(
+            "/SHA256SUMS.sig",
+            Answer::ok(vec![b'A'; signature::MAX_SIGNATURE + 1]),
+        );
+        let scratch = Scratch::new("long-sig");
+        let appimage = scratch.old_appimage(0o755);
+        let failure = stand
+            .install(&found, &appimage)
+            .await
+            .expect_err("must fail");
+        assert!(matches!(failure, Failure::Unreadable(_)));
+        assert_eq!(scratch.files(), ["azmusic-0.1.0-x86_64.AppImage"]);
+        assert!(!stand.asked().iter().any(|path| path.ends_with(".AppImage")));
+    }
+
+    #[test]
+    fn an_old_signed_release_under_a_newer_tag_is_refused() {
+        // Version 0.2.0's files, signature and all, published again as
+        // "0.9.0": the list is signed, and vouches for a file of 0.2.0.
+        let key = TestKey::new();
+        let json = signed_release_json(GITHUB_FILES, 1000).replace("\"v0.2.0\"", "\"v0.9.0\"");
+        let release: Release = serde_json::from_str(&json).expect("a release");
+        let found = offer(&release, &version("0.3.0"), "x86_64")
+            .expect("readable")
+            .expect("it claims to be newer");
+        assert_eq!(found.version, "0.9.0");
+        assert_eq!(found.name, "azmusic-0.2.0-x86_64.AppImage");
+        assert!(!found.exact_name);
+        assert!(matches!(
+            signed(found.clone(), &key.keys()),
+            Err(Failure::NotThisVersion)
+        ));
+        // A build with no key takes it as it always did.
+        assert!(signed(found, &Keys::from_base64(&[])).is_ok());
+
+        // The release as it was first published is named as it should be.
+        let release = serde_json::from_str(&signed_release_json(GITHUB_FILES, 1000));
+        let release: Release = release.expect("a release");
+        let found = offer(&release, &version("0.1.0"), "x86_64")
+            .expect("readable")
+            .expect("newer");
+        assert!(found.exact_name);
+        assert!(found.signature_url.is_some());
+        assert!(signed(found, &key.keys()).is_ok());
+    }
+
+    #[tokio::test]
+    async fn a_file_named_for_another_version_is_not_fetched_by_a_build_with_a_key() {
+        let key = TestKey::new();
+        let stand = Stand::start().await.trusting(&key);
+        let new = new_appimage();
+        let list = checksums(&new);
+        stand.publish_signed(&new, &list, &key.sign(list.as_bytes()));
+        let mut found = stand.found().await;
+        found.exact_name = false;
+        let failure = fails_and_changes_nothing("misnamed", &stand, found).await;
+        assert!(matches!(failure, Failure::NotThisVersion));
+        assert!(!stand.asked().contains(&"/SHA256SUMS.sig".to_owned()));
+    }
+
+    #[tokio::test]
+    async fn an_unsigned_release_is_refused_through_the_core() {
+        let key = TestKey::new();
+        let stand = Stand::start().await.trusting(&key);
+        let new = new_appimage();
+        stand.publish(&new, &checksums(&new));
+        let scratch = Scratch::new("unsigned-through-the-core");
+        let appimage = scratch.old_appimage(0o755);
+        let mut fx = Fixture::new(Some(&appimage), &stand, false);
+        fx.send(Command::CheckForUpdate).await;
+        let seen = fx
+            .until(|state| {
+                matches!(
+                    state,
+                    UpdateState::Failed(_) | UpdateState::Available { .. }
+                )
+            })
+            .await;
+        let Some(UpdateState::Failed(said)) = seen.last() else {
+            panic!("an unsigned release was offered: {seen:?}");
+        };
+        assert!(said.contains("not signed"), "{said}");
+        // Nothing to install, so asking does nothing.
+        fx.send(Command::InstallUpdate).await;
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert_eq!(stand.asked(), ["/latest"]);
+        assert_eq!(
+            std::fs::read(&appimage).expect("readable"),
+            b"\x7fELF the old version"
+        );
     }
 
     /// A core with the fake provider, and an updater on it that takes
@@ -1857,6 +2194,7 @@ mod tests {
                     current: version("0.1.0"),
                     arch: "x86_64".to_owned(),
                     start_delay,
+                    keys: stand.keys.clone(),
                 },
             );
             Self {
