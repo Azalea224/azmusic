@@ -4,7 +4,7 @@ The plugins that are developed with azmusic, one folder each:
 
 | Plugin | What it does | Replaces, from the Electron app |
 |---|---|---|
-| `lyrics-overlay` | Shows lyrics over the page, in time with the music where they come with times: from [NetEase Cloud Music](https://music.163.com), then [LRCLIB](https://lrclib.net), then the music service itself | Multi-Source Lyrics |
+| `lyrics-overlay` | Shows a song's lyrics in time with the music where they come with times, as a caption over the page and on a page of their own: from [NetEase Cloud Music](https://music.163.com), then [LRCLIB](https://lrclib.net), then the music service itself | Multi-Source Lyrics |
 | `sleep-timer` | Pauses playback after a chosen time, or when the song ends | Sleep Timer |
 | `example` | Counts the songs played. The smallest useful plugin, the one the [plugin guide](../docs/src/plugins/guide.md) builds | |
 

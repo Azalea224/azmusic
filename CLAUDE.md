@@ -318,8 +318,22 @@ choice was made. The shape to keep in mind:
   while one is pressed; keep that, or clicks are lost under a plugin
   that renders every second. A control built afresh takes the keyboard
   back only if it had it with a focus ring (`visualFocus`): after a
-  mouse click it must not, or Space presses it instead of pausing. The overlay is put away by any navigation
-  (`overlayAway` in `Main.qml`) and has a sidebar entry to come back by.
+  mouse click it must not, or Space presses it instead of pausing.
+- **What is in the `overlay` slot is a page, and its lines float as
+  captions.** `PluginOverlay.qml` is the page, called "Lyrics" when its
+  plugin's `provides` says so (carried in the slot's JSON) and by the
+  plugin's name otherwise. It opens only when the user asks, from the
+  sidebar or by a press on the captions, and any navigation puts it away
+  (`overlayAway` in `Main.qml`, which starts true): a plugin showing
+  something never takes the page from the user. Meanwhile
+  `PluginCaptions.qml` floats the picked-out line over the foot of the
+  page, or the first text the plugin shows there when no line is picked
+  out, which then fades after six seconds. It takes no keyboard and is
+  disabled while it shows nothing, so a press goes to the page under it.
+  How it shows is `appearance.floating_lyrics` (`off`, `line`,
+  `scroll`), read as `Theme.floatingLyrics`. Lyrics Overlay puts "These
+  lyrics are not timed" before the source for that reason: keep a
+  plugin's most useful words first.
 - **A plugin's call is limited twice**: by a ration of work (fuel), which
   ends one that loops, and by a minute on the clock, after which the
   host switches off one that waits. The second cannot end the thread,
@@ -663,6 +677,10 @@ Things that cost time once and are not obvious from the code:
   `Suggestions`, `CommentsModel`), and numeric properties as `f64`.
   `qmllint` cannot check `i32` properties or CXX-Qt types used as child
   objects.
+- **A QML property must not be named `on` and a capital letter**
+  (`onLine`, `onShow`): QML reads the name as a signal handler, the
+  property is declared without complaint, and its binding never runs.
+  Nothing is logged.
 - **`qmllint` can fail with exit code 255 and print nothing.** It did for
   a `property list<string>` bound to the result of `split()`; a
   `property var` was fine. It also does for any file that starts with

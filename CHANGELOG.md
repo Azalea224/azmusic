@@ -96,6 +96,11 @@ From the first tagged release this file is generated from commit messages by
 
 ### Changed
 
+- Lyrics no longer take the page over. While they are on, the line being
+  sung floats over the foot of the page you are on, and all of them are
+  on a page called **Lyrics** in the sidebar (it was named after the
+  plugin). *Settings → Floating lyrics* picks one line, a scrolling
+  display with the lines before and after, or nothing floating.
 - Showing the song on Discord is off by default. Importing the Electron
   app's settings keeps what was set there.
 - Playing a song without yt-dlp installed now says how to get it, in the

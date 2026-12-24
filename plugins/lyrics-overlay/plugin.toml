@@ -1,7 +1,7 @@
 id = "lyrics-overlay"
 name = "Lyrics Overlay"
-version = "0.1.1"
-description = "Shows lyrics over the page, in time with the music where they come with times. Asks NetEase Cloud Music, then LRCLIB, then the music service."
+version = "0.1.2"
+description = "Shows a song's lyrics in time with the music where they come with times: the line being sung over the page you are on, and all of them on a page of their own. Asks NetEase Cloud Music, then LRCLIB, then the music service."
 kind = "background"
 api = "0.1"
 provides = ["lyrics"]

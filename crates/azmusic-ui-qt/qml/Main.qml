@@ -41,11 +41,11 @@ ApplicationWindow {
     // both.
     property string pageBeforeQueue: "search"
 
-    // Whether the user has gone to a page since a plugin put its layer
-    // over them (lyrics, say). The layer then stays out of the way, with
-    // an entry in the sidebar to come back to it, until the plugin takes
-    // it away and shows it anew.
-    property bool overlayAway: false
+    // Whether the page of what a plugin shows over the others (lyrics,
+    // say) is put away, which it is until the user opens it from the
+    // sidebar or from the captions. Going to any page puts it away
+    // again; meanwhile the captions float the line being sung.
+    property bool overlayAway: true
 
     // Whether the lyrics layer is open with the offer of the lyrics plugin
     // that ships with azmusic, which is off until switched on. Going to
@@ -467,7 +467,7 @@ ApplicationWindow {
                 Layout.fillHeight: true
                 Layout.preferredWidth: 220
                 page: pluginOverlay.visible || pluginOffer.visible ? "overlay" : window.page === "queue" ? "queue" : window.root
-                overlayName: pluginOffer.visible ? qsTr("Lyrics") : pluginOverlay.showing ? pluginOverlay.name : ""
+                overlayName: pluginOffer.visible ? qsTr("Lyrics") : pluginOverlay.showing ? pluginOverlay.title : ""
                 onPageRequested: name => window.showMainPage(name)
                 onSignInRequested: signIn.open()
             }
@@ -528,20 +528,34 @@ ApplicationWindow {
                 }
             }
 
-                // What plugins show over the page, such as lyrics. The
-                // settings stay in reach, to switch such a plugin off.
+                // The page of what a plugin shows over the others, such
+                // as lyrics. It is opened by the user and never by the
+                // plugin. The settings stay in reach, to switch such a
+                // plugin off.
                 PluginOverlay {
                     id: pluginOverlay
 
                     anchors.fill: parent
                     visible: pluginOverlay.showing && !window.overlayAway
-                    // Shown anew by its plugin, it comes back over the page.
-                    onShowingChanged: {
-                        if (pluginOverlay.showing)
-                            window.overlayAway = false;
-                    }
                     // Put away, it gives the page back to the keyboard.
                     onVisibleChanged: Qt.callLater(window.settleKeyboard)
+                }
+
+                // The same lyrics as captions over the foot of the page,
+                // while their own page is put away.
+                PluginCaptions {
+                    id: pluginCaptions
+
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    anchors.bottom: parent.bottom
+                    anchors.bottomMargin: Theme.spacing * 2
+                    visible: pluginOverlay.showing && !pluginOverlay.visible && !pluginOffer.visible && Theme.floatingLyrics !== "off"
+                    words: pluginOverlay.words
+                    highlighted: pluginOverlay.highlighted
+                    note: pluginOverlay.note
+                    scrolling: Theme.floatingLyrics === "scroll"
+                    room: Math.min(parent.width - Theme.spacing * 6, Theme.baseSize * 44)
+                    onOpened: window.showMainPage("overlay")
                 }
 
                 // The lyrics layer with no lyrics: the offer to switch on
@@ -557,8 +571,14 @@ ApplicationWindow {
                             Qt.callLater(pluginOffer.takeFocus);
                     }
                     onOfferedChanged: {
-                        if (!pluginOffer.offered)
-                            window.offerOpen = false;
+                        if (pluginOffer.offered)
+                            return;
+                        // Taken up, the offer gives the page back, and
+                        // the lyrics come as captions over it; with the
+                        // captions off, their own page is where they are.
+                        if (window.offerOpen && Theme.floatingLyrics !== "off")
+                            window.overlayAway = true;
+                        window.offerOpen = false;
                     }
                     onCloseRequested: window.toggleOffer()
                     onSettingsRequested: window.showMainPage("settings")

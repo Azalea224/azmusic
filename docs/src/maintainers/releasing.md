@@ -169,9 +169,12 @@ and an address YouTube turns away.
   song's comments; **More** fetches the next twenty; another song
   starting offers **Show its comments** and fetches nothing by itself.
 - Lyrics: the **Lyrics** switch in the player bar offers the Lyrics
-  Overlay plugin with what it asks for; **Switch on** shows the lyrics.
-  A well-known song shows lines that move with the singing; a song no
-  source has says so. With the plugin's network access failing (unplug,
+  Overlay plugin with what it asks for; **Switch on** gives the page
+  back and floats the line being sung over its foot. A well-known song's
+  line moves with the singing, a press on it or **Lyrics** in the
+  sidebar opens all of them, and *Settings → Floating lyrics →
+  Scrolling* shows the line between its neighbours; a song no source has
+  says so. With the plugin's network access failing (unplug,
   or a song only the service has) the service's own lyrics are shown
   with their source line.
 

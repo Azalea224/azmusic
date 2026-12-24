@@ -202,14 +202,23 @@ everywhere, through the desktop. The list is also at the end of
 Plugins add to azmusic. Two come with it, both off until you switch them
 on in *Settings → Plugins*, where they are listed first:
 
-- **Lyrics Overlay** shows a song's lyrics over the page. Switch them on
-  and off with *Lyrics* in the player bar. It looks in three places and
-  stops at the first that has the song:
+- **Lyrics Overlay** shows a song's lyrics. Switch them on and off with
+  *Lyrics* in the player bar. While they are on, the line being sung
+  floats over the foot of whatever page you are on, like captions, and
+  the sidebar has a **Lyrics** page with all of them, the line being
+  sung picked out and kept in the middle. A press on the floating line
+  opens that page too, and Escape or any other page leaves it.
+  *Settings → Floating lyrics* chooses between one line, a scrolling
+  display that shows the line between the one before and the one after,
+  and nothing floating at all.
+
+  It looks in three places and stops at the first that has the song:
   [NetEase Cloud Music](https://music.163.com) and
   [LRCLIB](https://lrclib.net), whose lyrics mostly say when each line is
-  sung, so the line being sung is picked out and kept in the middle; and
-  then the lyrics the music service itself has, which are plain text to
-  scroll through. Under the lyrics it says where they came from.
+  sung; and then the lyrics the music service itself has, which are
+  plain text. Lyrics without times cannot float: the floating line says
+  so for a few seconds and they are read on the Lyrics page, which also
+  says under them where they came from.
 
   To find them, the song's title and first artist are sent to NetEase (a
   service run from China, at `music.163.com`), and its title, artist,
@@ -226,8 +235,8 @@ on in *Settings → Plugins*, where they are listed first:
 
 Until Lyrics Overlay is on, the *Lyrics* switch in the player bar opens
 an offer of it instead: what the plugin is, what it asks to be allowed,
-and **Switch on**, which agrees to that list and shows the lyrics from
-then on. **Don't show this again** takes the switch out of the player bar
+and **Switch on**, which agrees to that list, gives you back the page
+you were on and shows the lyrics from then on. **Don't show this again** takes the switch out of the player bar
 for good; the plugin stays in the settings.
 
 Under each plugin the settings list what it asks to be allowed, and
@@ -263,6 +272,10 @@ and the compositor may only mark the window as wanting attention.
 - **Accent colour**: the theme's own, one you pick, or your desktop's
   where it has one.
 - **Text size**: small, medium or large.
+- **Floating lyrics**: how lyrics are shown over the page you are on
+  while they are switched on. *One line* is the line being sung, *Scrolling* is
+  that line between its neighbours, and *Off* leaves lyrics to their own
+  page in the sidebar.
 - **Keep playing in the tray when the window is closed**, and **Start
   hidden in the tray**. Both need a tray icon to come back from, and do
   nothing on a desktop that shows none.

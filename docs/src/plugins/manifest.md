@@ -59,7 +59,7 @@ permissions has to be approved again.
 A list of roles. The only one azmusic knows is `lyrics`, and it is heeded
 only in a plugin that ships with azmusic: while such a plugin is not
 running, the player bar has a *Lyrics* switch that opens the empty lyrics
-layer, where the plugin is named, what it asks to be allowed is listed,
+page, where the plugin is named, what it asks to be allowed is listed,
 and one button switches it on. That is how the Lyrics Overlay plugin,
 which like every plugin is off until the user switches it on, is found by
 someone looking for lyrics.
@@ -68,7 +68,9 @@ In a plugin the user installed the key is read and nothing is done with
 it: a plugin does not get to put itself in the window before it has been
 switched on. Nothing in API 0.1 asks a plugin for anything through a role
 either, so a lyrics plugin of your own shows its lines with the `overlay`
-slot and needs no `provides`.
+slot and needs no `provides`. The one thing the key does for it: the
+page of a running plugin that provides `lyrics` is called *Lyrics* in the
+sidebar, and otherwise by the plugin's name.
 
 ## Licence
 

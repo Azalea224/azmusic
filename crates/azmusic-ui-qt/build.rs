@@ -19,6 +19,7 @@ fn main() {
         "qml/PlayerBar.qml",
         "qml/PlaylistDialog.qml",
         "qml/PluginAsks.qml",
+        "qml/PluginCaptions.qml",
         "qml/PluginOffer.qml",
         "qml/PluginOverlay.qml",
         "qml/PluginWidgets.qml",

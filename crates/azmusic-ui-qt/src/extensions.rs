@@ -308,13 +308,15 @@ fn slot_json(app: &App, slot: PluginSlot) -> String {
         .plugin_widgets(slot)
         .into_iter()
         .map(|(id, widgets)| {
-            let name = plugins
-                .iter()
-                .find(|plugin| plugin.id == id)
-                .map_or_else(|| id.clone(), |plugin| plugin.name.clone());
+            let plugin = plugins.iter().find(|plugin| plugin.id == id);
+            let name = plugin.map_or_else(|| id.clone(), |plugin| plugin.name.clone());
+            // What the plugin says it is for ("lyrics"), so that what it
+            // shows can be called by that and not by the plugin's name.
+            let provides = plugin.map(|plugin| plugin.provides.clone());
             json!({
                 "plugin": id,
                 "name": name,
+                "provides": provides.unwrap_or_default(),
                 "widgets": widgets.iter().map(widget_json).collect::<Vec<_>>(),
             })
         })
@@ -650,6 +652,36 @@ mod tests {
             .expect("the list is taken");
         let events = app.subscribe();
         (app, events)
+    }
+
+    #[tokio::test]
+    async fn a_page_is_told_what_its_plugin_is_for() {
+        let (app, _events) = app_with_a_running_plugin().await;
+        let lyrics = PluginInfo {
+            id: "lyrics-overlay".into(),
+            name: "Lyrics Overlay".into(),
+            provides: vec!["lyrics".into()],
+            enabled: true,
+            running: true,
+            ..PluginInfo::default()
+        };
+        app.dispatch(Command::SetPlugins(vec![lyrics]))
+            .await
+            .expect("the list is taken");
+        app.dispatch(Command::SetPluginWidgets {
+            plugin: "lyrics-overlay".into(),
+            slot: PluginSlot::Overlay,
+            widgets: vec![PluginWidget::Text("Looking for lyrics…".into())],
+        })
+        .await
+        .expect("drawn");
+
+        let shown: Value =
+            serde_json::from_str(&slot_json(&app, PluginSlot::Overlay)).expect("it is JSON");
+        // The window calls the page "Lyrics" by this, not by the name.
+        assert_eq!(shown[0]["provides"], json!(["lyrics"]));
+        assert_eq!(shown[0]["name"], json!("Lyrics Overlay"));
+        assert_eq!(shown[0]["widgets"][0]["text"], json!("Looking for lyrics…"));
     }
 
     fn draws_switch(on: bool) -> Command {

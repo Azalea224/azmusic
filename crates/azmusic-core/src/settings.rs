@@ -87,6 +87,21 @@ pub enum FontSize {
     Large,
 }
 
+/// How lyrics are shown while they float over a page instead of having
+/// the page to themselves.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FloatingLyrics {
+    /// Nothing floats: lyrics are read on their own page only.
+    Off,
+    /// The line being sung, alone.
+    #[default]
+    Line,
+    /// The line being sung between the one before and the one after,
+    /// moving on as the song does.
+    Scroll,
+}
+
 /// Theme, accent and font size.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -106,6 +121,8 @@ pub struct Appearance {
     pub accent_color: String,
     /// Text size.
     pub font_size: FontSize,
+    /// How lyrics that float over a page are shown.
+    pub floating_lyrics: FloatingLyrics,
 }
 
 impl Default for Appearance {
@@ -115,6 +132,7 @@ impl Default for Appearance {
             accent_source: AccentSource::Theme,
             accent_color: "#b0b0b0".to_owned(),
             font_size: FontSize::Medium,
+            floating_lyrics: FloatingLyrics::Line,
         }
     }
 }
@@ -604,7 +622,23 @@ mod tests {
         let s = Settings::from_toml("[appearance]\ntheme = \"dark\"\n").expect("parses");
         assert_eq!(s.appearance.theme, "dark");
         assert_eq!(s.appearance.font_size, FontSize::Medium);
+        assert_eq!(s.appearance.floating_lyrics, FloatingLyrics::Line);
         assert!(s.general.minimize_to_tray);
+    }
+
+    #[test]
+    fn how_lyrics_float_is_kept() {
+        for (written, how) in [
+            ("off", FloatingLyrics::Off),
+            ("line", FloatingLyrics::Line),
+            ("scroll", FloatingLyrics::Scroll),
+        ] {
+            let text = format!("[appearance]\nfloating_lyrics = \"{written}\"\n");
+            let s = Settings::from_toml(&text).expect("parses");
+            assert_eq!(s.appearance.floating_lyrics, how);
+            let again = Settings::from_toml(&s.to_toml().expect("writes")).expect("parses");
+            assert_eq!(again.appearance.floating_lyrics, how);
+        }
     }
 
     #[test]

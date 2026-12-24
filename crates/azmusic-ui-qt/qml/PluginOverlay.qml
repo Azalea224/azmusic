@@ -1,7 +1,10 @@
 // SPDX-FileCopyrightText: 2026 Azalea224 and azmusic contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// What plugins show over the page: lyrics, as a rule.
+// The page of what a plugin shows in the `overlay` slot: lyrics, as a
+// rule, and then it is called Lyrics. It is opened from the sidebar or
+// from the captions (`PluginCaptions.qml`), which float the line being
+// sung over the other pages; this page never comes up by itself.
 //
 // Lines of text are drawn here and not by `PluginWidgets`, in a list that
 // stays as it is while only the line that stands out moves, so the lyrics
@@ -22,6 +25,27 @@ Rectangle {
     // The name of the plugin whose layer this is: the first, if several
     // show something.
     readonly property string name: overlay.entries.length > 0 ? (overlay.entries[0].name ?? "") : ""
+
+    // What the page is called: "Lyrics" when that is what its plugin says
+    // it is for, and otherwise the plugin's name.
+    readonly property string title: {
+        if (overlay.entries.length === 0)
+            return "";
+        const provides = overlay.entries[0].provides ?? [];
+        return provides.indexOf("lyrics") >= 0 ? qsTr("Lyrics") : overlay.name;
+    }
+
+    // The first thing any plugin says here in words: that it is looking,
+    // that there are no lyrics, where they are from.
+    readonly property string note: {
+        for (const entry of overlay.entries) {
+            for (const widget of entry.widgets ?? []) {
+                if (widget.kind === "text")
+                    return widget.text ?? "";
+            }
+        }
+        return "";
+    }
 
     // The first set of lines any plugin shows here.
     readonly property var lines: {

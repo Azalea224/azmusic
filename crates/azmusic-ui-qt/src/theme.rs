@@ -20,7 +20,7 @@ use std::path::PathBuf;
 use std::pin::Pin;
 use std::time::Duration;
 
-use azmusic_core::settings::{AccentSource, Appearance, FontSize};
+use azmusic_core::settings::{AccentSource, Appearance, FloatingLyrics, FontSize};
 use azmusic_core::{Command, Event, SettingsFile};
 use azmusic_integrations::appearance as portal;
 use azmusic_theme::desktop::{self, Desktop, PortalAppearance, QtPalette, SchemeFiles};
@@ -70,7 +70,8 @@ pub mod qobject {
         /// `customAccent` is the colour used for `custom`; `accentNames`
         /// and `accentColors` are the accents the theme suggests;
         /// `kdeAccent` and `portalAccent` are the desktop's, or empty
-        /// where it has none. `fontSize` is `small`, `medium` or `large`.
+        /// where it has none. `fontSize` is `small`, `medium` or `large`;
+        /// `floatingLyrics` is `off`, `line` or `scroll`.
         #[qobject]
         #[qml_element = "Theme"]
         #[qml_singleton]
@@ -100,6 +101,7 @@ pub mod qobject {
         #[qproperty(QString, kde_accent, cxx_name = "kdeAccent")]
         #[qproperty(QString, portal_accent, cxx_name = "portalAccent")]
         #[qproperty(QString, font_size, cxx_name = "fontSize")]
+        #[qproperty(QString, floating_lyrics, cxx_name = "floatingLyrics")]
         #[qproperty(QString, themes_folder, cxx_name = "themesFolder")]
         type ThemeTokens = super::ThemeTokensRust;
 
@@ -120,6 +122,13 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "chooseFontSize"]
         fn choose_font_size(self: Pin<&mut ThemeTokens>, size: &QString);
+
+        /// Sets how lyrics that float over a page are shown: `line`, the
+        /// line being sung alone; `scroll`, that line among its
+        /// neighbours; or `off`, not at all.
+        #[qinvokable]
+        #[cxx_name = "chooseFloatingLyrics"]
+        fn choose_floating_lyrics(self: Pin<&mut ThemeTokens>, how: &QString);
 
         /// Takes up the palette Qt was given by the desktop, which is what
         /// the System theme is made from where the desktop has no colour
@@ -174,6 +183,7 @@ pub struct ThemeTokensRust {
     kde_accent: QString,
     portal_accent: QString,
     font_size: QString,
+    floating_lyrics: QString,
     themes_folder: QString,
     /// What is known of the desktop's colours.
     desktop: Desktop,
@@ -216,6 +226,7 @@ impl Default for ThemeTokensRust {
             kde_accent: QString::default(),
             portal_accent: QString::default(),
             font_size: QString::from("medium"),
+            floating_lyrics: QString::from("line"),
             themes_folder: QString::default(),
             desktop: Desktop::default(),
             user: Vec::new(),
@@ -309,6 +320,7 @@ struct Shown {
     accent_source: &'static str,
     custom_accent: String,
     font_size: &'static str,
+    floating_lyrics: &'static str,
 }
 
 /// A colour as settings write one, or `None`.
@@ -351,6 +363,11 @@ fn shown(appearance: &Appearance, desktop: &Desktop, user: &[UserTheme]) -> Show
         entries: library::entries(desktop, user),
         accent_source,
         font_size,
+        floating_lyrics: match appearance.floating_lyrics {
+            FloatingLyrics::Off => "off",
+            FloatingLyrics::Line => "line",
+            FloatingLyrics::Scroll => "scroll",
+        },
     }
 }
 
@@ -558,6 +575,8 @@ impl qobject::ThemeTokens {
         self.as_mut().set_kde_accent(optional(kde_accent));
         self.as_mut().set_portal_accent(optional(portal_accent));
         self.as_mut().set_font_size(QString::from(shown.font_size));
+        self.as_mut()
+            .set_floating_lyrics(QString::from(shown.floating_lyrics));
     }
 
     /// Changes the appearance settings by way of the core, which tells
@@ -616,6 +635,16 @@ impl qobject::ThemeTokens {
             _ => FontSize::Medium,
         };
         Self::change(|appearance| appearance.font_size = size);
+    }
+
+    /// Sets how floating lyrics are shown. See the bridge declaration.
+    pub fn choose_floating_lyrics(self: Pin<&mut Self>, how: &QString) {
+        let how = match how.to_string().as_str() {
+            "off" => FloatingLyrics::Off,
+            "scroll" => FloatingLyrics::Scroll,
+            _ => FloatingLyrics::Line,
+        };
+        Self::change(|appearance| appearance.floating_lyrics = how);
     }
 
     /// Takes up Qt's palette. See the bridge declaration.
@@ -698,6 +727,7 @@ mod tests {
         assert_eq!(plain.theme.palette, nord.palette);
         assert_eq!(plain.accent_source, "theme");
         assert_eq!(plain.font_size, "medium");
+        assert_eq!(plain.floating_lyrics, "line");
         assert_eq!(plain.problem, "");
         // The custom colour on offer starts as the one in use.
         assert_eq!(plain.custom_accent, nord.palette.accent.to_string());
@@ -706,7 +736,9 @@ mod tests {
         appearance.accent_source = AccentSource::Custom;
         appearance.accent_color = "#ff3366".to_owned();
         appearance.font_size = FontSize::Large;
+        appearance.floating_lyrics = FloatingLyrics::Scroll;
         let custom = shown(&appearance, &desktop, &[]);
+        assert_eq!(custom.floating_lyrics, "scroll");
         assert_eq!(custom.theme.palette.accent, Color::rgb(0xff, 0x33, 0x66));
         assert_eq!(custom.theme.typography.base_size, 16);
         assert_eq!(

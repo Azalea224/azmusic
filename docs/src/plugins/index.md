@@ -57,7 +57,7 @@ The places a plugin can show widgets:
 |---|---|
 | `player-bar` | Small controls beside the transport buttons |
 | `sidebar` | A panel in the sidebar |
-| `overlay` | A layer over the page, such as lyrics |
+| `overlay` | A page of the plugin's own in the sidebar, such as lyrics; a list of lines put there also floats its picked-out line over the other pages as a caption |
 | `settings` | The plugin's own part of the settings page |
 
 The widgets are a line of text, a button, a toggle, a slider, and a list of
@@ -83,7 +83,7 @@ host what you are listening to.
 
 | Plugin | What it does | Permissions |
 |---|---|---|
-| Lyrics Overlay | Shows lyrics over the page, in time with the music where they come with times. Asks [NetEase Cloud Music](https://music.163.com), then [LRCLIB](https://lrclib.net), then the music service itself | `player`, `service_lyrics`, network: `music.163.com`, `lrclib.net` |
+| Lyrics Overlay | Shows a song's lyrics in time with the music where they come with times: the line being sung over the page you are on, and all of them on a page of their own. Asks [NetEase Cloud Music](https://music.163.com), then [LRCLIB](https://lrclib.net), then the music service itself | `player`, `service_lyrics`, network: `music.163.com`, `lrclib.net` |
 | Sleep Timer | Pauses playback after a chosen time, or when the song ends | `player`, `player_control` |
 
 Their source is in `plugins/` in the repository, beside the example the

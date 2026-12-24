@@ -372,6 +372,44 @@ Item {
                 }
             }
 
+            Name {
+                text: qsTr("Floating lyrics")
+            }
+
+            Hint {
+                text: qsTr("While lyrics are on, the line being sung floats over the foot of the page you are on. All of them are on the Lyrics page, in the sidebar.")
+            }
+
+            Flow {
+                Layout.fillWidth: true
+                spacing: Theme.spacing
+
+                Repeater {
+                    model: [
+                        {
+                            "name": "line",
+                            "text": qsTr("One line")
+                        },
+                        {
+                            "name": "scroll",
+                            "text": qsTr("Scrolling")
+                        },
+                        {
+                            "name": "off",
+                            "text": qsTr("Off")
+                        }
+                    ]
+
+                    PageButton {
+                        required property var modelData
+
+                        text: modelData.text
+                        primary: Theme.floatingLyrics === modelData.name
+                        onClicked: Theme.chooseFloatingLyrics(modelData.name)
+                    }
+                }
+            }
+
             Heading {
                 text: qsTr("Window")
             }

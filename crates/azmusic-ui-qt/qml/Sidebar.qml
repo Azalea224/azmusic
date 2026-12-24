@@ -16,8 +16,9 @@ Rectangle {
     // or "settings".
     property string page: "home"
 
-    // The name of the plugin that has something to show over the pages,
-    // or nothing when none has. `page` is "overlay" while it is on show.
+    // What the page a plugin fills is called ("Lyrics", or the plugin's
+    // name), or nothing when no plugin shows one. `page` is "overlay"
+    // while it is on show.
     property string overlayName: ""
 
     // Sent when the user picks a page.
@@ -137,8 +138,8 @@ Rectangle {
             text: qsTr("Queue")
         }
 
-        // What a plugin shows over the pages, lyrics for one, while it
-        // shows anything: the way back to it from a page.
+        // The page of what a plugin shows over the others, lyrics for
+        // one, while it shows anything: the way to it from any page.
         PageEntry {
             name: "overlay"
             text: sidebar.overlayName

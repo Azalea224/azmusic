@@ -39,6 +39,8 @@ const CLIENT: &str = concat!(
 const NETEASE: &str = "NetEase Cloud Music";
 const LRCLIB: &str = "LRCLIB";
 const SERVICE: &str = "the music service";
+/// What is said of lyrics that come without times.
+const UNTIMED: &str = "These lyrics are not timed";
 /// How many tracks' answers are kept.
 const KEPT: usize = 64;
 /// How far ahead of the last position heard a line counts as being sung.
@@ -221,9 +223,14 @@ impl LyricsOverlay {
             }
             // Nothing says when these are sung, so nothing is picked out
             // and the listener scrolls.
-            Answer::Found(Lyrics::Plain(lines), source) => {
-                vec![ui::lines(lines.clone(), None), ui::text(source)]
-            }
+            Answer::Found(Lyrics::Plain(lines), source) => vec![
+                ui::lines(lines.clone(), None),
+                // Said first, so that it is what floats over a page where
+                // no line can: there is no line to follow, only a page to
+                // read.
+                ui::text(UNTIMED),
+                ui::text(source),
+            ],
             Answer::Found(Lyrics::Instrumental, source) => {
                 vec![ui::text("This track has no words"), ui::text(source)]
             }
