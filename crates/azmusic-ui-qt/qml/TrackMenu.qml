@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // What can be done with a track on a row: queue it, start a radio from it,
-// go to its artist or album and, signed in, like or dislike it or put it
-// in a playlist, one there already or a new one.
+// go to its artist or album, copy a link to it and, signed in, like or
+// dislike it or put it in a playlist, one there already or a new one.
 //
 // The list that owns the row does the queueing, so this only says what was
 // picked. Rating and playlists go straight to `Account`.
@@ -25,6 +25,12 @@ ThemedMenu {
     // The playlist the row is in, when it is one the user may take tracks
     // out of; empty otherwise.
     property string playlistId: ""
+
+    // The address of the track's own page at its service, for sharing;
+    // empty for a track that has none. It is made from the track's id
+    // alone, so it carries none of what a service adds to the links it
+    // hands out to tell who shared them.
+    property string shareLink: ""
 
     // The source the track is from: the part of its id before the colon.
     readonly property string sourceId: menu.trackId.split(":")[0]
@@ -54,6 +60,7 @@ ThemedMenu {
         menu.albumId = albumId;
         menu.liked = liked;
         menu.disliked = disliked;
+        menu.shareLink = Sources.trackLink(trackId);
         menu.popupFor(anchor);
     }
 
@@ -87,6 +94,13 @@ ThemedMenu {
     // An entry that is not shown is switched off as well: the arrow keys
     // pass over an entry that is off, and would stop on one that is only
     // out of sight.
+    ThemedMenuItem {
+        visible: menu.shareLink.length > 0
+        enabled: menu.shareLink.length > 0
+        text: qsTr("Share: copy link")
+        onTriggered: clipboard.share(menu.shareLink)
+    }
+
     ThemedMenuItem {
         visible: menu.canRate
         enabled: menu.canRate
@@ -122,6 +136,12 @@ ThemedMenu {
         enabled: menu.signedIn && menu.playlistId.length > 0
         text: qsTr("Remove from playlist")
         onTriggered: Account.removeFromPlaylist(menu.playlistId, menu.trackId)
+    }
+
+    // What puts the link on the clipboard. It is a property and not a
+    // child, or the menu would list it as an entry.
+    property LinkClipboard linkClipboard: LinkClipboard {
+        id: clipboard
     }
 
     // The playlists a track can be added to.

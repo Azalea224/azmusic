@@ -77,6 +77,12 @@ pub mod qobject {
         #[qinvokable]
         fn remove(self: Pin<&mut QueueModel>, row: i32);
 
+        /// The id of the track on `row`, or nothing for a row that is not
+        /// there.
+        #[qinvokable]
+        #[cxx_name = "trackId"]
+        fn track_id(self: &QueueModel, row: i32) -> QString;
+
         /// Moves the track on row `from` to row `to`.
         #[qinvokable]
         #[cxx_name = "moveRow"]
@@ -479,6 +485,16 @@ impl qobject::QueueModel {
     /// Removes a row. See the bridge declaration.
     pub fn remove(self: Pin<&mut Self>, row: i32) {
         self.for_row(row, Command::RemoveFromQueue);
+    }
+
+    /// The id of a row's track. See the bridge declaration.
+    pub fn track_id(&self, row: i32) -> QString {
+        let id = usize::try_from(row)
+            .ok()
+            .and_then(|row| self.tracks.get(row))
+            .map(|track| track.id.to_string())
+            .unwrap_or_default();
+        QString::from(id.as_str())
     }
 
     /// Moves a row. See the bridge declaration.

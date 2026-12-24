@@ -78,6 +78,16 @@ pub mod qobject {
         #[qsignal]
         #[cxx_name = "quitRequested"]
         fn quit_requested(self: Pin<&mut AppInfo>);
+
+        /// Tells the user something in passing that needs no answer, such
+        /// as that a link was copied: the window shows it for a moment.
+        /// Any part of the interface may call this; `said` follows.
+        #[qinvokable]
+        fn say(self: Pin<&mut AppInfo>, text: &QString);
+
+        /// Something to show the user for a moment.
+        #[qsignal]
+        fn said(self: Pin<&mut AppInfo>, text: QString);
     }
 
     impl cxx_qt::Threading for AppInfo {}
@@ -119,6 +129,13 @@ impl Default for AppInfoRust {
                 .map(|folder| QString::from(folder.to_string_lossy().as_ref()))
                 .unwrap_or_default(),
         }
+    }
+}
+
+impl qobject::AppInfo {
+    /// Shows a passing notice. See the bridge declaration.
+    pub fn say(self: Pin<&mut Self>, text: &QString) {
+        self.said(text.clone());
     }
 }
 

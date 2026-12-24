@@ -429,6 +429,10 @@ ApplicationWindow {
             window.bringToFront();
         }
 
+        function onSaid(text) {
+            notice.show(text);
+        }
+
         // A click on the tray icon: out of the way if the window is what
         // the user is looking at, to the front if it is not.
         function onToggleRequested() {
@@ -596,6 +600,17 @@ ApplicationWindow {
                     scrolling: Theme.floatingLyrics === "scroll"
                     room: Math.min(parent.width - Theme.spacing * 6, Theme.baseSize * 44)
                     onOpened: window.showMainPage("overlay")
+                }
+
+                // What is said in passing, above the captions when both
+                // are there.
+                Notice {
+                    id: notice
+
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    anchors.bottom: pluginCaptions.visible ? pluginCaptions.top : parent.bottom
+                    anchors.bottomMargin: Theme.spacing * 2
+                    room: Math.min(parent.width - Theme.spacing * 6, Theme.baseSize * 44)
                 }
 
                 // The lyrics layer with no lyrics: the offer to switch on

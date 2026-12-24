@@ -124,6 +124,14 @@ pub mod qobject {
         #[cxx_name = "chooseFolder"]
         fn choose_folder(self: Pin<&mut Sources>, id: &QString, title: &QString);
 
+        /// The address of a song's own page at its service, for handing
+        /// to somebody else: made from the song's id alone, so it says
+        /// nothing about who shared it. Empty for a song with no such
+        /// page, as one from a folder or from a server of the user's own.
+        #[qinvokable]
+        #[cxx_name = "trackLink"]
+        fn track_link(self: &Sources, track_id: &QString) -> QString;
+
         /// The desktop has no folder chooser to ask, for this source.
         #[qsignal]
         #[cxx_name = "chooserUnavailable"]
@@ -383,6 +391,15 @@ impl qobject::Sources {
                 id: application.to_string(),
             }]);
         }
+    }
+
+    /// A song's own page. See the bridge declaration.
+    pub fn track_link(&self, track_id: &QString) -> QString {
+        let link = context::get().and_then(|context| {
+            let track = track_id.to_string().parse().ok()?;
+            context.app.track_url(&track)
+        });
+        QString::from(link.unwrap_or_default().as_str())
     }
 
     /// Asks the desktop for a folder. See the bridge declaration.

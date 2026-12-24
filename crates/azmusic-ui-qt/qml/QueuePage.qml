@@ -369,6 +369,17 @@ Item {
 
         // The row the menu was opened for.
         property int row: -1
+        // The address of that row's song at its service, for sharing;
+        // empty for a song that has none.
+        property string shareLink: ""
+
+        // What puts the link on the clipboard: a property and not a
+        // child, or the menu would list it as an entry.
+        property LinkClipboard linkClipboard: LinkClipboard {
+            id: clipboard
+        }
+
+        onAboutToShow: rowMenu.shareLink = Sources.trackLink(QueueModel.trackId(rowMenu.row))
 
         Action {
             text: qsTr("Play now")
@@ -393,6 +404,12 @@ Item {
             text: qsTr("Move down")
             enabled: rowMenu.row >= 0 && rowMenu.row < QueueModel.length - 1
             onTriggered: QueueModel.moveRow(rowMenu.row, rowMenu.row + 1)
+        }
+
+        Action {
+            text: qsTr("Share: copy link")
+            enabled: rowMenu.shareLink.length > 0
+            onTriggered: clipboard.share(rowMenu.shareLink)
         }
 
         Action {
