@@ -31,6 +31,38 @@ pub struct Settings {
     pub discord: Discord,
     /// Which plugins are switched on.
     pub plugins: Plugins,
+    /// The music sources: which are switched on, and where local music is.
+    pub sources: Sources,
+}
+
+/// The provider a settings file from before there were several sources
+/// is taken to mean: the only one there was.
+pub const FIRST_SOURCE: &str = "ytmusic";
+
+/// The music sources.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Sources {
+    /// The ids of the providers that are switched on. One that is off is
+    /// not shown, asked who is signed in, or asked what it needs.
+    pub enabled: Vec<String>,
+    /// The id of the provider the window is showing: whose home, search
+    /// and library it is. Empty, or a provider that is off, means the
+    /// first that is on.
+    pub current: String,
+    /// The folders the local files provider plays from. Paths as the
+    /// user chose them.
+    pub local_folders: Vec<String>,
+}
+
+impl Default for Sources {
+    fn default() -> Self {
+        Self {
+            enabled: vec![FIRST_SOURCE.to_owned()],
+            current: String::new(),
+            local_folders: Vec::new(),
+        }
+    }
 }
 
 /// Window and startup behaviour.
@@ -263,8 +295,25 @@ impl Settings {
         if !is_color(&appearance.accent_color) {
             appearance.accent_color = defaults.accent_color;
         }
+        let sources = &mut self.sources;
+        without_repeats(&mut sources.enabled);
+        sources.current = sources.current.trim().to_owned();
+        without_repeats(&mut sources.local_folders);
         self
     }
+}
+
+/// Trims every entry and keeps the first of each, in order, leaving out
+/// the empty ones.
+fn without_repeats(list: &mut Vec<String>) {
+    let mut kept: Vec<String> = Vec::with_capacity(list.len());
+    for entry in list.drain(..) {
+        let entry = entry.trim().to_owned();
+        if !entry.is_empty() && !kept.contains(&entry) {
+            kept.push(entry);
+        }
+    }
+    *list = kept;
 }
 
 /// The settings file on disk.
@@ -624,6 +673,24 @@ mod tests {
         assert_eq!(s.appearance.font_size, FontSize::Medium);
         assert_eq!(s.appearance.floating_lyrics, FloatingLyrics::Line);
         assert!(s.general.minimize_to_tray);
+    }
+
+    #[test]
+    fn a_file_from_before_there_were_sources_has_the_one_there_was() {
+        let s = Settings::from_toml("[general]\nstart_minimized = true\n").expect("parses");
+        assert_eq!(s.sources.enabled, [FIRST_SOURCE]);
+        assert_eq!(s.sources.current, "");
+        assert!(s.sources.local_folders.is_empty());
+    }
+
+    #[test]
+    fn sources_are_tidied() {
+        let text = "[sources]\nenabled = [\" local \", \"ytmusic\", \"local\", \"\"]\n\
+                    current = \" local \"\nlocal_folders = [\"/music\", \"/music\"]\n";
+        let s = Settings::from_toml(text).expect("parses").sanitised();
+        assert_eq!(s.sources.enabled, ["local", "ytmusic"]);
+        assert_eq!(s.sources.current, "local");
+        assert_eq!(s.sources.local_folders, ["/music"]);
     }
 
     #[test]

@@ -2827,3 +2827,194 @@ async fn playlists_are_made_renamed_and_deleted_and_each_is_announced() {
         Err(CoreError::UnknownProvider(_))
     ));
 }
+
+/// A second source beside the made-up service: it has a name, needs a
+/// program nobody has, and does nothing else.
+struct Second;
+
+#[async_trait::async_trait]
+impl Provider for Second {
+    fn id(&self) -> &ProviderId {
+        static ID: std::sync::OnceLock<ProviderId> = std::sync::OnceLock::new();
+        ID.get_or_init(|| ProviderId::new("second").expect("a valid id"))
+    }
+
+    fn display_name(&self) -> &str {
+        "Second Music"
+    }
+
+    fn capabilities(&self) -> azmusic_provider::Capabilities {
+        azmusic_provider::Capabilities::none()
+    }
+
+    async fn requirements(&self) -> Vec<Requirement> {
+        vec![Requirement {
+            name: "second-program".into(),
+            purpose: "plays Second Music".into(),
+            state: azmusic_provider::RequirementState::Missing,
+            version: None,
+            location: None,
+            note: None,
+            advice: "Install second-program.".into(),
+        }]
+    }
+
+    async fn playback(
+        &self,
+        _track: &TrackId,
+        _options: &ResolveOptions,
+    ) -> Result<Playback, ProviderError> {
+        Err(ProviderError::Unplayable("nothing plays here".into()))
+    }
+}
+
+fn two_sources() -> App {
+    App::new(
+        [
+            Arc::new(FakeProvider::new()) as Arc<dyn Provider>,
+            Arc::new(Second) as Arc<dyn Provider>,
+        ],
+        Arc::new(NullEngine::new()),
+    )
+}
+
+fn id(name: &str) -> ProviderId {
+    ProviderId::new(name).expect("a valid id")
+}
+
+/// What the window would list: each source's id, whether it is on, and
+/// whether it is the one shown.
+fn listed(app: &App) -> Vec<(String, bool, bool)> {
+    app.sources()
+        .into_iter()
+        .map(|source| (source.id.as_str().to_owned(), source.on, source.current))
+        .collect()
+}
+
+#[tokio::test]
+async fn with_no_source_named_the_first_one_is_on() {
+    // The settings name YouTube Music, which is not here: as under
+    // `--demo`, the first source handed over stands in.
+    let app = two_sources();
+    assert_eq!(
+        listed(&app),
+        [("fake".into(), true, true), ("second".into(), false, false)]
+    );
+    assert_eq!(app.source(), Some(id("fake")));
+    // The made-up service is signed in to in two ways, the other in none.
+    let sources = app.sources();
+    assert_eq!(sources[0].name, "Fake Music");
+    assert_eq!(sources[0].sign_in.len(), 2);
+    assert!(sources[1].sign_in.is_empty());
+}
+
+#[tokio::test]
+async fn a_source_is_switched_on_shown_and_switched_off() {
+    let app = two_sources();
+    let mut events = app.subscribe();
+    let heard = |events: &mut broadcast::Receiver<Event>| {
+        let mut heard = Vec::new();
+        while let Ok(event) = events.try_recv() {
+            heard.push(event);
+        }
+        heard
+    };
+
+    // Switching the second on names both in the settings, in the order
+    // they are listed, and looks at what it needs.
+    app.dispatch(Command::SetSourceEnabled {
+        provider: id("second"),
+        on: true,
+    })
+    .await
+    .unwrap();
+    assert_eq!(app.settings().sources.enabled, ["fake", "second"]);
+    assert_eq!(app.source(), Some(id("fake")));
+    let after = heard(&mut events);
+    assert!(after.contains(&Event::SettingsChanged));
+    assert!(!after.contains(&Event::SourceChanged));
+    let needs = app.requirements().expect("looked at");
+    assert!(needs.iter().any(|need| need.name == "second-program"));
+
+    // Showing it.
+    app.dispatch(Command::SetCurrentSource(id("second")))
+        .await
+        .unwrap();
+    assert_eq!(app.source(), Some(id("second")));
+    assert!(heard(&mut events).contains(&Event::SourceChanged));
+
+    // Switching off the one on show goes back to the other, and what
+    // the one switched off needs is asked about no more.
+    app.dispatch(Command::SetSourceEnabled {
+        provider: id("second"),
+        on: false,
+    })
+    .await
+    .unwrap();
+    assert_eq!(app.settings().sources.enabled, ["fake"]);
+    assert_eq!(app.source(), Some(id("fake")));
+    assert!(heard(&mut events).contains(&Event::SourceChanged));
+    let needs = app.requirements().expect("looked at");
+    assert!(needs.iter().all(|need| need.name != "second-program"));
+}
+
+#[tokio::test]
+async fn a_source_that_is_off_cannot_be_shown_and_the_last_one_stays_on() {
+    let app = two_sources();
+    app.dispatch(Command::SetCurrentSource(id("second")))
+        .await
+        .unwrap();
+    assert_eq!(app.source(), Some(id("fake")));
+
+    let (mut events, _) = app.subscribe_from_the_start();
+    app.dispatch(Command::SetSourceEnabled {
+        provider: id("fake"),
+        on: false,
+    })
+    .await
+    .unwrap();
+    assert_eq!(app.source(), Some(id("fake")));
+    assert!(listed(&app)[0].1, "the only source that was on is still on");
+    assert!(matches!(events.try_recv(), Ok(Event::Error(_))));
+
+    // A provider nobody registered is refused outright.
+    let unknown = app
+        .dispatch(Command::SetSourceEnabled {
+            provider: id("nobody"),
+            on: true,
+        })
+        .await;
+    assert!(matches!(unknown, Err(CoreError::UnknownProvider(_))));
+}
+
+#[tokio::test]
+async fn the_local_folders_are_kept() {
+    let app = two_sources();
+    let mut events = app.subscribe();
+    app.dispatch(Command::SetLocalFolders(vec![
+        "/music".into(),
+        " /music ".into(),
+        "/more".into(),
+    ]))
+    .await
+    .unwrap();
+    assert_eq!(app.settings().sources.local_folders, ["/music", "/more"]);
+    assert_eq!(events.try_recv(), Ok(Event::SettingsChanged));
+}
+
+#[tokio::test]
+async fn a_source_that_is_off_is_not_asked_who_is_signed_in() {
+    let app = two_sources();
+    app.restore(Settings {
+        sources: crate::settings::Sources {
+            enabled: vec!["second".into()],
+            ..Default::default()
+        },
+        ..Settings::default()
+    });
+    // The made-up service has accounts and is off: nobody asks it.
+    let mut events = app.subscribe();
+    app.refresh_accounts().await;
+    assert!(events.try_recv().is_err());
+    assert_eq!(app.source(), Some(id("second")));
+}
