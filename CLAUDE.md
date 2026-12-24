@@ -731,6 +731,10 @@ Things that cost time once and are not obvious from the code:
 - **Platforms:** Linux only, shipped as an AppImage and Arch `PKGBUILD`s
   (`packaging/arch/azmusic` for tags, `azmusic-git` for the latest commit;
   keep the two in step). They need `-ffat-lto-objects` to link under
-  makepkg's LTO flags.
+  makepkg's LTO flags. The AppImage is built on Ubuntu 24.04 and stays
+  there (glibc 2.39 is the floor; a newer runner would shut out the
+  systems it is built for), and the JACK, PipeWire and libusb client
+  libraries are left to the host on purpose (decision record 8's
+  amendment of 2026-12-24).
 - The application icon must stay original artwork (no service's logo), and
   azmusic must not present itself as affiliated with YouTube or Google.

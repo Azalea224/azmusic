@@ -57,3 +57,29 @@ way to know the download is the right one, and it would still leave the
 JavaScript runtime to the user.
 
 yt-dlp stays unbundled, for the reason given above.
+
+## Amendment, December 2026: the AppImage is built on Ubuntu 24.04
+
+Decided by the owner on 24 December 2026. The decision above says "the
+oldest supported Ubuntu LTS runner" without naming one. It is **Ubuntu
+24.04**, which is where the workflow has built the AppImage all along.
+
+- The AppImage needs glibc 2.39 or newer: Ubuntu 24.04, Debian 13,
+  Fedora 40 and what came after them. Nothing older is built for.
+  Reaching Ubuntu 22.04 would mean building with that release's older
+  compiler and libraries, for the sake of a system nearly five years
+  old.
+- **The build stays on 24.04 when newer runners appear.** An AppImage
+  runs on systems as new as the one it was built on or newer, so moving
+  the build to a later release shuts out everyone on this one. Moving it
+  is a decision, with a line in the release notes, not a routine bump of
+  the workflow.
+- **The client libraries of JACK, PipeWire and libusb are not bundled.**
+  The audio player in the AppImage links to them and they are left to
+  the host; a desktop has them and a minimal system does not. Whoever
+  lacks one is told which by the loader ("error while loading shared
+  libraries"), which shows in a terminal and in the AppImage managers
+  most people start an AppImage through, and the install page names all
+  three. If more than a couple of reports come in, a page on the
+  project's wiki answers them and the install page links to it. Bundling
+  them is not planned.

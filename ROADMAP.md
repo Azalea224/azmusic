@@ -259,10 +259,9 @@ it, and what that found:
   system without the client libraries of JACK, PipeWire and libusb**
   (`libjack.so.0` is the first it stops at): they come with the audio
   player it bundles and are left to the host. A desktop has them; a
-  minimal system does not. Not fixed: bundling them as a fallback needs
-  an AppImage build to try it on, and belongs with building for the
-  oldest distribution in milestone 10. It needs glibc 2.39. The aarch64
-  one was built and not run.
+  minimal system does not. Not fixed, and by the owner's decision of
+  24 December 2026 not going to be bundled: see milestone 10. It needs
+  glibc 2.39. The aarch64 one was built and not run.
 - **The `azmusic-git` package** was built with makepkg again, now that
   it ships the plugins: it builds, its tests pass (the plugin host's
   among them, against a real guest), and the package holds the program,
@@ -288,7 +287,7 @@ it, and what that found:
 | 🟨 | **7. Web app parity** | What the web app does and azmusic does not yet: disliking; creating, renaming and deleting playlists; search suggestions; telling the service what was played; the service's own lyrics; comments; moods and genres, podcasts and uploads; a choice of audio quality; reading the cookies straight from a browser; NetEase as the lyrics plugin's first source | Each has a row in the parity checklist that was tried by hand while signed in, and each signed-in page it reads has a recorded reply among the fixtures |
 | 🟨 | **8. Daily use** | Reordering the queue by dragging; shortcuts in the window; every control reachable from the keyboard; saying at start-up what is missing when yt-dlp or its JavaScript runtime is not there or is too old; a log and diagnostics page; an offer to switch on the plugins that ship with azmusic | Search, the lists and the transport can be worked without a mouse, and a machine without yt-dlp is told what to install |
 | 🟨 | **9. Integrations** | Discord Rich Presence over the local socket, published as azmusic and off until switched on; launch at login; a second launch raising the window on desktops that ask for an activation token | Discord's own client and Vesktop show the song and clear it on quit; azmusic is running again after logging out and in; a second launch raises the window on Plasma |
-| 🟨 | **10. Release** | Releases signed, and an updater that checks the signature; an AppImage built for the oldest distribution it is meant to run on, for x86_64 and aarch64; the Arch `PKGBUILD`; complete docs | Every row of the parity checklist is ticked on the release candidate's AppImage, and a `0.x` AppImage updates itself to **1.0.0** |
+| 🟨 | **10. Release** | Releases signed, and an updater that checks the signature; an AppImage built on the oldest distribution it is meant to run on, which is Ubuntu 24.04, for x86_64 and aarch64; the Arch `PKGBUILD`; complete docs | Every row of the parity checklist is ticked on the release candidate's AppImage, and a `0.x` AppImage updates itself to **1.0.0** |
 
 **Where milestone 7 stands** (24 December 2026): every part is built,
 and **neither exit check is met**. Nothing signed-in in it has met the
@@ -422,11 +421,22 @@ its exit checks wait on a release existing at all.
   (`packaging/release-signing.sh new-key`), and until it is, updates are
   trusted on the checksum alone as before. No release has been signed
   and the handbook's steps have not been followed against a real draft.
-- **Not started:** building the AppImage on the oldest distribution it
-  is meant to run on (it needs glibc 2.39 today), which is a change to a
-  workflow that has never run and is better made once milestone 6's
-  rehearsal has shown what that workflow does; the last look over the
-  docs; the checklist on a release candidate.
+- **The oldest distribution is Ubuntu 24.04** (decided by the owner,
+  24 December 2026), which is what the AppImage is built on already. So
+  it needs glibc 2.39 or newer: Ubuntu 24.04, Debian 13, Fedora 40 and
+  what came after them. Nothing older is built for, and the workflow
+  stays on the 24.04 runner when newer ones appear, since an AppImage
+  runs on what is as new as its build or newer. See the amendment to
+  [decision record 8](docs/src/adr/0008-packaging.md).
+- **The libraries a minimal system lacks are not bundled** (the same
+  day): the client libraries of JACK, PipeWire and libusb stay the
+  host's. A desktop has them, the install page names them, and whoever
+  lacks one is told which by the loader when the AppImage is started
+  from a terminal or an AppImage manager. If more than a couple of
+  reports come in, the answer is a page on the project's wiki that the
+  install page links to, not a change to the AppImage.
+- **Not started:** the last look over the docs; the checklist on a
+  release candidate. The aarch64 AppImage has been built and never run.
 - **For the owner to decide**: where the signing key is kept. The
   handbook assumes away from GitHub, used by hand at each release.
 
