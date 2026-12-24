@@ -75,7 +75,10 @@ Environment notes:
   kept), `AZMUSIC_DEMO_REQUIREMENTS` (with `--demo`: the real check for
   yt-dlp and its runtime, so a `PATH` without them shows the notice),
   `AZMUSIC_DISCORD_APP_ID` (a Discord application to publish under in
-  place of the built-in one; set and empty, no application at all).
+  place of the built-in one; set and empty, no application at all),
+  `AZMUSIC_TIDAL_CLIENT_ID` (an application registered with Tidal, in
+  place of the one in the settings), `AZMUSIC_TIDAL_HIFI` (where TIDAL
+  Hi-Fi answers, when not on its usual port).
 - **A test of the real provider must set `AZMUSIC_SECRETS=memory`.**
   Without it azmusic asks the Secret Service for a kept sign-in at
   start-up, and a private bus starts a keyring daemon on demand, which
@@ -153,8 +156,18 @@ Environment notes:
   the bus is older than the virtual display, so a portal's file chooser
   would open on the developer's real screen. For anything that makes the
   desktop show a window, put the display first and clear the real one:
-  `env -u WAYLAND_DISPLAY xvfb-run -a dbus-run-session -- ...`, with the
-  `XDG_*_HOME` directories pointed at scratch before the bus starts.
+  `env -u WAYLAND_DISPLAY xvfb-run -a dbus-run-session -- ...`, with
+  `HOME` and the `XDG_*_HOME` directories pointed at scratch before the
+  bus starts.
+- **Qt opens a link through the desktop portal** (Qt 6.12), not through
+  `xdg-open`, so a stand-in for that on `PATH` catches nothing: the
+  portal of the private bus started the developer's own Firefox on the
+  virtual display (2026-12-24). Before trying anything that opens a page,
+  name a handler of your own for `x-scheme-handler/https` in the scratch
+  `mimeapps.list`, and check it with `gio mime x-scheme-handler/https` in
+  that environment. To ask azmusic something over MPRIS use `gdbus call`:
+  `dbus-send` sends a signal, which nobody hears, unless it is given
+  `--print-reply`.
 
 ## Architecture
 
@@ -180,21 +193,21 @@ choice was made. The shape to keep in mind:
   assumes one service.
 - **There are several sources, and the window shows one.** The binary
   registers YouTube Music, Local files (`azmusic-provider-local`),
-  Jellyfin (`azmusic-provider-jellyfin`) and Subsonic
-  (`azmusic-provider-subsonic`); `--demo` has the made-up service and
-  Local files. `settings.sources.enabled` says which are on;
-  where it names no provider there is, the first registered one is on,
-  and the last one on cannot be switched off. **A source that is off is
-  asked nothing**: not who is signed in, not what it needs. `App::source`
-  is the one on show and `App::sources` the list; the interface asks
-  `Context::source()` wherever it used to hold one provider, and the
-  `Sources` singleton (`sources.rs`) is what QML reads. On
-  `Event::SourceChanged` every page model starts afresh. The queue holds
-  tracks of any source, so anything about one track (like, comments,
-  lyrics) goes by that track's own provider: `Sources.ratable` in QML,
-  never `Account.state`, which is the source on show. A name in
-  `enabled` that is no provider of this run (the demo's `fake` in an
-  ordinary run) is left where it is. Decision record 11.
+  Jellyfin (`azmusic-provider-jellyfin`), Subsonic
+  (`azmusic-provider-subsonic`) and Tidal (`azmusic-provider-tidal`);
+  `--demo` has the made-up service and Local files.
+  `settings.sources.enabled` says which are on; where it names no provider
+  there is, the first registered one is on, and the last one on cannot be
+  switched off. **A source that is off is asked nothing**: not who is
+  signed in, not what it needs. `App::source` is the one on show and
+  `App::sources` the list; the interface asks `Context::source()` wherever
+  it used to hold one provider, and the `Sources` singleton (`sources.rs`)
+  is what QML reads. On `Event::SourceChanged` every page model starts
+  afresh. The queue holds tracks of any source, so anything about one
+  track (like, comments, lyrics) goes by that track's own provider:
+  `Sources.ratable` in QML, never `Account.state`, which is the source on
+  show. A name in `enabled` that is no provider of this run (the demo's
+  `fake` in an ordinary run) is left where it is. Decision record 11.
 - **A provider says how it is signed in to and whether it plays from
   folders** (`sign_in_methods`, `sign_in_link`, `plays_folders`);
   `SignInDialog.qml` and the settings draw from that and name no
@@ -239,13 +252,41 @@ choice was made. The shape to keep in mind:
 - **Discord is sent a cover only for a track with a public link**
   (`Provider::track_url`), or a local or Jellyfin song would publish the
   user's own server's address.
-- **Tidal is not a source.** Its developer terms allow playback only
-  through its own player and forbid its catalogue beside another
-  service's without written approval, and the owner decided to leave it
-  out (decision record 11, 2026-12-24). A provider
-  for its official API sits unmerged on the local branch
-  `claude/tidal-source`. Never use an application id taken from Tidal's
-  own programs.
+- **Tidal's songs play in TIDAL Hi-Fi, never in azmusic's engine**
+  (decision record 12, 2026-12-24). Tidal's developer terms forbid its
+  catalogue beside another service's without written approval; the owner
+  was shown that and decided to build it in.
+  `azmusic-provider-tidal` speaks Tidal's published API in the name of an
+  application **the user** registers (`Provider::application`, kept in
+  `settings.sources.applications`, handed over by `tidal.rs` in the
+  binary). Never use an application id taken from Tidal's own programs or
+  found anywhere else, and never get around copy protection. The redirect
+  address (`http://127.0.0.1:28417/callback`) is registered with each
+  user's application, so changing it breaks every sign-in.
+- **TIDAL Hi-Fi is dealt with as yt-dlp is**: an optional dependency of
+  the packages, never downloaded or bundled, looked for only while Tidal
+  is on (`hifi/installed.rs`: its menu entry, else `PATH`), reported by
+  `requirements()`. That it is not running is no fault; it is started
+  when a song is to play and nothing answers, and left open, paused, when
+  azmusic quits. Its port (47836) is open to every program on the
+  computer: no token and nothing about the account goes there. It says
+  yes to everything and tries afterwards, so a track has begun only when
+  a look says so, and it never says that one has ended: `Clock` works
+  that out, too soon rather than too late, because Tidal's page goes on
+  to another song by itself. Keep that order of preference. Tests run
+  against stand-ins at a faster pace: run them several times side by side
+  after a change. Neither Tidal nor the real TIDAL Hi-Fi has been met
+  (2026-12-24). Say so when changing it.
+- **What plays may be a provider's own player** (`Capability::OwnPlayer`,
+  `Playback::Session`). `App::steer` is how a transport command reaches
+  the engine or that player: never call the engine directly for the
+  current track. Such a provider is asked only when it is the track's
+  turn (`plays_by_itself` keeps it out of `prepare_next`), since asking is
+  playing. The player is told to stop before the next track is asked for
+  (`let_go`, three seconds at most), what it says about an earlier load is
+  dropped, and `App::shut_down`, which the binary waits for after the
+  window has closed, silences it. It plays at normal speed only, which is
+  what `PlayerSnapshot::own_player` is for.
 - **Providers are judged by a shared conformance suite**
   (`azmusic_provider::testkit::check_conformance`); a capability a provider
   advertises must work. `FakeProvider` and `NullEngine` back the core's tests

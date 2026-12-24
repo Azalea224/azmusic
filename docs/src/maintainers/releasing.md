@@ -237,6 +237,12 @@ they get.
 - With yt-dlp taken off the `PATH`, the notice at the top of the window
   says what is missing and how to get it; put back, **Check again**
   takes the notice away.
+- With *Tidal* on, an application's client ID in the settings, and TIDAL
+  Hi-Fi installed and signed in to: **Sign in** comes back from the
+  browser; the library opens; a song starts TIDAL Hi-Fi if it is not
+  running, and plays; pause, seek, volume and *Next* do what they say; a
+  song ends without a second of another one being heard; quitting azmusic
+  pauses it. With TIDAL Hi-Fi uninstalled, the notice names it.
 - **Settings → About → Log and diagnostics** (or Ctrl+Shift+D) lists the
   versions, what playback needs, the folders and the log; *Copy
   everything* gives text with the home folder written as `~` and

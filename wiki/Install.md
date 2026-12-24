@@ -35,6 +35,11 @@ cd azmusic
 cargo run --release
 ```
 
+The Tidal source, off until you switch it on, also needs
+[TIDAL Hi-Fi](https://github.com/Mastermindzh/tidal-hifi) 9 or newer, a
+separate program that plays its songs (`tidal-hifi-bin` in the AUR,
+`com.mastermindzh.tidal-hifi` on Flathub).
+
 If the build cannot find Qt, tell it where `qmake` is:
 `QMAKE=/usr/bin/qmake6 cargo run --release`.
 

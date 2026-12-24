@@ -37,7 +37,7 @@ azmusic (binary)
  ├─► azmusic-integrations ─► azmusic-core
  └─► ...                      ├─► azmusic-audio ────► azmusic-provider
                               └─► azmusic-provider ─► azmusic-model
-azmusic-provider-ytmusic, -local, -jellyfin, -subsonic ─► azmusic-provider
+azmusic-provider-ytmusic, -local, -jellyfin, -subsonic, -tidal ─► azmusic-provider
 azmusic-plugin-host ─► azmusic-plugin-api, azmusic-core
 azmusic-plugin-sdk ──► azmusic-plugin-api
 plugins/ (a workspace of its own, built for WebAssembly) ─► azmusic-plugin-sdk
@@ -51,6 +51,7 @@ plugins/ (a workspace of its own, built for WebAssembly) ─► azmusic-plugin-s
 | `azmusic-provider-local` | Music in folders on this computer: a scan on a thread of its own, tags, covers, `.m3u` playlists, and what was read kept in the cache folder | provider, model |
 | `azmusic-provider-jellyfin` | The music on a Jellyfin server, signed in to with an address, a name and a password | provider, model |
 | `azmusic-provider-subsonic` | The music on a server that speaks the Subsonic API (Navidrome, Gonic and others). Its sign-in goes in every address, so it fetches covers itself and hands them out as files | provider, model |
+| `azmusic-provider-tidal` | Tidal's catalogue and library through its published API, in the name of an application the user registers. Its songs play in TIDAL Hi-Fi, a separate program, which this crate finds, starts and steers | provider, model |
 | `azmusic-audio` | The `AudioEngine` trait; the libmpv engine (feature `mpv`); a silent engine for tests | provider (for the stream type) |
 | `azmusic-core` | The `App` API, the queue, player state, settings | model, provider, audio |
 | `azmusic-theme` | Design tokens, theme files, the built-in themes, and turning a desktop's colours (a `.colors` scheme, Qt's palette, the portal's settings) into a theme | Nothing else |
@@ -99,6 +100,13 @@ cheap.
    state. The interface, MPRIS and Discord each update from that one event.
 8. When the engine reports `Finished`, the core advances the queue and goes
    back to step 4.
+
+A provider may answer step 4 with a player of its own instead of a stream
+(`Playback::Session`, advertised as `Capability::OwnPlayer`), as Tidal's
+does. The core then sends play, pause, seek and volume to that session,
+leaves the engine empty, and takes position, end and failure from the
+session's reports. Such a provider is never asked ahead of time, because
+asking is playing.
 
 ## Threads
 

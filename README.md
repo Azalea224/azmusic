@@ -54,6 +54,11 @@ cargo run             # against YouTube Music
 cargo run -- --demo   # against a made-up catalogue, no network needed
 ```
 
+The Tidal source, off until you switch it on, also needs
+[TIDAL Hi-Fi](https://github.com/Mastermindzh/tidal-hifi) 9 or newer, a
+separate program that plays its songs (`tidal-hifi-bin` in the AUR,
+`com.mastermindzh.tidal-hifi` on Flathub).
+
 If Qt's `qmake` is not on your `PATH` under that name, point the build at it:
 `QMAKE=/usr/bin/qmake6 cargo run`.
 

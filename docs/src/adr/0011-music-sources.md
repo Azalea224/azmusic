@@ -1,9 +1,11 @@
-# 11. Music sources are built in, and Tidal is not one of them
+# 11. Music sources are built in
 
 **Status:** Accepted, 24 December 2026. Decided by the project owner
 (built in, not plugins; Local files, Jellyfin and Tidal asked for).
-Shown what Tidal's terms say, the owner decided the same day to **leave
-Tidal out**.
+Shown what Tidal's terms say, the owner first decided to leave Tidal
+out, and later the same day to build it in another way. What is said of
+Tidal here is **replaced by [record 12](0012-tidal.md)**, and kept
+because that one builds on it.
 
 ## Context
 
@@ -65,9 +67,9 @@ not do.
 
 A provider for the official API (sign-in in the browser, search, pages,
 the library, likes and playlists; playback answered as "cannot be
-played") was written the same day and is **not part of azmusic**: it is
-on a branch of the owner's checkout, unmerged, and has met nothing but
-its own tests.
+played") was written the same day and was **not part of azmusic** at
+first: it was on a branch of the owner's checkout, unmerged, and had met
+nothing but its own tests.
 
 ## Consequences
 
@@ -78,5 +80,5 @@ its own tests.
   after 1.0.
 - Everything that used to assume one service had to be asked "of which
   source?": the page cache, the account, the search filters, likes.
-- Tidal stays out, by the owner's decision. The unmerged provider is
-  kept in case Tidal's approval is ever asked for and given.
+- Tidal stayed out at first, by the owner's decision. The provider kept
+  on that branch became the one of record 12.
