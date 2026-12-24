@@ -4,7 +4,10 @@
 //! Tests of [`App`](super::App): commands, playback, the queue and what
 //! the core keeps for its clients.
 
+mod own_player;
+
 use azmusic_audio::NullEngine;
+use azmusic_provider::RequirementState;
 use azmusic_provider::testkit::FakeProvider;
 
 use super::*;
@@ -609,11 +612,9 @@ impl azmusic_provider::StreamResolver for Needs {
     }
 }
 
-#[tokio::test]
-async fn what_a_provider_needs_is_kept_and_a_change_is_told() {
-    use azmusic_provider::RequirementState;
-
-    let missing = Requirement {
+/// A program that is not there.
+fn missing_program() -> Requirement {
+    Requirement {
         name: "some-program".into(),
         purpose: "finds the audio".into(),
         state: RequirementState::Missing,
@@ -621,7 +622,12 @@ async fn what_a_provider_needs_is_kept_and_a_change_is_told() {
         location: None,
         note: None,
         advice: "Install some-program.".into(),
-    };
+    }
+}
+
+#[tokio::test]
+async fn what_a_provider_needs_is_kept_and_a_change_is_told() {
+    let missing = missing_program();
     let needs = Arc::new(Needs(Mutex::new(missing.clone())));
     let provider = FakeProvider::new().with_requirements_of(needs.clone());
     let app = App::new(
@@ -2829,7 +2835,8 @@ async fn playlists_are_made_renamed_and_deleted_and_each_is_announced() {
 }
 
 /// A second source beside the made-up service: it has a name, needs a
-/// program nobody has, and does nothing else.
+/// program nobody has, wants an application registered, and does nothing
+/// else.
 struct Second;
 
 #[async_trait::async_trait]
@@ -2847,6 +2854,14 @@ impl Provider for Second {
         true
     }
 
+    fn application(&self) -> Option<azmusic_provider::Application> {
+        Some(azmusic_provider::Application {
+            built_in: false,
+            page: "https://second.invalid/register".into(),
+            advice: "Register one there.".into(),
+        })
+    }
+
     fn capabilities(&self) -> azmusic_provider::Capabilities {
         azmusic_provider::Capabilities::none()
     }
@@ -2855,7 +2870,7 @@ impl Provider for Second {
         vec![Requirement {
             name: "second-program".into(),
             purpose: "plays Second Music".into(),
-            state: azmusic_provider::RequirementState::Missing,
+            state: RequirementState::Missing,
             version: None,
             location: None,
             note: None,
@@ -3015,6 +3030,42 @@ async fn the_folders_of_a_source_that_plays_from_folders_are_kept() {
     app.dispatch(name("fake")).await.unwrap();
     assert!(!app.settings().sources.folders.contains_key("fake"));
     assert!(events.try_recv().is_err());
+}
+
+#[tokio::test]
+async fn the_application_of_a_source_that_wants_one_is_kept() {
+    let app = two_sources();
+    let mut events = app.subscribe();
+    let name = |provider: &str, application: &str| Command::SetSourceApplication {
+        provider: id(provider),
+        id: application.into(),
+    };
+    let sources = app.sources();
+    // The made-up service answers any program.
+    assert_eq!(sources[0].application, None);
+    let wanted = sources[1].application.as_ref().expect("wants one");
+    assert_eq!(wanted.id, "");
+    assert_eq!(wanted.about.page, "https://second.invalid/register");
+
+    app.dispatch(name("second", " abc123 ")).await.unwrap();
+    assert_eq!(app.settings().sources.applications["second"], "abc123");
+    assert_eq!(events.try_recv(), Ok(Event::SettingsChanged));
+    let sources = app.sources();
+    assert_eq!(sources[1].application.as_ref().unwrap().id, "abc123");
+
+    // What cannot be one is refused in words, and the one there stays.
+    app.dispatch(name("second", "two words")).await.unwrap();
+    assert!(matches!(events.try_recv(), Ok(Event::Error(_))));
+    assert_eq!(app.settings().sources.applications["second"], "abc123");
+
+    // One for a source that wants none is not kept.
+    app.dispatch(name("fake", "abc123")).await.unwrap();
+    assert!(events.try_recv().is_err());
+
+    // Nothing named takes it away.
+    app.dispatch(name("second", "  ")).await.unwrap();
+    assert_eq!(events.try_recv(), Ok(Event::SettingsChanged));
+    assert!(app.settings().sources.applications.is_empty());
 }
 
 #[tokio::test]

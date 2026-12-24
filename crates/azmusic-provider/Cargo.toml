@@ -13,13 +13,14 @@ workspace = true
 
 [features]
 # In-memory fake provider and the conformance suite. Enable in dev-dependencies.
-testkit = []
+testkit = ["dep:tokio"]
 
 [dependencies]
 azmusic-model.workspace = true
 async-trait.workspace = true
 serde.workspace = true
 thiserror.workspace = true
+tokio = { workspace = true, features = ["sync"], optional = true }
 
 [dev-dependencies]
-tokio = { workspace = true, features = ["macros", "rt"] }
+tokio = { workspace = true, features = ["macros", "rt", "sync"] }

@@ -15,19 +15,25 @@ use azmusic_model::{
 };
 use azmusic_provider::{
     Account, AudioQuality, AuthState, Browser, Capability, Credentials, LibrarySection, LinkSignIn,
-    LinkTarget, NewPlaylist, Playback, PlaylistPrivacy, Provider, ProviderError, Requirement,
-    ResolveOptions, StreamDescriptor,
+    LinkTarget, NewPlaylist, Playback, PlayerSession, PlaylistPrivacy, Provider, ProviderError,
+    Requirement, ResolveOptions, SessionCommand, SessionEvent, StreamDescriptor,
 };
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, watch};
 
 use crate::activation::ActivationToken;
-use crate::extras::{DiscordState, PluginInfo, PluginSlot, PluginWidget, Source, UpdateState};
-use crate::settings::{Appearance, Discord, General};
+use crate::extras::{
+    DiscordState, PluginInfo, PluginSlot, PluginWidget, Source, SourceApplication, UpdateState,
+};
+use crate::settings::{Appearance, Discord, General, is_application_id};
 use crate::streams::{Kept, Streams};
 use crate::{Queue, RepeatMode, Settings};
 
 /// How long to wait for a service to say what to play after a track.
 const RADIO_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// How long a provider's own player is given to stop before azmusic goes
+/// on without it.
+const STOP_TIMEOUT: Duration = Duration::from_secs(3);
 
 /// Why the core could not do what was asked.
 #[derive(Debug, thiserror::Error)]
@@ -41,9 +47,10 @@ pub enum CoreError {
     /// The audio engine reported a failure.
     #[error(transparent)]
     Audio(#[from] AudioError),
-    /// The provider wants to drive its own player, which is not built yet.
-    #[error("{0} uses its own player, which azmusic does not support yet")]
-    SessionPlaybackUnsupported(ProviderId),
+    /// The provider answered with a player of its own without having said
+    /// that it plays in one ([`Capability::OwnPlayer`]).
+    #[error("{0} gave a player of its own where a stream was asked for")]
+    UnexpectedPlayer(ProviderId),
     /// A link that no provider recognises.
     #[error("this link is not one azmusic can open")]
     UnknownLink,
@@ -89,8 +96,12 @@ pub struct PlayerSnapshot {
     pub duration: Option<Duration>,
     /// Volume, 0.0 to 1.0.
     pub volume: f32,
-    /// Playback speed, 1.0 is normal.
+    /// Playback speed, 1.0 is normal: how fast the current track plays,
+    /// which is not always what the user set (see `own_player`).
     pub speed: f32,
+    /// Whether the current track plays in its provider's own player,
+    /// which knows no speed but the normal one.
+    pub own_player: bool,
     /// Cursor position in the queue.
     pub queue_index: Option<usize>,
     /// Number of tracks in the queue.
@@ -308,6 +319,18 @@ pub enum Command {
         provider: ProviderId,
         /// The folders, as the user chose them.
         folders: Vec<String>,
+    },
+    /// Name the application a source asks its service in the name of, for
+    /// one that wants an application registered
+    /// ([`Provider::application`]); empty goes back to the one that came
+    /// with azmusic, or to none. The core only keeps it; whoever built
+    /// that provider hears [`Event::SettingsChanged`] and tells it.
+    /// Something that cannot be such an id is refused in words.
+    SetSourceApplication {
+        /// The provider.
+        provider: ProviderId,
+        /// The application's id.
+        id: String,
     },
     /// Say how a source stands, in a sentence the settings show under
     /// its name; empty takes it away. For whoever looks after a provider
@@ -528,7 +551,57 @@ struct QueuedNext {
     url: String,
 }
 
+/// The provider's own player, while it plays the current track in place of
+/// the engine.
+struct OwnPlayer {
+    /// The load it was begun for ([`State::load_generation`]). What it
+    /// says is dropped once this is no longer the session in use.
+    generation: u64,
+    session: Arc<dyn PlayerSession>,
+    /// Dropped with this, which is how the task that listens to the
+    /// player learns that it is over.
+    _listening: watch::Sender<()>,
+}
+
+impl std::fmt::Debug for OwnPlayer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("OwnPlayer")
+            .field("generation", &self.generation)
+            .finish_non_exhaustive()
+    }
+}
+
+/// What a track is played with.
+enum Found {
+    /// A stream for the engine, and whether it was found earlier rather
+    /// than just now.
+    Stream(StreamDescriptor, bool),
+    /// The provider's own player.
+    Session(Arc<dyn PlayerSession>),
+}
+
+/// Lets go of a provider's own player: tells it to stop, which is the last
+/// it hears of the track. Waited for, within reason, so that a stop never
+/// overtakes the start of the track that comes after.
+async fn let_go(session: Option<Arc<dyn PlayerSession>>) {
+    let Some(session) = session else {
+        return;
+    };
+    match tokio::time::timeout(STOP_TIMEOUT, session.command(SessionCommand::Stop)).await {
+        Ok(Ok(())) => {}
+        Ok(Err(error)) => tracing::debug!(%error, "the provider's player did not stop"),
+        Err(_) => tracing::debug!("the provider's player took too long to stop"),
+    }
+}
+
 impl State {
+    /// Takes the provider's own player out of use, if one is in use. What
+    /// it says from here on is not listened to; it still has to be told
+    /// to stop ([`let_go`]).
+    fn own_player_over(&mut self) -> Option<Arc<dyn PlayerSession>> {
+        self.own_player.take().map(|own| own.session)
+    }
+
     /// Notes that the track now loaded has started to play, and gives it
     /// the first time that is noted since it was loaded. A pause and a
     /// resume, a seek and a wait for more of the stream all bring
@@ -629,6 +702,10 @@ struct State {
     /// here: the queue moves in the same breath, so its current track is
     /// the one.
     loaded: Option<(u64, TrackId)>,
+    /// The provider's own player, while the current track plays in one.
+    /// The engine is unloaded meanwhile, and what it says is not about
+    /// this track.
+    own_player: Option<OwnPlayer>,
 }
 
 /// The application core. Cheap to clone; all clones share one state.
@@ -706,6 +783,7 @@ impl App {
             ahead_delay: AHEAD_DELAY,
             play_noted: None,
             loaded: None,
+            own_player: None,
         };
         Self {
             providers: Arc::new(providers),
@@ -937,11 +1015,12 @@ impl App {
     pub fn sources(&self) -> Vec<Source> {
         let on = self.on();
         let current = self.source();
-        let (notes, folders) = {
+        let (notes, folders, applications) = {
             let state = self.lock();
             (
                 state.source_notes.clone(),
                 state.settings.sources.folders.clone(),
+                state.settings.sources.applications.clone(),
             )
         };
         self.listed
@@ -958,6 +1037,10 @@ impl App {
                     folders: provider
                         .plays_folders()
                         .then(|| folders.get(id.as_str()).cloned().unwrap_or_default()),
+                    application: provider.application().map(|about| SourceApplication {
+                        id: applications.get(id.as_str()).cloned().unwrap_or_default(),
+                        about,
+                    }),
                     note: notes.get(id).cloned().unwrap_or_default(),
                 })
             })
@@ -995,7 +1078,7 @@ impl App {
 
     /// The player's current state.
     pub fn snapshot(&self) -> PlayerSnapshot {
-        Self::snapshot_of(&self.lock())
+        self.snapshot_of(&self.lock())
     }
 
     /// The queue's tracks, in order.
@@ -1042,9 +1125,12 @@ impl App {
         }
     }
 
-    /// Asks one provider who is signed in, if it has accounts.
-    async fn refresh_account(&self, id: &ProviderId) {
-        let Some(provider) = self.providers.get(id) else {
+    /// Asks one source who is signed in, if it has accounts. For whoever
+    /// changed something the answer depends on, such as the application
+    /// the source asks in the name of. One that is switched off is asked
+    /// nothing.
+    pub async fn refresh_account(&self, id: &ProviderId) {
+        let Some(provider) = self.providers.get(id).filter(|_| self.on().contains(id)) else {
             return;
         };
         if provider.capabilities().has(Capability::Auth) {
@@ -1268,7 +1354,7 @@ impl App {
                 Ok(())
             }
             Command::ClearQueue => {
-                {
+                let own_player = {
                     let mut state = self.lock();
                     state.queue.clear();
                     state.queue_epoch += 1;
@@ -1276,9 +1362,11 @@ impl App {
                     state.load_generation += 1;
                     state.status = PlayerStatus::Stopped;
                     state.engine_unloaded();
-                }
+                    state.own_player_over()
+                };
                 self.emit(Event::QueueChanged);
                 self.emit_player();
+                let_go(own_player).await;
                 Ok(self.engine.stop()?)
             }
             Command::StartRadio(track) => self.start_radio(track).await,
@@ -1289,27 +1377,31 @@ impl App {
                 }
                 result
             }
-            Command::Play => Ok(self.engine.play()?),
-            Command::Pause => Ok(self.engine.pause()?),
+            Command::Play => self.steer(SessionCommand::Play).await,
+            Command::Pause => self.steer(SessionCommand::Pause).await,
             Command::TogglePlayPause => {
                 let status = self.lock().status;
                 match status {
-                    PlayerStatus::Playing | PlayerStatus::Loading => Ok(self.engine.pause()?),
-                    PlayerStatus::Paused => Ok(self.engine.play()?),
+                    PlayerStatus::Playing | PlayerStatus::Loading => {
+                        self.steer(SessionCommand::Pause).await
+                    }
+                    PlayerStatus::Paused => self.steer(SessionCommand::Play).await,
                     // Nothing loaded: start the queue if there is one.
                     PlayerStatus::Stopped => self.load_current(true).await,
                 }
             }
             Command::Stop => {
-                {
+                let own_player = {
                     let mut state = self.lock();
                     // Drops a track that is still being found, which would
                     // otherwise start playing after the stop.
                     state.load_generation += 1;
                     state.status = PlayerStatus::Stopped;
                     state.engine_unloaded();
-                }
+                    state.own_player_over()
+                };
                 self.emit_player();
+                let_go(own_player).await;
                 Ok(self.engine.stop()?)
             }
             Command::Next => {
@@ -1325,21 +1417,28 @@ impl App {
                 // and to the previous track only when already near the start.
                 let restart = self.lock().position > Duration::from_secs(3);
                 if restart {
-                    return Ok(self.engine.seek(Duration::ZERO)?);
+                    return self.steer(SessionCommand::Seek(Duration::ZERO)).await;
                 }
                 let moved = self.lock().queue.skip_previous().is_some();
                 self.after_cursor_move(moved).await
             }
-            Command::Seek(position) => Ok(self.engine.seek(position)?),
+            Command::Seek(position) => self.steer(SessionCommand::Seek(position)).await,
             Command::SetVolume(volume) => {
+                // The engine is told whatever is playing: it plays the
+                // next track that is a stream.
                 self.engine.set_volume(volume)?;
-                {
+                let (volume, own_player) = {
                     let mut state = self.lock();
                     state.volume = volume.clamp(0.0, 1.0);
                     state.settings.playback.volume = state.volume;
-                }
+                    let own = state.own_player.as_ref();
+                    (state.volume, own.map(|own| own.session.clone()))
+                };
                 self.emit_player();
                 self.emit(Event::SettingsChanged);
+                if let Some(session) = own_player {
+                    session.command(SessionCommand::SetVolume(volume)).await?;
+                }
                 Ok(())
             }
             Command::SetSpeed(speed) => {
@@ -1474,6 +1573,28 @@ impl App {
                         .sources
                         .folders
                         .insert(provider.as_str().to_owned(), folders);
+                });
+                Ok(())
+            }
+            Command::SetSourceApplication { provider, id } => {
+                if self.provider(&provider)?.application().is_none() {
+                    return Ok(());
+                }
+                let id = id.trim().to_owned();
+                if !id.is_empty() && !is_application_id(&id) {
+                    self.emit_error(
+                        "That is not the id of an application: it is letters and digits, without spaces."
+                            .to_owned(),
+                    );
+                    return Ok(());
+                }
+                self.change_settings(|settings| {
+                    let applications = &mut settings.sources.applications;
+                    if id.is_empty() {
+                        applications.remove(provider.as_str());
+                    } else {
+                        applications.insert(provider.as_str().to_owned(), id);
+                    }
                 });
                 Ok(())
             }
@@ -1817,6 +1938,11 @@ impl App {
     /// Feeds one audio engine event into the core. Called by the listener
     /// task; public so tests can drive the core deterministically.
     pub async fn on_audio_event(&self, event: AudioEvent) {
+        // The current track is not the engine's: whatever this is, it was
+        // true of a stream from before.
+        if self.lock().own_player.is_some() {
+            return;
+        }
         match event {
             AudioEvent::State(engine_state) => {
                 {
@@ -2018,6 +2144,8 @@ impl App {
         if generation.is_some_and(|generation| generation != state.ahead_generation)
             || state.ahead_settled != state.ahead_generation
             || state.queued_next.is_some()
+            // The engine has nothing loaded for the next track to follow.
+            || state.own_player.is_some()
             || !matches!(state.status, PlayerStatus::Playing | PlayerStatus::Paused)
         {
             return;
@@ -2081,7 +2209,7 @@ impl App {
     /// meanwhile (another track, a stop, an emptied queue), the answer is
     /// dropped rather than played over what the user chose since.
     async fn load_current(&self, autoplay: bool) -> Result<(), CoreError> {
-        let (track, generation) = {
+        let (track, generation, own_player) = {
             let mut state = self.lock();
             let Some(track) = state.queue.current().cloned() else {
                 return Ok(());
@@ -2093,13 +2221,15 @@ impl App {
             // The engine is stopped below, which drops what it had queued.
             state.engine_unloaded();
             state.loaded = Some((state.load_generation, track.id.clone()));
-            (track, state.load_generation)
+            let own_player = state.own_player_over();
+            (track, state.load_generation, own_player)
         };
         self.emit_player();
         // The track before must not play on under the new one's name while
         // the new one is found. A failure here changes nothing: the new
         // stream replaces whatever is loaded.
         let _ = self.engine.stop();
+        let_go(own_player).await;
         // If this is the last track, find what follows while it loads.
         self.request_extension(false, Then::Nothing);
 
@@ -2118,38 +2248,294 @@ impl App {
             }
         }
 
-        let found = self.stream_for(&track).await;
-        if self.lock().load_generation != generation {
-            return Ok(());
-        }
-        let result = found.and_then(|(stream, reused)| {
-            // Held while the engine is told, so that a stop or another
-            // load made at the same moment comes wholly before or after.
-            let mut state = self.lock();
-            if state.load_generation != generation {
-                return Ok(None);
+        let found = if self.plays_by_itself(&track) {
+            self.play_with(&track).await
+        } else {
+            let stream = self.stream_for(&track).await;
+            stream.map(|(stream, reused)| Found::Stream(stream, reused))
+        };
+        let result = match found {
+            // An answer, or a failure, about what is no longer wanted.
+            found if self.lock().load_generation != generation => {
+                if let Ok(Found::Session(session)) = found {
+                    let_go(Some(session)).await;
+                }
+                return Ok(());
             }
-            self.engine.load(&stream, autoplay)?;
-            state.unloaded = false;
-            state.taken_back = None;
-            Ok(Some(reused))
-        });
+            Ok(Found::Stream(stream, reused)) => {
+                self.load_stream(&stream, reused, generation, autoplay)
+            }
+            Ok(Found::Session(session)) => self.begin_session(session, generation, autoplay).await,
+            Err(error) => Err(error),
+        };
         match result {
             // Something else was asked for at the last moment.
-            Ok(None) => Ok(()),
-            Ok(Some(reused)) => {
-                self.lock().reused_stream = reused;
+            Ok(false) => Ok(()),
+            Ok(true) => {
                 // Now that this track has its stream, find the next one's.
                 self.prepare_next();
                 Ok(())
             }
             Err(error) => {
-                self.lock().status = PlayerStatus::Stopped;
+                let own_player = {
+                    let mut state = self.lock();
+                    // The provider's player may have failed, or been left
+                    // for something else, while it was being started.
+                    // Then that has been seen to, and is not to be undone.
+                    if state.load_generation != generation || state.status == PlayerStatus::Stopped
+                    {
+                        return Err(error);
+                    }
+                    state.status = PlayerStatus::Stopped;
+                    state.own_player_over()
+                };
                 self.emit_player();
                 self.emit_error(error.to_string());
+                let_go(own_player).await;
                 Err(error)
             }
         }
+    }
+
+    /// Hands the engine the stream of the track being loaded. `false` if
+    /// something else was asked for at the last moment.
+    fn load_stream(
+        &self,
+        stream: &StreamDescriptor,
+        reused: bool,
+        generation: u64,
+        autoplay: bool,
+    ) -> Result<bool, CoreError> {
+        // Held while the engine is told, so that a stop or another load
+        // made at the same moment comes wholly before or after.
+        let mut state = self.lock();
+        if state.load_generation != generation {
+            return Ok(false);
+        }
+        self.engine.load(stream, autoplay)?;
+        state.unloaded = false;
+        state.taken_back = None;
+        state.reused_stream = reused;
+        Ok(true)
+    }
+
+    /// Whether a track plays in its provider's own player, and so is
+    /// asked for only when it is its turn.
+    fn plays_by_itself(&self, track: &Track) -> bool {
+        self.providers
+            .get(track.id.provider())
+            .is_some_and(|provider| provider.capabilities().has(Capability::OwnPlayer))
+    }
+
+    /// Asks a provider that has a player of its own to play a track. It
+    /// may still give a stream, which then plays in the engine but is not
+    /// kept for another time.
+    async fn play_with(&self, track: &Track) -> Result<Found, CoreError> {
+        let provider = self.provider(track.id.provider())?;
+        let options = self.resolve_options(track);
+        tracing::debug!(track = %track.id, "asking for the provider's own player");
+        Ok(match provider.playback(&track.id, &options).await? {
+            Playback::Stream(stream) => Found::Stream(stream, false),
+            Playback::Session(session) => Found::Session(Arc::from(session)),
+        })
+    }
+
+    /// Plays the track being loaded in its provider's own player. `false`
+    /// if something else was asked for at the last moment.
+    async fn begin_session(
+        &self,
+        session: Arc<dyn PlayerSession>,
+        generation: u64,
+        autoplay: bool,
+    ) -> Result<bool, CoreError> {
+        let (listening, over) = watch::channel(());
+        let volume = {
+            let mut state = self.lock();
+            (state.load_generation == generation).then(|| {
+                state.own_player = Some(OwnPlayer {
+                    generation,
+                    session: session.clone(),
+                    _listening: listening,
+                });
+                state.reused_stream = false;
+                state.volume
+            })
+        };
+        let Some(volume) = volume else {
+            let_go(Some(session)).await;
+            return Ok(false);
+        };
+        self.listen_to(session.clone(), generation, over);
+        session.command(SessionCommand::SetVolume(volume)).await?;
+        if autoplay {
+            session.command(SessionCommand::Play).await?;
+            return Ok(true);
+        }
+        // Nothing has been started, so nothing will say so.
+        {
+            let mut state = self.lock();
+            // Unless the player has failed already, or was let go of.
+            if state.own_player.as_ref().map(|own| own.generation) != Some(generation) {
+                return Ok(false);
+            }
+            state.status = PlayerStatus::Paused;
+        }
+        self.emit_player();
+        Ok(true)
+    }
+
+    /// Starts the task that feeds what the provider's player reports into
+    /// the core, until the core lets go of it.
+    fn listen_to(
+        &self,
+        session: Arc<dyn PlayerSession>,
+        generation: u64,
+        mut over: watch::Receiver<()>,
+    ) {
+        let app = self.clone();
+        tokio::spawn(async move {
+            loop {
+                // Only the wait is given up when the core lets go, never
+                // what an event has set going, such as the next load.
+                let event = tokio::select! {
+                    biased;
+                    _ = over.changed() => return,
+                    event = session.next_event() => event,
+                };
+                app.on_session_event(generation, event).await;
+            }
+        });
+    }
+
+    /// Takes in one thing the provider's own player reports about the
+    /// load `generation`.
+    async fn on_session_event(&self, generation: u64, event: SessionEvent) {
+        /// What a report leaves to be done once the state is let go of.
+        enum Then {
+            Nothing,
+            /// Tell listeners what the player is doing.
+            Tell,
+            /// Tell them where in the track it is.
+            TellPosition(Duration),
+            /// The track has played to its end.
+            MoveOn(Option<Arc<dyn PlayerSession>>),
+            /// The track cannot be played.
+            GiveUp(Option<Arc<dyn PlayerSession>>, ProviderError),
+        }
+        let mut playing = false;
+        let then = {
+            let mut state = self.lock();
+            let state = &mut *state;
+            if state.own_player.as_ref().map(|own| own.generation) != Some(generation) {
+                return;
+            }
+            let mut turned = |status: PlayerStatus| {
+                if state.status == status {
+                    return Then::Nothing;
+                }
+                state.status = status;
+                Then::Tell
+            };
+            match event {
+                SessionEvent::Buffering => turned(PlayerStatus::Loading),
+                SessionEvent::Playing => {
+                    playing = true;
+                    turned(PlayerStatus::Playing)
+                }
+                SessionEvent::Paused => turned(PlayerStatus::Paused),
+                SessionEvent::Position(position) => {
+                    state.position = position;
+                    Then::TellPosition(position)
+                }
+                SessionEvent::Duration(duration) => {
+                    state.duration = Some(duration);
+                    Then::Tell
+                }
+                SessionEvent::Finished => {
+                    // Unless something follows, which is seen to below.
+                    state.status = PlayerStatus::Stopped;
+                    Then::MoveOn(state.own_player_over())
+                }
+                SessionEvent::Failed(error) => {
+                    state.status = PlayerStatus::Stopped;
+                    Then::GiveUp(state.own_player_over(), error)
+                }
+            }
+        };
+        match then {
+            Then::Nothing => {}
+            Then::Tell => self.emit_player(),
+            Then::TellPosition(position) => self.emit(Event::Position(position)),
+            Then::MoveOn(own_player) => {
+                let_go(own_player).await;
+                // Someone may have chosen something else meanwhile.
+                if self.lock().load_generation != generation {
+                    return;
+                }
+                self.track_ended().await;
+                if self.lock().status == PlayerStatus::Stopped {
+                    self.emit_player();
+                }
+            }
+            // As when the engine fails: playback stops, and does not go
+            // on to a next track that may well fail too.
+            Then::GiveUp(own_player, error) => {
+                self.emit_player();
+                self.emit_error(error.to_string());
+                let_go(own_player).await;
+            }
+        }
+        if playing {
+            self.track_started();
+            self.look_again_for_what_was_missing();
+        }
+    }
+
+    /// Asks again what playback needs if something was missing when that
+    /// was last asked. The program a provider plays in may have been
+    /// started since, and it is playing: nobody should have to say so.
+    fn look_again_for_what_was_missing(&self) {
+        let missing = self
+            .lock()
+            .requirements
+            .iter()
+            .flatten()
+            .any(|requirement| !requirement.is_met());
+        if missing {
+            let app = self.clone();
+            tokio::spawn(async move { app.check_requirements().await });
+        }
+    }
+
+    /// Sends a transport command to what the current track plays in: its
+    /// provider's own player, or the engine.
+    async fn steer(&self, command: SessionCommand) -> Result<(), CoreError> {
+        let session = {
+            let state = self.lock();
+            state.own_player.as_ref().map(|own| own.session.clone())
+        };
+        if let Some(session) = session {
+            return Ok(session.command(command).await?);
+        }
+        match command {
+            SessionCommand::Play => self.engine.play()?,
+            SessionCommand::Pause => self.engine.pause()?,
+            SessionCommand::Stop => self.engine.stop()?,
+            SessionCommand::Seek(position) => self.engine.seek(position)?,
+            SessionCommand::SetVolume(volume) => self.engine.set_volume(volume)?,
+        }
+        Ok(())
+    }
+
+    /// Silences a provider's own player before azmusic exits. The engine
+    /// goes with the application; a player outside it would play on.
+    pub async fn shut_down(&self) {
+        let own_player = {
+            let mut state = self.lock();
+            state.load_generation += 1;
+            state.own_player_over()
+        };
+        let_go(own_player).await;
     }
 
     /// The stream for a track, and whether it was found earlier rather than
@@ -2208,7 +2594,9 @@ impl App {
                 state
                     .queue
                     .upcoming()
-                    .filter(|track| !state.streams.has(&track.id, track.duration))
+                    .filter(|track| {
+                        !app.plays_by_itself(track) && !state.streams.has(&track.id, track.duration)
+                    })
                     .cloned()
             };
             if let Some(next) = next
@@ -2220,16 +2608,21 @@ impl App {
         });
     }
 
+    /// How the user wants tracks played, and what the provider may want
+    /// to know of this one.
+    fn resolve_options(&self, track: &Track) -> ResolveOptions {
+        let state = self.lock();
+        ResolveOptions {
+            quality: state.settings.playback.audio_quality,
+            as_account: state.settings.playback.signed_in_streams,
+            length: track.duration,
+            ..ResolveOptions::default()
+        }
+    }
+
     async fn resolve(&self, track: &Track) -> Result<StreamDescriptor, CoreError> {
         let provider = self.provider(track.id.provider())?;
-        let options = {
-            let state = self.lock();
-            ResolveOptions {
-                quality: state.settings.playback.audio_quality,
-                as_account: state.settings.playback.signed_in_streams,
-                ..ResolveOptions::default()
-            }
-        };
+        let options = self.resolve_options(track);
         tracing::debug!(
             track = %track.id,
             quality = ?options.quality,
@@ -2238,9 +2631,7 @@ impl App {
         );
         match provider.playback(&track.id, &options).await? {
             Playback::Stream(stream) => Ok(stream),
-            Playback::Session(_) => Err(CoreError::SessionPlaybackUnsupported(
-                track.id.provider().clone(),
-            )),
+            Playback::Session(_) => Err(CoreError::UnexpectedPlayer(track.id.provider().clone())),
         }
     }
 
@@ -2251,8 +2642,9 @@ impl App {
             Nothing,
             /// The current track went and the next slid into its place.
             LoadNext { play: bool },
-            /// The current track went and it was the last.
-            Stop,
+            /// The current track went and it was the last. With the
+            /// provider's own player, if it was playing in one.
+            Stop(Option<Arc<dyn PlayerSession>>),
         }
         let after = {
             let mut state = self.lock();
@@ -2270,7 +2662,7 @@ impl App {
                 state.load_generation += 1;
                 state.status = PlayerStatus::Stopped;
                 state.engine_unloaded();
-                After::Stop
+                After::Stop(state.own_player_over())
             }
         };
         self.emit(Event::QueueChanged);
@@ -2285,8 +2677,9 @@ impl App {
                 Ok(())
             }
             After::LoadNext { play } => self.load_current(play).await,
-            After::Stop => {
+            After::Stop(own_player) => {
                 self.emit_player();
+                let_go(own_player).await;
                 Ok(self.engine.stop()?)
             }
         }
@@ -2496,17 +2889,17 @@ impl App {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    fn snapshot_of(state: &State) -> PlayerSnapshot {
+    fn snapshot_of(&self, state: &State) -> PlayerSnapshot {
         // With nothing loaded there is no track, and so no position in it
         // and no length of it, whatever the last one left behind.
         let stopped = state.status == PlayerStatus::Stopped;
+        let track = state.queue.current().filter(|_| !stopped);
+        // Said from the moment it is to play, not once the player is
+        // there: between two of its tracks nothing changes for a listener.
+        let own_player = state.unloaded && track.is_some_and(|track| self.plays_by_itself(track));
         PlayerSnapshot {
             status: state.status,
-            track: if stopped {
-                None
-            } else {
-                state.queue.current().cloned()
-            },
+            track: track.cloned(),
             position: if stopped {
                 Duration::ZERO
             } else {
@@ -2514,7 +2907,8 @@ impl App {
             },
             duration: if stopped { None } else { state.duration },
             volume: state.volume,
-            speed: state.speed,
+            speed: if own_player { 1.0 } else { state.speed },
+            own_player,
             queue_index: state.queue.current_index(),
             queue_len: state.queue.len(),
             repeat: state.queue.repeat(),

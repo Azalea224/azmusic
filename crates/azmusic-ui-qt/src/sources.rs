@@ -48,7 +48,11 @@ pub mod qobject {
         /// `out`, `in` or `expired`), the `account`'s name when `in`, a
         /// `note` about it, which is empty as a rule, and the `folders`
         /// it plays from, which is `null` for a source that does not
-        /// play from folders.
+        /// play from folders. `application` is `null` for a source that
+        /// answers any program, and otherwise says which application it
+        /// is asked in the name of: the `id` the user named, whether one
+        /// came with azmusic (`builtIn`), and the `page` to register one
+        /// on with `advice` on how.
         ///
         /// `current` and `currentName` are the id and the name of the
         /// source on show, and `count` is how many are switched on.
@@ -104,6 +108,13 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "removeFolder"]
         fn remove_folder(self: Pin<&mut Sources>, id: &QString, path: &QString);
+
+        /// Names the application the source with this id asks its
+        /// service in the name of. Blank goes back to the one that came
+        /// with azmusic, or to none.
+        #[qinvokable]
+        #[cxx_name = "setApplication"]
+        fn set_application(self: Pin<&mut Sources>, id: &QString, application: &QString);
 
         /// Asks the desktop for a folder, with its own chooser, and adds
         /// the one picked to the source with this id.
@@ -214,6 +225,14 @@ fn rows_json(sources: &[Source]) -> String {
             AuthState::SignedOut => ("out", ""),
         };
         let sign_in: Vec<&str> = source.sign_in.iter().copied().map(method_name).collect();
+        let application = source.application.as_ref().map(|application| {
+            json!({
+                "id": application.id,
+                "builtIn": application.about.built_in,
+                "page": application.about.page,
+                "advice": application.about.advice,
+            })
+        });
         json!({
             "id": source.id.as_str(),
             "name": source.name,
@@ -224,6 +243,7 @@ fn rows_json(sources: &[Source]) -> String {
             "account": account,
             "note": source.note,
             "folders": source.folders,
+            "application": application,
         })
     });
     Value::Array(rows.collect()).to_string()
@@ -355,6 +375,16 @@ impl qobject::Sources {
         }
     }
 
+    /// Names a source's application. See the bridge declaration.
+    pub fn set_application(self: Pin<&mut Self>, id: &QString, application: &QString) {
+        if let Ok(provider) = ProviderId::new(id.to_string()) {
+            crate::items::send(vec![Command::SetSourceApplication {
+                provider,
+                id: application.to_string(),
+            }]);
+        }
+    }
+
     /// Asks the desktop for a folder. See the bridge declaration.
     pub fn choose_folder(mut self: Pin<&mut Self>, id: &QString, title: &QString) {
         let id = id.clone();
@@ -443,6 +473,14 @@ mod tests {
             sign_in: vec![SignInMethod::Server, SignInMethod::Link],
             account,
             folders: (id == "two").then(|| vec!["/music".to_owned()]),
+            application: (id == "two").then(|| azmusic_core::SourceApplication {
+                id: "abc123".into(),
+                about: azmusic_core::Application {
+                    built_in: false,
+                    page: "https://two.invalid/register".into(),
+                    advice: "Register one there.".into(),
+                },
+            }),
             note: String::new(),
         }
     }
@@ -472,6 +510,14 @@ mod tests {
         // Only a source that plays from folders has a list of them.
         assert!(rows[0]["folders"].is_null());
         assert_eq!(rows[1]["folders"], json!(["/music"]));
+        // And only one whose service wants an application has one.
+        assert!(rows[0]["application"].is_null());
+        assert_eq!(rows[1]["application"]["id"], "abc123");
+        assert_eq!(rows[1]["application"]["builtIn"], false);
+        assert_eq!(
+            rows[1]["application"]["page"],
+            "https://two.invalid/register"
+        );
     }
 
     #[test]

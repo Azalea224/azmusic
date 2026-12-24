@@ -348,11 +348,14 @@ Rectangle {
                     implicitWidth: Math.max(implicitContentWidth + leftPadding + rightPadding, Theme.baseSize * 2.6)
                     leftPadding: Theme.spacing
                     rightPadding: Theme.spacing
+                    // The service's own player knows no other speed.
+                    enabled: !Player.ownPlayer
+                    opacity: speed.enabled ? 1 : 0.5
                     text: speedMenu.written(Player.speed)
                     Accessible.name: qsTr("Playback speed: %1").arg(speed.text)
                     ToolTip.visible: hovered && !speedMenu.visible
                     ToolTip.delay: 600
-                    ToolTip.text: qsTr("Playback speed")
+                    ToolTip.text: speed.enabled ? qsTr("Playback speed") : qsTr("This plays in the service's own player, at normal speed only")
                     // Whether the menu was opened from the keyboard,
                     // which then shows as being back on the button when
                     // the menu closes.

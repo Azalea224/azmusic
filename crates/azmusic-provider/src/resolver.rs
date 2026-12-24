@@ -9,6 +9,7 @@
 //! or updated without touching the rest of the provider.
 
 use std::path::PathBuf;
+use std::time::Duration;
 
 use async_trait::async_trait;
 use azmusic_model::TrackId;
@@ -47,6 +48,10 @@ pub struct ResolveOptions {
     /// A Netscape-format cookies file to ask with. A provider fills this
     /// in for its own resolver when `as_account` is set; nobody else does.
     pub cookies_file: Option<PathBuf>,
+    /// How long the track is, as far as whoever asks knows. A service
+    /// may give a listener who does not pay only the beginning of one,
+    /// and its provider can tell by this.
+    pub length: Option<Duration>,
 }
 
 /// Finds the audio stream for a track.

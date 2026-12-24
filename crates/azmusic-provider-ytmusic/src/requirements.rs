@@ -19,11 +19,11 @@
 //! yt-dlp enables without being told.
 
 use std::ffi::OsStr;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Stdio;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use azmusic_provider::{Requirement, RequirementState};
+use azmusic_provider::{Requirement, RequirementState, find_program};
 use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::process::Command;
 
@@ -220,24 +220,6 @@ fn last_line(text: &str) -> &str {
     }
 }
 
-/// Where a program started by name would be found: the first directory of
-/// `path` holding a file of that name that may be run. A name with a
-/// directory in it is taken as it is.
-fn locate(program: &Path, path: Option<&OsStr>) -> Option<PathBuf> {
-    use std::os::unix::fs::PermissionsExt;
-    let runnable = |candidate: &Path| {
-        std::fs::metadata(candidate)
-            .is_ok_and(|found| found.is_file() && found.permissions().mode() & 0o111 != 0)
-    };
-    if program.components().count() > 1 {
-        return runnable(program).then(|| program.to_path_buf());
-    }
-    std::env::split_paths(path?)
-        .filter(|dir| dir.is_absolute())
-        .map(|dir| dir.join(program))
-        .find(|candidate| runnable(candidate))
-}
-
 /// One runtime, as yt-dlp lists it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Runtime {
@@ -373,7 +355,7 @@ impl Check<'_> {
 
     /// How yt-dlp stands, and whether it is worth asking about runtimes.
     async fn yt_dlp(&self) -> (Requirement, bool) {
-        let location = locate(self.yt_dlp, self.path);
+        let location = find_program(self.yt_dlp, self.path);
         let mut requirement = Requirement {
             name: "yt-dlp".into(),
             purpose: YT_DLP_PURPOSE.into(),
@@ -499,7 +481,7 @@ impl Check<'_> {
             purpose: RUNTIME_PURPOSE.into(),
             state,
             version: runtime.version.clone(),
-            location: locate(program, self.path),
+            location: find_program(program, self.path),
             note: None,
             advice,
         }
@@ -514,7 +496,7 @@ impl Check<'_> {
             purpose: RUNTIME_PURPOSE.into(),
             state: RequirementState::Ok,
             version: None,
-            location: locate(self.deno, self.path),
+            location: find_program(self.deno, self.path),
             note: None,
             advice: String::new(),
         };
@@ -586,6 +568,8 @@ mod tests {
     use std::os::unix::fs::PermissionsExt;
 
     use azmusic_provider::testkit::check_requirements;
+
+    use std::path::PathBuf;
 
     use super::*;
 
@@ -741,14 +725,14 @@ mod tests {
             .unwrap();
         let path = std::env::join_paths([&other, &dir.0]).unwrap();
         assert_eq!(
-            locate(Path::new("yt-dlp"), Some(&path)),
+            find_program(Path::new("yt-dlp"), Some(&path)),
             Some(program.clone())
         );
-        assert_eq!(locate(Path::new("deno"), Some(&path)), None);
-        assert_eq!(locate(Path::new("yt-dlp"), None), None);
+        assert_eq!(find_program(Path::new("deno"), Some(&path)), None);
+        assert_eq!(find_program(Path::new("yt-dlp"), None), None);
         // A name with a directory in it is not looked for anywhere else.
-        assert_eq!(locate(&program, None), Some(program));
-        assert_eq!(locate(&dir.missing("yt-dlp"), Some(&path)), None);
+        assert_eq!(find_program(&program, None), Some(program));
+        assert_eq!(find_program(&dir.missing("yt-dlp"), Some(&path)), None);
     }
 
     #[tokio::test]

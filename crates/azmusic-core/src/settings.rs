@@ -52,6 +52,10 @@ pub struct Sources {
     /// The folders a provider that plays from folders is to look in,
     /// by provider id. Paths as the user chose them.
     pub folders: BTreeMap<String, Vec<String>>,
+    /// The id of the application a provider asks its service in the
+    /// name of, by provider id, where the user registered one of their
+    /// own.
+    pub applications: BTreeMap<String, String>,
 }
 
 /// Window and startup behaviour.
@@ -291,8 +295,26 @@ impl Settings {
             without_repeats(folders);
         }
         sources.folders.retain(|_, folders| !folders.is_empty());
+        for id in sources.applications.values_mut() {
+            *id = id.trim().to_owned();
+        }
+        sources.applications.retain(|_, id| is_application_id(id));
         self
     }
+}
+
+/// The longest id of an application kept. The ones services give out are
+/// a few dozen characters.
+const LONGEST_APPLICATION_ID: usize = 128;
+
+/// Whether `id` can be the id of an application registered at a service.
+/// It goes into addresses and request bodies, so it is letters, digits
+/// and the few marks such ids are written with, and nothing else.
+pub fn is_application_id(id: &str) -> bool {
+    (1..=LONGEST_APPLICATION_ID).contains(&id.len())
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~' | b'='))
 }
 
 /// Trims every entry and keeps the first of each, in order, leaving out
@@ -673,6 +695,19 @@ mod tests {
         assert!(s.sources.enabled.is_empty());
         assert_eq!(s.sources.current, "");
         assert!(s.sources.folders.is_empty());
+        assert!(s.sources.applications.is_empty());
+    }
+
+    #[test]
+    fn the_id_of_an_application_is_kept_and_nothing_else_in_its_place() {
+        let text = "[sources.applications]\ntidal = \" aB3-x_y.z~4= \"\nblank = \" \"\n\
+                    odd = \"one two\"\naddress = \"https://example.org/?a=b\"\n";
+        let s = Settings::from_toml(text).expect("parses").sanitised();
+        assert_eq!(s.sources.applications.len(), 1);
+        assert_eq!(s.sources.applications["tidal"], "aB3-x_y.z~4=");
+        let again = Settings::from_toml(&s.to_toml().expect("writes")).expect("parses");
+        assert_eq!(again, s);
+        assert!(!is_application_id(&"a".repeat(129)));
     }
 
     #[test]
