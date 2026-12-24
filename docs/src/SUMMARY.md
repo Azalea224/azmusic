@@ -49,3 +49,4 @@
   - [10. Signed releases](adr/0010-signed-releases.md)
   - [11. Music sources are built in](adr/0011-music-sources.md)
   - [12. Tidal plays in TIDAL Hi-Fi](adr/0012-tidal.md)
+  - [13. Saved songs](adr/0013-saving.md)
