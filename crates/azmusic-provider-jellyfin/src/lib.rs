@@ -651,19 +651,25 @@ impl Provider for JellyfinProvider {
         Ok(Playback::Stream(stream))
     }
 
-    /// Saves the file the server has, from the address [`Self::playback`]
-    /// gives for it, and the track's cover.
+    /// Saves the file the server has, and the track's cover.
     ///
     /// It is always the original, whatever quality is asked for: there is
     /// nothing better to be had, and a copy to keep is not the place to
     /// lose some of it. The quality a stream is limited to is about the
     /// line it goes over.
     ///
+    /// It is asked for through `/Items/{id}/Download` and not as
+    /// [`Self::playback`] asks: whoever runs the server can switch
+    /// downloads off for an account, and that is not to be got around by
+    /// way of the stream. A 403 is taken to say so.
+    ///
     /// Only the id of `track` is used. The rest, where its cover is
     /// included, is asked of the server again: the key goes along, and an
     /// address from anywhere else must not get it.
     ///
-    /// Like the rest of this crate, this has not met a real server.
+    /// Like the rest of this crate, this has not met a real server. The
+    /// download path and what its 403 means were written from memory too,
+    /// and not checked against the API description.
     async fn save(
         &self,
         track: &Track,
@@ -683,12 +689,17 @@ impl Provider for JellyfinProvider {
         let mut incoming = self
             .http
             .open(
-                file_address(&session, raw, source),
+                api::endpoint(&session.base, &["Items", raw, "Download"], &[]),
                 &session.authorization(),
                 self.limits.stall,
             )
             .await?;
         self.look_at(&session, incoming.status()).await?;
+        if incoming.status() == StatusCode::FORBIDDEN {
+            return Err(ProviderError::Other(
+                "The Jellyfin server does not let this account save songs.".into(),
+            ));
+        }
         // A part of the file, which nobody asked for, will not do either.
         if incoming.status() != StatusCode::OK {
             return Err(failure(incoming.status(), &what));

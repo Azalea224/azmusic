@@ -425,7 +425,7 @@ impl World {
         let path: Vec<&str> = seen.path.trim_matches('/').split('/').collect();
         Self::token(seen).filter(|token| self.tokens.contains(token))?;
         match path.as_slice() {
-            ["Audio", KELP, "stream"] => Some(self.sends.clone()),
+            ["Items", KELP, "Download"] => Some(self.sends.clone()),
             ["Items", ALBUM, "Images", "Primary"] => Some(match &self.cover {
                 Some(cover) => Raw::new(200, "image/jpeg", cover.len(), cover),
                 None => Raw::new(404, "text/plain", 0, b""),
@@ -1246,8 +1246,7 @@ async fn saves_the_file_the_server_has_with_its_cover() {
         assert!(seen.authorization.contains("Token=\"t0ken1\""));
         assert!(!seen.target.contains("t0ken"), "{}", seen.target);
     }
-    assert_eq!(seen[1].path, format!("/Audio/{KELP}/stream"));
-    assert_eq!(seen[1].query["static"], "true");
+    assert_eq!(seen[1].target, format!("/Items/{KELP}/Download"));
     assert_eq!(seen[2].query["fillWidth"], "600");
 }
 
@@ -1373,7 +1372,6 @@ async fn what_is_not_the_song_is_not_saved_as_one() {
         assert!(error.contains("other than the song"), "{kind}: {error}");
     }
     for (status, words) in [
-        (403, "does not let this account"),
         (404, "not found"),
         (206, "206"),
         (500, "500"),
@@ -1386,11 +1384,33 @@ async fn what_is_not_the_song_is_not_saved_as_one() {
 }
 
 #[tokio::test]
+async fn an_account_that_may_not_download_is_told_so_and_stays_signed_in() {
+    let server = Server::start().await;
+    let provider = signed_in(&server).await;
+    server.world().sends = Raw::new(403, "text/plain", 0, b"");
+    server.world().seen.clear();
+    let error = cannot_save(&provider).await.to_string();
+    assert!(
+        error.contains("does not let this account save songs"),
+        "{error}"
+    );
+    // No other way to the file is tried.
+    let seen = std::mem::take(&mut server.world().seen);
+    let asked: Vec<&str> = seen.iter().map(|seen| seen.path.as_str()).collect();
+    let song = format!("/Items/{KELP}");
+    assert_eq!(asked, [song.clone(), format!("{song}/Download")]);
+    assert!(matches!(
+        provider.auth_state().await,
+        AuthState::SignedIn(_)
+    ));
+}
+
+#[tokio::test]
 async fn a_save_does_not_go_where_a_server_points() {
     let (server, elsewhere) = (Server::start().await, Server::start().await);
     let provider = signed_in(&server).await;
     let mut sends = Raw::new(302, "audio/flac", 0, b"");
-    sends.head += &format!("Location: {}/Audio/{KELP}/stream\r\n", elsewhere.address);
+    sends.head += &format!("Location: {}/Items/{KELP}/Download\r\n", elsewhere.address);
     server.world().sends = sends;
     let error = cannot_save(&provider).await.to_string();
     assert!(error.contains("has moved"), "{error}");
@@ -1496,6 +1516,10 @@ async fn nothing_a_save_shows_or_logs_holds_the_key() {
     let away = JellyfinProvider::new(secrets).expect("a provider");
     fail(cannot_save(&away).await);
 
+    assert!(
+        shown.iter().any(|text| text.contains("save songs")),
+        "the 403 is among them"
+    );
     for text in &shown {
         for not_said in ["127.0.0.1", SERVERS_WORDS, "Authorization", "Token"] {
             assert!(!text.contains(not_said), "{not_said} is in: {text}");
