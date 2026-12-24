@@ -26,11 +26,11 @@ pub mod testkit;
 
 pub use capability::{Capabilities, Capability};
 pub use error::{ProviderError, Result};
-pub use playback::{Playback, PlayerSession, SessionCommand, StreamDescriptor};
+pub use playback::{Playback, PlayerSession, SessionCommand, SessionEvent, StreamDescriptor};
 pub use provider::{
-    Account, AuthState, Browser, Credentials, LibrarySection, LinkSignIn, LinkTarget, NewPlaylist,
-    PlaylistPrivacy, Provider, SignInMethod,
+    Account, Application, AuthState, Browser, Credentials, LibrarySection, LinkSignIn, LinkTarget,
+    NewPlaylist, PlaylistPrivacy, Provider, SignInMethod,
 };
-pub use requirement::{Requirement, RequirementState};
+pub use requirement::{Requirement, RequirementState, find_program};
 pub use resolver::{AudioQuality, ResolveOptions, StreamResolver};
 pub use secrets::{MemorySecrets, SecretError, SecretStore};

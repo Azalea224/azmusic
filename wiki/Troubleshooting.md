@@ -19,6 +19,18 @@ again.
    [open issues](https://github.com/Azalea224/azmusic/issues?q=is%3Aissue+label%3Aplayback-broken)
    for a pinned notice. The cause is usually upstream and fixed within days.
 
+## Songs from Tidal do not play
+
+They play in [TIDAL Hi-Fi](https://github.com/Mastermindzh/tidal-hifi), a
+separate program that azmusic starts.
+
+1. Make sure it is version 9 or newer, and that you are signed in to Tidal
+   in its window, with a subscription.
+2. In its settings, under *API*, *Web API* and *Playback control* have to be
+   on.
+3. Play the song in its window. If it does not play there either, the
+   trouble is with TIDAL Hi-Fi or Tidal, not with azmusic.
+
 ## The build cannot find Qt
 
 Set the `QMAKE` environment variable to your Qt 6 `qmake`:

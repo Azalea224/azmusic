@@ -10,7 +10,7 @@ use std::time::{Duration, SystemTime};
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 
-use crate::Result;
+use crate::{ProviderError, Result};
 
 /// An audio stream the audio engine can open by itself.
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
@@ -81,32 +81,77 @@ pub enum SessionCommand {
     Play,
     /// Pause.
     Pause,
-    /// Stop and release the stream.
+    /// Stop and release the track. The last command a session gets.
     Stop,
     /// Jump to a position.
     Seek(Duration),
-    /// Set volume, 0.0 to 1.0.
+    /// Set volume, 0.0 to 1.0, as the user has it on the slider.
+    /// azmusic's own engine plays at the cube of that, which is closer to
+    /// how loud things seem, and a player that takes a plain factor has to
+    /// be given the cube to be as loud.
     SetVolume(f32),
 }
 
-/// A player the provider drives itself.
+/// Something a provider-owned player reports while it runs.
+#[derive(Debug)]
+pub enum SessionEvent {
+    /// The player is fetching the track, or more of it.
+    Buffering,
+    /// The track is playing.
+    Playing,
+    /// The track is paused, whoever paused it: the user may have done so
+    /// in the player itself.
+    Paused,
+    /// Where in the track the player is. Reported about once a second
+    /// while it plays, and after every seek.
+    Position(Duration),
+    /// The length of the track became known.
+    Duration(Duration),
+    /// The track played to its end. Nothing is reported after this.
+    Finished,
+    /// The track cannot be played, or the player has gone away. Nothing
+    /// is reported after this.
+    Failed(ProviderError),
+}
+
+/// A player the provider drives itself, playing one track.
 ///
 /// Some services cannot hand out a plain stream URL: playback must go through
-/// their own SDK or device. Such a provider returns a session and azmusic
-/// sends it transport commands instead of opening a stream.
+/// their own SDK or device. Such a provider advertises
+/// [`Capability::OwnPlayer`](crate::Capability::OwnPlayer) and returns a
+/// session, and azmusic sends it transport commands and listens to it in
+/// place of its own engine.
+///
+/// What each side can count on:
+///
+/// - A session is asked for only when its track is to play now, never
+///   ahead of time. It makes no sound until it is told
+///   [`Play`](SessionCommand::Play), which comes after the volume.
+/// - [`Stop`](SessionCommand::Stop) is the last command every session
+///   gets, however it ended, and after it the player makes no sound. A
+///   session that has been stopped, or that a newer one of the same player
+///   has taken over from, must not disturb that newer one: a command that
+///   was slow to arrive does nothing.
+/// - A session that has reported [`SessionEvent::Finished`] or
+///   [`SessionEvent::Failed`] plays nothing more by itself. A player that
+///   would go on to a track of its own choosing is stopped by the provider.
 #[async_trait]
 pub trait PlayerSession: Send + Sync {
     /// Carries out one transport command.
     async fn command(&self, command: SessionCommand) -> Result<()>;
-    /// Current playback position.
-    async fn position(&self) -> Result<Duration>;
+
+    /// Waits for the next thing the player reports. Nothing may be lost
+    /// when the wait is given up, which happens when the core lets go of
+    /// the session.
+    async fn next_event(&self) -> SessionEvent;
 }
 
 /// The result of asking a provider to play a track.
 pub enum Playback {
     /// A stream for azmusic's own audio engine. The common case.
     Stream(StreamDescriptor),
-    /// A provider-owned player.
+    /// A provider-owned player. Only from a provider that advertises
+    /// [`Capability::OwnPlayer`](crate::Capability::OwnPlayer).
     Session(Box<dyn PlayerSession>),
 }
 

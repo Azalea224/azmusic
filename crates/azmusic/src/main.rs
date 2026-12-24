@@ -6,6 +6,7 @@
 
 mod diagnostics;
 mod local;
+mod tidal;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -26,6 +27,7 @@ use azmusic_provider::{Provider, SecretError, SecretStore};
 use azmusic_provider_jellyfin::JellyfinProvider;
 use azmusic_provider_local::LocalFiles;
 use azmusic_provider_subsonic::SubsonicProvider;
+use azmusic_provider_tidal::TidalProvider;
 use azmusic_provider_ytmusic::{YtDlpResolver, YtMusicProvider};
 
 const HELP: &str = "\
@@ -65,6 +67,11 @@ Environment:
                             fetching newer versions of itself
   AZMUSIC_DISCORD_APP_ID    The id of a Discord application to show what
                             plays under, in place of azmusic's own
+  AZMUSIC_TIDAL_CLIENT_ID   The client ID of an application registered with
+                            Tidal, in place of the one in the settings
+  AZMUSIC_TIDAL_HIFI        Where TIDAL Hi-Fi, which plays Tidal's music,
+                            answers when it has another port than its usual
+                            one, for example http://127.0.0.1:47900
 
 Settings are kept in $XDG_CONFIG_HOME/azmusic/settings.toml (usually
 ~/.config/azmusic/settings.toml). Plugins go in
@@ -139,6 +146,7 @@ fn main() -> ExitCode {
         providers,
         engine,
         local,
+        tidal,
     } = if demo { demo_backends() } else { backends() };
     // The source the window shows where the settings name none that is
     // there: the first one.
@@ -148,6 +156,9 @@ fn main() -> ExitCode {
     match &settings_file {
         Some(file) => app.restore(file.load()),
         None => tracing::warn!("no home directory is set, so settings will not be kept"),
+    }
+    if let Some(tidal) = &tidal {
+        runtime.block_on(tidal::tell(&app, tidal));
     }
     if demo && !app.sources().first().is_some_and(|source| source.on) {
         // The settings are those of an ordinary run, and may switch on
@@ -185,6 +196,10 @@ fn main() -> ExitCode {
     // The folders of local music are the settings' to name and the
     // provider's to read: this joins the two.
     runtime.spawn(local::run(app.clone(), local));
+    // And so is the application Tidal is asked in the name of.
+    if let Some(tidal) = tidal {
+        runtime.spawn(tidal::run(app.clone(), tidal));
+    }
     if let Some(file) = settings_file.clone() {
         runtime.spawn(azmusic_core::keep_settings_saved(
             app.clone(),
@@ -262,6 +277,9 @@ fn main() -> ExitCode {
         log,
         places,
     });
+
+    // What a source plays in a program of its own would play on.
+    runtime.block_on(app.shut_down());
 
     // The song comes off the Discord profile, however the window closed.
     runtime.block_on(presence.shutdown());
@@ -404,14 +422,17 @@ fn backends() -> Backends {
     // Its covers are fetched by the provider and kept as files, since a
     // cover's address on such a server has the sign-in in it.
     let covers = local::cache_of(azmusic_provider_subsonic::PROVIDER_ID);
-    match SubsonicProvider::new(secrets, covers) {
+    match SubsonicProvider::new(secrets.clone(), covers) {
         Ok(subsonic) => providers.push(Arc::new(subsonic)),
         Err(error) => tracing::warn!(%error, "the Subsonic source could not be set up"),
     }
+    let tidal = tidal::source(secrets);
+    providers.push(tidal.clone());
     Backends {
         providers,
         engine: mpv_engine(),
         local,
+        tidal: Some(tidal),
     }
 }
 
@@ -425,6 +446,9 @@ struct Backends {
     /// The local files source again, for the task that tells it its
     /// folders.
     local: Arc<LocalFiles>,
+    /// The Tidal source again, for the task that tells it which
+    /// application to use. `--demo`, which reaches no service, has none.
+    tidal: Option<Arc<TidalProvider>>,
 }
 
 /// The source that plays the music in folders on this computer. It reads
@@ -500,6 +524,7 @@ fn demo_backends() -> Backends {
         providers: vec![provider, local.clone()],
         engine,
         local,
+        tidal: None,
     }
 }
 

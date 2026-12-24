@@ -51,6 +51,10 @@ pub enum Capability {
     /// The music the user uploaded to the service, as a part of the
     /// library.
     Uploads,
+    /// Tracks play in a player of the provider's own, not in azmusic's
+    /// engine: [`Playback::Session`](crate::Playback::Session). Such a
+    /// provider is asked to play a track only when it is the track's turn.
+    OwnPlayer,
 }
 
 /// The set of optional features a provider supports.

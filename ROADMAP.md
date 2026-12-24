@@ -572,10 +572,18 @@ part of what 1.0 is measured by.
   because their addresses carry the sign-in. Seen signing in, searching,
   showing covers and playing in a headless window against a stand-in
   server. It has **never met a real server**.
-- ⬜ **Tidal**: not built in. Tidal's developer terms allow no playback
-  in a client like this one and do not allow its catalogue beside another
-  service's without written approval; the decision record has the
-  wording. The owner decided to leave it out (24 December 2026).
+- 🟨 **Tidal**
+  ([requested](https://github.com/Azalea224/azmusic/issues/1)): search,
+  pages, the library, likes and playlists through Tidal's own API, with
+  an application the user registers there, and the songs in
+  [TIDAL Hi-Fi](https://github.com/Mastermindzh/tidal-hifi), a separate
+  program that shows Tidal's web player. azmusic finds, starts and steers
+  that one and says when it is missing, as with yt-dlp. Seen signing in,
+  playing, seeking and going on to the next song in a headless window
+  against stand-ins for both. It has **never met Tidal or the real TIDAL
+  Hi-Fi**. Tidal's terms for developers do not allow its catalogue beside
+  another service's without written approval, which azmusic does not
+  have; see [decision record 12](docs/src/adr/0012-tidal.md).
 
 ### Sources to come, in waves
 
@@ -629,7 +637,6 @@ Not planned, each for what its own terms or its API say:
 | Pandora, Napster | Pandora takes no new developers; Napster's music service ended in January 2026 |
 | Bandcamp, Mixcloud | No API for listeners; no audio in the API. Music bought at Bandcamp plays as local files |
 | Qobuz | No API to sign up for, and credentials that may not be shared. Writing to them might change it |
-| Tidal | See above |
 | SomaFM | Has closed its API and asks not to be linked to |
 | MPD, Kodi | Players to be controlled, not places music comes from |
 
@@ -645,11 +652,9 @@ Roughly in this order. Each will get its own milestone when it starts.
    permission prompt of its own. An unsigned plugin that asks for no files
    does not need the setting, only the usual permission prompt
 2. Freeze the plugin API at 1.0
-3. More providers, in the waves set out above. Local files, Jellyfin and
-   Subsonic are built; Tidal
-   ([requested](https://github.com/Azalea224/azmusic/issues/1)) is left
-   out because of its terms. Whether a provider can be a plugin is a question for
-   the plugin API
+3. More providers, in the waves set out above. Local files, Jellyfin,
+   Subsonic and Tidal are built. Whether a provider can be a plugin is a
+   question for the plugin API
 4. Music videos
 5. A built-in stream resolver alongside yt-dlp
 6. Scrobbling, equaliser

@@ -318,6 +318,7 @@ mod tests {
             duration: None,
             volume: 1.0,
             speed: 1.0,
+            own_player: false,
             queue_index: with_track.then_some(0),
             queue_len: usize::from(with_track),
             repeat: RepeatMode::Off,

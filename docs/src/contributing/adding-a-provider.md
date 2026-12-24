@@ -99,6 +99,11 @@ nothing else.
    user names, answer `plays_folders` and let the executable tell you
    which.
 
+   If your service answers only applications registered with it, answer
+   `application` with where to register one and what to enter there. The
+   settings then ask for its id, and the executable hands it to you. Never
+   use an id that was given to somebody else's program.
+
    Keep what you are given at sign-in in the `SecretStore` the executable
    hands you, not in a file of your own, and never put it in an error
    message or a log line.
@@ -116,8 +121,18 @@ nothing else.
 - **A stream**: a URL and headers. azmusic's own audio engine plays it. Use
   this whenever the service can hand out an audio URL.
 - **A session**: a player the provider drives itself, for services whose
-  audio must go through their own SDK or device. azmusic sends it transport
-  commands. Support for sessions in the core is not built yet.
+  audio must go through their own program, SDK or device. Advertise
+  `Capability::OwnPlayer` and return a `PlayerSession`: azmusic sends it
+  play, pause, seek and volume (`command`) and hears from it where the
+  song is, when it has ended and what went wrong (`next_event`). You are
+  asked for one only when it is the song's turn. Nothing may sound before
+  it is told to play, nor after it is told to stop or is dropped. The
+  Tidal provider (`hifi.rs`) is the one to look at.
+
+A program your provider leans on, as those two lean on yt-dlp and TIDAL
+Hi-Fi, is one the user installs. Say what it is and how to get it in
+`requirements`; the window shows that when it is missing.
+`azmusic_provider::find_program` looks along the `PATH`.
 
 ## If finding the stream is the fragile part
 

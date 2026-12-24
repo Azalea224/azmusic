@@ -657,6 +657,7 @@ mod tests {
             duration: None,
             volume: 1.0,
             speed: 1.0,
+            own_player: false,
             queue_index: Some(0),
             queue_len: 3,
             repeat: RepeatMode::Off,

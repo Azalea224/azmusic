@@ -22,9 +22,9 @@ use azmusic_model::{LyricLine, Lyrics, LyricsBody};
 
 use crate::{
     Account, AudioQuality, AuthState, Browser, Capabilities, Capability, Credentials,
-    LibrarySection, LinkTarget, NewPlaylist, Playback, PlaylistPrivacy, Provider, ProviderError,
-    Requirement, RequirementState, ResolveOptions, Result, SignInMethod, StreamDescriptor,
-    StreamResolver,
+    LibrarySection, LinkTarget, NewPlaylist, Playback, PlayerSession, PlaylistPrivacy, Provider,
+    ProviderError, Requirement, RequirementState, ResolveOptions, Result, SessionCommand,
+    SessionEvent, SignInMethod, StreamDescriptor, StreamResolver,
 };
 
 /// What the fake service knows about its one listener.
@@ -83,6 +83,121 @@ pub struct FakeProvider {
     /// Every stream asked for, and the quality it was asked for at.
     /// Shared by every copy of the provider.
     asked: Arc<Mutex<Vec<(TrackId, AudioQuality)>>>,
+    /// When set, tracks play in this player and not in azmusic's engine.
+    player: Option<FakePlayer>,
+}
+
+/// A stand-in for a player of the provider's own, one that plays outside
+/// azmusic. It makes no sound: it keeps every command it is given, does
+/// at once what a real one would do after a moment (told to play, it says
+/// it is playing), and reports whatever else a test has it [`say`].
+///
+/// All copies are the same player.
+///
+/// [`say`]: FakePlayer::say
+#[derive(Debug, Clone, Default)]
+pub struct FakePlayer {
+    state: Arc<Mutex<FakePlaying>>,
+}
+
+/// What a [`FakePlayer`] keeps.
+#[derive(Debug, Default)]
+struct FakePlaying {
+    /// Every command given, with the track of the session it came by.
+    commands: Vec<(String, SessionCommand)>,
+    /// Where the newest session's events go in.
+    reports: Option<tokio::sync::mpsc::UnboundedSender<SessionEvent>>,
+    /// When set, every command but a stop fails with this.
+    broken: Option<String>,
+}
+
+impl FakePlayer {
+    /// A player nothing has been played in yet.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    fn state(&self) -> MutexGuard<'_, FakePlaying> {
+        self.state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// Every command given so far, each with the id of its track, and
+    /// forgets them.
+    pub fn take_commands(&self) -> Vec<(String, SessionCommand)> {
+        std::mem::take(&mut self.state().commands)
+    }
+
+    /// Has the newest session report something.
+    ///
+    /// # Panics
+    ///
+    /// When nothing was ever played in this player.
+    pub fn say(&self, event: SessionEvent) {
+        let state = self.state();
+        let reports = state.reports.as_ref().expect("a track was played here");
+        // A session the core has let go of hears nothing, and need not.
+        let _ = reports.send(event);
+    }
+
+    /// Makes every command but a stop fail with these words, or with
+    /// `None` succeed again.
+    pub fn set_broken(&self, why: Option<&str>) {
+        self.state().broken = why.map(str::to_owned);
+    }
+
+    /// Begins a session for a track, in place of the one before.
+    pub fn session(&self, track: &TrackId) -> Box<dyn PlayerSession> {
+        let (reports, events) = tokio::sync::mpsc::unbounded_channel();
+        self.state().reports = Some(reports.clone());
+        Box::new(FakeSession {
+            player: self.clone(),
+            track: track.raw().to_owned(),
+            reports,
+            events: tokio::sync::Mutex::new(events),
+        })
+    }
+}
+
+/// One track in a [`FakePlayer`].
+struct FakeSession {
+    player: FakePlayer,
+    track: String,
+    reports: tokio::sync::mpsc::UnboundedSender<SessionEvent>,
+    events: tokio::sync::Mutex<tokio::sync::mpsc::UnboundedReceiver<SessionEvent>>,
+}
+
+#[async_trait]
+impl PlayerSession for FakeSession {
+    async fn command(&self, command: SessionCommand) -> Result<()> {
+        {
+            let mut state = self.player.state();
+            state.commands.push((self.track.clone(), command));
+            if let Some(why) = state.broken.clone()
+                && command != SessionCommand::Stop
+            {
+                return Err(ProviderError::Other(why));
+            }
+        }
+        let report = match command {
+            SessionCommand::Play => SessionEvent::Playing,
+            SessionCommand::Pause => SessionEvent::Paused,
+            SessionCommand::Seek(position) => SessionEvent::Position(position),
+            SessionCommand::Stop | SessionCommand::SetVolume(_) => return Ok(()),
+        };
+        // The receiver is this session's own, so it is there.
+        let _ = self.reports.send(report);
+        Ok(())
+    }
+
+    async fn next_event(&self) -> SessionEvent {
+        match self.events.lock().await.recv().await {
+            Some(event) => event,
+            // Never: the session holds a sender of its own.
+            None => std::future::pending().await,
+        }
+    }
 }
 
 /// A resolver asked only what it needs.
@@ -282,6 +397,7 @@ impl FakeProvider {
             stream_url: None,
             needs: None,
             asked: Arc::default(),
+            player: None,
         }
     }
 
@@ -458,6 +574,14 @@ impl FakeProvider {
         self
     }
 
+    /// Makes every track play in `player`, outside azmusic, as with a
+    /// service whose audio must go through its own.
+    #[must_use]
+    pub fn with_player(mut self, player: FakePlayer) -> Self {
+        self.player = Some(player);
+        self
+    }
+
     /// Makes the provider report what `resolver` needs from the computer
     /// as its own requirements, though it goes on playing without it. The
     /// fake provider needs nothing; this is how the notice about a missing
@@ -596,7 +720,9 @@ impl Provider for FakeProvider {
     }
 
     fn capabilities(&self) -> Capabilities {
-        Capabilities::none()
+        let plays = self.player.iter().map(|_| Capability::OwnPlayer);
+        plays
+            .collect::<Capabilities>()
             .with(Capability::Auth)
             .with(Capability::Home)
             .with(Capability::Explore)
@@ -957,6 +1083,9 @@ impl Provider for FakeProvider {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .push((track.clone(), options.quality));
+        if let Some(player) = &self.player {
+            return Ok(Playback::Session(player.session(track)));
+        }
         let url = match &self.stream_url {
             Some(url) => url.clone(),
             None => format!("fake://{}", track.raw()),
@@ -1291,6 +1420,8 @@ impl Provider for FakeProvider {
 /// 14. With podcasts advertised, a search for podcasts and one for
 ///     episodes work, a podcast that is found opens under the id it was
 ///     asked for, and its episodes are the provider's own.
+/// 15. Only a provider that advertises a player of its own answers with a
+///     session, and a session can be stopped before it has played.
 ///
 /// Nobody must be signed in when this is called. [`check_account`] has the
 /// rules for a provider that can be signed in to, and
@@ -1631,10 +1762,23 @@ async fn check_surroundings(provider: &dyn Provider) {
 
 /// The part of [`check_conformance`] about playing.
 async fn check_playing(provider: &dyn Provider, known_track: &TrackId) {
-    provider
+    let playback = provider
         .playback(known_track, &ResolveOptions::default())
         .await
         .expect("a known track must be playable");
+    if let Playback::Session(session) = playback {
+        assert!(
+            provider.capabilities().has(Capability::OwnPlayer),
+            "a provider that plays in a player of its own says so with OwnPlayer: \
+             the core asks others for tracks ahead of time"
+        );
+        // Which is how the core lets go of one it has no more use for,
+        // played or not.
+        session
+            .command(SessionCommand::Stop)
+            .await
+            .expect("a session can be stopped before it has played");
+    }
 
     let foreign = TrackId::new(
         ProviderId::new("someone-else").expect("static id is valid"),
@@ -2228,6 +2372,18 @@ fn assert_unsupported<T: std::fmt::Debug>(result: Result<T>, capability: Capabil
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_fake_provider_with_a_player_of_its_own_conforms() {
+        let player = FakePlayer::new();
+        let provider = FakeProvider::new().with_player(player.clone());
+        let known: TrackId = "fake:t1".parse().unwrap();
+        check_conformance(&provider, &known).await;
+        assert_eq!(
+            player.take_commands(),
+            [("t1".to_owned(), SessionCommand::Stop)]
+        );
+    }
 
     #[tokio::test]
     async fn fake_provider_conforms() {

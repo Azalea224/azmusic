@@ -163,6 +163,9 @@ Item {
                     // folders.
                     readonly property bool playsFolders: Array.isArray(source.row.folders)
                     readonly property var folders: source.playsFolders ? source.row.folders : []
+                    // The application it is asked in the name of, for one
+                    // whose service wants an application registered.
+                    readonly property var application: source.row.application ?? null
                     // The one source that is on cannot be switched off.
                     readonly property bool onlyOne: source.switchedOn && Sources.count <= 1
 
@@ -223,6 +226,77 @@ Item {
 
                         Item {
                             Layout.fillWidth: true
+                        }
+                    }
+
+                    // The application registered at the service, for a
+                    // source that needs one: how to come by one, and the
+                    // id of the user's own.
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        visible: source.switchedOn && source.application !== null
+                        spacing: Theme.spacing / 2
+
+                        Hint {
+                            text: source.application?.advice ?? ""
+                        }
+
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: Theme.spacing
+
+                            TextField {
+                                id: applicationId
+
+                                readonly property string named: source.application?.id ?? ""
+
+                                Layout.fillWidth: true
+                                Layout.maximumWidth: Theme.baseSize * 28
+                                implicitHeight: Theme.baseSize * 2.6
+                                leftPadding: Theme.spacing * 1.5
+                                rightPadding: Theme.spacing * 1.5
+                                color: Theme.text
+                                selectionColor: Theme.accent
+                                selectedTextColor: Theme.accentText
+                                placeholderText: source.application?.builtIn === true ? qsTr("azmusic's own is used") : qsTr("Client ID")
+                                placeholderTextColor: Theme.textMuted
+                                maximumLength: 128
+                                inputMethodHints: Qt.ImhNoPredictiveText | Qt.ImhNoAutoUppercase
+                                Accessible.name: qsTr("The client ID of your %1 application").arg(source.row.name ?? "")
+                                onAccepted: Sources.setApplication(source.modelData, applicationId.text)
+
+                                // Follows the setting, which the button
+                                // changes by way of the core.
+                                onNamedChanged: applicationId.text = applicationId.named
+                                Component.onCompleted: applicationId.text = applicationId.named
+
+                                background: Rectangle {
+                                    radius: Theme.radius
+                                    color: Theme.surface
+                                    border.width: applicationId.activeFocus ? 2 : 1
+                                    border.color: applicationId.activeFocus ? Theme.accent : Theme.border
+                                }
+                            }
+
+                            PageButton {
+                                text: qsTr("Save")
+                                // Not by way of `named`: asked for the
+                                // first time from here, it would change
+                                // the text while this is worked out.
+                                enabled: applicationId.text.trim() !== (source.application?.id ?? "")
+                                Accessible.name: qsTr("Save the client ID")
+                                onClicked: Sources.setApplication(source.modelData, applicationId.text)
+                            }
+
+                            PageButton {
+                                text: qsTr("Open the page")
+                                Accessible.name: qsTr("Open the page where a %1 application is registered").arg(source.row.name ?? "")
+                                onClicked: Qt.openUrlExternally(source.application.page)
+                            }
+
+                            Item {
+                                Layout.fillWidth: true
+                            }
                         }
                     }
 

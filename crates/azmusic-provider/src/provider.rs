@@ -110,6 +110,24 @@ pub struct LinkSignIn {
     pub expires_in: std::time::Duration,
 }
 
+/// The application a provider asks its service in the name of, for a
+/// service that answers only programs registered with it.
+///
+/// Its id is no secret: the service prints it in the address of its own
+/// sign-in page. It names who is asking, so a provider never uses one
+/// that was given to somebody else's program.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Application {
+    /// Whether azmusic came with the id of one. An id the user names is
+    /// used in its place.
+    pub built_in: bool,
+    /// The page a user registers one on. Always `https`.
+    pub page: String,
+    /// How to register one and what to enter there, in words for the
+    /// user.
+    pub advice: String,
+}
+
 /// A web browser on this computer that a provider can read its service's
 /// cookies out of, so that the user exports nothing by hand.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -284,6 +302,15 @@ pub trait Provider: Send + Sync {
     /// such a list to keep. `false`, unless the provider says otherwise.
     fn plays_folders(&self) -> bool {
         false
+    }
+
+    /// The application this provider works in the name of, where its
+    /// service wants one registered. Which id the user named is kept in
+    /// the settings and told to the provider by whoever built it, as
+    /// folders are; this only says that there is such an id to keep, and
+    /// how to come by one. `None`, unless the provider says otherwise.
+    fn application(&self) -> Option<Application> {
+        None
     }
 
     /// The ways this provider can be signed in to, the one to offer

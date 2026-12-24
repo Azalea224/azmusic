@@ -22,6 +22,7 @@ azmusic-provider = { workspace = true, features = ["testkit"] }
 azmusic-provider-jellyfin.workspace = true
 azmusic-provider-local.workspace = true
 azmusic-provider-subsonic.workspace = true
+azmusic-provider-tidal.workspace = true
 azmusic-provider-ytmusic.workspace = true
 azmusic-ui-qt.workspace = true
 async-trait.workspace = true

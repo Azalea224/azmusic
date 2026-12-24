@@ -24,6 +24,11 @@ release of azmusic. When one is missing, or too old to work, a notice at
 the top of the window [says which and how to get
 it](index.md#when-something-is-missing).
 
+One more program is optional: [TIDAL
+Hi-Fi](https://github.com/Mastermindzh/tidal-hifi), version 9 or newer,
+which plays the songs of the [Tidal source](sources.md#tidal). You need it
+only if you switch that source on.
+
 It also expects what a desktop already has: glibc 2.39 or newer (Ubuntu
 24.04, Debian 13, Fedora 40 and what came after them), the graphics,
 font and X11 or Wayland libraries, and the client libraries of JACK

@@ -36,7 +36,8 @@ pub mod qobject {
         /// `status` is one of `stopped`, `loading`, `playing` or `paused`.
         /// `position` and `duration` are in seconds; `duration` is 0 when
         /// unknown. `repeat` is one of `off`, `all` or `one`. `speed` is 1
-        /// at normal speed. `volume` runs from 0 to 1 and `volumePercent`
+        /// at normal speed, which is the only one there is while the track
+        /// plays in the service's own player (`ownPlayer`). `volume` runs from 0 to 1 and `volumePercent`
         /// is the same as a whole number from 0 to 100. `trackId` is the id of the track, `art` the
         /// address of its picture, and `artistId` and `albumId` the pages
         /// it leads to, each empty when there is none. QML reads these properties and changes them
@@ -55,6 +56,7 @@ pub mod qobject {
         #[qproperty(f64, volume)]
         #[qproperty(f64, volume_percent, cxx_name = "volumePercent")]
         #[qproperty(f64, speed)]
+        #[qproperty(bool, own_player, cxx_name = "ownPlayer")]
         #[qproperty(QString, art)]
         #[qproperty(QString, track_id, cxx_name = "trackId")]
         #[qproperty(QString, artist_id, cxx_name = "artistId")]
@@ -138,6 +140,7 @@ pub struct PlayerRust {
     volume: f64,
     volume_percent: f64,
     speed: f64,
+    own_player: bool,
     art: QString,
     track_id: QString,
     artist_id: QString,
@@ -167,6 +170,7 @@ impl Default for PlayerRust {
             volume: 1.0,
             volume_percent: 100.0,
             speed: 1.0,
+            own_player: false,
             art: QString::default(),
             track_id: QString::default(),
             artist_id: QString::default(),
@@ -337,6 +341,7 @@ impl qobject::Player {
         // shown as 1.10000002.
         let speed = (f64::from(snapshot.speed) * 100.0).round() / 100.0;
         self.as_mut().set_speed(speed);
+        self.as_mut().set_own_player(snapshot.own_player);
         self.as_mut()
             .set_repeat(QString::from(repeat_name(snapshot.repeat)));
         self.as_mut().rust_mut().repeat_mode = snapshot.repeat;

@@ -9,7 +9,8 @@
 //! answer and the interface only shows it, so neither learns any program's
 //! name.
 
-use std::path::PathBuf;
+use std::ffi::OsStr;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
@@ -55,4 +56,22 @@ impl Requirement {
     pub fn is_met(&self) -> bool {
         self.state == RequirementState::Ok
     }
+}
+
+/// Where a program started by name would be found: the first directory of
+/// `path` holding a file of that name that may be run. A name with a
+/// directory in it is taken as it is.
+pub fn find_program(program: &Path, path: Option<&OsStr>) -> Option<PathBuf> {
+    use std::os::unix::fs::PermissionsExt;
+    let runnable = |candidate: &Path| {
+        std::fs::metadata(candidate)
+            .is_ok_and(|found| found.is_file() && found.permissions().mode() & 0o111 != 0)
+    };
+    if program.components().count() > 1 {
+        return runnable(program).then(|| program.to_path_buf());
+    }
+    std::env::split_paths(path?)
+        .filter(|dir| dir.is_absolute())
+        .map(|dir| dir.join(program))
+        .find(|candidate| runnable(candidate))
 }

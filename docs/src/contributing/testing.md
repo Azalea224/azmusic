@@ -68,6 +68,25 @@ mkdir -p /tmp/none
 AZMUSIC_DEMO_REQUIREMENTS=1 PATH=/tmp/none target/debug/azmusic --demo --new-instance
 ```
 
+## Tidal and TIDAL Hi-Fi, without either
+
+The Tidal provider is tested against two stand-ins that listen on
+`127.0.0.1`: one for Tidal's API and sign-in (`src/tests/stand.rs`), one
+for the program that plays its songs (`src/hifi/tests/stand.rs`). The
+second behaves as the real one does by its source: it says yes at once and
+tries afterwards, writes down what plays twice a second, goes on to the
+next song by itself, and hears nothing while its page loads. It keeps
+count of what sounded, so a test can say that no second of another song
+was heard.
+
+Its music runs faster than a clock (`Hifi::with_second`), which makes
+these tests sensitive to a busy computer. After changing `hifi.rs`, run
+the crate's tests several times side by side.
+
+No test starts a program that is installed: `PlayerPlaces::default()` is
+nowhere, and only `PlayerPlaces::of_this_desktop` reads the real menu
+entries.
+
 ## Tests never touch the network
 
 A test that calls a real service fails when the service is slow, changes,

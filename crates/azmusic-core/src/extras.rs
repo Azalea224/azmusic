@@ -137,9 +137,23 @@ pub struct Source {
     /// The folders it plays from, as the settings name them; `None` for
     /// a source that does not play from folders.
     pub folders: Option<Vec<String>>,
+    /// The application it asks its service in the name of; `None` for a
+    /// source that wants none registered.
+    pub application: Option<SourceApplication>,
     /// A sentence about how it stands, from whoever looks after it: how
     /// far a look through folders has got, for one. Empty as a rule.
     pub note: String,
+}
+
+/// The application a source asks its service in the name of, and how that
+/// stands.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SourceApplication {
+    /// The id the user named. Empty when they named none.
+    pub id: String,
+    /// What the provider says about it: whether one came with azmusic,
+    /// and how to register one.
+    pub about: azmusic_provider::Application,
 }
 
 /// The role of the plugin the lyrics come from, in a manifest's `provides`.

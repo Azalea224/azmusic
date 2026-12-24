@@ -364,6 +364,7 @@ mod tests {
             duration: Some(Duration::from_secs(duration)),
             volume: 1.0,
             speed: 1.0,
+            own_player: false,
             ..PlayerSnapshot::default()
         }
     }

@@ -21,7 +21,8 @@ not overturned, is added to its record as a dated amendment (records 5,
 | [8](0008-packaging.md) | Linux only for now; one pinned toolchain | Accepted |
 | [9](0009-app-api.md) | One App API for every client | Accepted |
 | [10](0010-signed-releases.md) | Releases are signed, and the updater checks | Accepted; not built yet |
-| [11](0011-music-sources.md) | Music sources are built in; Tidal is not one of them | Accepted |
+| [11](0011-music-sources.md) | Music sources are built in | Accepted; 12 replaces the part on Tidal |
+| [12](0012-tidal.md) | Tidal plays in TIDAL Hi-Fi, a separate program | Accepted |
 
 ## Writing a new record
 

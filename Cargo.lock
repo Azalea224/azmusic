@@ -157,6 +157,7 @@ dependencies = [
  "azmusic-provider-jellyfin",
  "azmusic-provider-local",
  "azmusic-provider-subsonic",
+ "azmusic-provider-tidal",
  "azmusic-provider-ytmusic",
  "azmusic-ui-qt",
  "cxx-qt",
@@ -314,6 +315,22 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-subscriber",
+ "url",
+]
+
+[[package]]
+name = "azmusic-provider-tidal"
+version = "0.2.0-rc.1"
+dependencies = [
+ "async-trait",
+ "azmusic-model",
+ "azmusic-provider",
+ "openssl",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
  "url",
 ]
 
