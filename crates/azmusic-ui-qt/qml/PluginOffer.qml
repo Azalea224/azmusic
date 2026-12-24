@@ -63,6 +63,7 @@ Rectangle {
         spacing: Theme.spacing * 1.5
 
         Label {
+            textFormat: Text.PlainText
             Layout.fillWidth: true
             text: qsTr("Lyrics")
             color: Theme.text
@@ -73,6 +74,7 @@ Rectangle {
         }
 
         Label {
+            textFormat: Text.PlainText
             Layout.fillWidth: true
             text: layer.stage === "off" ? qsTr("Lyrics come from %1, a plugin that ships with azmusic. It is off until you switch it on.").arg(layer.pluginName) : layer.stage === "approval" ? qsTr("%1 has come to ask for more than you agreed to, so it is not running.").arg(layer.pluginName) : layer.stage === "failed" ? qsTr("%1 is switched on, but it is not running.").arg(layer.pluginName) : qsTr("Starting %1…").arg(layer.pluginName)
             color: Theme.text
@@ -81,6 +83,7 @@ Rectangle {
         }
 
         Label {
+            textFormat: Text.PlainText
             Layout.fillWidth: true
             visible: layer.stage === "failed"
             text: layer.offered ? layer.offer.error : ""
@@ -90,6 +93,7 @@ Rectangle {
         }
 
         Label {
+            textFormat: Text.PlainText
             Layout.fillWidth: true
             visible: layer.stage === "failed"
             text: qsTr("Switching it off and on again in the settings tries once more.")
@@ -99,6 +103,7 @@ Rectangle {
         }
 
         Label {
+            textFormat: Text.PlainText
             Layout.fillWidth: true
             visible: layer.stage === "off" && text.length > 0
             text: layer.offered ? layer.offer.description : ""
@@ -120,6 +125,7 @@ Rectangle {
         }
 
         Label {
+            textFormat: Text.PlainText
             Layout.fillWidth: true
             visible: layer.stage === "off" || layer.stage === "approval"
             text: qsTr("A plugin runs shut in: it cannot read your files, and can do only what is listed here. Switching it on agrees to that list.")
@@ -165,6 +171,7 @@ Rectangle {
         }
 
         Label {
+            textFormat: Text.PlainText
             Layout.fillWidth: true
             visible: layer.stage === "off"
             text: qsTr("%1 stays in the settings either way, to be switched on or off there.").arg(layer.pluginName)

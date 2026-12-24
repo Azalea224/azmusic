@@ -20,6 +20,7 @@ Button {
     Keys.onEnterPressed: button.click()
 
     contentItem: Label {
+        textFormat: Text.PlainText
         text: button.text
         color: button.primary ? Theme.accentText : Theme.text
         horizontalAlignment: Text.AlignHCenter

@@ -81,6 +81,7 @@ ApplicationWindow {
             spacing: Theme.spacing / 4
 
             Label {
+                textFormat: Text.PlainText
                 Layout.fillWidth: true
                 text: Player.hasTrack ? Player.title : qsTr("Nothing playing")
                 color: Player.hasTrack ? Theme.text : Theme.textMuted
@@ -89,6 +90,7 @@ ApplicationWindow {
             }
 
             Label {
+                textFormat: Text.PlainText
                 Layout.fillWidth: true
                 text: !Player.hasTrack ? "" : Player.status === "loading" ? qsTr("Loading...") : Player.artists
                 color: Theme.textMuted
@@ -127,6 +129,7 @@ ApplicationWindow {
                 }
 
                 Label {
+                    textFormat: Text.PlainText
                     Layout.fillWidth: true
                     horizontalAlignment: Text.AlignRight
                     visible: Player.hasTrack && Player.duration > 0

@@ -75,6 +75,7 @@ Rectangle {
             }
 
             delegate: Label {
+                textFormat: Text.PlainText
                 id: line
 
                 required property int index

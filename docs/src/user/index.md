@@ -96,6 +96,11 @@ Music yourself, to play and queue like any others. Uploading, deleting,
 and the albums and artists of your uploads are not there. It is not shown
 while signed out.
 
+An upload is yours alone, so its audio is very likely given only to your
+sign-in: if one will not play, switch on **Fetch audio with my sign-in**
+in the settings. Playing an upload has not been tried against the
+service.
+
 This part was written from what is known of the service's replies,
 without an account to try it against: **it has never met the service**. If
 it shows nothing, or the wrong things, that is a bug to report, with what

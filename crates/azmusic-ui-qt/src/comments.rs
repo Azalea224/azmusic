@@ -221,8 +221,14 @@ impl qobject::CommentsModel {
             return;
         };
         self.as_mut().set_title(title.clone());
-        // Already here, or on their way.
+        // Already here, or on their way. But comments whose next part could
+        // not be read are asked for from the first: the place the service
+        // gave to carry on from may be one it no longer takes (it belongs
+        // to the session that got it), and "Try again" only repeats it.
         if self.track.as_ref() == Some(&track) && (self.loaded || self.busy) {
+            if self.loaded && !self.busy && !self.loading_more && !self.more_error.is_empty() {
+                self.load();
+            }
             return;
         }
         self.as_mut().set_track_id(track_id.clone());

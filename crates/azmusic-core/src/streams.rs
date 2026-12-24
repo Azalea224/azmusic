@@ -25,8 +25,16 @@ const CAPACITY: usize = 8;
 /// track started from a kept stream can be heard to its end.
 const MARGIN: Duration = Duration::from_secs(60);
 
-/// The length assumed for a track that does not say how long it is.
-const UNKNOWN_LENGTH: Duration = Duration::from_secs(10 * 60);
+/// The length assumed for a track that does not say how long it is. A
+/// song nearly always says; what does not is, as a rule, an episode of a
+/// podcast found by a search, and those run long.
+const UNKNOWN_LENGTH: Duration = Duration::from_secs(2 * 60 * 60);
+
+/// The most time a stream is ever asked to have left. A stream lasts some
+/// six hours from when it is found, so a track longer than this could
+/// never be given one that "fits": it would be asked about afresh every
+/// time it came up, and get nothing better than it had.
+const MOST_NEEDED: Duration = Duration::from_secs(4 * 60 * 60);
 
 /// How long a stream that does not say when it expires is trusted.
 const UNDATED_FOR: Duration = Duration::from_secs(30 * 60);
@@ -51,7 +59,10 @@ impl Kept {
     fn usable(&self, length: Option<Duration>, now: SystemTime) -> bool {
         match self.stream.expires_at {
             Some(expires_at) => {
-                let needed = length.unwrap_or(UNKNOWN_LENGTH) + MARGIN;
+                let needed = length
+                    .unwrap_or(UNKNOWN_LENGTH)
+                    .saturating_add(MARGIN)
+                    .min(MOST_NEEDED);
                 expires_at
                     .duration_since(now)
                     .is_ok_and(|left| left > needed)
@@ -167,12 +178,26 @@ mod tests {
     }
 
     #[test]
-    fn a_track_of_unknown_length_needs_ten_minutes_and_a_margin() {
+    fn a_track_of_unknown_length_needs_two_hours_and_a_margin() {
+        // What does not say its length is as a rule a podcast episode.
         let mut streams = Streams::default();
-        filled(&mut streams, "short", Some(10 * MINUTE));
-        filled(&mut streams, "long", Some(12 * MINUTE));
+        filled(&mut streams, "short", Some(120 * MINUTE));
+        filled(&mut streams, "long", Some(122 * MINUTE));
         assert!(!streams.has(&id("short"), None));
         assert!(streams.has(&id("long"), None));
+    }
+
+    #[test]
+    fn a_track_longer_than_any_stream_lasts_takes_what_a_fresh_one_gives() {
+        let mut streams = Streams::default();
+        filled(&mut streams, "fresh", Some(5 * 60 * MINUTE));
+        filled(&mut streams, "old", Some(3 * 60 * MINUTE));
+        let ten_hours = Some(10 * 60 * MINUTE);
+        // Asking again would get no more than this, so it is kept.
+        assert!(streams.has(&id("fresh"), ten_hours));
+        assert!(!streams.has(&id("old"), ten_hours));
+        // A length that is nonsense is no reason to panic.
+        assert!(streams.has(&id("fresh"), Some(Duration::MAX)));
     }
 
     #[test]

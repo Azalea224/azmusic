@@ -145,6 +145,7 @@ Item {
                     Accessible.name: chip.chosen ? qsTr("%1, chosen").arg(text) : text
 
                     contentItem: Label {
+                        textFormat: Text.PlainText
                         text: chip.text
                         color: chip.chosen ? Theme.accentText : Theme.text
                         horizontalAlignment: Text.AlignHCenter
@@ -167,6 +168,7 @@ Item {
         }
 
         Label {
+            textFormat: Text.PlainText
             id: status
 
             Layout.fillWidth: true
@@ -251,6 +253,7 @@ Item {
             }
 
             Label {
+                textFormat: Text.PlainText
                 anchors.centerIn: parent
                 width: Math.min(parent.width - Theme.spacing * 6, 420)
                 visible: SearchModel.query.length === 0

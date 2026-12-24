@@ -87,6 +87,7 @@ Popup {
         spacing: Theme.spacing * 2
 
         Label {
+            textFormat: Text.PlainText
             Layout.fillWidth: true
             text: qsTr("Sign in to %1").arg(Account.service)
             color: Theme.text
@@ -97,6 +98,7 @@ Popup {
         }
 
         Label {
+            textFormat: Text.PlainText
             Layout.fillWidth: true
             text: qsTr("%1 takes no password. Sign in to the service in your web browser, export the cookies it holds for the service as a cookies.txt file, and choose that file here. The cookies of a request, pasted, work too.").arg(App.name)
             color: Theme.textMuted
@@ -104,6 +106,7 @@ Popup {
         }
 
         Label {
+            textFormat: Text.PlainText
             Layout.fillWidth: true
             text: qsTr("The sign-in is kept in your desktop keyring, or in a file only you can read where there is no keyring, until you sign out.")
             color: Theme.textMuted
@@ -113,6 +116,7 @@ Popup {
         // The browsers the provider can read by itself. Where it found
         // none, or reads none, this part is not there.
         Label {
+            textFormat: Text.PlainText
             Layout.fillWidth: true
             Layout.topMargin: Theme.spacing
             visible: browsers.count > 0
@@ -123,6 +127,7 @@ Popup {
         }
 
         Label {
+            textFormat: Text.PlainText
             Layout.fillWidth: true
             visible: browsers.count > 0
             text: qsTr("Pick a browser on this computer that is signed in to %1, and export nothing. yt-dlp reads its cookies and only the ones for %1 are kept. Your desktop may ask for the keyring's password.").arg(Account.service)
@@ -160,6 +165,7 @@ Popup {
         }
 
         Label {
+            textFormat: Text.PlainText
             Layout.fillWidth: true
             Layout.topMargin: Theme.spacing
             visible: browsers.count > 0
@@ -200,6 +206,7 @@ Popup {
         }
 
         Label {
+            textFormat: Text.PlainText
             Layout.fillWidth: true
             visible: text.length > 0
             text: !Account.busy ? Account.error : dialog.readingFrom.length > 0 ? qsTr("Reading the sign-in from %1...").arg(dialog.readingFrom) : qsTr("Signing in...")

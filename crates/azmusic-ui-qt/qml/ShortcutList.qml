@@ -43,6 +43,7 @@ GridLayout {
         model: list.entries.length * 2
 
         Label {
+            textFormat: Text.PlainText
             required property int index
 
             // The keys in the first column, what they do in the second.

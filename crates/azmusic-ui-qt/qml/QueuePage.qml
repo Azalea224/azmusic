@@ -40,6 +40,7 @@ Item {
                 spacing: Theme.spacing / 4
 
                 Label {
+                    textFormat: Text.PlainText
                     text: qsTr("Queue")
                     color: Theme.text
                     font.pixelSize: Theme.baseSize * 1.6
@@ -48,6 +49,7 @@ Item {
                 }
 
                 Label {
+                    textFormat: Text.PlainText
                     color: Theme.textMuted
                     font.pixelSize: Theme.baseSize * 0.9
                     text: {
@@ -89,6 +91,7 @@ Item {
                 Keys.onEnterPressed: clear.click()
 
                 contentItem: Label {
+                    textFormat: Text.PlainText
                     text: clear.text
                     color: Theme.text
                     horizontalAlignment: Text.AlignHCenter
@@ -298,6 +301,7 @@ Item {
                 border.color: Theme.accent
 
                 Label {
+                    textFormat: Text.PlainText
                     id: carried
 
                     anchors.fill: parent
@@ -337,6 +341,7 @@ Item {
             }
 
             Label {
+                textFormat: Text.PlainText
                 anchors.centerIn: parent
                 width: Math.min(parent.width - Theme.spacing * 6, 420)
                 visible: QueueModel.length === 0

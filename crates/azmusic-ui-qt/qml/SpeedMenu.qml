@@ -63,6 +63,7 @@ ThemedMenu {
                 }
 
                 Label {
+                    textFormat: Text.PlainText
                     Layout.fillWidth: true
                     text: entry.text
                     color: Theme.text
