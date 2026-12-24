@@ -78,10 +78,17 @@ built in. An azmusic with the key:
   over the project's GitHub account is not enough to reach you through
   the updater;
 - installs only an AppImage named for the version the release claims to
-  be, so an old release cannot be offered to you again under a newer
-  number;
-- says so in the settings when a release fails either test, and leaves
-  your AppImage as it was.
+  be, from a list that names no other version's, so an old release
+  cannot be offered to you again under a newer number;
+- installs no alpha or beta, even one marked as the latest release;
+- says why in the settings when you press **Check now** or **Update** and
+  a release fails one of these, and leaves your AppImage as it was. The
+  look at start-up says nothing about a release it will not install.
+
+A release that was signed stays signed. One that turns out to be bad is
+put right by a newer one, which azmusic prefers; the signature cannot
+stop whoever holds the GitHub account from keeping an old release on
+show, only from passing off something the project never released.
 
 **The versions before the key exists have none built in.** They ask for no
 signature, and what you are trusting with them is GitHub and the azmusic

@@ -140,6 +140,14 @@ the release looking the way the workflow makes it:
   built in: a signature of `SHA256SUMS` exactly as it is published.
   Changing `SHA256SUMS` afterwards, by so much as a line ending, makes
   every update fail until it is signed again.
+- A build with a key reads `SHA256SUMS` strictly: every line as
+  `sha256sum` writes it (a lower-case sum, two spaces or a space and a
+  `*`, a name with no space or backslash in it), its own AppImage named
+  once, and no AppImage of any other version. A file of a new kind may
+  be added to the list; a blank line, a comment or a second version's
+  AppImage makes every update fail.
+- A build with a key installs no pre-release, so one marked as the
+  latest release by mistake is refused instead of offered.
 - A build with a key takes the AppImage only under its exact name,
   `azmusic-<version>-<arch>.AppImage` with the version of the tag. That
   is what stops an old signed release from being published again under a
@@ -198,35 +206,77 @@ replace it, as below, and say so in the release notes.
 After the workflow has drafted the release and you have tested it:
 
 ```bash
-tag=v1.0.0
+azmusic=/path/to/your/checkout
+version=1.0.0
+commit=$(git -C "$azmusic" rev-parse "v$version^{commit}")
 mkdir sign && cd sign
-gh release download "$tag" --repo Azalea224/azmusic --pattern 'SHA256SUMS' --pattern '*.AppImage'
-gh attestation verify azmusic-*-x86_64.AppImage --repo Azalea224/azmusic
-gh attestation verify azmusic-*-aarch64.AppImage --repo Azalea224/azmusic
-sha256sum --check --ignore-missing SHA256SUMS
-/path/to/azmusic/packaging/release-signing.sh sign ~/azmusic-release.pem SHA256SUMS
-gh release upload "$tag" --repo Azalea224/azmusic SHA256SUMS.sig
+gh release download "v$version" --repo Azalea224/azmusic
+for appimage in azmusic-*.AppImage; do
+    gh attestation verify "$appimage" --repo Azalea224/azmusic \
+        --signer-workflow Azalea224/azmusic/.github/workflows/release.yml \
+        --source-ref "refs/tags/v$version" --source-digest "$commit"
+done
+"$azmusic/packaging/release-signing.sh" sign ~/azmusic-release.pem "$version" SHA256SUMS
+gh release upload "v$version" --repo Azalea224/azmusic SHA256SUMS.sig
 ```
 
-The two checks in the middle are the point of signing by hand: the
-attestation says the AppImages are the ones the release workflow built
-from the tag, and `sha256sum` says the list you are about to sign
-describes them. Signing a list you have not checked signs whatever
-somebody put in the draft.
+Every file of the draft is downloaded, not only the list, because
+`sign` holds the list to the files: it signs only when each line is one
+`sha256sum` writes, each file the list names is there and matches, no
+file is named twice, and every AppImage in it is this version's. It
+refuses a version with a pre-release part.
 
-Then publish. To check what users will check:
+That check is what keeps the signature from saying more than you mean.
+A list checked the easy way, with `sha256sum --check --ignore-missing`,
+passes with a line in it for a file that is not there: a second sum for
+the AppImage written so that `sha256sum` takes it for another file, or a
+sum for the AppImage of a version to come. Whoever holds the account
+could put such a line in the draft, wait for the signature and then
+swap the file. **Do not sign a list by any other means than `sign`**,
+and do not edit one.
+
+`sign` does not know where the files came from. The attestation does,
+and only as far as it is asked: `--repo` alone says that some workflow
+of the repository built the file, and whoever holds the account can add
+a workflow. The three other flags hold it to the release workflow, the
+tag, and the commit that **your own checkout** has for that tag, which
+should be one you have looked at: a tag can be moved. If the draft was
+made by running the workflow by hand instead of by pushing the tag, the
+attestation names the branch it was run from; leave `--source-ref` out
+then and keep `--source-digest`. These command lines were written from
+`gh`'s own help and have not been run against a release: the rehearsal
+is where to find out.
+
+**Pre-releases are not signed.** An azmusic with the key installs no
+alpha or beta whatever it carries, so a signature on one buys nothing
+and `sign` refuses.
+
+Then publish. To check what users will check, download the two files
+from the published release into a fresh folder and run, there:
 
 ```bash
-packaging/release-signing.sh verify "$(packaging/release-signing.sh public ~/azmusic-release.pem)" SHA256SUMS SHA256SUMS.sig
+"$azmusic/packaging/release-signing.sh" verify "$("$azmusic/packaging/release-signing.sh" public ~/azmusic-release.pem)" SHA256SUMS SHA256SUMS.sig
 ```
+
+### What a signature does not do
+
+- It has no end. Every release ever signed stays one the key vouches
+  for, so a release found to be bad cannot be taken back by deleting it:
+  whoever holds the account could publish it again. The cure is a newer
+  release, which every azmusic prefers.
+- It cannot make GitHub show a release. Whoever holds the account can
+  keep users on an old version by publishing nothing.
+- It says the list is yours. That the list is right is what the checks
+  above are for.
 
 ### Replacing the key
 
 1. Make a new key and add its public half to `RELEASE_KEYS` beside the
    old one. Release that, signed with the old key.
 2. Sign every release from then on with both: run `sign` once with each
-   key, into two files, and join them into one `SHA256SUMS.sig`, a line
-   each. A build that knows either key takes the release.
+   key, naming a file for each signature as the last argument, and join
+   the two into one `SHA256SUMS.sig`, a line each. A build that knows
+   either key takes the release. azmusic reads the first eight lines.
 3. When every user can be expected to have a build that knows the new
    key, take the old one out of `RELEASE_KEYS` and sign with the new one
    alone. A user who skipped all the releases in between is refused the

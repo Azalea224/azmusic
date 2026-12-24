@@ -258,8 +258,14 @@ choice was made. The shape to keep in mind:
   `azmusic-<version>-<arch>.AppImage` for the tag's version, and
   `download_and_replace` verifies before it asks for the AppImage. Keep
   the name check: the signature covers the list, and the list only
-  vouches for the names in it. A key that cannot be read makes the check
-  stricter, never laxer. No environment variable or setting may add a
+  vouches for the names in it. For the same reason a signed list is read
+  by `checksum_in_signed`, never by the lenient `checksum_for`: every
+  line exactly as `sha256sum` writes it, the file named once, no other
+  version's AppImage; and `release-signing.sh sign` holds a list to the
+  same rules and to the files beside it before it signs. Change the two
+  together. A build with a key installs no pre-release. A key that
+  cannot be read, or one of the keys anyone can sign for
+  (`NOBODYS_KEYS`), makes the check stricter, never laxer. No environment variable or setting may add a
   key or skip the check; a test gets its keys through `Setup`.
   `packaging/release-signing.sh` is the maintainer's side.
 - **Switching a plugin on is agreeing to what it asks for.** The core

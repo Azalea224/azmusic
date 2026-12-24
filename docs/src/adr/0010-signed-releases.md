@@ -89,6 +89,24 @@ What was left to whoever built it, and how it was settled
   in its day, could be published again under a newer tag and be taken as
   an update. Withholding a release altogether is not something a
   signature can stop.
+- **The list is read strictly, and as one release's.** Whoever signs
+  checks a list with `sha256sum`, and a looser reader would take a line
+  that `sha256sum` reads as another file, or passes over as missing. So
+  a build with a key takes a list only when every line is exactly what
+  `sha256sum` writes, its AppImage is named once, and every AppImage in
+  it is that version's; and the signing script signs only such a list,
+  with every file it names beside it. An independent review found the
+  gap on the day the checking was written, before any key existed.
+- **No pre-release is installed by a build with a key.** A signature has
+  no end, so every signed beta would stay something the account's holder
+  could mark as the latest release. Pre-releases are not signed.
+- **A signature cannot take a release back.** There is no expiry and no
+  list of withdrawn releases; a bad release is answered with a newer
+  one. Withholding and replaying the newest signed release are what
+  holding the account still allows.
+- **A degenerate key is refused.** OpenSSL accepts the handful of public
+  keys anyone can sign for; one of those in the list of keys counts as a
+  key that cannot be read.
 - **Several keys may be built in, and a release may carry several
   signatures**; any pair that verifies will do. That is how a key is
   replaced.

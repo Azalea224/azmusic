@@ -121,13 +121,94 @@ impl Keys {
     }
 }
 
+/// The public keys anyone can sign for: the points of small order, with
+/// the top bit, which says nothing about them, left out. OpenSSL takes
+/// them as keys, and for some a fixed signature then verifies whatever
+/// the message. Nobody's real key is one of these; a placeholder typed
+/// into [`RELEASE_KEYS`] might be.
+const NOBODYS_KEYS: [[u8; KEY_BYTES]; 7] = [
+    key_of(0x00, 0x00, 0x00),
+    key_of(0x01, 0x00, 0x00),
+    key_of(0xec, 0xff, 0x7f),
+    key_of(0xed, 0xff, 0x7f),
+    key_of(0xee, 0xff, 0x7f),
+    [
+        0x26, 0xe8, 0x95, 0x8f, 0xc2, 0xb2, 0x27, 0xb0, 0x45, 0xc3, 0xf4, 0x89, 0xf2, 0xef, 0x98,
+        0xf0, 0xd5, 0xdf, 0xac, 0x05, 0xd3, 0xc6, 0x33, 0x39, 0xb1, 0x38, 0x02, 0x88, 0x6d, 0x53,
+        0xfc, 0x05,
+    ],
+    [
+        0xc7, 0x17, 0x6a, 0x70, 0x3d, 0x4d, 0xd8, 0x4f, 0xba, 0x3c, 0x0b, 0x76, 0x0d, 0x10, 0x67,
+        0x0f, 0x2a, 0x20, 0x53, 0xfa, 0x2c, 0x39, 0xcc, 0xc6, 0x4e, 0xc7, 0xfd, 0x77, 0x92, 0xac,
+        0x03, 0x7a,
+    ],
+];
+
+/// Thirty-two bytes: `first`, thirty of `middle`, `last`.
+const fn key_of(first: u8, middle: u8, last: u8) -> [u8; KEY_BYTES] {
+    let mut bytes = [middle; KEY_BYTES];
+    bytes[0] = first;
+    bytes[KEY_BYTES - 1] = last;
+    bytes
+}
+
 /// An Ed25519 public key from the base64 of its 32 bytes.
 fn public_key(text: &str) -> Option<PKey<Public>> {
     let bytes = openssl::base64::decode_block(text.trim()).ok()?;
-    if bytes.len() != KEY_BYTES {
+    let mut plain: [u8; KEY_BYTES] = bytes.as_slice().try_into().ok()?;
+    plain[KEY_BYTES - 1] &= 0x7f;
+    if NOBODYS_KEYS.contains(&plain) {
         return None;
     }
     PKey::public_key_from_raw_bytes(&bytes, Id::ED25519).ok()
+}
+
+/// The SHA-256 a signed list of checksums gives for the file `name` of
+/// the release of `version`, in lower case; `None` when the list is not
+/// one to go by.
+///
+/// A signature says who wrote the list, not what the list is of, so the
+/// list is read strictly, and as one release's:
+///
+/// - Every line is exactly what `sha256sum` writes: the sum, two
+///   characters, a name with no space in it. `sha256sum --check` and a
+///   looser reader would otherwise disagree about a line with a third
+///   space, and whoever signs checks with the first.
+/// - `name` is there once. Two sums for one file is a list that says two
+///   things.
+/// - Every AppImage in it is this version's. A list that also vouches
+///   for the AppImage of a version to come could be published again under
+///   that version's tag, with that file.
+pub(super) fn checksum_in_signed(list: &[u8], name: &str, version: &str) -> Option<String> {
+    let list = std::str::from_utf8(list).ok()?;
+    let list = list.strip_suffix('\n').unwrap_or(list);
+    let ours = format!("azmusic-{version}-");
+    let mut found = None;
+    for line in list.split('\n') {
+        let (sum, rest) = line.split_at_checked(64)?;
+        let lower_hex = |byte: u8| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte);
+        if !sum.bytes().all(lower_hex) {
+            return None;
+        }
+        let file = rest
+            .strip_prefix("  ")
+            .or_else(|| rest.strip_prefix(" *"))?;
+        let plain = |byte: u8| byte.is_ascii_graphic() && byte != b'\\';
+        if file.is_empty() || !file.bytes().all(plain) {
+            return None;
+        }
+        if let Some(stem) = file.strip_suffix(".AppImage") {
+            let arch = stem.strip_prefix(&ours)?;
+            let word = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'_';
+            if arch.is_empty() || !arch.bytes().all(word) {
+                return None;
+            }
+        }
+        if file == name && found.replace(sum.to_owned()).is_some() {
+            return None;
+        }
+    }
+    found
 }
 
 /// Whether `signature` is `key`'s signature of `message`. Any failure of
@@ -188,6 +269,126 @@ mod tests {
         }
         assert_eq!(Keys::built_in().keys.len(), RELEASE_KEYS.len());
         assert_eq!(Keys::built_in().required(), !RELEASE_KEYS.is_empty());
+    }
+
+    #[test]
+    fn a_key_anyone_can_sign_for_is_no_key() {
+        // The identity: OpenSSL takes it, and this signature then verifies
+        // for any message at all.
+        let mut identity = [0_u8; KEY_BYTES];
+        identity[0] = 1;
+        let mut forged = [0_u8; SIGNATURE_BYTES];
+        forged[0] = 1;
+        let taken = PKey::public_key_from_raw_bytes(&identity, Id::ED25519)
+            .expect("OpenSSL reads the identity as a key");
+        assert!(
+            signed_by(&taken, LIST, &forged),
+            "which is why it has to be refused here"
+        );
+        let forged = openssl::base64::encode_block(&forged);
+
+        for (index, nobody) in NOBODYS_KEYS.iter().enumerate() {
+            for top in [0x00, 0x80] {
+                let mut bytes = *nobody;
+                bytes[KEY_BYTES - 1] |= top;
+                let text = openssl::base64::encode_block(&bytes);
+                assert!(public_key(&text).is_none(), "key {index} with {top:#x}");
+            }
+        }
+        let keys = Keys::from_base64(&[&openssl::base64::encode_block(&identity)]);
+        assert!(keys.required(), "and it still stops updates");
+        assert!(!keys.verify(LIST, &forged));
+    }
+
+    const SUM: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    const OTHER: &str = "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff";
+    const NAME: &str = "azmusic-1.0.0-x86_64.AppImage";
+
+    fn read(list: &str) -> Option<String> {
+        checksum_in_signed(list.as_bytes(), NAME, "1.0.0")
+    }
+
+    #[test]
+    fn a_signed_list_is_read_as_sha256sum_writes_it() {
+        let list = format!(
+            "{SUM}  {NAME}\n{OTHER}  azmusic-1.0.0-aarch64.AppImage\n\
+             {OTHER}  azmusic-1.0.0-x86_64.AppImage.zsync\n{OTHER}  azmusic-1.0.0.cdx.json\n"
+        );
+        assert_eq!(read(&list).as_deref(), Some(SUM));
+        // Binary mode, and no newline at the end.
+        assert_eq!(read(&format!("{SUM} *{NAME}")).as_deref(), Some(SUM));
+        // A file of a kind this version has not heard of is no harm.
+        let list = format!("{OTHER}  azmusic-1.0.0-source.tar.zst\n{SUM}  {NAME}\n");
+        assert_eq!(read(&list).as_deref(), Some(SUM));
+        assert_eq!(read(&format!("{OTHER}  azmusic-1.0.0.cdx.json\n")), None);
+    }
+
+    #[test]
+    fn a_line_sha256sum_would_read_otherwise_spoils_a_signed_list() {
+        let good = format!("{SUM}  {NAME}\n");
+        assert!(read(&good).is_some());
+        for bad in [
+            // Three spaces: to `sha256sum --check` a file called " azmusic…",
+            // which `--ignore-missing` passes over without a word.
+            format!("{OTHER}   {NAME}\n{good}"),
+            format!("{good}{OTHER}   {NAME}\n"),
+            format!("{OTHER}\t{NAME}\n{good}"),
+            format!("{OTHER} {NAME}\n{good}"),
+            // Upper case, a short sum, a long one.
+            format!("{}  {NAME}\n", SUM.to_uppercase()),
+            format!("{}  {NAME}\n", &SUM[1..]),
+            format!("{SUM}0  {NAME}\n"),
+            // What `sha256sum` writes for a name with a backslash in it.
+            format!("\\{SUM}  {NAME}\n"),
+            // Line endings, blank lines, a comment, a space in a name.
+            format!("{SUM}  {NAME}\r\n"),
+            format!("{good}\n"),
+            format!("\n{good}"),
+            format!("# a comment\n{good}"),
+            format!("{good}{OTHER}  notes for 1.0.0.txt\n"),
+            format!("{good}{OTHER}  \n"),
+            // Not text.
+            format!("{good}{OTHER}  na\u{ef}ve.txt\n"),
+        ] {
+            assert_eq!(read(&bad), None, "{bad:?}");
+        }
+        let mut bytes = good.clone().into_bytes();
+        bytes.extend_from_slice(b"\xff\n");
+        assert_eq!(checksum_in_signed(&bytes, NAME, "1.0.0"), None);
+        assert_eq!(checksum_in_signed(b"", NAME, "1.0.0"), None);
+    }
+
+    #[test]
+    fn a_signed_list_vouches_for_one_sum_and_one_version() {
+        let good = format!("{SUM}  {NAME}\n");
+        for bad in [
+            // The file twice, with the same sum or another.
+            format!("{good}{good}"),
+            format!("{OTHER}  {NAME}\n{good}"),
+            format!("{good}{OTHER} *{NAME}\n"),
+            // An AppImage of a version to come, or of one gone by.
+            format!("{good}{OTHER}  azmusic-2.0.0-x86_64.AppImage\n"),
+            format!("{OTHER}  azmusic-0.9.0-aarch64.AppImage\n{good}"),
+            // A pre-release's, which starts as this version's name does.
+            format!("{good}{OTHER}  azmusic-1.0.0-rc.1-x86_64.AppImage\n"),
+            // An AppImage that is not azmusic's at all.
+            format!("{good}{OTHER}  other.AppImage\n"),
+            format!("{good}{OTHER}  azmusic-1.0.0-.AppImage\n"),
+        ] {
+            assert_eq!(read(&bad), None, "{bad:?}");
+        }
+        // A list signed for a pre-release says nothing for the release.
+        let earlier = format!("{SUM}  azmusic-1.0.0-rc.1-x86_64.AppImage\n");
+        assert_eq!(read(&earlier), None);
+        assert_eq!(
+            checksum_in_signed(
+                earlier.as_bytes(),
+                "azmusic-1.0.0-rc.1-x86_64.AppImage",
+                "1.0.0-rc.1"
+            )
+            .as_deref(),
+            Some(SUM)
+        );
     }
 
     #[test]

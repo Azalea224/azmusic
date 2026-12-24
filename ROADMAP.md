@@ -410,9 +410,14 @@ its exit checks wait on a release existing at all.
 - **The updater checks a release's signature**, as decision record 10
   asks: an azmusic with a release key built in installs only a release
   whose `SHA256SUMS` carries an Ed25519 signature by that key, and only
-  an AppImage named for the version the release claims. Tested against a
-  stand-in for GitHub with keys made for the tests, and against one
-  signature made with the `openssl` command the handbook gives.
+  an AppImage named for the version the release claims, from a list
+  that is read strictly and names no other version's; it installs no
+  pre-release. Tested against a stand-in for GitHub with keys made for
+  the tests, and against one signature made with the `openssl` command
+  the handbook gives. An independent review on the day it was written
+  found that a maintainer could be led to sign a list saying more than
+  it seemed to; the strict reading, and a signing script that checks the
+  list against the files before it signs, are the answer to that.
   **No key is built in**: it is the owner's to make and keep
   (`packaging/release-signing.sh new-key`), and until it is, updates are
   trusted on the checksum alone as before. No release has been signed

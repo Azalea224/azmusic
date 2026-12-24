@@ -276,7 +276,9 @@ impl Task {
             .await
             .and_then(|found| match found {
                 // Said now, not when the user presses Update: a release
-                // this build will not install is not one to offer.
+                // with no signature, or not named for its version, is not
+                // one to offer. Whose the signature is can only be said
+                // once it is fetched, which is when the user asks.
                 Some(found) => signed(found, &self.keys).map(Some),
                 None => Ok(None),
             });
@@ -402,6 +404,14 @@ enum Failure {
     Signature,
     #[error("The release's AppImage is named for another version. Nothing was changed.")]
     NotThisVersion,
+    #[error(
+        "The release's list of checksums is not what this version's should be. Nothing was changed."
+    )]
+    OddList,
+    #[error(
+        "Version {0} is a pre-release, and this azmusic installs only full releases. Nothing was changed."
+    )]
+    PreRelease(String),
     #[error("The new version could not be written beside the AppImage ({0}). Nothing was changed.")]
     File(io::ErrorKind),
 }
@@ -621,9 +631,17 @@ fn offer(release: &Release, current: &Version, arch: &str) -> Result<Option<Foun
 /// so a list signed for 1.0.0 can only ever vouch for a file of that
 /// name. Without this check an old, signed release could be published
 /// again under a newer tag and be taken as an update.
+///
+/// A pre-release is refused too. GitHub's "latest" leaves them out, so
+/// one that arrives here was put there by somebody; and a signature has
+/// no end, so every alpha ever signed would otherwise stay something
+/// that whoever holds the account could hand to everyone.
 fn signed(found: Found, keys: &Keys) -> Result<Found, Failure> {
     if !keys.required() {
         return Ok(found);
+    }
+    if Version::parse(&found.version).map_or(true, |version| !version.pre.is_empty()) {
+        return Err(Failure::PreRelease(found.version));
     }
     if found.signature_url.is_none() {
         return Err(Failure::NoSignature(found.version));
@@ -785,13 +803,23 @@ async fn download_and_replace(
         if !response.status().is_success() {
             return Err(Failure::Status(response.status().as_u16()));
         }
-        let signatures = read_all(response, signature::MAX_SIGNATURE).await?;
+        let signatures = match read_all(response, signature::MAX_SIGNATURE).await {
+            // A signature file too long to be one is not azmusic's.
+            Err(Failure::Unreadable(_)) => return Err(Failure::Signature),
+            other => other?,
+        };
         if !keys.verify(&checksums, &String::from_utf8_lossy(&signatures)) {
             return Err(Failure::Signature);
         }
     }
-    let expected = checksum_for(&String::from_utf8_lossy(&checksums), &found.name)
-        .ok_or(Failure::NotInChecksums)?;
+    let expected = if keys.required() {
+        // The bytes the signature was checked over, read the strict way.
+        signature::checksum_in_signed(&checksums, &found.name, &found.version)
+            .ok_or(Failure::OddList)?
+    } else {
+        checksum_for(&String::from_utf8_lossy(&checksums), &found.name)
+            .ok_or(Failure::NotInChecksums)?
+    };
     if found
         .digest
         .as_ref()
@@ -2071,9 +2099,77 @@ mod tests {
             .install(&found, &appimage)
             .await
             .expect_err("must fail");
-        assert!(matches!(failure, Failure::Unreadable(_)));
+        assert!(matches!(failure, Failure::Signature));
         assert_eq!(scratch.files(), ["azmusic-0.1.0-x86_64.AppImage"]);
         assert!(!stand.asked().iter().any(|path| path.ends_with(".AppImage")));
+    }
+
+    #[tokio::test]
+    async fn a_signed_list_with_a_second_line_for_the_file_changes_nothing() {
+        // The list the maintainer was led to sign: the real lines, and in
+        // front of them one more for the same file with three spaces in
+        // it, which `sha256sum --check --ignore-missing` passes over. The
+        // file behind it is swapped in once the signature is made.
+        let key = TestKey::new();
+        let stand = Stand::start().await.trusting(&key);
+        let real = new_appimage();
+        let mut theirs = new_appimage();
+        theirs.extend_from_slice(b" and something else");
+        let list = format!(
+            "{}   azmusic-0.2.0-x86_64.AppImage\n{}",
+            sha256(&theirs),
+            checksums(&real)
+        );
+        assert_eq!(
+            checksum_for(&list, "azmusic-0.2.0-x86_64.AppImage"),
+            Some(sha256(&theirs)),
+            "a build with no key reads it the old way"
+        );
+        stand.publish_signed(&theirs, &list, &key.sign(list.as_bytes()));
+        let found = stand
+            .offered()
+            .await
+            .expect("signed, and named as it should be");
+        let failure = fails_and_changes_nothing("crafted-list", &stand, found).await;
+        assert!(matches!(failure, Failure::OddList));
+        assert!(!stand.asked().iter().any(|path| path.ends_with(".AppImage")));
+    }
+
+    #[tokio::test]
+    async fn a_signed_list_that_names_a_later_version_too_changes_nothing() {
+        // Signed today with a line for a version to come: under that
+        // version's tag the same list would vouch for whatever file the
+        // line was written for.
+        let key = TestKey::new();
+        let stand = Stand::start().await.trusting(&key);
+        let new = new_appimage();
+        let list = format!(
+            "{}{}  azmusic-9.0.0-x86_64.AppImage\n",
+            checksums(&new),
+            "3".repeat(64)
+        );
+        stand.publish_signed(&new, &list, &key.sign(list.as_bytes()));
+        let found = stand.offered().await.expect("signed");
+        let failure = fails_and_changes_nothing("two-versions", &stand, found).await;
+        assert!(matches!(failure, Failure::OddList));
+        assert!(!stand.asked().iter().any(|path| path.ends_with(".AppImage")));
+    }
+
+    #[test]
+    fn a_pre_release_is_not_installed_by_a_build_with_a_key() {
+        // GitHub's "latest" never names one, so this is somebody marking
+        // an old, signed beta as the release to have.
+        let key = TestKey::new();
+        let json = signed_release_json(GITHUB_FILES, 1000).replace("0.2.0", "0.9.0-beta.1");
+        let release: Release = serde_json::from_str(&json).expect("a release");
+        let found = offer(&release, &version("0.3.0"), "x86_64")
+            .expect("readable")
+            .expect("newer");
+        assert!(found.exact_name && found.signature_url.is_some());
+        let failure = signed(found.clone(), &key.keys()).expect_err("refused");
+        assert!(matches!(&failure, Failure::PreRelease(version) if version == "0.9.0-beta.1"));
+        assert!(failure.to_string().contains("Nothing was changed"));
+        assert!(signed(found, &Keys::from_base64(&[])).is_ok());
     }
 
     #[test]
@@ -2151,6 +2247,47 @@ mod tests {
             std::fs::read(&appimage).expect("readable"),
             b"\x7fELF the old version"
         );
+    }
+
+    #[tokio::test]
+    async fn a_release_signed_by_someone_else_fails_through_the_core() {
+        // The whole way: the task's own keys are the ones the install
+        // goes by, not only the look's.
+        let key = TestKey::new();
+        let stand = Stand::start().await.trusting(&key);
+        let new = new_appimage();
+        let list = checksums(&new);
+        stand.publish_signed(&new, &list, &TestKey::new().sign(list.as_bytes()));
+        let scratch = Scratch::new("other-key-through-the-core");
+        let appimage = scratch.old_appimage(0o755);
+        let mut fx = Fixture::new(Some(&appimage), &stand, false);
+        fx.send(Command::CheckForUpdate).await;
+        let seen = fx
+            .until(|state| {
+                matches!(
+                    state,
+                    UpdateState::Failed(_) | UpdateState::Available { .. }
+                )
+            })
+            .await;
+        assert!(
+            matches!(seen.last(), Some(UpdateState::Available { .. })),
+            "it has a signature, so it is offered: {seen:?}"
+        );
+        fx.send(Command::InstallUpdate).await;
+        let seen = fx
+            .until(|state| matches!(state, UpdateState::Failed(_) | UpdateState::Ready { .. }))
+            .await;
+        let Some(UpdateState::Failed(said)) = seen.last() else {
+            panic!("a release signed by another key was installed: {seen:?}");
+        };
+        assert!(said.contains("signature is not azmusic's"), "{said}");
+        assert!(!stand.asked().iter().any(|path| path.ends_with(".AppImage")));
+        assert_eq!(
+            std::fs::read(&appimage).expect("readable"),
+            b"\x7fELF the old version"
+        );
+        assert_eq!(scratch.files(), ["azmusic-0.1.0-x86_64.AppImage"]);
     }
 
     /// A core with the fake provider, and an updater on it that takes
