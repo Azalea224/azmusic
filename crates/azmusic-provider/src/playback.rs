@@ -31,16 +31,21 @@ pub struct StreamDescriptor {
 }
 
 impl fmt::Debug for StreamDescriptor {
-    /// Names the headers and never prints their values: a service people
-    /// sign in to can take its token in one.
+    /// Names the headers and never prints their values, nor what follows
+    /// the path in the address: a service people sign in to can take its
+    /// token in either.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let url = match self.url.find(['?', '#']) {
+            Some(end) => format!("{}?<redacted>", &self.url[..end]),
+            None => self.url.clone(),
+        };
         let headers: BTreeMap<&str, &str> = self
             .headers
             .keys()
             .map(|name| (name.as_str(), "<redacted>"))
             .collect();
         f.debug_struct("StreamDescriptor")
-            .field("url", &self.url)
+            .field("url", &url)
             .field("headers", &headers)
             .field("codec", &self.codec)
             .field("bitrate_kbps", &self.bitrate_kbps)
@@ -127,5 +132,24 @@ mod tests {
         let shown = format!("{:?}", Playback::Stream(stream));
         assert!(shown.contains("Authorization"), "{shown}");
         assert!(!shown.contains("hunter2"), "{shown}");
+    }
+
+    #[test]
+    fn debug_leaves_the_query_out_of_the_address() {
+        for (url, wanted) in [
+            (
+                "https://music.example:4533/rest/stream.view?id=1&t=hunter2",
+                "\"https://music.example:4533/rest/stream.view?<redacted>\"",
+            ),
+            (
+                "https://music.example/1#hunter2",
+                "\"https://music.example/1?<redacted>\"",
+            ),
+            ("file:///music/1.flac", "\"file:///music/1.flac\""),
+        ] {
+            let shown = format!("{:?}", StreamDescriptor::from_url(url));
+            assert!(shown.contains(wanted), "{shown}");
+            assert!(!shown.contains("hunter2"), "{shown}");
+        }
     }
 }

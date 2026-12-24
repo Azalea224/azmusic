@@ -85,6 +85,12 @@ impl MpvEngine {
             // Streams are resolved by the provider, not by mpv's own hook.
             init.set_option("ytdl", false)?;
             init.set_option("audio-client-name", "azmusic".to_owned())?;
+            // mpv names its stream to the sound server, where every
+            // program can read it, after the file's title, and a file
+            // without one after the end of its address: the query too,
+            // which for some services holds the sign-in.
+            init.set_option("title", "azmusic".to_owned())?;
+            init.set_option("force-media-title", "azmusic".to_owned())?;
             init.set_option("volume-max", 100.0)?;
             // A speed other than normal keeps the pitch. That is mpv's
             // default; said here so nothing changes it by accident.
@@ -785,6 +791,29 @@ mod tests {
         assert!(!head.contains("x-test-token"), "{head}");
         assert!(!head.contains("testagent"), "{head}");
         assert!(!head.contains("example.test"), "{head}");
+    }
+
+    #[test]
+    fn what_mpv_calls_a_stream_never_holds_its_address() {
+        // An address can carry a sign-in, and mpv hands this title to the
+        // sound server, where every program can read it.
+        let tone = Tone::new("title");
+        let (url, _requests) = serve(std::fs::read(&tone.0).unwrap());
+        let engine = silent_engine();
+        let mut events = engine.subscribe();
+        engine
+            .load(
+                &StreamDescriptor::from_url(format!("{url}/stream.view?t=hunter2")),
+                true,
+            )
+            .unwrap();
+        collect_until(&mut events, |e| {
+            *e == AudioEvent::State(EngineState::Playing)
+        });
+        for name in ["media-title", "title"] {
+            let shown = engine.mpv.get_property::<String>(name).unwrap();
+            assert_eq!(shown, "azmusic", "{name}");
+        }
     }
 
     #[test]

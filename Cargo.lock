@@ -300,6 +300,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "azmusic-provider-subsonic"
+version = "0.2.0-rc.1"
+dependencies = [
+ "async-trait",
+ "azmusic-model",
+ "azmusic-provider",
+ "openssl",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "url",
+]
+
+[[package]]
 name = "azmusic-provider-ytmusic"
 version = "0.2.0-rc.1"
 dependencies = [
