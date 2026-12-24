@@ -6,6 +6,7 @@
 
 mod diagnostics;
 mod local;
+mod signals;
 mod tidal;
 
 use std::path::PathBuf;
@@ -278,6 +279,10 @@ fn main() -> ExitCode {
     // Heard again after the window has closed, to tell a restart from a
     // quit without depending on which task woke first.
     let mut heard = app.subscribe();
+
+    // Ctrl+C and `kill` close azmusic as Quit does, so that nothing it
+    // started is left running.
+    signals::quit_when_told(runtime.handle(), app.clone());
 
     // Keeps the Qt registration code generated in the UI crate from being
     // dropped by the linker.

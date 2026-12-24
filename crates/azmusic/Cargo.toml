@@ -26,7 +26,8 @@ azmusic-provider-tidal.workspace = true
 azmusic-provider-ytmusic.workspace = true
 azmusic-ui-qt.workspace = true
 async-trait.workspace = true
-tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync", "time"] }
+rustix.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "signal", "sync", "time"] }
 cxx-qt.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
