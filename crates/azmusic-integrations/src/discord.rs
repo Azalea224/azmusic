@@ -272,9 +272,13 @@ pub fn activity(
         _ => None,
     };
 
+    // A track with no page at its service comes from a server or a
+    // folder of the user's own, and the address of its cover would tell
+    // Discord, and whoever looks at the profile, where that server is.
     let cover = track
         .artwork
         .best_for(COVER_PX)
+        .filter(|_| link.is_some())
         .map(|picture| picture.url.as_str())
         .filter(|url| usable_url(url, IMAGE_URL_MAX));
     let assets = Assets {
@@ -565,6 +569,26 @@ mod tests {
         };
         let a = activity(&on(), &player, Some(&long), 0).expect("published");
         assert!(utf16_len(&a.buttons[0].label) <= 32, "{:?}", a.buttons);
+    }
+
+    #[test]
+    fn a_track_with_no_page_of_its_own_shows_no_cover() {
+        let mut player = playing(0, 200);
+        let cover = "https://home.example/Items/1/Images/Primary";
+        track_of(&mut player).artwork = Artwork(vec![Thumbnail {
+            url: cover.into(),
+            width: Some(544),
+            height: Some(544),
+        }]);
+        // A server of the user's own: its address stays at home.
+        let a = activity(&on(), &player, None, 0).expect("published");
+        assert_eq!(a.assets.large_image, FALLBACK_IMAGE_KEY);
+        let link = TrackLink {
+            service: "Fake Music".into(),
+            url: "https://music.example/t/1".into(),
+        };
+        let a = activity(&on(), &player, Some(&link), 0).expect("published");
+        assert_eq!(a.assets.large_image, cover);
     }
 
     #[test]

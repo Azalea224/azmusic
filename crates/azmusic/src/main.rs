@@ -5,6 +5,7 @@
 //! starts the interface.
 
 mod diagnostics;
+mod local;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -22,6 +23,8 @@ use azmusic_integrations::updater;
 use azmusic_plugin_host::{PluginDirs, PluginHost};
 use azmusic_provider::testkit::FakeProvider;
 use azmusic_provider::{Provider, SecretError, SecretStore};
+use azmusic_provider_jellyfin::JellyfinProvider;
+use azmusic_provider_local::LocalFiles;
 use azmusic_provider_ytmusic::{YtDlpResolver, YtMusicProvider};
 
 const HELP: &str = "\
@@ -131,9 +134,15 @@ fn main() -> ExitCode {
 
     // The audio engine must be created before the interface: see
     // `MpvEngine::new`.
-    let (provider, engine) = if demo { demo_backends() } else { backends() };
-    let provider_id = provider.id().clone();
-    let app = App::new([provider], engine);
+    let Backends {
+        providers,
+        engine,
+        local,
+    } = if demo { demo_backends() } else { backends() };
+    // The source the window shows where the settings name none that is
+    // there: the first one.
+    let provider_id = providers[0].id().clone();
+    let app = App::new(providers, engine);
     let settings_file = SettingsFile::in_user_config();
     match &settings_file {
         Some(file) => app.restore(file.load()),
@@ -160,6 +169,9 @@ fn main() -> ExitCode {
         let app = app.clone();
         async move { app.check_requirements().await }
     });
+    // The folders of local music are the settings' to name and the
+    // provider's to read: this joins the two.
+    runtime.spawn(local::run(app.clone(), local));
     if let Some(file) = settings_file.clone() {
         runtime.spawn(azmusic_core::keep_settings_saved(
             app.clone(),
@@ -360,17 +372,45 @@ async fn offer_tray(app: App) {
 }
 
 /// The real service and the real audio output.
-fn backends() -> (Arc<dyn Provider>, Arc<dyn AudioEngine>) {
+fn backends() -> Backends {
+    let secrets: Arc<dyn SecretStore> = Arc::new(SignInStore::default());
     let resolver = Arc::new(YtDlpResolver::new());
-    let mut provider =
-        YtMusicProvider::new(resolver).with_secrets(Arc::new(SignInStore::default()));
+    let mut provider = YtMusicProvider::new(resolver).with_secrets(secrets.clone());
     // Where the sign-in is put for yt-dlp, for a user who chose to fetch
     // audio as their account: a directory that is theirs alone and gone
     // at logout.
     if let Some(runtime) = std::env::var_os("XDG_RUNTIME_DIR").filter(|dir| !dir.is_empty()) {
         provider = provider.with_cookie_dir(std::path::Path::new(&runtime).join("azmusic"));
     }
-    (Arc::new(provider), mpv_engine())
+    let local = local_files();
+    let mut providers: Vec<Arc<dyn Provider>> = vec![Arc::new(provider), local.clone()];
+    match JellyfinProvider::new(secrets) {
+        Ok(jellyfin) => providers.push(Arc::new(jellyfin)),
+        Err(error) => tracing::warn!(%error, "the Jellyfin source could not be set up"),
+    }
+    Backends {
+        providers,
+        engine: mpv_engine(),
+        local,
+    }
+}
+
+/// Everything music comes from and is played with.
+struct Backends {
+    /// The music sources, in the order they are listed in. Which of them
+    /// are switched on is the settings' to say; the first is the one that
+    /// is on where the settings name none.
+    providers: Vec<Arc<dyn Provider>>,
+    engine: Arc<dyn AudioEngine>,
+    /// The local files source again, for the task that tells it its
+    /// folders.
+    local: Arc<LocalFiles>,
+}
+
+/// The source that plays the music in folders on this computer. It reads
+/// nothing until it is given folders.
+fn local_files() -> Arc<LocalFiles> {
+    Arc::new(LocalFiles::new(local::cache_dir()))
 }
 
 /// Where the sign-in is kept: the desktop keyring, or a private file on a
@@ -421,14 +461,25 @@ impl SecretStore for SignInStore {
 /// `AZMUSIC_DEMO_REQUIREMENTS=1` it says it needs what the real provider
 /// does, so that the notice about a missing yt-dlp can be seen and tested
 /// without the real provider; nothing is played through yt-dlp.
-fn demo_backends() -> (Arc<dyn Provider>, Arc<dyn AudioEngine>) {
+///
+/// The local files source is there too, since it needs no network: it
+/// is off unless the settings switch it on, and then a second source is
+/// there to try the switcher with.
+fn demo_backends() -> Backends {
     let mut provider = FakeProvider::new().with_generated(10_000);
     if std::env::var_os("AZMUSIC_DEMO_REQUIREMENTS").is_some_and(|value| value == "1") {
         provider = provider.with_requirements_of(Arc::new(YtDlpResolver::new()));
     }
-    match std::env::var("AZMUSIC_DEMO_AUDIO") {
-        Ok(url) if !url.is_empty() => (Arc::new(provider.with_stream_url(url)), mpv_engine()),
-        _ => (Arc::new(provider), Arc::new(NullEngine::new())),
+    let local = local_files();
+    let (provider, engine): (Arc<dyn Provider>, Arc<dyn AudioEngine>) =
+        match std::env::var("AZMUSIC_DEMO_AUDIO") {
+            Ok(url) if !url.is_empty() => (Arc::new(provider.with_stream_url(url)), mpv_engine()),
+            _ => (Arc::new(provider), Arc::new(NullEngine::new())),
+        };
+    Backends {
+        providers: vec![provider, local.clone()],
+        engine,
+        local,
     }
 }
 

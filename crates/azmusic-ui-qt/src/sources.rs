@@ -45,7 +45,8 @@ pub mod qobject {
         /// is the one on show (`current`), the ways it is signed in to
         /// (`signIn`: `browser`, `cookies`, `server`, `link`; none for a
         /// source without accounts), how its account stands (`state`:
-        /// `out`, `in` or `expired`) and the `account`'s name when `in`.
+        /// `out`, `in` or `expired`), the `account`'s name when `in`, and
+        /// a `note` about it, which is empty as a rule.
         ///
         /// `current` and `currentName` are the id and the name of the
         /// source on show, and `count` is how many are switched on.
@@ -209,6 +210,7 @@ fn rows_json(sources: &[Source]) -> String {
             "signIn": sign_in,
             "state": state,
             "account": account,
+            "note": source.note,
         })
     });
     Value::Array(rows.collect()).to_string()
@@ -367,7 +369,10 @@ impl cxx_qt::Initialize for qobject::Sources {
             loop {
                 match events.recv().await {
                     Ok(
-                        Event::SettingsChanged | Event::SourceChanged | Event::AccountChanged(_),
+                        Event::SettingsChanged
+                        | Event::SourceChanged
+                        | Event::SourceNoteChanged
+                        | Event::AccountChanged(_),
                     )
                     | Err(RecvError::Lagged(_)) => {}
                     Ok(_) => continue,
@@ -401,6 +406,7 @@ mod tests {
             current,
             sign_in: vec![SignInMethod::Server, SignInMethod::Link],
             account,
+            note: String::new(),
         }
     }
 

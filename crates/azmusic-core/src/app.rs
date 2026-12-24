@@ -303,6 +303,20 @@ pub enum Command {
     /// only keeps them; whoever built that provider hears
     /// [`Event::SettingsChanged`] and tells it.
     SetLocalFolders(Vec<String>),
+    /// Say how a source stands, in a sentence the settings show under
+    /// its name; empty takes it away. For whoever looks after a provider
+    /// that works by itself, as the one that reads folders does.
+    /// Listeners hear [`Event::SourceNoteChanged`].
+    SetSourceNote {
+        /// The provider.
+        provider: ProviderId,
+        /// The sentence.
+        note: String,
+    },
+    /// Say that what a source holds has changed by itself, as when a
+    /// look through folders is done. Listeners hear
+    /// [`Event::SourceRefreshed`] and show its pages afresh.
+    NoteSourceRefreshed(ProviderId),
     /// Like a track, dislike it or clear its rating. Listeners hear
     /// [`Event::Rated`].
     Rate {
@@ -392,6 +406,11 @@ pub enum Event {
     SettingsChanged,
     /// The window is to show another music source: [`App::source`].
     SourceChanged,
+    /// What is said about a source changed: [`App::sources`].
+    SourceNoteChanged,
+    /// What a source holds changed by itself. A page of it that was
+    /// fetched before this is out of date.
+    SourceRefreshed(ProviderId),
     /// A tray icon appeared (`true`) or went away.
     TrayChanged(bool),
     /// Someone signed in to or out of a provider, or its sign-in ran out.
@@ -558,6 +577,8 @@ struct State {
     discord: DiscordState,
     /// Who is signed in to each provider, as last heard.
     accounts: HashMap<ProviderId, AuthState>,
+    /// What is said about each source: [`Command::SetSourceNote`].
+    source_notes: HashMap<ProviderId, String>,
     /// Counts replacements of the whole queue, so tracks fetched for one
     /// queue are not added to another.
     queue_epoch: u64,
@@ -664,6 +685,7 @@ impl App {
             requirements_asked: 0,
             discord: DiscordState::default(),
             accounts: HashMap::new(),
+            source_notes: HashMap::new(),
             queue_epoch: 0,
             load_generation: 0,
             extension: Extension::Idle,
@@ -909,6 +931,7 @@ impl App {
     pub fn sources(&self) -> Vec<Source> {
         let on = self.on();
         let current = self.source();
+        let notes = self.lock().source_notes.clone();
         self.listed
             .iter()
             .filter_map(|id| {
@@ -920,6 +943,7 @@ impl App {
                     current: current.as_ref() == Some(id),
                     sign_in: provider.sign_in_methods(),
                     account: self.account(id),
+                    note: notes.get(id).cloned().unwrap_or_default(),
                 })
             })
             .collect()
@@ -1421,6 +1445,28 @@ impl App {
             }
             Command::SetLocalFolders(folders) => {
                 self.change_settings(|settings| settings.sources.local_folders = folders);
+                Ok(())
+            }
+            Command::SetSourceNote { provider, note } => {
+                self.provider(&provider)?;
+                let note = note.trim().to_owned();
+                let changed = {
+                    let mut state = self.lock();
+                    let before = if note.is_empty() {
+                        state.source_notes.remove(&provider)
+                    } else {
+                        state.source_notes.insert(provider, note.clone())
+                    };
+                    before.unwrap_or_default() != note
+                };
+                if changed {
+                    self.emit(Event::SourceNoteChanged);
+                }
+                Ok(())
+            }
+            Command::NoteSourceRefreshed(provider) => {
+                self.provider(&provider)?;
+                self.emit(Event::SourceRefreshed(provider));
                 Ok(())
             }
             Command::SetDiscord(discord) => {

@@ -154,6 +154,8 @@ dependencies = [
  "azmusic-integrations",
  "azmusic-plugin-host",
  "azmusic-provider",
+ "azmusic-provider-jellyfin",
+ "azmusic-provider-local",
  "azmusic-provider-ytmusic",
  "azmusic-ui-qt",
  "cxx-qt",

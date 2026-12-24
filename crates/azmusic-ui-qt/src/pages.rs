@@ -449,6 +449,8 @@ fn needed_for(section: LibrarySection) -> &'static [Capability] {
         LibrarySection::History => &[Capability::History],
         LibrarySection::Podcasts => &[Capability::Library, Capability::Podcasts],
         LibrarySection::Uploads => &[Capability::Uploads],
+        // The songs someone liked, where songs can be liked.
+        LibrarySection::Liked => &[Capability::Library, Capability::Rating],
         _ => &[Capability::Library],
     }
 }
@@ -908,6 +910,25 @@ impl qobject::PageModel {
                     }
                 }
             }
+            Event::SourceRefreshed(source) => {
+                let Some(context) = context::get() else {
+                    return;
+                };
+                // A page of another source is never kept beside this
+                // one's, so everything kept is this source's or nobody's.
+                if source != context.source() {
+                    return;
+                }
+                self.as_mut().rust_mut().cache.clear();
+                // What it suggests and what it holds are what changed.
+                // An album or a playlist is left as it is on show: the
+                // list would jump under the user for a look through
+                // folders they did not ask for.
+                let lists = matches!(self.current, Some(Open::Home | Open::Library(_)));
+                if lists && !self.busy {
+                    self.reload();
+                }
+            }
             Event::AccountChanged(_) => {
                 self.as_mut().rust_mut().cache.clear();
                 // What these pages hold depends on who is asking.
@@ -1148,7 +1169,8 @@ impl cxx_qt::Initialize for qobject::PageModel {
                         | Event::PlaylistEdited { .. }
                         | Event::PlaylistDeleted(_)
                         | Event::AccountChanged(_)
-                        | Event::SourceChanged),
+                        | Event::SourceChanged
+                        | Event::SourceRefreshed(_)),
                     ) => event,
                     Ok(_) | Err(RecvError::Lagged(_)) => continue,
                     Err(RecvError::Closed) => break,
@@ -1537,8 +1559,10 @@ mod tests {
             [Capability::Uploads].as_slice()
         );
         assert!(needed_for(LibrarySection::Podcasts).contains(&Capability::Podcasts));
+        // A source where nothing can be liked has no liked songs.
+        assert!(needed_for(LibrarySection::Liked).contains(&Capability::Rating));
         assert_eq!(
-            needed_for(LibrarySection::Liked),
+            needed_for(LibrarySection::Albums),
             [Capability::Library].as_slice()
         );
         // With no part named, the playlists.

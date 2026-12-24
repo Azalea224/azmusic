@@ -187,6 +187,13 @@ Item {
                         color: source.account === "expired" ? Theme.danger : Theme.textMuted
                     }
 
+                    // What whoever looks after the source says about it:
+                    // how a look through folders stands, for one.
+                    Hint {
+                        visible: source.switchedOn && text.length > 0
+                        text: source.row.note ?? ""
+                    }
+
                     RowLayout {
                         Layout.fillWidth: true
                         visible: source.switchedOn && source.hasAccount

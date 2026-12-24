@@ -3018,3 +3018,28 @@ async fn a_source_that_is_off_is_not_asked_who_is_signed_in() {
     assert!(events.try_recv().is_err());
     assert_eq!(app.source(), Some(id("second")));
 }
+
+#[tokio::test]
+async fn what_is_said_about_a_source_is_kept_and_told() {
+    let app = two_sources();
+    let mut events = app.subscribe();
+    let say = |note: &str| Command::SetSourceNote {
+        provider: id("second"),
+        note: note.into(),
+    };
+    app.dispatch(say(" 12 songs ")).await.unwrap();
+    assert_eq!(events.try_recv(), Ok(Event::SourceNoteChanged));
+    assert_eq!(app.sources()[1].note, "12 songs");
+    assert_eq!(app.sources()[0].note, "");
+    // The same again says nothing.
+    app.dispatch(say("12 songs")).await.unwrap();
+    assert!(events.try_recv().is_err());
+    app.dispatch(say("")).await.unwrap();
+    assert_eq!(events.try_recv(), Ok(Event::SourceNoteChanged));
+    assert_eq!(app.sources()[1].note, "");
+
+    app.dispatch(Command::NoteSourceRefreshed(id("second")))
+        .await
+        .unwrap();
+    assert_eq!(events.try_recv(), Ok(Event::SourceRefreshed(id("second"))));
+}

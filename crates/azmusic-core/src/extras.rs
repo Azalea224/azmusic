@@ -134,6 +134,9 @@ pub struct Source {
     pub sign_in: Vec<azmusic_provider::SignInMethod>,
     /// Who is signed in to it, as last heard.
     pub account: azmusic_provider::AuthState,
+    /// A sentence about how it stands, from whoever looks after it: how
+    /// far a look through folders has got, for one. Empty as a rule.
+    pub note: String,
 }
 
 /// The role of the plugin the lyrics come from, in a manifest's `provides`.
