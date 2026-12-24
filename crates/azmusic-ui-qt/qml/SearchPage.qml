@@ -48,7 +48,7 @@ Item {
             implicitHeight: Theme.baseSize * 3
             leftPadding: Theme.spacing * 2
             rightPadding: Theme.spacing * 2
-            placeholderText: qsTr("Search for songs, albums, artists, playlists and podcasts")
+            placeholderText: Sources.hasPodcasts ? qsTr("Search for songs, albums, artists, playlists and podcasts") : qsTr("Search for songs, albums, artists and playlists")
             placeholderTextColor: Theme.textMuted
             color: Theme.text
             selectionColor: Theme.accent
@@ -136,6 +136,8 @@ Item {
                     readonly property bool chosen: SearchModel.filter === modelData.name
 
                     text: modelData.label
+                    // A source without podcasts has none to look for.
+                    visible: Sources.hasPodcasts || (modelData.name !== "podcasts" && modelData.name !== "episodes")
                     leftPadding: Theme.spacing * 2
                     rightPadding: Theme.spacing * 2
                     implicitHeight: Theme.baseSize * 2.2

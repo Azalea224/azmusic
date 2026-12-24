@@ -29,11 +29,13 @@ pub use app::{App, Command, CoreError, Event, PageRef, PlayerSnapshot, PlayerSta
 // What clients of the App need to name about accounts and the library,
 // so they depend on the core alone.
 pub use azmusic_provider::{
-    Account, AudioQuality, AuthState, Browser, Capability, Credentials, LibrarySection,
-    PlaylistPrivacy, ProviderError, Requirement, RequirementState,
+    Account, AudioQuality, AuthState, Browser, Capability, Credentials, LibrarySection, LinkSignIn,
+    PlaylistPrivacy, ProviderError, Requirement, RequirementState, SignInMethod,
 };
 pub use diagnostics::{LOG_LINES, LogBuffer, LogLevel, LogLine};
-pub use extras::{DiscordState, LYRICS_ROLE, PluginInfo, PluginSlot, PluginWidget, UpdateState};
+pub use extras::{
+    DiscordState, LYRICS_ROLE, PluginInfo, PluginSlot, PluginWidget, Source, UpdateState,
+};
 pub use persist::keep_settings_saved;
 pub use queue::{Queue, RepeatMode};
 pub use settings::{Settings, SettingsFile};

@@ -19,10 +19,13 @@ azmusic-integrations.workspace = true
 azmusic-plugin-host.workspace = true
 # `testkit` provides the made-up catalogue behind `--demo`.
 azmusic-provider = { workspace = true, features = ["testkit"] }
+azmusic-provider-jellyfin.workspace = true
+azmusic-provider-local.workspace = true
+azmusic-provider-subsonic.workspace = true
 azmusic-provider-ytmusic.workspace = true
 azmusic-ui-qt.workspace = true
 async-trait.workspace = true
-tokio = { workspace = true, features = ["rt-multi-thread", "sync"] }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync", "time"] }
 cxx-qt.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true

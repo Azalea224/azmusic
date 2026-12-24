@@ -5,8 +5,9 @@ from `azmusic-provider`. The core, the interface and every integration work
 with any provider, so adding a service means writing one crate and touching
 nothing else.
 
-> Third-party providers as plugins are planned after 1.0. Until then a
-> provider is a crate in this repository.
+> A provider is a crate in this repository
+> ([decision record 11](../adr/0011-music-sources.md)). Whether one can
+> be a plugin is a question for after 1.0.
 
 ## Steps
 
@@ -84,13 +85,29 @@ nothing else.
    and removes it, and signs out. Run it against a stand-in for your
    service, never a real account.
 
+   A service that answers nobody who is not signed in cannot pass that
+   suite, which searches and plays signed out. Use
+   `testkit::check_members_only(&provider, credentials, &known)` for it
+   instead, as the Jellyfin provider does: it checks that everything
+   answers `AuthRequired` signed out, signs in, and then holds the
+   provider to the same rules.
+
+   Say how you are signed in to with `sign_in_methods`: a browser's
+   cookies, a cookies file, a server's address with a name and password,
+   or a link the user finishes in a web browser (`sign_in_link`). The
+   sign-in window draws its form from that. If you play from folders the
+   user names, answer `plays_folders` and let the executable tell you
+   which.
+
    Keep what you are given at sign-in in the `SecretStore` the executable
    hands you, not in a file of your own, and never put it in an error
    message or a log line.
 
 7. **Test parsing against recorded responses**, not the live service.
 
-8. **Register the provider** where the executable builds the `App`.
+8. **Register the provider** where the executable builds the `App`
+   (`backends` in `crates/azmusic/src/main.rs`). It then has a switch in
+   the settings, off until the user switches it on.
 
 ## Streams or sessions
 

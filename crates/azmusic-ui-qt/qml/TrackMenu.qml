@@ -26,7 +26,15 @@ ThemedMenu {
     // out of; empty otherwise.
     property string playlistId: ""
 
-    readonly property bool signedIn: Account.state === "in"
+    // The source the track is from: the part of its id before the colon.
+    readonly property string sourceId: menu.trackId.split(":")[0]
+    // Whether the track can be liked: that is its own source's to
+    // offer, whichever source is on show.
+    readonly property bool canRate: Sources.ratable.indexOf(menu.sourceId) >= 0
+    // Whether the playlists at hand can take the track. They are those
+    // of the source on show, and a track goes into a playlist of its
+    // own source.
+    readonly property bool signedIn: Account.state === "in" && menu.sourceId === Sources.current
 
     signal playNextRequested(int row)
     signal enqueueRequested(int row)
@@ -80,15 +88,15 @@ ThemedMenu {
     // pass over an entry that is off, and would stop on one that is only
     // out of sight.
     ThemedMenuItem {
-        visible: menu.signedIn
-        enabled: menu.signedIn
+        visible: menu.canRate
+        enabled: menu.canRate
         text: menu.liked ? qsTr("Remove from liked songs") : qsTr("Like")
         onTriggered: Account.rate(menu.trackId, !menu.liked)
     }
 
     ThemedMenuItem {
-        visible: menu.signedIn
-        enabled: menu.signedIn
+        visible: menu.canRate
+        enabled: menu.canRate
         text: menu.disliked ? qsTr("Remove dislike") : qsTr("Dislike")
         onTriggered: Account.dislike(menu.trackId, !menu.disliked)
     }

@@ -7,8 +7,8 @@ choice was made, see the [decision records](docs/src/adr/index.md).
 ## The idea in one picture
 
 ```
- QML interface ─┐                                    ┌─ Provider ── YouTube Music (built in)
- Plugins ───────┤                                    │             └ later: Subsonic, Jellyfin, local files
+ QML interface ─┐                                    ┌─ Provider ── YouTube Music
+ Plugins ───────┤                                    │             └ Local files, Jellyfin, Subsonic
  MPRIS ─────────┼── App API ── core ─────────────────┼─ AudioEngine ── libmpv
  Discord ───────┤   (ask, tell, listen)              │
  Tray ──────────┘   queue · player · settings        └─ StreamResolver ── yt-dlp
@@ -37,7 +37,7 @@ azmusic (binary)
  ├─► azmusic-integrations ─► azmusic-core
  └─► ...                      ├─► azmusic-audio ────► azmusic-provider
                               └─► azmusic-provider ─► azmusic-model
-azmusic-provider-ytmusic ─► azmusic-provider
+azmusic-provider-ytmusic, -local, -jellyfin, -subsonic ─► azmusic-provider
 azmusic-plugin-host ─► azmusic-plugin-api, azmusic-core
 azmusic-plugin-sdk ──► azmusic-plugin-api
 plugins/ (a workspace of its own, built for WebAssembly) ─► azmusic-plugin-sdk
@@ -48,6 +48,9 @@ plugins/ (a workspace of its own, built for WebAssembly) ─► azmusic-plugin-s
 | `azmusic-model` | Tracks, albums, artists, playlists, lyrics, namespaced ids | Nothing else |
 | `azmusic-provider` | The `Provider`, `StreamResolver` and `SecretStore` traits, capabilities, errors, a fake provider and the conformance suite | model |
 | `azmusic-provider-ytmusic` | The YouTube Music provider and the yt-dlp resolver | provider, model |
+| `azmusic-provider-local` | Music in folders on this computer: a scan on a thread of its own, tags, covers, `.m3u` playlists, and what was read kept in the cache folder | provider, model |
+| `azmusic-provider-jellyfin` | The music on a Jellyfin server, signed in to with an address, a name and a password | provider, model |
+| `azmusic-provider-subsonic` | The music on a server that speaks the Subsonic API (Navidrome, Gonic and others). Its sign-in goes in every address, so it fetches covers itself and hands them out as files | provider, model |
 | `azmusic-audio` | The `AudioEngine` trait; the libmpv engine (feature `mpv`); a silent engine for tests | provider (for the stream type) |
 | `azmusic-core` | The `App` API, the queue, player state, settings | model, provider, audio |
 | `azmusic-theme` | Design tokens, theme files, the built-in themes, and turning a desktop's colours (a `.colors` scheme, Qt's palette, the portal's settings) into a theme | Nothing else |

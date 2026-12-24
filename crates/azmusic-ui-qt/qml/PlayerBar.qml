@@ -16,6 +16,10 @@ Rectangle {
     // Whether the queue page is on show, which the queue button reflects.
     property bool queueOpen: false
 
+    // Whether the track that is playing can be liked and disliked: that
+    // is its own source's to offer, whichever source is on show.
+    readonly property bool canRate: Player.hasTrack && Sources.ratable.indexOf(Player.trackId.split(":")[0]) >= 0
+
     // Sent when the user presses the queue button.
     signal queueToggled
 
@@ -187,7 +191,7 @@ Rectangle {
                 }
 
                 TransportButton {
-                    visible: Account.state === "in" && Player.hasTrack
+                    visible: bar.canRate
                     glyph: Player.liked ? "heart-filled" : "heart"
                     subtle: !Player.liked
                     onClicked: Account.rate(Player.trackId, !Player.liked)
@@ -198,7 +202,7 @@ Rectangle {
                 }
 
                 TransportButton {
-                    visible: Account.state === "in" && Player.hasTrack
+                    visible: bar.canRate
                     glyph: Player.disliked ? "thumb-down-filled" : "thumb-down"
                     subtle: !Player.disliked
                     onClicked: Account.dislike(Player.trackId, !Player.disliked)

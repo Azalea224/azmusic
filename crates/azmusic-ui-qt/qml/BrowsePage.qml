@@ -90,6 +90,8 @@ Item {
     // have is not, and the listener's own uploads are there only for a
     // listener: signed out there is nobody whose they could be.
     function offered(name) {
+        // Read so that this is worked out again for another source.
+        void Sources.current;
         if (!PageModel.offers(name))
             return false;
         return name !== "uploads" || Account.state === "in";

@@ -35,7 +35,8 @@ TrackRow {
     artSource: row.art
     // Only a track has things to do besides opening it.
     hasMenu: row.kind === "track"
-    canLike: row.kind === "track" && Account.state === "in"
+    // A track is liked at its own source, whichever one is on show.
+    canLike: row.kind === "track" && Sources.ratable.indexOf(row.trackId.split(":")[0]) >= 0
     isLiked: row.liked
     onLikeToggled: Account.rate(row.trackId, !row.liked)
     isDisliked: row.disliked

@@ -9,6 +9,7 @@
   - [Updating](user/updating.md)
   - [Starting at login](user/launch-at-login.md)
   - [Signing in](user/signing-in.md)
+  - [Music sources](user/sources.md)
   - [Coming from the Electron app](user/migrating.md)
 
 # Customising
@@ -46,3 +47,4 @@
   - [8. Linux packaging and one pinned toolchain](adr/0008-packaging.md)
   - [9. One App API for every client](adr/0009-app-api.md)
   - [10. Signed releases](adr/0010-signed-releases.md)
+  - [11. Music sources are built in](adr/0011-music-sources.md)

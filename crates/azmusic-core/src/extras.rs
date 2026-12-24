@@ -117,6 +117,31 @@ pub struct PluginInfo {
     pub error: Option<String>,
 }
 
+/// One music source, as the window lists them: a registered provider
+/// and how it stands.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Source {
+    /// The provider's id.
+    pub id: azmusic_model::ProviderId,
+    /// Its name, for showing.
+    pub name: String,
+    /// Whether it is switched on.
+    pub on: bool,
+    /// Whether it is the one the window is showing.
+    pub current: bool,
+    /// The ways it can be signed in to, the one to offer first at the
+    /// front. Empty for a source without accounts.
+    pub sign_in: Vec<azmusic_provider::SignInMethod>,
+    /// Who is signed in to it, as last heard.
+    pub account: azmusic_provider::AuthState,
+    /// The folders it plays from, as the settings name them; `None` for
+    /// a source that does not play from folders.
+    pub folders: Option<Vec<String>>,
+    /// A sentence about how it stands, from whoever looks after it: how
+    /// far a look through folders has got, for one. Empty as a rule.
+    pub note: String,
+}
+
 /// The role of the plugin the lyrics come from, in a manifest's `provides`.
 pub const LYRICS_ROLE: &str = "lyrics";
 

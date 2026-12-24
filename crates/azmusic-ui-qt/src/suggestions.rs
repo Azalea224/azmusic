@@ -94,7 +94,7 @@ impl qobject::Suggestions {
         context.runtime.spawn(async move {
             let answer = context
                 .app
-                .search_suggestions(&context.provider, &typed)
+                .search_suggestions(&context.source(), &typed)
                 .await;
             // The closure runs on the Qt thread. Queuing fails only if the
             // object is gone, in which case there is nobody to tell.

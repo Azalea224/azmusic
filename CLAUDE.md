@@ -86,6 +86,14 @@ Environment notes:
   socket is looked for there, and a portal the private bus starts would
   otherwise try to mount over the developer's real runtime folder. Keep
   the scratch path short: a Unix socket's path may be 108 bytes.
+- **With YouTube Music switched off in the scratch settings an ordinary
+  run asks YouTube nothing**: `[sources] enabled = ["local", "jellyfin"]`
+  and `[sources.folders] local = ["/a/folder"]`. That is how the Jellyfin
+  sign-in was tried, against a few lines of Python on `127.0.0.1`
+  answering Jellyfin's paths (plain `http` to this computer goes past
+  `HTTPS_PROXY`), and Subsonic's the same way (`/rest/<endpoint>.view`,
+  the token checked as the MD5 of password and salt). With one source
+  on there is no switcher, and the sidebar's entries sit higher.
 - **An ordinary run (no `--demo`) can be tried without reaching YouTube**
   inside `unshare --map-current-user -n`, which has no network at all.
   Only an ordinary run keeps the login entry, so that is how to try it;
@@ -170,10 +178,79 @@ choice was made. The shape to keep in mind:
   `azmusic-audio`, which only the `azmusic` binary enables.
 - **Ids are namespaced by provider** (`ytmusic:<id>`), so the core never
   assumes one service.
+- **There are several sources, and the window shows one.** The binary
+  registers YouTube Music, Local files (`azmusic-provider-local`),
+  Jellyfin (`azmusic-provider-jellyfin`) and Subsonic
+  (`azmusic-provider-subsonic`); `--demo` has the made-up service and
+  Local files. `settings.sources.enabled` says which are on;
+  where it names no provider there is, the first registered one is on,
+  and the last one on cannot be switched off. **A source that is off is
+  asked nothing**: not who is signed in, not what it needs. `App::source`
+  is the one on show and `App::sources` the list; the interface asks
+  `Context::source()` wherever it used to hold one provider, and the
+  `Sources` singleton (`sources.rs`) is what QML reads. On
+  `Event::SourceChanged` every page model starts afresh. The queue holds
+  tracks of any source, so anything about one track (like, comments,
+  lyrics) goes by that track's own provider: `Sources.ratable` in QML,
+  never `Account.state`, which is the source on show. A name in
+  `enabled` that is no provider of this run (the demo's `fake` in an
+  ordinary run) is left where it is. Decision record 11.
+- **A provider says how it is signed in to and whether it plays from
+  folders** (`sign_in_methods`, `sign_in_link`, `plays_folders`);
+  `SignInDialog.qml` and the settings draw from that and name no
+  service. The folders are kept by provider id
+  (`settings.sources.folders`, `Command::SetSourceFolders`), and the
+  binary's `local.rs` tells the Local files provider, passes its scan on
+  as the source's note (`Command::SetSourceNote`) and asks for the pages
+  to be read again when a scan ends (`NoteSourceRefreshed`).
+- **Local files gives out only what it scanned.** A track id is a digest
+  looked up among the scanned files, never a path, and a cover comes
+  from inside a scanned folder or the provider's own cache
+  (`$XDG_CACHE_HOME/azmusic/local`). Keep both: an id or a cover address
+  from outside must not make it open a file.
+- **Jellyfin's key goes in the `Authorization` header and nowhere else**,
+  audio included (`StreamDescriptor` headers; its `Debug` hides header
+  values). A redirect is never followed with a password or a key, plain
+  `http` is tried unasked only for this computer, a private address or a
+  `.local` name (`address.rs`), and a playlist is deleted only after the
+  server says it is one the user may edit. It has never met a real
+  server (2026-12-24): its tests and the headless window met stand-ins
+  written from the same API description. Say so when changing it.
+- **A Subsonic address is as good as a password.** The API has no
+  header for a sign-in: `u`, a salt and the MD5 of password and salt go
+  in the query of every request, the audio's included. So: one salt and
+  token pair is made at sign-in and kept, never the password, and a
+  server that only takes the password itself (API before 1.13, Nextcloud
+  Music) is refused in words; nothing in the crate logs an address, only
+  the endpoint's name, and no error repeats the HTTP library's words or
+  the server's; **a cover's address never leaves the crate**, since
+  MPRIS publishes cover addresses to the session bus: `covers.rs`
+  fetches covers itself, four at a time and for at most four seconds a
+  page, and hands out `file://` addresses of files that are there. The
+  stream address has to reach mpv, so `StreamDescriptor`'s `Debug`
+  leaves out everything after the path, and the engine sets mpv's
+  `title` and `force-media-title` to "azmusic": mpv otherwise names its
+  stream to the sound server after the end of the address, query
+  included. Keep all of that, and never add a log line, an event or an
+  MPRIS field that carries a stream address. The leak test in the
+  crate's `tests.rs` reads every value, error and log line at TRACE for
+  the token, the salt and the password; a new request goes through it.
+  It has never met a real server (2026-12-24).
+- **Discord is sent a cover only for a track with a public link**
+  (`Provider::track_url`), or a local or Jellyfin song would publish the
+  user's own server's address.
+- **Tidal is not a source.** Its developer terms allow playback only
+  through its own player and forbid its catalogue beside another
+  service's without written approval, and the owner decided to leave it
+  out (decision record 11, 2026-12-24). A provider
+  for its official API sits unmerged on the local branch
+  `claude/tidal-source`. Never use an application id taken from Tidal's
+  own programs.
 - **Providers are judged by a shared conformance suite**
   (`azmusic_provider::testkit::check_conformance`); a capability a provider
   advertises must work. `FakeProvider` and `NullEngine` back the core's tests
-  and `--demo`.
+  and `--demo`. A service that answers nobody signed out is held to
+  `testkit::check_members_only` instead.
 - Several crates are still mostly groundwork for later milestones
   (`azmusic-plugin-*`, parts of `azmusic-theme`). In `azmusic-integrations`
   MPRIS, the tray, single instance, Discord presence and the login entry
@@ -681,9 +758,13 @@ Things that cost time once and are not obvious from the code:
 
 - Bridge objects are exposed to QML as **singletons** (`App`, `Theme`,
   `Preferences`, `Player`, `SearchModel`, `Plugins`, `Updates`, `Diagnostics`,
-  `Suggestions`, `CommentsModel`), and numeric properties as `f64`.
+  `Suggestions`, `CommentsModel`, `Sources`), and numeric properties as `f64`.
   `qmllint` cannot check `i32` properties or CXX-Qt types used as child
   objects.
+- **A QML property must not be named `state`** either, on anything that
+  is an `Item`: it has one. And a binding that calls a function reading
+  nothing reactive does not run again; `void Sources.current;` inside the
+  function is how `BrowsePage.qml` ties one to the source.
 - **A QML property must not be named `on` and a capital letter**
   (`onLine`, `onShow`): QML reads the name as a signal handler, the
   property is declared without complaint, and its binding never runs.

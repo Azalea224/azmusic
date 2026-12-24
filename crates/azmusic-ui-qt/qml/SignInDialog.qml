@@ -1,14 +1,20 @@
 // SPDX-FileCopyrightText: 2026 Azalea224 and azmusic contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// The window for signing in: it takes the cookies of a browser that is
-// signed in to the service, as a file or pasted, or has them read out of
-// a browser on this computer.
+// The window for signing in to a music source, in the ways that source
+// says it takes (`Account.signInMethods`):
 //
-// azmusic never sees a password. The cookies go to `Account.signIn`, which
-// hands them to the core; nothing here keeps them. A browser is only
-// named here (`Account.signInFromBrowser`): the service's provider reads
-// it.
+// - `browser`: the cookies are read out of a browser on this computer;
+// - `cookies`: they are given as a file or pasted;
+// - `server`: the user names a server and gives a user name and a
+//   password there;
+// - `link`: the user finishes on a page of the source's, in their own
+//   web browser.
+//
+// Nothing here keeps what is typed. Cookies go to `Account.signIn` and a
+// password to `Account.signInToServer`, which hand them to the core; a
+// browser is only named (`Account.signInFromBrowser`): the source's
+// provider reads it.
 import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Dialogs
@@ -26,25 +32,78 @@ Popup {
     closePolicy: Account.busy ? Popup.NoAutoClose : Popup.CloseOnEscape | Popup.CloseOnPressOutside
 
     // The name of the browser a sign-in is being read out of, for the
-    // line that says what is going on. Empty for the other two ways.
+    // line that says what is going on. Empty for the other ways.
     property string readingFrom: ""
+
+    // Whether the sign-in under way is one finished on a web page: that
+    // one waits for the user, and can be given up.
+    property bool byLink: false
+
+    // The ways this source is signed in to.
+    readonly property bool takesBrowser: Account.signInMethods.indexOf("browser") >= 0
+    readonly property bool takesCookies: Account.signInMethods.indexOf("cookies") >= 0
+    readonly property bool takesServer: Account.signInMethods.indexOf("server") >= 0
+    readonly property bool takesLink: Account.signInMethods.indexOf("link") >= 0
+
+    // Opens the window for the source with this id, or for the one on
+    // show when the id is empty.
+    function openFor(sourceId) {
+        Account.aim(sourceId);
+        dialog.open();
+    }
+
+    function forget() {
+        given.clear();
+        password.clear();
+    }
+
+    function signInToServer() {
+        if (Account.busy || address.text.trim().length === 0 || username.text.trim().length === 0)
+            return;
+        dialog.readingFrom = "";
+        dialog.byLink = false;
+        Account.signInToServer(address.text, username.text, password.text);
+    }
+
+    // Closes the window, giving up a sign-in that waits for the user.
+    function giveUp() {
+        if (dialog.byLink)
+            Account.cancelLink();
+        dialog.byLink = false;
+        dialog.close();
+    }
 
     onAboutToShow: {
         dialog.readingFrom = "";
+        dialog.byLink = false;
         // Which browsers there are can have changed since last time.
-        Account.lookForBrowsers();
+        if (dialog.takesBrowser)
+            Account.lookForBrowsers();
         Account.dismissError();
-        given.clear();
-        given.forceActiveFocus();
+        dialog.forget();
+        if (dialog.takesServer)
+            address.forceActiveFocus();
+        else if (dialog.takesCookies)
+            given.forceActiveFocus();
+        else
+            linkButton.forceActiveFocus();
     }
     // What was typed or pasted is not kept once the window is gone.
-    onClosed: given.clear()
+    onClosed: dialog.forget()
 
     Connections {
         target: Account
 
         function onSignedIn() {
+            dialog.byLink = false;
             dialog.close();
+        }
+
+        // The page a sign-in by link is finished on. `Account` only
+        // passes on an ordinary web page.
+        function onLinkReady(url) {
+            if (dialog.opened)
+                Qt.openUrlExternally(url);
         }
 
         // The answer of the desktop's file chooser, which can come after
@@ -83,13 +142,38 @@ Popup {
         onAccepted: given.text = decodeURIComponent(chooser.selectedFile.toString().replace(/^file:\/\//, ""))
     }
 
+    // A one-line field in the theme's colours.
+    component Field: TextField {
+        id: field
+
+        Layout.fillWidth: true
+        implicitHeight: Theme.baseSize * 2.8
+        leftPadding: Theme.spacing * 1.5
+        rightPadding: Theme.spacing * 1.5
+        enabled: !Account.busy
+        color: Theme.text
+        placeholderTextColor: Theme.textMuted
+        selectionColor: Theme.accent
+        selectedTextColor: Theme.accentText
+        // Neither an address nor a name is prose.
+        inputMethodHints: Qt.ImhNoPredictiveText | Qt.ImhNoAutoUppercase
+        onAccepted: dialog.signInToServer()
+
+        background: Rectangle {
+            radius: Theme.radius
+            color: Theme.background
+            border.width: field.activeFocus ? 2 : 1
+            border.color: field.activeFocus ? Theme.accent : Theme.border
+        }
+    }
+
     contentItem: ColumnLayout {
         spacing: Theme.spacing * 2
 
         Label {
             textFormat: Text.PlainText
             Layout.fillWidth: true
-            text: qsTr("Sign in to %1").arg(Account.service)
+            text: qsTr("Sign in to %1").arg(Account.signInService)
             color: Theme.text
             font.pixelSize: Theme.baseSize * 1.4
             font.weight: Font.DemiBold
@@ -100,6 +184,7 @@ Popup {
         Label {
             textFormat: Text.PlainText
             Layout.fillWidth: true
+            visible: dialog.takesCookies
             text: qsTr("%1 takes no password. Sign in to the service in your web browser, export the cookies it holds for the service as a cookies.txt file, and choose that file here. The cookies of a request, pasted, work too.").arg(App.name)
             color: Theme.textMuted
             wrapMode: Text.WordWrap
@@ -108,6 +193,9 @@ Popup {
         Label {
             textFormat: Text.PlainText
             Layout.fillWidth: true
+            // The other ways say this themselves, with what it is that
+            // is kept.
+            visible: dialog.takesCookies || dialog.takesBrowser
             text: qsTr("The sign-in is kept in your desktop keyring, or in a file only you can read where there is no keyring, until you sign out.")
             color: Theme.textMuted
             wrapMode: Text.WordWrap
@@ -119,7 +207,7 @@ Popup {
             textFormat: Text.PlainText
             Layout.fillWidth: true
             Layout.topMargin: Theme.spacing
-            visible: browsers.count > 0
+            visible: dialog.takesBrowser && browsers.count > 0
             text: qsTr("Read from a browser")
             color: Theme.text
             font.weight: Font.DemiBold
@@ -129,15 +217,15 @@ Popup {
         Label {
             textFormat: Text.PlainText
             Layout.fillWidth: true
-            visible: browsers.count > 0
-            text: qsTr("Pick a browser on this computer that is signed in to %1, and export nothing. yt-dlp reads its cookies and only the ones for %1 are kept. Your desktop may ask for the keyring's password.").arg(Account.service)
+            visible: dialog.takesBrowser && browsers.count > 0
+            text: qsTr("Pick a browser on this computer that is signed in to %1, and export nothing. yt-dlp reads its cookies and only the ones for %1 are kept. Your desktop may ask for the keyring's password.").arg(Account.signInService)
             color: Theme.textMuted
             wrapMode: Text.WordWrap
         }
 
         Flow {
             Layout.fillWidth: true
-            visible: browsers.count > 0
+            visible: dialog.takesBrowser && browsers.count > 0
             spacing: Theme.spacing
 
             Repeater {
@@ -158,6 +246,7 @@ Popup {
                     Accessible.name: qsTr("Read the sign-in from %1").arg(browser.browserName)
                     onClicked: {
                         dialog.readingFrom = browser.browserName;
+                        dialog.byLink = false;
                         Account.signInFromBrowser(browser.modelData);
                     }
                 }
@@ -168,7 +257,7 @@ Popup {
             textFormat: Text.PlainText
             Layout.fillWidth: true
             Layout.topMargin: Theme.spacing
-            visible: browsers.count > 0
+            visible: dialog.takesCookies && dialog.takesBrowser && browsers.count > 0
             text: qsTr("A cookies file or pasted cookies")
             color: Theme.text
             font.weight: Font.DemiBold
@@ -178,6 +267,7 @@ Popup {
         ScrollView {
             Layout.fillWidth: true
             Layout.preferredHeight: Theme.baseSize * 6
+            visible: dialog.takesCookies
 
             TextArea {
                 id: given
@@ -205,11 +295,84 @@ Popup {
             }
         }
 
+        // A server of the user's own: where it is, and who they are there.
+        ColumnLayout {
+            Layout.fillWidth: true
+            visible: dialog.takesServer
+            spacing: Theme.spacing
+
+            Label {
+                textFormat: Text.PlainText
+                Layout.fillWidth: true
+                text: qsTr("Give the address of your %1 server, and your user name and password there. The password is used to sign in to that server and is not kept: what is kept, in your desktop keyring or in a file only you can read where there is no keyring, is a key for that server alone, until you sign out.").arg(Account.signInService)
+                color: Theme.textMuted
+                wrapMode: Text.WordWrap
+            }
+
+            Field {
+                id: address
+
+                placeholderText: qsTr("Server address, such as https://music.example.org")
+                inputMethodHints: Qt.ImhUrlCharactersOnly | Qt.ImhNoPredictiveText | Qt.ImhNoAutoUppercase
+                Accessible.name: qsTr("Server address")
+            }
+
+            Field {
+                id: username
+
+                placeholderText: qsTr("User name")
+                Accessible.name: qsTr("User name")
+            }
+
+            Field {
+                id: password
+
+                placeholderText: qsTr("Password")
+                echoMode: TextInput.Password
+                inputMethodHints: Qt.ImhSensitiveData | Qt.ImhNoPredictiveText | Qt.ImhNoAutoUppercase
+                Accessible.name: qsTr("Password")
+            }
+        }
+
+        // A page of the source's own, in the user's web browser.
+        ColumnLayout {
+            Layout.fillWidth: true
+            visible: dialog.takesLink
+            spacing: Theme.spacing
+
+            Label {
+                textFormat: Text.PlainText
+                Layout.fillWidth: true
+                text: qsTr("You sign in to %1 on its own page, in your web browser: %2 never sees your password. What is kept afterwards, in your desktop keyring or in a file only you can read where there is no keyring, is the key %1 gives back, until you sign out.").arg(Account.signInService).arg(App.name)
+                color: Theme.textMuted
+                wrapMode: Text.WordWrap
+            }
+
+            Label {
+                textFormat: Text.PlainText
+                Layout.fillWidth: true
+                visible: Account.linkUrl.length > 0
+                text: Account.linkCode.length > 0 ? qsTr("The page has been opened in your browser. Type this code there: %1").arg(Account.linkCode) : qsTr("The page has been opened in your browser. This window closes when you are done there.")
+                color: Theme.text
+                wrapMode: Text.WordWrap
+            }
+
+            // The page's address, to copy where no browser opened.
+            Field {
+                visible: Account.linkUrl.length > 0
+                enabled: true
+                readOnly: true
+                text: Account.linkUrl
+                Accessible.name: qsTr("Address of the sign-in page")
+                onAccepted: {}
+            }
+        }
+
         Label {
             textFormat: Text.PlainText
             Layout.fillWidth: true
             visible: text.length > 0
-            text: !Account.busy ? Account.error : dialog.readingFrom.length > 0 ? qsTr("Reading the sign-in from %1...").arg(dialog.readingFrom) : qsTr("Signing in...")
+            text: !Account.busy ? Account.error : dialog.byLink ? qsTr("Waiting for you to sign in on that page...") : dialog.readingFrom.length > 0 ? qsTr("Reading the sign-in from %1...").arg(dialog.readingFrom) : qsTr("Signing in...")
             color: Account.busy ? Theme.textMuted : Theme.danger
             wrapMode: Text.WordWrap
         }
@@ -221,6 +384,7 @@ Popup {
             PageButton {
                 id: choose
 
+                visible: dialog.takesCookies
                 text: qsTr("Choose file...")
                 enabled: !Account.busy && !Account.choosing
                 onClicked: Account.chooseFile(qsTr("Choose a cookies file"), qsTr("Cookies files"), qsTr("All files"))
@@ -232,17 +396,47 @@ Popup {
 
             PageButton {
                 text: qsTr("Cancel")
-                enabled: !Account.busy
-                onClicked: dialog.close()
+                // A sign-in that waits for the user can be given up; one
+                // that is being tried is over in a moment.
+                enabled: !Account.busy || dialog.byLink
+                onClicked: dialog.giveUp()
             }
 
             PageButton {
+                visible: dialog.takesCookies
                 text: qsTr("Sign in")
                 primary: true
                 enabled: !Account.busy && given.text.trim().length > 0
                 onClicked: {
                     dialog.readingFrom = "";
+                    dialog.byLink = false;
                     Account.signIn(given.text);
+                }
+            }
+
+            PageButton {
+                visible: dialog.takesServer
+                text: qsTr("Sign in")
+                primary: true
+                enabled: !Account.busy && address.text.trim().length > 0 && username.text.trim().length > 0
+                onClicked: dialog.signInToServer()
+            }
+
+            PageButton {
+                id: linkButton
+
+                visible: dialog.takesLink
+                text: Account.linkUrl.length > 0 ? qsTr("Open the page again") : qsTr("Open the sign-in page")
+                primary: true
+                enabled: !Account.busy || Account.linkUrl.length > 0
+                onClicked: {
+                    if (Account.linkUrl.length > 0) {
+                        Qt.openUrlExternally(Account.linkUrl);
+                        return;
+                    }
+                    dialog.readingFrom = "";
+                    dialog.byLink = true;
+                    Account.signInWithLink();
                 }
             }
         }

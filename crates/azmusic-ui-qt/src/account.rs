@@ -13,10 +13,11 @@ use std::pin::Pin;
 
 use azmusic_core::{
     AuthState, Capability, Command, Credentials, Event, LibrarySection, PlaylistPrivacy,
+    SignInMethod,
 };
 use azmusic_integrations::file_chooser::{self, Filter};
-use azmusic_model::{Item, LikeStatus, PlaylistId, TrackId};
-use cxx_qt::Threading;
+use azmusic_model::{Item, LikeStatus, PlaylistId, ProviderId, TrackId};
+use cxx_qt::{CxxQtType, Threading};
 use cxx_qt_lib::{QList, QString, QStringList};
 use tokio::sync::broadcast::error::RecvError;
 
@@ -42,6 +43,14 @@ pub mod qobject {
         /// account's name when `in`. `busy` is set while a sign-in is
         /// being tried and `error` says why the last one failed.
         /// `choosing` is set while the desktop's file chooser is open.
+        ///
+        /// All of that is about the music source on show. A sign-in can
+        /// be to another one: `aim` says which, and `signInService` and
+        /// `signInMethods` are its name and the ways it is signed in to
+        /// (`browser`, `cookies`, `server`, `link`), the one to offer
+        /// first at the front. While a sign-in by link waits for the
+        /// user, `linkUrl` is the page they finish it on and `linkCode`
+        /// what they type there, if anything.
         ///
         /// `playlistNames` and `playlistIds` are the playlists in the
         /// library that a track could be added to, in the same order.
@@ -70,7 +79,42 @@ pub mod qobject {
         #[qproperty(bool, playlist_busy, cxx_name = "playlistBusy")]
         #[qproperty(QString, playlist_error, cxx_name = "playlistError")]
         #[qproperty(f64, playlist_title_limit, cxx_name = "playlistTitleLimit")]
+        #[qproperty(QString, sign_in_service, cxx_name = "signInService")]
+        #[qproperty(QStringList, sign_in_methods, cxx_name = "signInMethods")]
+        #[qproperty(QString, link_url, cxx_name = "linkUrl")]
+        #[qproperty(QString, link_code, cxx_name = "linkCode")]
         type Account = super::AccountRust;
+
+        /// Says which source the next sign-in is to: the one with this
+        /// id, or the one on show for an empty id. Sets `signInService`
+        /// and `signInMethods`.
+        #[qinvokable]
+        fn aim(self: Pin<&mut Account>, source_id: &QString);
+
+        /// Signs in to a server the user names, with a user name and a
+        /// password there. The password is handed to the source's
+        /// provider and kept nowhere here. `signedIn` follows when it
+        /// worked; `error` is set when it did not.
+        #[qinvokable]
+        #[cxx_name = "signInToServer"]
+        fn sign_in_to_server(
+            self: Pin<&mut Account>,
+            address: &QString,
+            username: &QString,
+            password: &QString,
+        );
+
+        /// Begins a sign-in the user finishes on a web page. `linkReady`
+        /// follows with the page, which is also `linkUrl`; then
+        /// `signedIn` once they are done there, or `error`.
+        #[qinvokable]
+        #[cxx_name = "signInWithLink"]
+        fn sign_in_with_link(self: Pin<&mut Account>);
+
+        /// Gives up a sign-in by link that is waiting for the user.
+        #[qinvokable]
+        #[cxx_name = "cancelLink"]
+        fn cancel_link(self: Pin<&mut Account>);
 
         /// Signs in with what the user gave: the path of a cookies file,
         /// or the cookies themselves, pasted. `signedIn` follows when it
@@ -175,6 +219,12 @@ pub mod qobject {
         #[cxx_name = "signedIn"]
         fn signed_in(self: Pin<&mut Account>);
 
+        /// The page a sign-in by link is finished on, for QML to open in
+        /// the user's web browser.
+        #[qsignal]
+        #[cxx_name = "linkReady"]
+        fn link_ready(self: Pin<&mut Account>, url: QString);
+
         /// A playlist was made, renamed or deleted, as the user asked.
         #[qsignal]
         #[cxx_name = "playlistDone"]
@@ -216,6 +266,16 @@ pub struct AccountRust {
     playlist_busy: bool,
     playlist_error: QString,
     playlist_title_limit: f64,
+    sign_in_service: QString,
+    sign_in_methods: QStringList,
+    link_url: QString,
+    link_code: QString,
+    /// The source a sign-in is to, where it is not the one on show.
+    aimed: Option<ProviderId>,
+    /// The sign-in by link that is waiting for the user, to end it by.
+    link_task: Option<tokio::task::AbortHandle>,
+    /// Counts the sign-ins by link begun, so one given up says nothing.
+    link_round: u64,
 }
 
 impl Default for AccountRust {
@@ -235,7 +295,35 @@ impl Default for AccountRust {
             playlist_busy: false,
             playlist_error: QString::default(),
             playlist_title_limit: f64::from(PLAYLIST_TITLE_LIMIT),
+            sign_in_service: QString::default(),
+            sign_in_methods: QStringList::default(),
+            link_url: QString::default(),
+            link_code: QString::default(),
+            aimed: None,
+            link_task: None,
+            link_round: 0,
         }
+    }
+}
+
+/// What a source is called, or nothing for one that is not there.
+fn name_of(context: &Context, source: &ProviderId) -> String {
+    context
+        .app
+        .providers()
+        .into_iter()
+        .find(|(id, _)| id == source)
+        .map(|(_, name)| name)
+        .unwrap_or_default()
+}
+
+/// The name QML uses for a way of signing in.
+pub(crate) fn method_name(method: SignInMethod) -> &'static str {
+    match method {
+        SignInMethod::Browser => "browser",
+        SignInMethod::Cookies => "cookies",
+        SignInMethod::Server => "server",
+        SignInMethod::Link => "link",
     }
 }
 
@@ -366,14 +454,14 @@ fn string_list(strings: &[String]) -> QStringList {
 /// Reads the playlists of the signed-in account, or none.
 async fn playlists(context: &Context) -> (Vec<String>, Vec<String>) {
     if !matches!(
-        context.app.account(&context.provider),
+        context.app.account(&context.source()),
         AuthState::SignedIn(_)
     ) {
         return Default::default();
     }
     match context
         .app
-        .library(&context.provider, LibrarySection::Playlists)
+        .library(&context.source(), LibrarySection::Playlists)
         .await
     {
         Ok(items) => addable(items),
@@ -391,16 +479,11 @@ impl cxx_qt::Initialize for qobject::Account {
         let Some(context) = context::get() else {
             return;
         };
-        let service = context
-            .app
-            .providers()
-            .into_iter()
-            .find(|(id, _)| id == &context.provider)
-            .map(|(_, name)| name)
-            .unwrap_or_default();
-        self.as_mut().set_service(QString::from(service));
+        let source = context.source();
         self.as_mut()
-            .set_available(context.app.can(&context.provider, Capability::Auth));
+            .set_service(QString::from(name_of(context, &source)));
+        self.as_mut()
+            .set_available(context.app.can(&source, Capability::Auth));
         self.as_mut().set_state(QString::from("out"));
 
         let qt_thread = self.qt_thread();
@@ -409,10 +492,16 @@ impl cxx_qt::Initialize for qobject::Account {
             loop {
                 // Read at the top, so the state when the object was made
                 // is shown too.
-                let (state, name) = describe(&context.app.account(&context.provider));
+                let source = context.source();
+                let service = name_of(context, &source);
+                let available = context.app.can(&source, Capability::Auth);
+                let (state, name) = describe(&context.app.account(&source));
                 let (mut names, mut ids) = playlists(context).await;
                 let (shown_names, shown_ids) = (names.clone(), ids.clone());
                 let queued = qt_thread.queue(move |mut account| {
+                    // The same again unless another source came on show.
+                    account.as_mut().set_service(QString::from(service));
+                    account.as_mut().set_available(available);
                     account.as_mut().set_state(QString::from(state));
                     account.as_mut().set_name(QString::from(name));
                     account
@@ -426,7 +515,8 @@ impl cxx_qt::Initialize for qobject::Account {
                 }
                 loop {
                     let event = match events.recv().await {
-                        Ok(Event::AccountChanged(_)) | Err(RecvError::Lagged(_)) => break,
+                        Ok(Event::AccountChanged(_) | Event::SourceChanged)
+                        | Err(RecvError::Lagged(_)) => break,
                         Ok(event) => event,
                         Err(RecvError::Closed) => return,
                     };
@@ -468,6 +558,7 @@ impl qobject::Account {
         }
         self.as_mut().set_busy(true);
         self.as_mut().set_error(QString::default());
+        let provider = self.target(context);
         let qt_thread = self.qt_thread();
         context.runtime.spawn(async move {
             let cookies = match given {
@@ -484,7 +575,7 @@ impl qobject::Account {
                 Ok(cookies) => context
                     .app
                     .dispatch(Command::SignIn {
-                        provider: context.provider.clone(),
+                        provider,
                         credentials: Credentials::CookieHeader(cookies),
                     })
                     .await
@@ -506,9 +597,10 @@ impl qobject::Account {
         let Some(context) = context::get() else {
             return;
         };
+        let provider = self.target(context);
         let qt_thread = self.qt_thread();
         context.runtime.spawn(async move {
-            let browsers = context.app.sign_in_browsers(&context.provider).await;
+            let browsers = context.app.sign_in_browsers(&provider).await;
             let (names, ids): (Vec<String>, Vec<String>) = browsers
                 .into_iter()
                 .map(|browser| (browser.name, browser.id))
@@ -531,6 +623,7 @@ impl qobject::Account {
         let browser = browser_id.to_string();
         self.as_mut().set_busy(true);
         self.as_mut().set_error(QString::default());
+        let provider = self.target(context);
         let qt_thread = self.qt_thread();
         context.runtime.spawn(async move {
             // Which browsers there are, and what is taken from one, is
@@ -538,7 +631,7 @@ impl qobject::Account {
             let outcome = context
                 .app
                 .dispatch(Command::SignIn {
-                    provider: context.provider.clone(),
+                    provider,
                     credentials: Credentials::Browser(browser),
                 })
                 .await
@@ -551,6 +644,161 @@ impl qobject::Account {
                 }
             });
         });
+    }
+
+    /// The source a sign-in is to: the one aimed at, or the one on show.
+    fn target(&self, context: &Context) -> ProviderId {
+        self.aimed.clone().unwrap_or_else(|| context.source())
+    }
+
+    /// Says which source to sign in to. See the bridge declaration.
+    pub fn aim(mut self: Pin<&mut Self>, source_id: &QString) {
+        let Some(context) = context::get() else {
+            return;
+        };
+        let aimed = ProviderId::new(source_id.to_string()).ok();
+        self.as_mut().rust_mut().aimed = aimed;
+        let target = self.target(context);
+        let methods: Vec<String> = context
+            .app
+            .sources()
+            .into_iter()
+            .find(|source| source.id == target)
+            .map(|source| source.sign_in)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|method| method_name(method).to_owned())
+            .collect();
+        self.as_mut()
+            .set_sign_in_service(QString::from(name_of(context, &target)));
+        self.as_mut().set_sign_in_methods(string_list(&methods));
+    }
+
+    /// Signs in to a server. See the bridge declaration.
+    pub fn sign_in_to_server(
+        mut self: Pin<&mut Self>,
+        address: &QString,
+        username: &QString,
+        password: &QString,
+    ) {
+        let Some(context) = context::get() else {
+            return;
+        };
+        if self.busy {
+            return;
+        }
+        let address = address.to_string().trim().to_owned();
+        let username = username.to_string().trim().to_owned();
+        if address.is_empty() || username.is_empty() {
+            self.as_mut().set_error(QString::from(
+                "Give the server's address and your user name there.",
+            ));
+            return;
+        }
+        // A password may begin or end with a space: taken as typed.
+        let password = password.to_string();
+        self.as_mut().set_busy(true);
+        self.as_mut().set_error(QString::default());
+        let provider = self.target(context);
+        let qt_thread = self.qt_thread();
+        context.runtime.spawn(async move {
+            let outcome = context
+                .app
+                .dispatch(Command::SignIn {
+                    provider,
+                    credentials: Credentials::Server {
+                        address,
+                        username,
+                        password,
+                    },
+                })
+                .await
+                .map_err(|error| error.to_string());
+            let _ = qt_thread.queue(move |mut account| {
+                account.as_mut().set_busy(false);
+                match outcome {
+                    Ok(()) => account.as_mut().signed_in(),
+                    Err(error) => account.as_mut().set_error(QString::from(error)),
+                }
+            });
+        });
+    }
+
+    /// Begins a sign-in by link. See the bridge declaration.
+    pub fn sign_in_with_link(mut self: Pin<&mut Self>) {
+        let Some(context) = context::get() else {
+            return;
+        };
+        if self.busy {
+            return;
+        }
+        let round = self.link_round + 1;
+        self.as_mut().rust_mut().link_round = round;
+        self.as_mut().set_busy(true);
+        self.as_mut().set_error(QString::default());
+        let provider = self.target(context);
+        let qt_thread = self.qt_thread();
+        let task = context.runtime.spawn(async move {
+            let outcome = async {
+                let link = context
+                    .app
+                    .sign_in_link(&provider)
+                    .await
+                    .map_err(|error| error.to_string())?;
+                // The page is opened in the user's browser, so it has to
+                // be an ordinary one: nothing else is handed to the
+                // desktop to open.
+                if !link.url.starts_with("https://") {
+                    return Err("The sign-in page is not one that can be opened.".to_owned());
+                }
+                let (url, code) = (link.url, link.code.unwrap_or_default());
+                let _ = qt_thread.queue(move |mut account| {
+                    if account.link_round != round {
+                        return;
+                    }
+                    account.as_mut().set_link_code(QString::from(code));
+                    account.as_mut().set_link_url(QString::from(url.as_str()));
+                    account.as_mut().link_ready(QString::from(url));
+                });
+                context
+                    .app
+                    .dispatch(Command::SignIn {
+                        provider,
+                        credentials: Credentials::Link,
+                    })
+                    .await
+                    .map_err(|error| error.to_string())
+            }
+            .await;
+            let _ = qt_thread.queue(move |mut account| {
+                if account.link_round != round {
+                    return;
+                }
+                account.as_mut().rust_mut().link_task = None;
+                account.as_mut().set_busy(false);
+                account.as_mut().set_link_url(QString::default());
+                account.as_mut().set_link_code(QString::default());
+                match outcome {
+                    Ok(()) => account.as_mut().signed_in(),
+                    Err(error) => account.as_mut().set_error(QString::from(error)),
+                }
+            });
+        });
+        self.as_mut().rust_mut().link_task = Some(task.abort_handle());
+    }
+
+    /// Gives up a sign-in by link. See the bridge declaration.
+    pub fn cancel_link(mut self: Pin<&mut Self>) {
+        let Some(task) = self.as_mut().rust_mut().link_task.take() else {
+            return;
+        };
+        // Ending the task drops the provider's wait with it.
+        task.abort();
+        let round = self.link_round + 1;
+        self.as_mut().rust_mut().link_round = round;
+        self.as_mut().set_busy(false);
+        self.as_mut().set_link_url(QString::default());
+        self.as_mut().set_link_code(QString::default());
     }
 
     /// Asks for a cookies file. See the bridge declaration.
@@ -597,7 +845,7 @@ impl qobject::Account {
     /// Signs out. See the bridge declaration.
     pub fn sign_out(self: Pin<&mut Self>) {
         if let Some(context) = context::get() {
-            crate::items::send(vec![Command::SignOut(context.provider.clone())]);
+            crate::items::send(vec![Command::SignOut(context.source())]);
         }
     }
 
@@ -676,7 +924,7 @@ impl qobject::Account {
         // Not a track's id: the playlist starts empty.
         let tracks = track_id.to_string().parse::<TrackId>().ok();
         self.change_playlists(Command::CreatePlaylist {
-            provider: context.provider.clone(),
+            provider: context.source(),
             title: title.to_string(),
             description: description.to_string(),
             privacy: privacy_named(&privacy.to_string()),

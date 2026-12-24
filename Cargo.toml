@@ -17,6 +17,9 @@ publish = false
 # Internal crates
 azmusic-model = { path = "crates/azmusic-model" }
 azmusic-provider = { path = "crates/azmusic-provider" }
+azmusic-provider-jellyfin = { path = "crates/azmusic-provider-jellyfin" }
+azmusic-provider-local = { path = "crates/azmusic-provider-local" }
+azmusic-provider-subsonic = { path = "crates/azmusic-provider-subsonic" }
 azmusic-provider-ytmusic = { path = "crates/azmusic-provider-ytmusic" }
 azmusic-audio = { path = "crates/azmusic-audio" }
 azmusic-core = { path = "crates/azmusic-core" }
@@ -61,7 +64,8 @@ wasmtime-wasi = { version = "48", default-features = false, features = ["p2"] }
 # rustls, and no cookie store.
 reqwest = { version = "0.13", default-features = false, features = ["native-tls", "http2"] }
 # The system's OpenSSL, which reqwest already links, for checking a
-# release's signature. Never with `vendored`.
+# release's signature and for the digests a Subsonic server is signed in to
+# with. Never with `vendored`.
 openssl = "0.10"
 # Ending a program together with whatever it started (a process group),
 # without unsafe code. Already in the tree through wasmtime.

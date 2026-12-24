@@ -14,14 +14,14 @@ use azmusic_model::{
     SearchSuggestion, Track, TrackId,
 };
 use azmusic_provider::{
-    Account, AudioQuality, AuthState, Browser, Capability, Credentials, LibrarySection, LinkTarget,
-    NewPlaylist, Playback, PlaylistPrivacy, Provider, ProviderError, Requirement, ResolveOptions,
-    StreamDescriptor,
+    Account, AudioQuality, AuthState, Browser, Capability, Credentials, LibrarySection, LinkSignIn,
+    LinkTarget, NewPlaylist, Playback, PlaylistPrivacy, Provider, ProviderError, Requirement,
+    ResolveOptions, StreamDescriptor,
 };
 use tokio::sync::broadcast;
 
 use crate::activation::ActivationToken;
-use crate::extras::{DiscordState, PluginInfo, PluginSlot, PluginWidget, UpdateState};
+use crate::extras::{DiscordState, PluginInfo, PluginSlot, PluginWidget, Source, UpdateState};
 use crate::settings::{Appearance, Discord, General};
 use crate::streams::{Kept, Streams};
 use crate::{Queue, RepeatMode, Settings};
@@ -284,6 +284,45 @@ pub enum Command {
     },
     /// Sign out of a provider and forget the saved sign-in.
     SignOut(ProviderId),
+    /// Switch a music source on or off. One that is off is not shown and
+    /// is asked nothing; what is already in the queue from it still
+    /// plays. The last source that is on stays on. Listeners hear
+    /// [`Event::SettingsChanged`], and [`Event::SourceChanged`] if the
+    /// window's source was the one switched off.
+    SetSourceEnabled {
+        /// The provider.
+        provider: ProviderId,
+        /// On or off.
+        on: bool,
+    },
+    /// Show another source in the window: its home, search and library.
+    /// It has to be switched on. Listeners hear
+    /// [`Event::SourceChanged`].
+    SetCurrentSource(ProviderId),
+    /// Change the folders a source plays from, for one that plays from
+    /// folders ([`Provider::plays_folders`]). The core only keeps them;
+    /// whoever built that provider hears [`Event::SettingsChanged`] and
+    /// tells it.
+    SetSourceFolders {
+        /// The provider.
+        provider: ProviderId,
+        /// The folders, as the user chose them.
+        folders: Vec<String>,
+    },
+    /// Say how a source stands, in a sentence the settings show under
+    /// its name; empty takes it away. For whoever looks after a provider
+    /// that works by itself, as the one that reads folders does.
+    /// Listeners hear [`Event::SourceNoteChanged`].
+    SetSourceNote {
+        /// The provider.
+        provider: ProviderId,
+        /// The sentence.
+        note: String,
+    },
+    /// Say that what a source holds has changed by itself, as when a
+    /// look through folders is done. Listeners hear
+    /// [`Event::SourceRefreshed`] and show its pages afresh.
+    NoteSourceRefreshed(ProviderId),
     /// Like a track, dislike it or clear its rating. Listeners hear
     /// [`Event::Rated`].
     Rate {
@@ -371,6 +410,13 @@ pub enum Event {
     QuitRequested,
     /// A setting changed. Read the new values with [`App::settings`].
     SettingsChanged,
+    /// The window is to show another music source: [`App::source`].
+    SourceChanged,
+    /// What is said about a source changed: [`App::sources`].
+    SourceNoteChanged,
+    /// What a source holds changed by itself. A page of it that was
+    /// fetched before this is out of date.
+    SourceRefreshed(ProviderId),
     /// A tray icon appeared (`true`) or went away.
     TrayChanged(bool),
     /// Someone signed in to or out of a provider, or its sign-in ran out.
@@ -537,6 +583,8 @@ struct State {
     discord: DiscordState,
     /// Who is signed in to each provider, as last heard.
     accounts: HashMap<ProviderId, AuthState>,
+    /// What is said about each source: [`Command::SetSourceNote`].
+    source_notes: HashMap<ProviderId, String>,
     /// Counts replacements of the whole queue, so tracks fetched for one
     /// queue are not added to another.
     queue_epoch: u64,
@@ -587,6 +635,9 @@ struct State {
 #[derive(Clone)]
 pub struct App {
     providers: Arc<BTreeMap<ProviderId, Arc<dyn Provider>>>,
+    /// The providers' ids in the order they were handed over, which is
+    /// the order they are listed in.
+    listed: Arc<Vec<ProviderId>>,
     engine: Arc<dyn AudioEngine>,
     state: Arc<Mutex<State>>,
     events: broadcast::Sender<Event>,
@@ -613,7 +664,16 @@ impl App {
         providers: impl IntoIterator<Item = Arc<dyn Provider>>,
         engine: Arc<dyn AudioEngine>,
     ) -> Self {
-        let providers = providers.into_iter().map(|p| (p.id().clone(), p)).collect();
+        let mut listed = Vec::new();
+        let providers: BTreeMap<ProviderId, Arc<dyn Provider>> = providers
+            .into_iter()
+            .map(|p| {
+                if !listed.contains(p.id()) {
+                    listed.push(p.id().clone());
+                }
+                (p.id().clone(), p)
+            })
+            .collect();
         let (events, _) = broadcast::channel(256);
         let state = State {
             queue: Queue::new(),
@@ -631,6 +691,7 @@ impl App {
             requirements_asked: 0,
             discord: DiscordState::default(),
             accounts: HashMap::new(),
+            source_notes: HashMap::new(),
             queue_epoch: 0,
             load_generation: 0,
             extension: Extension::Idle,
@@ -648,6 +709,7 @@ impl App {
         };
         Self {
             providers: Arc::new(providers),
+            listed: Arc::new(listed),
             engine,
             state: Arc::new(Mutex::new(state)),
             events,
@@ -760,9 +822,12 @@ impl App {
             state.requirements_asked += 1;
             state.requirements_asked
         };
+        // A source that is switched off needs nothing.
         let mut found = Vec::new();
-        for provider in self.providers.values() {
-            found.extend(provider.requirements().await);
+        for id in self.on() {
+            if let Some(provider) = self.providers.get(&id) {
+                found.extend(provider.requirements().await);
+            }
         }
         {
             let mut state = self.lock();
@@ -823,12 +888,87 @@ impl App {
         })
     }
 
-    /// The ids and display names of the registered providers.
+    /// The ids and display names of the registered providers, in the
+    /// order they were handed over.
     pub fn providers(&self) -> Vec<(ProviderId, String)> {
-        self.providers
+        self.listed
             .iter()
-            .map(|(id, p)| (id.clone(), p.display_name().to_owned()))
+            .filter_map(|id| {
+                Some((
+                    id.clone(),
+                    self.providers.get(id)?.display_name().to_owned(),
+                ))
+            })
             .collect()
+    }
+
+    /// The registered providers that are switched on, in order. The
+    /// settings name them; where they name none that is registered, the
+    /// first registered one is on, so that there is always a source (as
+    /// under `--demo`, whose made-up service no settings file names).
+    fn on(&self) -> Vec<ProviderId> {
+        let enabled = self.lock().settings.sources.enabled.clone();
+        let on: Vec<ProviderId> = self
+            .listed
+            .iter()
+            .filter(|id| enabled.iter().any(|name| name == id.as_str()))
+            .cloned()
+            .collect();
+        if on.is_empty() {
+            self.listed.first().cloned().into_iter().collect()
+        } else {
+            on
+        }
+    }
+
+    /// The music source the window is showing: the one the settings
+    /// name if it is switched on, and otherwise the first that is.
+    /// `None` only where no provider is registered at all.
+    pub fn source(&self) -> Option<ProviderId> {
+        let current = self.lock().settings.sources.current.clone();
+        let on = self.on();
+        on.iter()
+            .find(|id| id.as_str() == current)
+            .or_else(|| on.first())
+            .cloned()
+    }
+
+    /// Every registered music source and how it stands, in order.
+    pub fn sources(&self) -> Vec<Source> {
+        let on = self.on();
+        let current = self.source();
+        let (notes, folders) = {
+            let state = self.lock();
+            (
+                state.source_notes.clone(),
+                state.settings.sources.folders.clone(),
+            )
+        };
+        self.listed
+            .iter()
+            .filter_map(|id| {
+                let provider = self.providers.get(id)?;
+                Some(Source {
+                    id: id.clone(),
+                    name: provider.display_name().to_owned(),
+                    on: on.contains(id),
+                    current: current.as_ref() == Some(id),
+                    sign_in: provider.sign_in_methods(),
+                    account: self.account(id),
+                    folders: provider
+                        .plays_folders()
+                        .then(|| folders.get(id.as_str()).cloned().unwrap_or_default()),
+                    note: notes.get(id).cloned().unwrap_or_default(),
+                })
+            })
+            .collect()
+    }
+
+    /// Begins a sign-in that the user finishes in a web browser, and
+    /// says where: [`Provider::sign_in_link`]. Signing in with
+    /// [`Credentials::Link`] then waits for them.
+    pub async fn sign_in_link(&self, provider: &ProviderId) -> Result<LinkSignIn, CoreError> {
+        Ok(self.provider(provider)?.sign_in_link().await?)
     }
 
     /// A new receiver of core events.
@@ -897,11 +1037,19 @@ impl App {
     /// hear [`Event::AccountChanged`] for each one that changed. Call at
     /// start-up, from a task: a provider may need the network to answer.
     pub async fn refresh_accounts(&self) {
-        for (id, provider) in self.providers.iter() {
-            if provider.capabilities().has(Capability::Auth) {
-                let state = provider.auth_state().await;
-                self.set_account(id, state);
-            }
+        for id in self.on() {
+            self.refresh_account(&id).await;
+        }
+    }
+
+    /// Asks one provider who is signed in, if it has accounts.
+    async fn refresh_account(&self, id: &ProviderId) {
+        let Some(provider) = self.providers.get(id) else {
+            return;
+        };
+        if provider.capabilities().has(Capability::Auth) {
+            let state = provider.auth_state().await;
+            self.set_account(id, state);
         }
     }
 
@@ -1265,6 +1413,90 @@ impl App {
             }
             Command::SetAppearance(appearance) => {
                 self.change_settings(|settings| settings.appearance = appearance);
+                Ok(())
+            }
+            Command::SetSourceEnabled { provider, on } => {
+                self.provider(&provider)?;
+                let before = self.source();
+                let mut now_on = self.on();
+                now_on.retain(|id| id != &provider);
+                if on {
+                    now_on.push(provider.clone());
+                } else if now_on.is_empty() {
+                    self.emit_error("One music source has to stay switched on.".to_owned());
+                    return Ok(());
+                }
+                // Kept in the order the sources are listed in. A name
+                // that is no provider here stays as it is: it is one of
+                // another kind of run (the demo's, or an ordinary one's)
+                // and not this run's to switch off.
+                let here: Vec<String> = self
+                    .listed
+                    .iter()
+                    .filter(|id| now_on.contains(id))
+                    .map(|id| id.as_str().to_owned())
+                    .collect();
+                self.change_settings(|settings| {
+                    let enabled = &mut settings.sources.enabled;
+                    enabled.retain(|name| !self.listed.iter().any(|id| id.as_str() == name));
+                    enabled.extend(here);
+                });
+                if self.source() != before {
+                    self.emit(Event::SourceChanged);
+                }
+                if on {
+                    // A sign-in kept from before it was switched off.
+                    self.refresh_account(&provider).await;
+                }
+                self.check_requirements().await;
+                Ok(())
+            }
+            Command::SetCurrentSource(provider) => {
+                self.provider(&provider)?;
+                if !self.on().contains(&provider) {
+                    return Ok(());
+                }
+                let before = self.source();
+                self.change_settings(|settings| {
+                    settings.sources.current = provider.as_str().to_owned();
+                });
+                if self.source() != before {
+                    self.emit(Event::SourceChanged);
+                }
+                Ok(())
+            }
+            Command::SetSourceFolders { provider, folders } => {
+                if !self.provider(&provider)?.plays_folders() {
+                    return Ok(());
+                }
+                self.change_settings(|settings| {
+                    settings
+                        .sources
+                        .folders
+                        .insert(provider.as_str().to_owned(), folders);
+                });
+                Ok(())
+            }
+            Command::SetSourceNote { provider, note } => {
+                self.provider(&provider)?;
+                let note = note.trim().to_owned();
+                let changed = {
+                    let mut state = self.lock();
+                    let before = if note.is_empty() {
+                        state.source_notes.remove(&provider)
+                    } else {
+                        state.source_notes.insert(provider, note.clone())
+                    };
+                    before.unwrap_or_default() != note
+                };
+                if changed {
+                    self.emit(Event::SourceNoteChanged);
+                }
+                Ok(())
+            }
+            Command::NoteSourceRefreshed(provider) => {
+                self.provider(&provider)?;
+                self.emit(Event::SourceRefreshed(provider));
                 Ok(())
             }
             Command::SetDiscord(discord) => {
