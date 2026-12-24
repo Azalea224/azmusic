@@ -218,7 +218,8 @@ choice was made. The shape to keep in mind:
   user's own server's address.
 - **Tidal is not a source.** Its developer terms allow playback only
   through its own player and forbid its catalogue beside another
-  service's without written approval (decision record 11). A provider
+  service's without written approval, and the owner decided to leave it
+  out (decision record 11, 2026-12-24). A provider
   for its official API sits unmerged on the local branch
   `claude/tidal-source`. Never use an application id taken from Tidal's
   own programs.

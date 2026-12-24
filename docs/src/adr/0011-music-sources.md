@@ -1,8 +1,9 @@
 # 11. Music sources are built in, and Tidal is not one of them
 
 **Status:** Accepted, 24 December 2026. Decided by the project owner
-(built in, not plugins; Local files, Jellyfin and Tidal asked for). The
-part about Tidal is a finding, **waiting for the owner's decision**.
+(built in, not plugins; Local files, Jellyfin and Tidal asked for).
+Shown what Tidal's terms say, the owner decided the same day to **leave
+Tidal out**.
 
 ## Context
 
@@ -76,5 +77,5 @@ its own tests.
   after 1.0.
 - Everything that used to assume one service had to be asked "of which
   source?": the page cache, the account, the search filters, likes.
-- Tidal stays out unless the owner gets Tidal's approval or decides
-  otherwise.
+- Tidal stays out, by the owner's decision. The unmerged provider is
+  kept in case Tidal's approval is ever asked for and given.

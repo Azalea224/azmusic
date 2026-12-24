@@ -568,7 +568,7 @@ part of what 1.0 is measured by.
 - ⬜ **Tidal**: not built in. Tidal's developer terms allow no playback
   in a client like this one and do not allow its catalogue beside another
   service's without written approval; the decision record has the
-  wording. It waits for the owner.
+  wording. The owner decided to leave it out (24 December 2026).
 
 ## After 1.0
 
@@ -584,8 +584,8 @@ Roughly in this order. Each will get its own milestone when it starts.
 2. Freeze the plugin API at 1.0
 3. More providers: Subsonic. Local files and Jellyfin are built (see
    above); Tidal
-   ([requested](https://github.com/Azalea224/azmusic/issues/1)) is held
-   up by its terms. Whether a provider can be a plugin is a question for
+   ([requested](https://github.com/Azalea224/azmusic/issues/1)) is left
+   out because of its terms. Whether a provider can be a plugin is a question for
    the plugin API
 4. Music videos
 5. A built-in stream resolver alongside yt-dlp
