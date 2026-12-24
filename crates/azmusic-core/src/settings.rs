@@ -8,6 +8,7 @@
 //! without a migration. [`SettingsFile`] reads and writes the file; the core
 //! holds the settings while the application runs (`App::settings`).
 
+use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -35,34 +36,22 @@ pub struct Settings {
     pub sources: Sources,
 }
 
-/// The provider a settings file from before there were several sources
-/// is taken to mean: the only one there was.
-pub const FIRST_SOURCE: &str = "ytmusic";
-
 /// The music sources.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Sources {
     /// The ids of the providers that are switched on. One that is off is
-    /// not shown, asked who is signed in, or asked what it needs.
+    /// not shown, asked who is signed in, or asked what it needs. Where
+    /// none of these is a provider there is, as in a settings file from
+    /// before there were several sources, the first provider is on.
     pub enabled: Vec<String>,
     /// The id of the provider the window is showing: whose home, search
     /// and library it is. Empty, or a provider that is off, means the
     /// first that is on.
     pub current: String,
-    /// The folders the local files provider plays from. Paths as the
-    /// user chose them.
-    pub local_folders: Vec<String>,
-}
-
-impl Default for Sources {
-    fn default() -> Self {
-        Self {
-            enabled: vec![FIRST_SOURCE.to_owned()],
-            current: String::new(),
-            local_folders: Vec::new(),
-        }
-    }
+    /// The folders a provider that plays from folders is to look in,
+    /// by provider id. Paths as the user chose them.
+    pub folders: BTreeMap<String, Vec<String>>,
 }
 
 /// Window and startup behaviour.
@@ -298,7 +287,10 @@ impl Settings {
         let sources = &mut self.sources;
         without_repeats(&mut sources.enabled);
         sources.current = sources.current.trim().to_owned();
-        without_repeats(&mut sources.local_folders);
+        for folders in sources.folders.values_mut() {
+            without_repeats(folders);
+        }
+        sources.folders.retain(|_, folders| !folders.is_empty());
         self
     }
 }
@@ -676,21 +668,26 @@ mod tests {
     }
 
     #[test]
-    fn a_file_from_before_there_were_sources_has_the_one_there_was() {
+    fn a_file_from_before_there_were_sources_names_none() {
         let s = Settings::from_toml("[general]\nstart_minimized = true\n").expect("parses");
-        assert_eq!(s.sources.enabled, [FIRST_SOURCE]);
+        assert!(s.sources.enabled.is_empty());
         assert_eq!(s.sources.current, "");
-        assert!(s.sources.local_folders.is_empty());
+        assert!(s.sources.folders.is_empty());
     }
 
     #[test]
     fn sources_are_tidied() {
         let text = "[sources]\nenabled = [\" local \", \"ytmusic\", \"local\", \"\"]\n\
-                    current = \" local \"\nlocal_folders = [\"/music\", \"/music\"]\n";
+                    current = \" local \"\n\
+                    [sources.folders]\nlocal = [\"/music\", \"/music\"]\nother = [\" \"]\n";
         let s = Settings::from_toml(text).expect("parses").sanitised();
         assert_eq!(s.sources.enabled, ["local", "ytmusic"]);
         assert_eq!(s.sources.current, "local");
-        assert_eq!(s.sources.local_folders, ["/music"]);
+        assert_eq!(s.sources.folders.len(), 1);
+        assert_eq!(s.sources.folders["local"], ["/music"]);
+        // And they are written back as they were read.
+        let again = Settings::from_toml(&s.to_toml().expect("writes")).expect("parses");
+        assert_eq!(again, s);
     }
 
     #[test]

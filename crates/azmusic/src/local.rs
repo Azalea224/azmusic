@@ -46,8 +46,10 @@ fn folders(app: &App) -> Vec<PathBuf> {
     }
     app.settings()
         .sources
-        .local_folders
-        .iter()
+        .folders
+        .get(PROVIDER_ID)
+        .into_iter()
+        .flatten()
         .map(PathBuf::from)
         .collect()
 }

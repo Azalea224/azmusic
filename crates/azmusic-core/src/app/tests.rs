@@ -2843,6 +2843,10 @@ impl Provider for Second {
         "Second Music"
     }
 
+    fn plays_folders(&self) -> bool {
+        true
+    }
+
     fn capabilities(&self) -> azmusic_provider::Capabilities {
         azmusic_provider::Capabilities::none()
     }
@@ -2988,18 +2992,52 @@ async fn a_source_that_is_off_cannot_be_shown_and_the_last_one_stays_on() {
 }
 
 #[tokio::test]
-async fn the_local_folders_are_kept() {
+async fn the_folders_of_a_source_that_plays_from_folders_are_kept() {
     let app = two_sources();
     let mut events = app.subscribe();
-    app.dispatch(Command::SetLocalFolders(vec![
-        "/music".into(),
-        " /music ".into(),
-        "/more".into(),
-    ]))
+    let name = |provider: &str| Command::SetSourceFolders {
+        provider: id(provider),
+        folders: vec!["/music".into(), " /music ".into(), "/more".into()],
+    };
+    app.dispatch(name("second")).await.unwrap();
+    assert_eq!(
+        app.settings().sources.folders["second"],
+        ["/music", "/more"]
+    );
+    assert_eq!(events.try_recv(), Ok(Event::SettingsChanged));
+    let sources = app.sources();
+    assert_eq!(
+        sources[1].folders,
+        Some(vec!["/music".to_owned(), "/more".to_owned()])
+    );
+    // The made-up service plays from no folders, and is given none.
+    assert_eq!(sources[0].folders, None);
+    app.dispatch(name("fake")).await.unwrap();
+    assert!(!app.settings().sources.folders.contains_key("fake"));
+    assert!(events.try_recv().is_err());
+}
+
+#[tokio::test]
+async fn a_source_of_another_kind_of_run_stays_named() {
+    // The settings of an ordinary run, read by one with other sources.
+    let app = two_sources();
+    app.restore(Settings {
+        sources: crate::settings::Sources {
+            enabled: vec!["elsewhere".into(), "fake".into()],
+            ..Default::default()
+        },
+        ..Settings::default()
+    });
+    app.dispatch(Command::SetSourceEnabled {
+        provider: id("second"),
+        on: true,
+    })
     .await
     .unwrap();
-    assert_eq!(app.settings().sources.local_folders, ["/music", "/more"]);
-    assert_eq!(events.try_recv(), Ok(Event::SettingsChanged));
+    assert_eq!(
+        app.settings().sources.enabled,
+        ["elsewhere", "fake", "second"]
+    );
 }
 
 #[tokio::test]

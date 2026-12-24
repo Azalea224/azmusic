@@ -45,8 +45,10 @@ pub mod qobject {
         /// is the one on show (`current`), the ways it is signed in to
         /// (`signIn`: `browser`, `cookies`, `server`, `link`; none for a
         /// source without accounts), how its account stands (`state`:
-        /// `out`, `in` or `expired`), the `account`'s name when `in`, and
-        /// a `note` about it, which is empty as a rule.
+        /// `out`, `in` or `expired`), the `account`'s name when `in`, a
+        /// `note` about it, which is empty as a rule, and the `folders`
+        /// it plays from, which is `null` for a source that does not
+        /// play from folders.
         ///
         /// `current` and `currentName` are the id and the name of the
         /// source on show, and `count` is how many are switched on.
@@ -59,7 +61,6 @@ pub mod qobject {
         /// liked and disliked right now: switched on, able to, and
         /// signed in to.
         ///
-        /// `folders` are the folders local music is played from, and
         /// `choosing` is set while the desktop's folder chooser is open.
         #[qobject]
         #[qml_element = "Sources"]
@@ -75,7 +76,6 @@ pub mod qobject {
         #[qproperty(bool, has_podcasts, cxx_name = "hasPodcasts")]
         #[qproperty(QString, landing)]
         #[qproperty(QStringList, ratable)]
-        #[qproperty(QStringList, folders)]
         #[qproperty(bool, choosing)]
         type Sources = super::SourcesRust;
 
@@ -93,28 +93,30 @@ pub mod qobject {
         #[cxx_name = "signOut"]
         fn sign_out(self: Pin<&mut Sources>, id: &QString);
 
-        /// Adds a folder to play local music from. A path that is
-        /// already there, or blank, changes nothing.
+        /// Adds a folder for the source with this id to play from. A
+        /// path that is already there, or blank, changes nothing.
         #[qinvokable]
         #[cxx_name = "addFolder"]
-        fn add_folder(self: Pin<&mut Sources>, path: &QString);
+        fn add_folder(self: Pin<&mut Sources>, id: &QString, path: &QString);
 
-        /// Takes a folder off the list. Nothing on disk is touched.
+        /// Takes a folder off a source's list. Nothing on disk is
+        /// touched.
         #[qinvokable]
         #[cxx_name = "removeFolder"]
-        fn remove_folder(self: Pin<&mut Sources>, path: &QString);
+        fn remove_folder(self: Pin<&mut Sources>, id: &QString, path: &QString);
 
         /// Asks the desktop for a folder, with its own chooser, and adds
-        /// the one picked. `chooserUnavailable` follows if this desktop
-        /// has no chooser to ask, in which case QML shows Qt's.
+        /// the one picked to the source with this id.
+        /// `chooserUnavailable` follows with the id if this desktop has
+        /// no chooser to ask, in which case QML shows Qt's.
         #[qinvokable]
         #[cxx_name = "chooseFolder"]
-        fn choose_folder(self: Pin<&mut Sources>, title: &QString);
+        fn choose_folder(self: Pin<&mut Sources>, id: &QString, title: &QString);
 
-        /// The desktop has no folder chooser to ask.
+        /// The desktop has no folder chooser to ask, for this source.
         #[qsignal]
         #[cxx_name = "chooserUnavailable"]
-        fn chooser_unavailable(self: Pin<&mut Sources>);
+        fn chooser_unavailable(self: Pin<&mut Sources>, id: QString);
     }
 
     impl cxx_qt::Initialize for Sources {}
@@ -135,7 +137,6 @@ pub struct SourcesRust {
     has_podcasts: bool,
     landing: QString,
     ratable: QStringList,
-    folders: QStringList,
     choosing: bool,
 }
 
@@ -153,7 +154,6 @@ impl Default for SourcesRust {
             has_podcasts: true,
             landing: QString::from("home"),
             ratable: QStringList::default(),
-            folders: QStringList::default(),
             choosing: false,
         }
     }
@@ -168,7 +168,6 @@ struct Shown {
     count: usize,
     pages: Pages,
     ratable: Vec<String>,
-    folders: Vec<String>,
 }
 
 /// The pages a source has.
@@ -224,6 +223,7 @@ fn rows_json(sources: &[Source]) -> String {
             "state": state,
             "account": account,
             "note": source.note,
+            "folders": source.folders,
         })
     });
     Value::Array(rows.collect()).to_string()
@@ -259,8 +259,21 @@ fn read(app: &App) -> Shown {
             })
             .map(|source| source.id.as_str().to_owned())
             .collect(),
-        folders: app.settings().sources.local_folders,
     }
+}
+
+/// The source with this id and the folders it plays from, if it is one
+/// that plays from folders.
+fn folders_of(id: &QString) -> Option<(ProviderId, Vec<String>)> {
+    let context = context::get()?;
+    let provider = ProviderId::new(id.to_string()).ok()?;
+    let folders = context
+        .app
+        .sources()
+        .into_iter()
+        .find(|source| source.id == provider)?
+        .folders?;
+    Some((provider, folders))
 }
 
 fn string_list(strings: &[String]) -> QStringList {
@@ -287,7 +300,6 @@ impl qobject::Sources {
         #[allow(clippy::cast_precision_loss)]
         self.as_mut().set_count(shown.count as f64);
         self.as_mut().set_ratable(string_list(&shown.ratable));
-        self.as_mut().set_folders(string_list(&shown.folders));
         self.as_mut()
             .set_current_name(QString::from(shown.current_name));
         self.as_mut().set_current(QString::from(shown.current));
@@ -317,38 +329,37 @@ impl qobject::Sources {
         }
     }
 
-    /// Adds a local folder. See the bridge declaration.
-    pub fn add_folder(self: Pin<&mut Self>, path: &QString) {
-        let Some(context) = context::get() else {
+    /// Adds a folder to a source's. See the bridge declaration.
+    pub fn add_folder(self: Pin<&mut Self>, id: &QString, path: &QString) {
+        let Some((provider, mut folders)) = folders_of(id) else {
             return;
         };
         let path = path.to_string().trim().to_owned();
-        let mut folders = context.app.settings().sources.local_folders;
         if path.is_empty() || folders.contains(&path) {
             return;
         }
         folders.push(path);
-        crate::items::send(vec![Command::SetLocalFolders(folders)]);
+        crate::items::send(vec![Command::SetSourceFolders { provider, folders }]);
     }
 
-    /// Takes a local folder off the list. See the bridge declaration.
-    pub fn remove_folder(self: Pin<&mut Self>, path: &QString) {
-        let Some(context) = context::get() else {
+    /// Takes a folder off a source's list. See the bridge declaration.
+    pub fn remove_folder(self: Pin<&mut Self>, id: &QString, path: &QString) {
+        let Some((provider, mut folders)) = folders_of(id) else {
             return;
         };
         let path = path.to_string();
-        let mut folders = context.app.settings().sources.local_folders;
         let before = folders.len();
         folders.retain(|folder| folder != &path);
         if folders.len() != before {
-            crate::items::send(vec![Command::SetLocalFolders(folders)]);
+            crate::items::send(vec![Command::SetSourceFolders { provider, folders }]);
         }
     }
 
     /// Asks the desktop for a folder. See the bridge declaration.
-    pub fn choose_folder(mut self: Pin<&mut Self>, title: &QString) {
+    pub fn choose_folder(mut self: Pin<&mut Self>, id: &QString, title: &QString) {
+        let id = id.clone();
         let Some(context) = context::get() else {
-            self.chooser_unavailable();
+            self.chooser_unavailable(id);
             return;
         };
         if self.choosing {
@@ -364,13 +375,13 @@ impl qobject::Sources {
                 match chosen {
                     Ok(Some(folder)) => {
                         let path = folder.to_string_lossy().into_owned();
-                        sources.as_mut().add_folder(&QString::from(path));
+                        sources.as_mut().add_folder(&id, &QString::from(path));
                     }
                     // Closed without a choice.
                     Ok(None) => {}
                     Err(error) => {
                         tracing::info!(%error, "falling back to Qt's folder chooser");
-                        sources.as_mut().chooser_unavailable();
+                        sources.as_mut().chooser_unavailable(id);
                     }
                 }
             });
@@ -431,6 +442,7 @@ mod tests {
             current,
             sign_in: vec![SignInMethod::Server, SignInMethod::Link],
             account,
+            folders: (id == "two").then(|| vec!["/music".to_owned()]),
             note: String::new(),
         }
     }
@@ -457,6 +469,9 @@ mod tests {
         assert_eq!(rows[1]["on"], false);
         assert_eq!(rows[1]["state"], "expired");
         assert_eq!(rows[1]["account"], "");
+        // Only a source that plays from folders has a list of them.
+        assert!(rows[0]["folders"].is_null());
+        assert_eq!(rows[1]["folders"], json!(["/music"]));
     }
 
     #[test]

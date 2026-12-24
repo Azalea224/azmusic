@@ -349,6 +349,10 @@ impl Provider for LocalFiles {
         "Local files"
     }
 
+    fn plays_folders(&self) -> bool {
+        true
+    }
+
     fn capabilities(&self) -> Capabilities {
         Capabilities::none()
             .with(Capability::Home)

@@ -278,6 +278,14 @@ pub trait Provider: Send + Sync {
         Vec::new()
     }
 
+    /// Whether this provider plays from folders on this computer that
+    /// the user names. Which folders is kept in the settings and told to
+    /// the provider by whoever built it; this only says that there is
+    /// such a list to keep. `false`, unless the provider says otherwise.
+    fn plays_folders(&self) -> bool {
+        false
+    }
+
     /// The ways this provider can be signed in to, the one to offer
     /// first at the front. None, unless the provider says otherwise; a
     /// provider with [`Capability::Auth`] lists at least one.

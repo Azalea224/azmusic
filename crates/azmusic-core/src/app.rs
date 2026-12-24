@@ -299,10 +299,16 @@ pub enum Command {
     /// It has to be switched on. Listeners hear
     /// [`Event::SourceChanged`].
     SetCurrentSource(ProviderId),
-    /// Change the folders the local files provider plays from. The core
-    /// only keeps them; whoever built that provider hears
-    /// [`Event::SettingsChanged`] and tells it.
-    SetLocalFolders(Vec<String>),
+    /// Change the folders a source plays from, for one that plays from
+    /// folders ([`Provider::plays_folders`]). The core only keeps them;
+    /// whoever built that provider hears [`Event::SettingsChanged`] and
+    /// tells it.
+    SetSourceFolders {
+        /// The provider.
+        provider: ProviderId,
+        /// The folders, as the user chose them.
+        folders: Vec<String>,
+    },
     /// Say how a source stands, in a sentence the settings show under
     /// its name; empty takes it away. For whoever looks after a provider
     /// that works by itself, as the one that reads folders does.
@@ -931,7 +937,13 @@ impl App {
     pub fn sources(&self) -> Vec<Source> {
         let on = self.on();
         let current = self.source();
-        let notes = self.lock().source_notes.clone();
+        let (notes, folders) = {
+            let state = self.lock();
+            (
+                state.source_notes.clone(),
+                state.settings.sources.folders.clone(),
+            )
+        };
         self.listed
             .iter()
             .filter_map(|id| {
@@ -943,6 +955,9 @@ impl App {
                     current: current.as_ref() == Some(id),
                     sign_in: provider.sign_in_methods(),
                     account: self.account(id),
+                    folders: provider
+                        .plays_folders()
+                        .then(|| folders.get(id.as_str()).cloned().unwrap_or_default()),
                     note: notes.get(id).cloned().unwrap_or_default(),
                 })
             })
@@ -1411,14 +1426,21 @@ impl App {
                     self.emit_error("One music source has to stay switched on.".to_owned());
                     return Ok(());
                 }
-                // Kept in the order the sources are listed in.
-                let enabled: Vec<String> = self
+                // Kept in the order the sources are listed in. A name
+                // that is no provider here stays as it is: it is one of
+                // another kind of run (the demo's, or an ordinary one's)
+                // and not this run's to switch off.
+                let here: Vec<String> = self
                     .listed
                     .iter()
                     .filter(|id| now_on.contains(id))
                     .map(|id| id.as_str().to_owned())
                     .collect();
-                self.change_settings(|settings| settings.sources.enabled = enabled);
+                self.change_settings(|settings| {
+                    let enabled = &mut settings.sources.enabled;
+                    enabled.retain(|name| !self.listed.iter().any(|id| id.as_str() == name));
+                    enabled.extend(here);
+                });
                 if self.source() != before {
                     self.emit(Event::SourceChanged);
                 }
@@ -1443,8 +1465,16 @@ impl App {
                 }
                 Ok(())
             }
-            Command::SetLocalFolders(folders) => {
-                self.change_settings(|settings| settings.sources.local_folders = folders);
+            Command::SetSourceFolders { provider, folders } => {
+                if !self.provider(&provider)?.plays_folders() {
+                    return Ok(());
+                }
+                self.change_settings(|settings| {
+                    settings
+                        .sources
+                        .folders
+                        .insert(provider.as_str().to_owned(), folders);
+                });
                 Ok(())
             }
             Command::SetSourceNote { provider, note } => {

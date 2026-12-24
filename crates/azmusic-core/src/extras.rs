@@ -134,6 +134,9 @@ pub struct Source {
     pub sign_in: Vec<azmusic_provider::SignInMethod>,
     /// Who is signed in to it, as last heard.
     pub account: azmusic_provider::AuthState,
+    /// The folders it plays from, as the settings name them; `None` for
+    /// a source that does not play from folders.
+    pub folders: Option<Vec<String>>,
     /// A sentence about how it stands, from whoever looks after it: how
     /// far a look through folders has got, for one. Empty as a rule.
     pub note: String,

@@ -42,15 +42,19 @@ Item {
     FolderDialog {
         id: folderChooser
 
+        // The source the folder is for.
+        property string sourceId: ""
+
         title: qsTr("Choose a folder of music")
         // The folder comes as an address, with spaces and the like escaped.
-        onAccepted: Sources.addFolder(decodeURIComponent(folderChooser.selectedFolder.toString().replace(/^file:\/\//, "")))
+        onAccepted: Sources.addFolder(folderChooser.sourceId, decodeURIComponent(folderChooser.selectedFolder.toString().replace(/^file:\/\//, "")))
     }
 
     Connections {
         target: Sources
 
-        function onChooserUnavailable() {
+        function onChooserUnavailable(id) {
+            folderChooser.sourceId = id;
             folderChooser.open();
         }
     }
@@ -155,6 +159,10 @@ Item {
                     readonly property bool switchedOn: source.row.on === true
                     readonly property bool hasAccount: (source.row.signIn ?? []).length > 0
                     readonly property string account: source.row.state ?? "out"
+                    // The folders it plays from, for one that plays from
+                    // folders.
+                    readonly property bool playsFolders: Array.isArray(source.row.folders)
+                    readonly property var folders: source.playsFolders ? source.row.folders : []
                     // The one source that is on cannot be switched off.
                     readonly property bool onlyOne: source.switchedOn && Sources.count <= 1
 
@@ -218,18 +226,19 @@ Item {
                         }
                     }
 
-                    // The folders local music is played from.
+                    // The folders the music is played from, for a source
+                    // that plays from folders.
                     ColumnLayout {
                         Layout.fillWidth: true
-                        visible: source.switchedOn && source.modelData === "local"
+                        visible: source.switchedOn && source.playsFolders
                         spacing: Theme.spacing / 2
 
                         Hint {
-                            text: Sources.folders.length > 0 ? qsTr("Music is played from these folders and the folders inside them:") : qsTr("No folder has been added yet. Add the folders your music is in.")
+                            text: source.folders.length > 0 ? qsTr("Music is played from these folders and the folders inside them:") : qsTr("No folder has been added yet. Add the folders your music is in.")
                         }
 
                         Repeater {
-                            model: Sources.folders
+                            model: source.folders
 
                             RowLayout {
                                 id: folder
@@ -252,7 +261,7 @@ Item {
                                     text: qsTr("Remove")
                                     Accessible.name: qsTr("Remove the folder %1").arg(folder.modelData)
                                     Accessible.description: qsTr("Nothing on disk is deleted")
-                                    onClicked: Sources.removeFolder(folder.modelData)
+                                    onClicked: Sources.removeFolder(source.modelData, folder.modelData)
                                 }
                             }
                         }
@@ -260,7 +269,7 @@ Item {
                         PageButton {
                             text: qsTr("Add a folder...")
                             enabled: !Sources.choosing
-                            onClicked: Sources.chooseFolder(qsTr("Choose a folder of music"))
+                            onClicked: Sources.chooseFolder(source.modelData, qsTr("Choose a folder of music"))
                         }
                     }
                 }

@@ -13,7 +13,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use azmusic_audio::{AudioEngine, MpvEngine, MpvOptions, NullEngine};
-use azmusic_core::{App, Event, SettingsFile};
+use azmusic_core::{App, Command, Event, SettingsFile};
 use azmusic_integrations::autostart::{self, AutostartOptions};
 use azmusic_integrations::discord;
 use azmusic_integrations::mpris::{self, MprisOptions};
@@ -147,6 +147,18 @@ fn main() -> ExitCode {
     match &settings_file {
         Some(file) => app.restore(file.load()),
         None => tracing::warn!("no home directory is set, so settings will not be kept"),
+    }
+    if demo && !app.sources().first().is_some_and(|source| source.on) {
+        // The settings are those of an ordinary run, and may switch on
+        // only sources the demo does not have all of. Its made-up
+        // service is what it is for, so that one is on whatever they say.
+        let made_up = Command::SetSourceEnabled {
+            provider: provider_id.clone(),
+            on: true,
+        };
+        if let Err(error) = runtime.block_on(app.dispatch(made_up)) {
+            tracing::warn!(%error, "the demo's made-up service could not be switched on");
+        }
     }
     {
         let _inside_runtime = runtime.enter();
