@@ -206,7 +206,7 @@ moments.
 
 ## Your history
 
-**Settings → Playback → Add what I play to my YouTube Music history** is
+**Settings → Playback → Add what I play to my history** is
 on unless you switch it off. While it is on and you are signed in,
 azmusic tells YouTube Music about each song when it starts playing, the
 way the service's own player does. The song then shows in your history,

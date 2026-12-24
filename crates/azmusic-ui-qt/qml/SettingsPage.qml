@@ -725,7 +725,7 @@ Item {
 
                 Layout.fillWidth: true
                 leftPadding: 0
-                text: qsTr("Add what I play to my YouTube Music history")
+                text: qsTr("Add what I play to my history")
                 onToggled: Preferences.chooseReportPlays(checked)
 
                 Binding {
@@ -734,7 +734,9 @@ Item {
             }
 
             Hint {
-                text: Account.state === "in" ? qsTr("Tells YouTube Music about each song as it starts playing here, as its own player does, so the song shows in your history and counts towards what the service suggests. Switched off, YouTube Music is told nothing about what you play.") : qsTr("Once you are signed in, tells YouTube Music about each song as it starts playing here, as its own player does, so the song shows in your history and counts towards what the service suggests. Switched off, or signed out, YouTube Music is told nothing about what you play.")
+                // Said of whichever source a song comes from: the core
+                // tells only a source that takes this and is signed in to.
+                text: qsTr("Tells the source a song comes from about each song as it starts playing here, while you are signed in there, as its own player does: the song shows in your history and counts towards what is suggested to you. Switched off, or signed out, no source is told what you play.")
             }
 
             // Showing the song on Discord. The switches go to the core by

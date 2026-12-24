@@ -548,6 +548,28 @@ Only colours are followed. Widget styles (Kvantum, Breeze, Darkly) shape
 Qt Widgets, which azmusic does not use, and libadwaita is a GTK library;
 the Portal theme is how azmusic fits a GNOME desktop.
 
+## Other music sources
+
+Built on 24 December 2026, ahead of the order below, at the owner's
+request and built in rather than as plugins
+([decision record 11](docs/src/adr/0011-music-sources.md)). They are not
+part of what 1.0 is measured by.
+
+- ✅ **A switch for each source** in the settings, a list in the sidebar
+  to pick the one on show while more than one is on, and a sign-in window
+  that asks what the source needs. A source that is off is asked nothing.
+- 🟨 **Local files**: folders on this computer, read by their tags, with
+  covers and `.m3u` playlists. Seen playing in a headless window from a
+  made-up folder; not yet tried on a real collection.
+- 🟨 **Jellyfin**: a server's music, with favourites, playlists, lyrics,
+  instant mix and play reporting. Seen signing in, searching and playing
+  in a headless window against a stand-in server on the same machine. It
+  has **never met a real Jellyfin server**.
+- ⬜ **Tidal**: not built in. Tidal's developer terms allow no playback
+  in a client like this one and do not allow its catalogue beside another
+  service's without written approval; the decision record has the
+  wording. It waits for the owner.
+
 ## After 1.0
 
 Roughly in this order. Each will get its own milestone when it starts.
@@ -560,9 +582,11 @@ Roughly in this order. Each will get its own milestone when it starts.
    permission prompt of its own. An unsigned plugin that asks for no files
    does not need the setting, only the usual permission prompt
 2. Freeze the plugin API at 1.0
-3. More providers: Subsonic and Jellyfin first, as plugins; then local
-   files, built in, since plugins have no access to files; then Tidal, as a
-   plugin ([requested](https://github.com/Azalea224/azmusic/issues/1))
+3. More providers: Subsonic. Local files and Jellyfin are built (see
+   above); Tidal
+   ([requested](https://github.com/Azalea224/azmusic/issues/1)) is held
+   up by its terms. Whether a provider can be a plugin is a question for
+   the plugin API
 4. Music videos
 5. A built-in stream resolver alongside yt-dlp
 6. Scrobbling, equaliser

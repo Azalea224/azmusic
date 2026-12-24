@@ -199,7 +199,7 @@ they get.
   and remove one, rename it, delete it after the confirmation. The web
   app shows each change. A playlist that is not yours offers no rename
   or delete.
-- History: with *Add what I play to my YouTube Music history* on, a song
+- History: with *Add what I play to my history* on, a song
   played here appears in the web app's history; with it off, a second
   song does not.
 - *Fetch audio with my sign-in* on: a song plays, and one that needs

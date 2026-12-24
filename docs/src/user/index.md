@@ -24,6 +24,7 @@ application, and audio is played by its own player.
 | Dragging songs in the queue, keyboard shortcuts, a diagnostics page | Milestone 8 |
 | Discord Rich Presence | Milestone 9 (built; needs a build with a Discord application of its own) |
 | Start at login | Milestone 9 |
+| [Other music sources](sources.md): folders on this computer, a Jellyfin server | Built (2026-12-24) |
 
 ## Searching and browsing
 
@@ -271,6 +272,9 @@ and the compositor may only mark the window as wanting attention.
 
 *Settings*, at the bottom of the sidebar and in the tray icon's menu, has:
 
+- **Music sources**: a switch for YouTube Music, Local files and
+  Jellyfin, the folders local music is played from, and each source's
+  sign-in. See [music sources](sources.md).
 - **Theme.** *System* follows your desktop's Qt colours and *Portal* its
   light or dark setting, both while azmusic runs; then come the built-in
   themes and any [theme files](../themes/index.md) of your own. Each is
@@ -294,10 +298,10 @@ and the compositor may only mark the window as wanting attention.
   [signing in](signing-in.md#fetching-audio-with-your-sign-in) for when
   you need it and what it involves.
 - **Audio quality**: low, normal or high. See [below](#audio-quality).
-- **Add what I play to my YouTube Music history**, on unless you switch
-  it off: tells the service about each song as it starts, while you are
-  signed in. See [signing in](signing-in.md#your-history) for what is
-  sent.
+- **Add what I play to my history**, on unless you switch it off: tells
+  the source a song comes from about each song as it starts, while you
+  are signed in there. See [signing in](signing-in.md#your-history) for
+  what YouTube Music is sent; a Jellyfin server is told the same way.
 - **Discord**: show the song you are listening to on your Discord
   profile. Off unless you switch it on; see [Discord](#discord).
 - **Plugins**: a switch for each, with what it asks to be allowed. The
