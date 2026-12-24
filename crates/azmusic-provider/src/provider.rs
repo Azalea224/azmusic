@@ -291,6 +291,16 @@ pub trait Provider: Send + Sync {
         Err(ProviderError::Unsupported(Capability::Saving))
     }
 
+    /// What the user is to be told before this provider saves a track
+    /// for the first time, in a sentence or two: that saving asks the
+    /// service as their account whatever else they chose, say. Whoever
+    /// keeps the saved music shows it once and saves nothing from this
+    /// provider until the user has agreed. `None`, unless the provider
+    /// says otherwise, means there is nothing to agree to.
+    fn save_notice(&self) -> Option<String> {
+        None
+    }
+
     /// Who is signed in.
     async fn auth_state(&self) -> AuthState {
         AuthState::SignedOut

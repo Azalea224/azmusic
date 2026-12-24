@@ -857,7 +857,21 @@ impl Provider for YtMusicProvider {
         Ok(Playback::Stream(stream))
     }
 
+    fn save_notice(&self) -> Option<String> {
+        Some(
+            "Saving a song from YouTube Music asks YouTube as your account, even with \
+             \"Fetch audio with my sign-in\" switched off. It needs no paid plan. Saving \
+             very many songs in a short time can get an account blocked for a while."
+                .to_owned(),
+        )
+    }
+
     /// An episode of a podcast is a track, and is saved like one.
+    ///
+    /// A song is saved as the account, always: only somebody signed in
+    /// saves, and the sign-in goes to the resolver whatever
+    /// [`ResolveOptions::as_account`] says, which is the listener's choice
+    /// for streams. [`Self::save_notice`] is what tells them.
     async fn save(
         &self,
         track: &Track,
@@ -867,7 +881,19 @@ impl Provider for YtMusicProvider {
         if track.id.provider() != &self.id || !is_video_id(track.id.raw()) {
             return Err(ProviderError::NotFound(track.id.to_string()));
         }
-        let (cookies, options) = self.for_resolver(options).await;
+        self.signed_in()?;
+        let as_account = ResolveOptions {
+            as_account: true,
+            ..options.clone()
+        };
+        let (cookies, options) = self.for_resolver(&as_account).await;
+        if cookies.is_none() {
+            // Why is in the log. Asking as nobody is not what was agreed
+            // to, and is what gets an address refused.
+            return Err(ProviderError::Other(
+                "the sign-in could not be handed to yt-dlp, so the song was not saved".into(),
+            ));
+        }
         let audio = self.resolver.download(&track.id, target, &options).await?;
         // The sign-in has done its part.
         drop(cookies);
@@ -1432,14 +1458,13 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_song_is_saved_as_the_account_only_when_asked_for_and_only_for_the_call() {
+    async fn a_song_is_saved_as_the_account_whatever_streams_are_asked_as() {
         let scratch = browser::tests::Scratch::new("save-as-account");
         let cookie_dir = scratch.0.join("cookies");
         let resolver = Arc::new(Watching::default());
         let provider =
             YtMusicProvider::with_catalog(resolver.clone(), Arc::new(StubCatalog::default()))
                 .with_cookie_dir(&cookie_dir);
-        provider.sign_in(good_cookies()).await.unwrap();
         // The cover's address is not one to fetch from: the song is saved
         // all the same, without one.
         let (track, target) = to_save(&scratch.private(), "dQw4w9WgXcQ", "file:///etc/passwd");
@@ -1447,22 +1472,37 @@ mod tests {
             as_account: true,
             ..ResolveOptions::default()
         };
+        assert!(provider.save_notice().is_some());
+
+        // Nobody signed in: nothing is asked for and nothing written.
+        for options in [&ResolveOptions::default(), &as_account] {
+            assert!(matches!(
+                provider.save(&track, &target, options).await,
+                Err(ProviderError::AuthRequired)
+            ));
+        }
+        assert!(resolver.seen.lock().unwrap().is_empty());
+        assert_eq!(scratch.left_behind(), 0);
+
+        provider.sign_in(good_cookies()).await.unwrap();
         let last = || resolver.seen.lock().unwrap().last().cloned().unwrap();
 
+        // With the sign-in, though streams are not asked for with it.
         let saved = provider
             .save(&track, &target, &ResolveOptions::default())
             .await
             .unwrap();
-        assert_eq!(last(), None);
         assert_eq!(saved.audio, target.audio("webm").unwrap());
         assert_eq!(saved.cover, None);
         assert!(saved.audio.exists());
-
-        provider.save(&track, &target, &as_account).await.unwrap();
         let (path, mode, text) = last().expect("a cookies file");
         assert!(path.starts_with(&cookie_dir));
         assert_eq!(mode, 0o600);
         assert!(text.contains("\tSAPISID\tgood\n"));
+        assert_eq!(std::fs::read_dir(&cookie_dir).unwrap().count(), 0);
+
+        provider.save(&track, &target, &as_account).await.unwrap();
+        assert!(last().is_some());
         assert_eq!(std::fs::read_dir(&cookie_dir).unwrap().count(), 0);
 
         // Gone after a save that failed, too.
@@ -1496,7 +1536,9 @@ mod tests {
         let provider = YtMusicProvider::with_catalog(
             Arc::new(Watching::default()),
             Arc::new(StubCatalog::default()),
-        );
+        )
+        .with_cookie_dir(scratch.0.join("cookies"));
+        provider.sign_in(good_cookies()).await.unwrap();
         let options = ResolveOptions::default();
         let called = async {
             silent.accept().await.unwrap();
