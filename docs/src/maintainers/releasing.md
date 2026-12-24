@@ -117,8 +117,9 @@ been tried: run it in a scratch clone first
 
 ## Manual checks before publishing
 
-Done by hand on the AppImage of the release candidate, on a home
-connection and signed in where a line says so. A row of the
+Done by hand on the release candidate, as its AppImage or as a package
+built from it and installed (either counts since 24 December 2026), on a
+home connection and signed in where a line says so. A row of the
 [parity checklist](../contributing/parity.md) is ticked when its line
 here passed, so write the day and the desktop beside what you tick.
 What fails goes into an issue and holds the release, or is written into
