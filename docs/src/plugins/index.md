@@ -61,7 +61,10 @@ The places a plugin can show widgets:
 | `settings` | The plugin's own part of the settings page |
 
 The widgets are a line of text, a button, a toggle, a slider, and a list of
-lines with one picked out.
+lines with one picked out. A list may say when in the track each line
+begins (`ui::timed_lines` in the SDK); a press on a line then takes the
+player there, which azmusic does for the listener and the plugin needs no
+permission for.
 
 ## Installing a plugin
 

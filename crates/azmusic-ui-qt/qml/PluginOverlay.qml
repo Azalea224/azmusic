@@ -61,6 +61,9 @@ Rectangle {
     // The lines' words, replaced only when the words change.
     property var words: []
     readonly property int highlighted: overlay.lines ? (overlay.lines.highlighted ?? -1) : -1
+    // Where in the track each line begins, in milliseconds: one for each
+    // line, or none at all where the lines come without times.
+    readonly property var starts: overlay.lines ? (overlay.lines.starts ?? []) : []
 
     onLinesChanged: {
         const next = overlay.lines ? (overlay.lines.items ?? []) : [];
@@ -106,10 +109,25 @@ Rectangle {
                 required property string modelData
 
                 readonly property bool current: line.index === overlay.highlighted
+                // When the line begins, or -1 where nothing says.
+                readonly property real start: line.index < overlay.starts.length ? overlay.starts[line.index] : -1
 
                 width: list.width
                 text: line.modelData
-                color: line.current || overlay.highlighted < 0 ? Theme.text : Theme.textMuted
+                color: line.current || overlay.highlighted < 0 || reach.hovered ? Theme.text : Theme.textMuted
+
+                // A press on a line with a time takes the player there.
+                TapHandler {
+                    enabled: line.start >= 0
+                    onTapped: Player.seek(line.start / 1000)
+                }
+
+                HoverHandler {
+                    id: reach
+
+                    enabled: line.start >= 0
+                    cursorShape: Qt.PointingHandCursor
+                }
                 font.pixelSize: Theme.baseSize * (line.current ? 1.7 : 1.4)
                 font.weight: line.current ? Font.DemiBold : Font.Normal
                 horizontalAlignment: Text.AlignHCenter

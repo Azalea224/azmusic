@@ -218,8 +218,11 @@ impl LyricsOverlay {
         }
         let widgets = match answer {
             Answer::Found(Lyrics::Synced(lines), source) => {
-                let items = lines.iter().map(|line| shown(&line.text)).collect();
-                vec![ui::lines(items, line), ui::text(source)]
+                let items = lines
+                    .iter()
+                    .map(|line| (line.at_ms, shown(&line.text)))
+                    .collect();
+                vec![ui::timed_lines(items, line), ui::text(source)]
             }
             // Nothing says when these are sung, so nothing is picked out
             // and the listener scrolls.

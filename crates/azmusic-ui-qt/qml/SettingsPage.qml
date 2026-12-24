@@ -377,7 +377,7 @@ Item {
             }
 
             Hint {
-                text: qsTr("While lyrics are on, the line being sung floats over the foot of the page you are on. All of them are on the Lyrics page, in the sidebar.")
+                text: qsTr("While lyrics are on, the line being sung floats over the foot of the page you are on, and shows in the mini player. All of them are on the Lyrics page, in the sidebar.")
             }
 
             Flow {

@@ -358,7 +358,8 @@ async fn a_plugin_starts_renders_hears_an_action_and_stops() {
             },
             PluginWidget::Lines {
                 items: vec!["one".into(), "two".into()],
-                highlighted: Some(1)
+                highlighted: Some(1),
+                starts_ms: vec![0, 1500],
             },
         ]
     );

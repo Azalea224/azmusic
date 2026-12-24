@@ -66,6 +66,13 @@ From the first tagged release this file is generated from commit messages by
   through them, pick one or put the list away.
 - Moods and genres: a button on Explore opens the service's moods and
   genres as a grid, and each opens its playlists.
+- A press on a line of timed lyrics, on the Lyrics page, takes the song
+  to that line. Plugins say when each line begins with `ui::timed_lines`;
+  the `lines` widget of the plugin interface has a `starts-ms` list for
+  it, so a plugin built before this has to be built again.
+- The mini player shows the line being sung beside the title while
+  lyrics are on, and that line between its neighbours when lyrics are
+  set to scroll and the window is large enough.
 - Lyrics Overlay asks NetEase Cloud Music first, then LRCLIB, then the
   music service's own lyrics, and says under the lyrics where they came
   from. The service's lyrics have no times and are shown as plain text.

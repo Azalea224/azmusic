@@ -14,6 +14,7 @@ fn main() {
         "qml/DiagnosticsPage.qml",
         "qml/ItemRow.qml",
         "qml/Main.qml",
+        "qml/MiniLyrics.qml",
         "qml/MiniPlayer.qml",
         "qml/PageButton.qml",
         "qml/PlayerBar.qml",

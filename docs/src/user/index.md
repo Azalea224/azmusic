@@ -138,7 +138,9 @@ or click the number and type one.
 
 The button beside the volume, or **Ctrl+M**, swaps the window for a mini
 player: a small window with the cover, the title, previous, play and next,
-which asks your desktop to keep it above other windows. Its own button,
+which asks your desktop to keep it above other windows. While lyrics are
+on, the line being sung is shown beside the title; make the window larger
+and the words grow with it. Its own button,
 Ctrl+M again, or closing it brings the full window back. On Wayland it is
 the compositor that decides whether a window may stay on top; if yours
 does not, add a rule for the window in its configuration.
@@ -207,10 +209,14 @@ on in *Settings → Plugins*, where they are listed first:
   floats over the foot of whatever page you are on, like captions, and
   the sidebar has a **Lyrics** page with all of them, the line being
   sung picked out and kept in the middle. A press on the floating line
-  opens that page too, and Escape or any other page leaves it.
+  opens that page too, and Escape or any other page leaves it. On that
+  page, a press on any line of lyrics that come with times takes the
+  song to that line.
   *Settings → Floating lyrics* chooses between one line, a scrolling
   display that shows the line between the one before and the one after,
-  and nothing floating at all.
+  and nothing floating at all. The mini player follows the same choice:
+  it shows the line beside the title, and the scrolling display once its
+  window has been made tall and wide enough for three rows.
 
   It looks in three places and stops at the first that has the song:
   [NetEase Cloud Music](https://music.163.com) and
@@ -272,8 +278,8 @@ and the compositor may only mark the window as wanting attention.
 - **Accent colour**: the theme's own, one you pick, or your desktop's
   where it has one.
 - **Text size**: small, medium or large.
-- **Floating lyrics**: how lyrics are shown over the page you are on
-  while they are switched on. *One line* is the line being sung, *Scrolling* is
+- **Floating lyrics**: how lyrics are shown over the page you are on,
+  and in the mini player, while they are switched on. *One line* is the line being sung, *Scrolling* is
   that line between its neighbours, and *Off* leaves lyrics to their own
   page in the sidebar.
 - **Keep playing in the tray when the window is closed**, and **Start

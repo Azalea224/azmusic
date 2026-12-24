@@ -785,6 +785,13 @@ fn widget(widget: ui::Widget) -> Option<PluginWidget> {
             }
         }
         ui::Widget::Lines(lines) => {
+            // Times that do not go with the lines one for one would send
+            // a press somewhere else in the song: better none.
+            let starts_ms = if lines.starts_ms.len() == lines.items.len() {
+                lines.starts_ms.into_iter().take(MAX_LINES).collect()
+            } else {
+                Vec::new()
+            };
             let items: Vec<String> = lines
                 .items
                 .into_iter()
@@ -794,7 +801,11 @@ fn widget(widget: ui::Widget) -> Option<PluginWidget> {
             let highlighted = lines
                 .highlighted
                 .filter(|line| (*line as usize) < items.len());
-            PluginWidget::Lines { items, highlighted }
+            PluginWidget::Lines {
+                items,
+                highlighted,
+                starts_ms,
+            }
         }
     })
 }
@@ -868,10 +879,23 @@ mod tests {
         let lines = widget(ui::Widget::Lines(ui::Lines {
             items: vec!["line".into(); MAX_LINES + 5],
             highlighted: Some(u32::MAX),
+            starts_ms: (0..).take(MAX_LINES + 5).collect(),
         }));
         assert!(matches!(
             lines,
-            Some(PluginWidget::Lines { items, highlighted: None }) if items.len() == MAX_LINES
+            Some(PluginWidget::Lines { items, highlighted: None, starts_ms })
+                if items.len() == MAX_LINES && starts_ms.len() == MAX_LINES
+        ));
+        // Times that are not one for each line are not times for them.
+        let uneven = widget(ui::Widget::Lines(ui::Lines {
+            items: vec!["one".into(), "two".into()],
+            highlighted: None,
+            starts_ms: vec![1000],
+        }));
+        assert!(matches!(
+            uneven,
+            Some(PluginWidget::Lines { items, starts_ms, .. })
+                if items.len() == 2 && starts_ms.is_empty()
         ));
 
         let slider = |min, max, value| {

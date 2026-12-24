@@ -295,9 +295,14 @@ fn widget_json(widget: &PluginWidget) -> Value {
             "kind": "slider", "id": id, "label": label,
             "min": min, "max": max, "value": value,
         }),
-        PluginWidget::Lines { items, highlighted } => json!({
+        PluginWidget::Lines {
+            items,
+            highlighted,
+            starts_ms,
+        } => json!({
             "kind": "lines", "items": items,
             "highlighted": highlighted.map_or(-1, i64::from),
+            "starts": starts_ms,
         }),
     }
 }
@@ -767,14 +772,19 @@ mod tests {
         let lines = PluginWidget::Lines {
             items: vec!["one".into(), "two".into()],
             highlighted: Some(1),
+            starts_ms: vec![0, 1500],
         };
         assert_eq!(
             widget_json(&lines),
-            json!({ "kind": "lines", "items": ["one", "two"], "highlighted": 1 })
+            json!({
+                "kind": "lines", "items": ["one", "two"], "highlighted": 1,
+                "starts": [0, 1500],
+            })
         );
         let plain = PluginWidget::Lines {
             items: Vec::new(),
             highlighted: None,
+            starts_ms: Vec::new(),
         };
         assert_eq!(widget_json(&plain)["highlighted"], json!(-1));
         let button = PluginWidget::Button {

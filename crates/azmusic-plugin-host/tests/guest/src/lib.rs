@@ -73,6 +73,7 @@ impl exports::azmusic::plugin::events::Guest for Guest {
                 Widget::Lines(Lines {
                     items: vec!["one".into(), "two".into()],
                     highlighted: Some(1),
+                    starts_ms: vec![0, 1500],
                 }),
             ],
         );

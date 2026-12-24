@@ -175,14 +175,19 @@ interface ui {
         button(button),
         toggle(toggle),
         slider(slider),
-        /// A vertical list of lines, with one optionally highlighted.
+        /// A vertical list of lines, with one optionally highlighted. Where
+        /// each line has a time, a press on a line takes the player
+        /// there.
         lines(lines),
     }
 
     record button { id: string, label: string, icon: option<string> }
     record toggle { id: string, label: string, on: bool }
     record slider { id: string, label: string, min: f32, max: f32, value: f32 }
-    record lines { items: list<string>, highlighted: option<u32> }
+    /// `starts-ms` says where in the track each line begins, one entry
+    /// for each of `items`, or is empty when the lines have no times.
+    /// With any other length it is taken as empty.
+    record lines { items: list<string>, highlighted: option<u32>, starts-ms: list<u64> }
 
     /// Replaces everything the plugin shows in `slot`. An empty list removes
     /// it.

@@ -331,7 +331,14 @@ choice was made. The shape to keep in mind:
   out, which then fades after six seconds. It takes no keyboard and is
   disabled while it shows nothing, so a press goes to the page under it.
   How it shows is `appearance.floating_lyrics` (`off`, `line`,
-  `scroll`), read as `Theme.floatingLyrics`. Lyrics Overlay puts "These
+  `scroll`), read as `Theme.floatingLyrics`. The mini player shows the
+  same lines beside the title (`MiniLyrics.qml`, handed them by
+  `Main.qml`), rolling only where three rows fit. A `lines` widget may
+  carry `starts-ms`, one for each line or none (the host drops any other
+  count); on the page a press on such a line seeks through `Player`, so
+  the plugin needs no `player_control` for it. That field changed the
+  WIT record in place: a `target/plugins` from before 2026-12-24 does
+  not load until `just plugins` is run again. Lyrics Overlay puts "These
   lyrics are not timed" before the source for that reason: keep a
   plugin's most useful words first.
 - **A plugin's call is limited twice**: by a ration of work (fuel), which

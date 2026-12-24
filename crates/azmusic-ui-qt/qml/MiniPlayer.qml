@@ -3,7 +3,8 @@
 
 // The mini player: a small window that asks to stay above the others,
 // with what is playing, the three buttons that matter and how far the
-// track has got. The main window is hidden while this one is open.
+// track has got, and beside the title the line being sung while lyrics
+// are on. The main window is hidden while this one is open.
 //
 // Staying on top is asked of the desktop. X11 window managers do it;
 // under Wayland it is the compositor's to decide, and most do not.
@@ -18,6 +19,14 @@ ApplicationWindow {
     // Set once the application has been asked to quit: that close is a
     // close, not a wish for the main window.
     property bool quitting: false
+
+    // The lyrics a plugin shows, as the main window has them: the lines,
+    // which is being sung, and what the plugin says in words when none
+    // is. `lyricsOn` is whether any of it is to be shown here.
+    property var words: []
+    property int highlighted: -1
+    property string note: ""
+    property bool lyricsOn: false
 
     // Sent when the user wants the main window back: from the button, the
     // shortcut, or by closing this window.
@@ -80,26 +89,65 @@ ApplicationWindow {
             Layout.bottomMargin: Theme.spacing / 2
             spacing: Theme.spacing / 4
 
-            Label {
-                textFormat: Text.PlainText
-                Layout.fillWidth: true
-                text: Player.hasTrack ? Player.title : qsTr("Nothing playing")
-                color: Player.hasTrack ? Theme.text : Theme.textMuted
-                elide: Text.ElideRight
-                font.weight: Font.DemiBold
-            }
+            // What is playing, and beside it the lyrics where the window
+            // is wide enough for both.
+            RowLayout {
+                id: above
 
-            Label {
-                textFormat: Text.PlainText
-                Layout.fillWidth: true
-                text: !Player.hasTrack ? "" : Player.status === "loading" ? qsTr("Loading...") : Player.artists
-                color: Theme.textMuted
-                elide: Text.ElideRight
-                font.pixelSize: Theme.baseSize * 0.9
-            }
+                // Whether the lyrics have their place: they are on, and
+                // the title keeps a readable width beside them.
+                readonly property bool shared: mini.lyricsOn && Player.hasTrack && above.width >= Theme.baseSize * 16
 
-            Item {
+                Layout.fillWidth: true
                 Layout.fillHeight: true
+                spacing: Theme.spacing * 1.5
+
+                ColumnLayout {
+                    id: names
+
+                    Layout.fillWidth: !above.shared
+                    Layout.fillHeight: true
+                    // Beside lyrics the names take what they need, and
+                    // no more than a little under half.
+                    Layout.preferredWidth: above.shared ? Math.min(Math.max(title.implicitWidth, artists.implicitWidth), above.width * 0.45) : -1
+                    spacing: Theme.spacing / 4
+
+                    Label {
+                        id: title
+
+                        textFormat: Text.PlainText
+                        Layout.fillWidth: true
+                        text: Player.hasTrack ? Player.title : qsTr("Nothing playing")
+                        color: Player.hasTrack ? Theme.text : Theme.textMuted
+                        elide: Text.ElideRight
+                        font.weight: Font.DemiBold
+                    }
+
+                    Label {
+                        id: artists
+
+                        textFormat: Text.PlainText
+                        Layout.fillWidth: true
+                        text: !Player.hasTrack ? "" : Player.status === "loading" ? qsTr("Loading...") : Player.artists
+                        color: Theme.textMuted
+                        elide: Text.ElideRight
+                        font.pixelSize: Theme.baseSize * 0.9
+                    }
+
+                    Item {
+                        Layout.fillHeight: true
+                    }
+                }
+
+                MiniLyrics {
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    visible: above.shared
+                    words: mini.words
+                    highlighted: mini.highlighted
+                    note: mini.note
+                    scrolling: Theme.floatingLyrics === "scroll"
+                }
             }
 
             RowLayout {

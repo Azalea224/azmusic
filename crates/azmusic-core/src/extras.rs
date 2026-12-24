@@ -79,6 +79,10 @@ pub enum PluginWidget {
         items: Vec<String>,
         /// Which line stands out, counted from 0.
         highlighted: Option<u32>,
+        /// Where in the track each line begins, in milliseconds: one for
+        /// each line, or none at all when the lines have no times. With
+        /// them, a press on a line can take the player there.
+        starts_ms: Vec<u64>,
     },
 }
 

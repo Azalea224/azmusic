@@ -334,6 +334,11 @@ ApplicationWindow {
         id: mini
 
         quitting: window.quitting
+        // The lyrics, where the setting lets them float at all.
+        words: pluginOverlay.words
+        highlighted: pluginOverlay.highlighted
+        note: pluginOverlay.note
+        lyricsOn: pluginOverlay.showing && Theme.floatingLyrics !== "off"
         onRestoreRequested: window.leaveMini()
         onQuitRequested: window.quit()
     }

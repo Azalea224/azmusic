@@ -100,6 +100,20 @@ pub fn lines(items: Vec<String>, highlighted: Option<usize>) -> Widget {
     Widget::Lines(Lines {
         items,
         highlighted: highlighted.and_then(|index| u32::try_from(index).ok()),
+        starts_ms: Vec::new(),
+    })
+}
+
+/// The same, where it is known when each line begins: each is given as
+/// its time in the track, in milliseconds, and its words. A press on a
+/// line then takes the player to it, which needs no permission of the
+/// plugin, since it is the listener who asks.
+pub fn timed_lines(items: Vec<(u64, String)>, highlighted: Option<usize>) -> Widget {
+    let (starts_ms, items) = items.into_iter().unzip();
+    Widget::Lines(Lines {
+        items,
+        highlighted: highlighted.and_then(|index| u32::try_from(index).ok()),
+        starts_ms,
     })
 }
 
@@ -122,5 +136,12 @@ mod tests {
             panic!("not lines");
         };
         assert_eq!(lines.highlighted, Some(1));
+        assert!(lines.starts_ms.is_empty());
+        let timed = timed_lines(vec![(0, "a".to_owned()), (1500, "b".to_owned())], Some(0));
+        let Widget::Lines(timed) = timed else {
+            panic!("not lines");
+        };
+        assert_eq!(timed.items, ["a", "b"]);
+        assert_eq!(timed.starts_ms, [0, 1500]);
     }
 }
