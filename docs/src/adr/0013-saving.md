@@ -46,8 +46,11 @@ each download before it could list a song at all.
   | Local files | Nothing to do: they are files already | |
 
 - **One song at a time, with a pause between two, and three failures in
-  a row end the batch.** Every save from YouTube is a request to
-  YouTube; this is the same care the core takes over streams.
+  a row from one source end the batch for that source's songs.** Every
+  save from YouTube is a request to YouTube; this is the same care the
+  core takes over streams. A failure the source was not asked about (it
+  is switched off, it cannot save) does not count, and another source's
+  songs go on.
 - **Saving from YouTube Music always goes as the signed-in account**,
   whatever "Fetch audio with my sign-in" says, and only somebody signed
   in can save. The user is told so once, before the first save, and
@@ -105,7 +108,10 @@ detail. Taking Tidal saving out again is one module
   knows of the song in its own index. Files from the other sources carry
   their tags.
 - yt-dlp and streamrip change without notice, and so do the services.
-  **None of it has met the real thing**: no song was fetched from
+  **None of it has met the real service**: no song was fetched from
   YouTube while this was built, so as not to draw on the owner's
   address; there is no Tidal account and streamrip was not installed;
-  Jellyfin and Subsonic met stand-in servers only.
+  Jellyfin and Subsonic met stand-in servers only. The command line
+  yt-dlp is given did meet yt-dlp itself (2026.12.12, on 2026-12-25),
+  saving a made-up song from a local file with no network, also under
+  a configuration of the kind that would spoil a save.

@@ -315,10 +315,15 @@ choice was made. The shape to keep in mind:
   folder removed whatever happens, and no secret in an error.
 - **Saves go one at a time, slowly, and give up early**
   (`app/saving.rs`): one song at a time, `SAVE_GAP` between two,
-  `SAVE_LIMIT` for one, and after `FAILURES_IN_A_ROW` failures the rest
-  of what waits is marked not tried and nothing more is asked. Only the
-  first failure of a run goes through `emit_error`; the rest are read
-  from `App::saves`. What waits is not kept across a restart. Do not
+  `SAVE_LIMIT` for one, and after `FAILURES_IN_A_ROW` failures in a row
+  from one source the rest of that source's songs is marked not tried
+  and it is asked nothing more. Only a save the source was asked for
+  counts. Only the first failure of a batch goes through `emit_error`;
+  the rest are read from `App::saves`. `SaveTracks` on a page of mixed
+  sources passes over the songs whose source cannot save, unless none
+  can. `queue_saves` asks which sources can save before it takes the
+  state lock: `on()` and `can_save` take it too, and the lock is not
+  one that can be taken twice. What waits is not kept across a restart. Do not
   add a retry, a second save at a time, or anything that saves without
   the user asking for those tracks: every save is a request to a
   service, and a burst of them is what gets an address refused.
@@ -329,9 +334,15 @@ choice was made. The shape to keep in mind:
   user has answered once (`Command::AnswerSaveNotice`, kept as
   `settings.offline.agreed`), and a no drops them. A provider whose
   saving carries a risk the user should hear of says it the same way.
-  The save runs yt-dlp in the scratch folder with every option that
-  could write or run something else switched off (`saving.rs` in the
-  provider); keep that list when changing the command.
+  The save runs yt-dlp in the scratch folder with what a configuration
+  of the user's could spoil overruled (`OVERRULED` in `ytdlp.rs`), and
+  takes a file only when yt-dlp says it is the song asked for
+  (`saving::SAID`); keep both when changing the command. The command
+  line can be tried against the real yt-dlp with no network:
+  `--enable-file-urls --load-info-json` and a made-up info file whose
+  `url` is a `file://` address, in place of the song's address, with
+  `HOME` and `XDG_CONFIG_HOME` at scratch. That was done on 2026-12-25
+  with yt-dlp 2026.12.12; a save from YouTube itself was not.
 - **Tidal is saved by streamrip, which the user installs and signs in
   to** (`streamrip.rs`). It is an optional dependency like yt-dlp:
   never downloaded or bundled, and `Capability::Saving` is there only

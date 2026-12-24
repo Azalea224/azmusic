@@ -17,9 +17,10 @@ azmusic opens the file and asks the service nothing.
 
 Songs are saved one at a time, with a short pause between two. A line in
 the sidebar says how far it has got, and **Cancel** stops it. If three
-songs in a row cannot be saved, the rest are not tried: something is
-wrong that trying again would not mend, and a service that is refusing
-this computer should not be asked over and over.
+songs of one source in a row cannot be saved, the rest of that source's
+songs are not tried: something is wrong that trying again would not
+mend, and a service that is refusing this computer should not be asked
+over and over. Songs of the other sources go on being saved.
 
 **Remove saved copy** in the song's menu deletes the file. The song stays
 wherever it was listed.
