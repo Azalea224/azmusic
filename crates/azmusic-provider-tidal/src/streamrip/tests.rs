@@ -395,6 +395,9 @@ async fn only_a_track_of_tidals_is_saved() {
     let secrets: Arc<dyn SecretStore> = Arc::new(MemorySecrets::new());
     // Neither an application nor anything to play with is needed.
     let mut provider = TidalProvider::new(None, secrets);
+    // Saving is offered only where the program is.
+    provider.saves = Streamrip::only("/nowhere".as_ref(), "/nowhere".as_ref(), AMPLE);
+    assert!(!provider.capabilities().has(Capability::Saving));
     provider.saves = place.streamrip(AMPLE);
     assert!(provider.capabilities().has(Capability::Saving));
     assert!(!provider.capabilities().has(Capability::OwnPlayer));

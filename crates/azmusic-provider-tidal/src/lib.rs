@@ -64,8 +64,9 @@
 //! installs, with a Tidal sign-in of its own ([`Provider::save`],
 //! `streamrip.rs`). It is told a track's number, a folder and a quality,
 //! and nothing about the account or the application. It does not need
-//! TIDAL Hi-Fi, and is no requirement: that it is missing is said when a
-//! song is to be saved, not to someone who only listens.
+//! TIDAL Hi-Fi, and is no requirement: saving is offered only while
+//! streamrip is installed ([`Capability::Saving`] comes and goes with
+//! it), and someone who only listens is told nothing about it.
 //!
 //! # What has never met the real thing
 //!
@@ -874,10 +875,11 @@ impl Provider for TidalProvider {
             Capability::Rating,
             Capability::PlaylistEditing,
             Capability::Radio,
-            Capability::Saving,
         ]
         .into_iter()
         .chain(matches!(self.plays, Plays::InHifi(_)).then_some(Capability::OwnPlayer))
+        // Offered only where the program that saves is there.
+        .chain(self.saves.installed().then_some(Capability::Saving))
         .collect()
     }
 

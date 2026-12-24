@@ -121,9 +121,34 @@ pub(crate) struct Streamrip {
     config: Option<PathBuf>,
     /// How long one song may take.
     time: Duration,
+    /// Whether the program was there when last looked for, and when that
+    /// was. Shared by every copy.
+    seen: std::sync::Arc<std::sync::Mutex<Option<(Instant, bool)>>>,
 }
 
+/// How long an answer to "is it installed" is good for. Whether saving is
+/// offered is asked for every menu that opens; the folders of `PATH` are
+/// not walked for each.
+const SEEN_FOR: Duration = Duration::from_secs(5);
+
 impl Streamrip {
+    /// Whether the program is there to run, so that saving is offered
+    /// only where it can work. Nothing is started to find out.
+    pub(crate) fn installed(&self) -> bool {
+        let mut seen = self
+            .seen
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some((when, there)) = *seen
+            && when.elapsed() < SEEN_FOR
+        {
+            return there;
+        }
+        let there = find_program(Path::new(PROGRAM), self.path.as_deref()).is_some();
+        *seen = Some((Instant::now(), there));
+        there
+    }
+
     /// Where this desktop has it. The one place that reads the real
     /// environment: a test must not start the developer's.
     pub(crate) fn of_this_desktop() -> Self {
@@ -146,6 +171,7 @@ impl Streamrip {
             path,
             config,
             time: TIME,
+            seen: std::sync::Arc::default(),
         }
     }
 
@@ -156,6 +182,7 @@ impl Streamrip {
             path: Some(path.into()),
             config: Some(config.to_owned()),
             time,
+            seen: std::sync::Arc::default(),
         }
     }
 
