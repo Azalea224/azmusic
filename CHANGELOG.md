@@ -115,6 +115,19 @@ From the first tagged release this file is generated from commit messages by
 
 ### Fixed
 
+- F5 on the comments page fetches the comments afresh, as the guide said
+  it did.
+- After a mouse click on a plugin's switch or button, Space is play and
+  pause again instead of pressing that control once more.
+- A failure from before the window opens (the login entry could not be
+  written, say) is shown when it does, instead of being told to nobody.
+- Switching *Launch at login* on over an autostart entry azmusic did not
+  write says that the entry is left as it is.
+- A song skipped in the instant it starts is no longer reported to the
+  history as the song after it.
+- A song is no longer taken to have no lyrics because one reply about
+  it could not be read.
+- A yt-dlp that hangs is ended together with whatever it started.
 - An arrow key on the seek bar or the volume slider moved it from zero
   instead of from where it was.
 - The arrow keys in a song's menu stopped on entries hidden while signed

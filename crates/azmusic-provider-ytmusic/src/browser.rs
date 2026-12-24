@@ -348,6 +348,8 @@ async fn run(yt_dlp: &Path, args: &[String], tmp: &Path, wait: Duration) -> Ran 
         // it puts on standard error, say what went wrong.
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
+        // A group of its own, so that what it starts can be ended with it.
+        .process_group(0)
         // Ended with whoever waits for this, not left behind.
         .kill_on_drop(true)
         .spawn();
@@ -356,6 +358,7 @@ async fn run(yt_dlp: &Path, args: &[String], tmp: &Path, wait: Duration) -> Ran 
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ran::Missing,
         Err(error) => return Ran::NotStarted(format!("could not be started ({error})")),
     };
+    let group = child.id();
     let stderr = child.stderr.take();
     let finished = async {
         let mut said = Vec::new();
@@ -370,6 +373,8 @@ async fn run(yt_dlp: &Path, args: &[String], tmp: &Path, wait: Duration) -> Ran 
     match tokio::time::timeout(wait, finished).await {
         Ok(said) => Ran::Finished(said),
         Err(_) => {
+            // Whatever it started first, then itself, and waited for.
+            crate::requirements::end_group(group);
             let _ = child.kill().await;
             Ran::TimedOut
         }

@@ -30,7 +30,16 @@ const SERVICE: &str = "YouTube Music";
 ///
 /// The tab is found by where it leads, not by its place or its title,
 /// which is in the listener's language.
-pub(crate) fn page_of(watch_reply: &str) -> Option<String> {
+#[cfg(test)]
+fn page_of(watch_reply: &str) -> Option<String> {
+    known_page_of(watch_reply).flatten()
+}
+
+/// As [`page_of`], and whether that is known at all: `None` when the
+/// reply's tabs could not be found, which says nothing about the song.
+/// A reply laid out some other way must not be remembered as "this song
+/// has no lyrics".
+pub(crate) fn known_page_of(watch_reply: &str) -> Option<Option<String>> {
     let reply: Value = serde_json::from_str(watch_reply).ok()?;
     let tabs = reply
         .pointer(
@@ -38,14 +47,17 @@ pub(crate) fn page_of(watch_reply: &str) -> Option<String> {
              /watchNextTabbedResultsRenderer/tabs",
         )?
         .as_array()?;
-    tabs.iter().find_map(|tab| {
+    if !tabs.iter().any(|tab| tab.get("tabRenderer").is_some()) {
+        return None;
+    }
+    Some(tabs.iter().find_map(|tab| {
         let tab = tab.get("tabRenderer")?;
         if tab.get("unselectable").and_then(Value::as_bool) == Some(true) {
             return None;
         }
         let page = tab.pointer("/endpoint/browseEndpoint/browseId")?.as_str()?;
         is_page(page).then(|| page.to_owned())
-    })
+    }))
 }
 
 /// Whether `id` could be the id of a lyrics page: the known start, and
@@ -196,6 +208,13 @@ mod tests {
         assert_eq!(page_of(&watch_with(json!({ "title": "Lyrics" }))), None);
         assert_eq!(page_of("{}"), None);
         assert_eq!(page_of("not json"), None);
+        // Tabs with no lyrics among them say the song has none; no tabs
+        // at all say nothing about the song.
+        assert_eq!(known_page_of(&greyed), Some(None));
+        assert_eq!(known_page_of("{}"), None);
+        assert_eq!(known_page_of("not json"), None);
+        let other = json!({ "contents": { "someOtherRenderer": {} } }).to_string();
+        assert_eq!(known_page_of(&other), None);
     }
 
     #[test]

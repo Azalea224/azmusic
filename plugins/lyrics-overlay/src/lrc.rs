@@ -48,7 +48,8 @@ pub(crate) fn parse(text: &str) -> Vec<Line> {
         }
     }
     for line in &mut lines {
-        line.at_ms = line.at_ms.saturating_add_signed(-offset_ms);
+        // `saturating_neg`: the most negative offset has no opposite.
+        line.at_ms = line.at_ms.saturating_add_signed(offset_ms.saturating_neg());
     }
     lines.sort_by_key(|line| line.at_ms);
     lines

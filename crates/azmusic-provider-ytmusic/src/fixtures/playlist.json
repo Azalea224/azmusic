@@ -18,7 +18,7 @@
                "selected": true,
                "navigationEndpoint": {
                 "executeEntityCommand": {
-                 "commandEntityKey": "ElNtdXNpY19zb3J0X29wdGlvbl9jb21tYW5kX2VudGl0eV9rZXlfVkxQTFV3c2ZhZ2FDa2lfdDhBbnFqbXA3X1hON2J5YndXeUs1X1RPUF9WT1RFRCDxAigB"
+                 "commandEntityKey": "MadeUpCommandEntityKey01"
                 }
                }
               },
@@ -27,7 +27,7 @@
                "selected": false,
                "navigationEndpoint": {
                 "executeEntityCommand": {
-                 "commandEntityKey": "ElFtdXNpY19zb3J0X29wdGlvbl9jb21tYW5kX2VudGl0eV9rZXlfVkxQTFV3c2ZhZ2FDa2lfdDhBbnFqbXA3X1hON2J5YndXeUs1X05PX1NPUlQg8QIoAQ%3D%3D"
+                 "commandEntityKey": "MadeUpCommandEntityKey02"
                 }
                }
               },
@@ -36,7 +36,7 @@
                "selected": false,
                "navigationEndpoint": {
                 "executeEntityCommand": {
-                 "commandEntityKey": "ElZtdXNpY19zb3J0X29wdGlvbl9jb21tYW5kX2VudGl0eV9rZXlfVkxQTFV3c2ZhZ2FDa2lfdDhBbnFqbXA3X1hON2J5YndXeUs1X05FV0VTVF9BRERFRCDxAigB"
+                 "commandEntityKey": "MadeUpCommandEntityKey03"
                 }
                }
               },
@@ -45,7 +45,7 @@
                "selected": false,
                "navigationEndpoint": {
                 "executeEntityCommand": {
-                 "commandEntityKey": "ElZtdXNpY19zb3J0X29wdGlvbl9jb21tYW5kX2VudGl0eV9rZXlfVkxQTFV3c2ZhZ2FDa2lfdDhBbnFqbXA3X1hON2J5YndXeUs1X09MREVTVF9BRERFRCDxAigB"
+                 "commandEntityKey": "MadeUpCommandEntityKey04"
                 }
                }
               },
@@ -54,7 +54,7 @@
                "selected": false,
                "navigationEndpoint": {
                 "executeEntityCommand": {
-                 "commandEntityKey": "ElNtdXNpY19zb3J0X29wdGlvbl9jb21tYW5kX2VudGl0eV9rZXlfVkxQTFV3c2ZhZ2FDa2lfdDhBbnFqbXA3X1hON2J5YndXeUs1X0FfWl9USVRMRSDxAigB"
+                 "commandEntityKey": "MadeUpCommandEntityKey05"
                 }
                }
               },
@@ -63,7 +63,7 @@
                "selected": false,
                "navigationEndpoint": {
                 "executeEntityCommand": {
-                 "commandEntityKey": "ElRtdXNpY19zb3J0X29wdGlvbl9jb21tYW5kX2VudGl0eV9rZXlfVkxQTFV3c2ZhZ2FDa2lfdDhBbnFqbXA3X1hON2J5YndXeUs1X0FfWl9BUlRJU1Qg8QIoAQ%3D%3D"
+                 "commandEntityKey": "MadeUpCommandEntityKey06"
                 }
                }
               },
@@ -72,7 +72,7 @@
                "selected": false,
                "navigationEndpoint": {
                 "executeEntityCommand": {
-                 "commandEntityKey": "ElVtdXNpY19zb3J0X29wdGlvbl9jb21tYW5kX2VudGl0eV9rZXlfVkxQTFV3c2ZhZ2FDa2lfdDhBbnFqbXA3X1hON2J5YndXeUs1X0FfWl9SRUxFQVNFIPECKAE%3D"
+                 "commandEntityKey": "MadeUpCommandEntityKey07"
                 }
                }
               }
@@ -194,7 +194,7 @@
             }
            ],
            "playlistItemData": {
-            "playlistSetVideoId": "56B44F6D10557CC6",
+            "playlistSetVideoId": "MADEUP0000000007",
             "videoId": "gS86jipcKzw",
             "voteCount": 26,
             "voteSortValue": 1706650527
@@ -308,7 +308,7 @@
             }
            ],
            "playlistItemData": {
-            "playlistSetVideoId": "289F4A46DF0A30D2",
+            "playlistSetVideoId": "MADEUP0000000008",
             "videoId": "U0XcqF7rqHk",
             "voteCount": 18,
             "voteSortValue": 1706650734
@@ -422,7 +422,7 @@
             }
            ],
            "playlistItemData": {
-            "playlistSetVideoId": "52152B4946C2F73F",
+            "playlistSetVideoId": "MADEUP0000000009",
             "videoId": "ulRXvH8VOl8",
             "voteCount": 18,
             "voteSortValue": 1706651309
@@ -550,16 +550,16 @@
   "entityBatchUpdate": {
    "mutations": [
     {
-     "entityKey": "ElNtdXNpY19zb3J0X29wdGlvbl9jb21tYW5kX2VudGl0eV9rZXlfVkxQTFV3c2ZhZ2FDa2lfdDhBbnFqbXA3X1hON2J5YndXeUs1X1RPUF9WT1RFRCDxAigB",
+     "entityKey": "MadeUpCommandEntityKey01",
      "type": "ENTITY_MUTATION_TYPE_REPLACE",
      "payload": {
       "commandEntity": {
-       "key": "ElNtdXNpY19zb3J0X29wdGlvbl9jb21tYW5kX2VudGl0eV9rZXlfVkxQTFV3c2ZhZ2FDa2lfdDhBbnFqbXA3X1hON2J5YndXeUs1X1RPUF9WT1RFRCDxAigB",
+       "key": "MadeUpCommandEntityKey01",
        "command": {
         "browseSectionListReloadEndpoint": {
          "continuation": {
           "reloadContinuationData": {
-           "continuation": "4qmFsgI8EiRWTFBMVXdzZmFnYUNraV90OEFucWptcDdfWE43Ynlid1d5SzUaFG9BWUJ3Z1lDSWdEYUNBUUlBaEFF",
+           "continuation": "MadeUpContinuation08",
            "showSpinnerOverlay": true
           }
          }
@@ -569,16 +569,16 @@
      }
     },
     {
-     "entityKey": "ElFtdXNpY19zb3J0X29wdGlvbl9jb21tYW5kX2VudGl0eV9rZXlfVkxQTFV3c2ZhZ2FDa2lfdDhBbnFqbXA3X1hON2J5YndXeUs1X05PX1NPUlQg8QIoAQ%3D%3D",
+     "entityKey": "MadeUpCommandEntityKey02",
      "type": "ENTITY_MUTATION_TYPE_REPLACE",
      "payload": {
       "commandEntity": {
-       "key": "ElFtdXNpY19zb3J0X29wdGlvbl9jb21tYW5kX2VudGl0eV9rZXlfVkxQTFV3c2ZhZ2FDa2lfdDhBbnFqbXA3X1hON2J5YndXeUs1X05PX1NPUlQg8QIoAQ%3D%3D",
+       "key": "MadeUpCommandEntityKey02",
        "command": {
         "browseSectionListReloadEndpoint": {
          "continuation": {
           "reloadContinuationData": {
-           "continuation": "4qmFsgI6EiRWTFBMVXdzZmFnYUNraV90OEFucWptcDdfWE43Ynlid1d5SzUaEm9BWUJ3Z1lDSWdEYUNBQSUzRA%3D%3D",
+           "continuation": "MadeUpContinuation09",
            "showSpinnerOverlay": true
           }
          }
@@ -588,16 +588,16 @@
      }
     },
     {
-     "entityKey": "ElZtdXNpY19zb3J0X29wdGlvbl9jb21tYW5kX2VudGl0eV9rZXlfVkxQTFV3c2ZhZ2FDa2lfdDhBbnFqbXA3X1hON2J5YndXeUs1X05FV0VTVF9BRERFRCDxAigB",
+     "entityKey": "MadeUpCommandEntityKey03",
      "type": "ENTITY_MUTATION_TYPE_REPLACE",
      "payload": {
       "commandEntity": {
-       "key": "ElZtdXNpY19zb3J0X29wdGlvbl9jb21tYW5kX2VudGl0eV9rZXlfVkxQTFV3c2ZhZ2FDa2lfdDhBbnFqbXA3X1hON2J5YndXeUs1X05FV0VTVF9BRERFRCDxAigB",
+       "key": "MadeUpCommandEntityKey03",
        "command": {
         "browseSectionListReloadEndpoint": {
          "continuation": {
           "reloadContinuationData": {
-           "continuation": "4qmFsgI8EiRWTFBMVXdzZmFnYUNraV90OEFucWptcDdfWE43Ynlid1d5SzUaFG9BWUJ3Z1lDSWdEYUNBUUlBaEFE",
+           "continuation": "MadeUpContinuation10",
            "showSpinnerOverlay": true
           }
          }
@@ -607,16 +607,16 @@
      }
     },
     {
-     "entityKey": "ElZtdXNpY19zb3J0X29wdGlvbl9jb21tYW5kX2VudGl0eV9rZXlfVkxQTFV3c2ZhZ2FDa2lfdDhBbnFqbXA3X1hON2J5YndXeUs1X09MREVTVF9BRERFRCDxAigB",
+     "entityKey": "MadeUpCommandEntityKey04",
      "type": "ENTITY_MUTATION_TYPE_REPLACE",
      "payload": {
       "commandEntity": {
-       "key": "ElZtdXNpY19zb3J0X29wdGlvbl9jb21tYW5kX2VudGl0eV9rZXlfVkxQTFV3c2ZhZ2FDa2lfdDhBbnFqbXA3X1hON2J5YndXeUs1X09MREVTVF9BRERFRCDxAigB",
+       "key": "MadeUpCommandEntityKey04",
        "command": {
         "browseSectionListReloadEndpoint": {
          "continuation": {
           "reloadContinuationData": {
-           "continuation": "4qmFsgI8EiRWTFBMVXdzZmFnYUNraV90OEFucWptcDdfWE43Ynlid1d5SzUaFG9BWUJ3Z1lDSWdEYUNBUUlBUkFE",
+           "continuation": "MadeUpContinuation11",
            "showSpinnerOverlay": true
           }
          }
@@ -626,16 +626,16 @@
      }
     },
     {
-     "entityKey": "ElNtdXNpY19zb3J0X29wdGlvbl9jb21tYW5kX2VudGl0eV9rZXlfVkxQTFV3c2ZhZ2FDa2lfdDhBbnFqbXA3X1hON2J5YndXeUs1X0FfWl9USVRMRSDxAigB",
+     "entityKey": "MadeUpCommandEntityKey05",
      "type": "ENTITY_MUTATION_TYPE_REPLACE",
      "payload": {
       "commandEntity": {
-       "key": "ElNtdXNpY19zb3J0X29wdGlvbl9jb21tYW5kX2VudGl0eV9rZXlfVkxQTFV3c2ZhZ2FDa2lfdDhBbnFqbXA3X1hON2J5YndXeUs1X0FfWl9USVRMRSDxAigB",
+       "key": "MadeUpCommandEntityKey05",
        "command": {
         "browseSectionListReloadEndpoint": {
          "continuation": {
           "reloadContinuationData": {
-           "continuation": "4qmFsgI8EiRWTFBMVXdzZmFnYUNraV90OEFucWptcDdfWE43Ynlid1d5SzUaFG9BWUJ3Z1lDSWdEYUNBUUlBUkFG",
+           "continuation": "MadeUpContinuation12",
            "showSpinnerOverlay": true
           }
          }
@@ -645,16 +645,16 @@
      }
     },
     {
-     "entityKey": "ElRtdXNpY19zb3J0X29wdGlvbl9jb21tYW5kX2VudGl0eV9rZXlfVkxQTFV3c2ZhZ2FDa2lfdDhBbnFqbXA3X1hON2J5YndXeUs1X0FfWl9BUlRJU1Qg8QIoAQ%3D%3D",
+     "entityKey": "MadeUpCommandEntityKey06",
      "type": "ENTITY_MUTATION_TYPE_REPLACE",
      "payload": {
       "commandEntity": {
-       "key": "ElRtdXNpY19zb3J0X29wdGlvbl9jb21tYW5kX2VudGl0eV9rZXlfVkxQTFV3c2ZhZ2FDa2lfdDhBbnFqbXA3X1hON2J5YndXeUs1X0FfWl9BUlRJU1Qg8QIoAQ%3D%3D",
+       "key": "MadeUpCommandEntityKey06",
        "command": {
         "browseSectionListReloadEndpoint": {
          "continuation": {
           "reloadContinuationData": {
-           "continuation": "4qmFsgI8EiRWTFBMVXdzZmFnYUNraV90OEFucWptcDdfWE43Ynlid1d5SzUaFG9BWUJ3Z1lDSWdEYUNBUUlBUkFH",
+           "continuation": "MadeUpContinuation13",
            "showSpinnerOverlay": true
           }
          }
@@ -664,16 +664,16 @@
      }
     },
     {
-     "entityKey": "ElVtdXNpY19zb3J0X29wdGlvbl9jb21tYW5kX2VudGl0eV9rZXlfVkxQTFV3c2ZhZ2FDa2lfdDhBbnFqbXA3X1hON2J5YndXeUs1X0FfWl9SRUxFQVNFIPECKAE%3D",
+     "entityKey": "MadeUpCommandEntityKey07",
      "type": "ENTITY_MUTATION_TYPE_REPLACE",
      "payload": {
       "commandEntity": {
-       "key": "ElVtdXNpY19zb3J0X29wdGlvbl9jb21tYW5kX2VudGl0eV9rZXlfVkxQTFV3c2ZhZ2FDa2lfdDhBbnFqbXA3X1hON2J5YndXeUs1X0FfWl9SRUxFQVNFIPECKAE%3D",
+       "key": "MadeUpCommandEntityKey07",
        "command": {
         "browseSectionListReloadEndpoint": {
          "continuation": {
           "reloadContinuationData": {
-           "continuation": "4qmFsgI8EiRWTFBMVXdzZmFnYUNraV90OEFucWptcDdfWE43Ynlid1d5SzUaFG9BWUJ3Z1lDSWdEYUNBUUlBUkFI",
+           "continuation": "MadeUpContinuation14",
            "showSpinnerOverlay": true
           }
          }

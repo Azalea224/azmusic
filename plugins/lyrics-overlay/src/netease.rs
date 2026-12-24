@@ -317,7 +317,19 @@ fn is_note(extra: &str) -> bool {
         "deluxe edition",
         "deluxe version",
     ];
-    const OPENING: [&str; 7] = ["feat", "ft.", "ft ", "featuring ", "with ", "prod", "from "];
+    // Each with what ends the word: "(Feather Remix)" is part of a title.
+    const OPENING: [&str; 10] = [
+        "feat.",
+        "feat ",
+        "ft.",
+        "ft ",
+        "featuring ",
+        "with ",
+        "prod.",
+        "prod ",
+        "produced ",
+        "from ",
+    ];
     let extra = folded(extra);
     let extra = extra.trim();
     WHOLE.contains(&extra)

@@ -182,7 +182,12 @@ choice was made. The shape to keep in mind:
   second launch ask for `Command::ShowWindow` and `Command::Quit`; the interface hears
   `Event::ShowWindowRequested` and `Event::QuitRequested`. A track that
   cannot be loaded is sent as `Event::Error` whoever asked, so a failed
-  media-key press still shows in the window. The WIT file in `azmusic-plugin-api/wit/` is a draft.
+  media-key press still shows in the window. An event is only heard by
+  who is listening, and tasks started with the application can fail
+  before there is a window: the core sends every failure through
+  `emit_error`, which keeps the first few until the player bar takes
+  them with `App::subscribe_from_the_start`. Send a new failure that
+  way, never as a bare `Event::Error`. The WIT file in `azmusic-plugin-api/wit/` is a draft.
   `Command::ShowWindow` and `Event::ShowWindowRequested` carry an
   `Option<ActivationToken>`: a second launch passes on the one its
   launcher gave it, MPRIS and the tray pass `None`. The interface puts it
@@ -306,7 +311,9 @@ choice was made. The shape to keep in mind:
   host says a plugin runs before it starts it. `PluginWidgets.qml`
   builds every control afresh on each render and so holds a render back
   while one is pressed; keep that, or clicks are lost under a plugin
-  that renders every second. The overlay is put away by any navigation
+  that renders every second. A control built afresh takes the keyboard
+  back only if it had it with a focus ring (`visualFocus`): after a
+  mouse click it must not, or Space presses it instead of pausing. The overlay is put away by any navigation
   (`overlayAway` in `Main.qml`) and has a sidebar entry to come back by.
 - **A plugin's call is limited twice**: by a ration of work (fuel), which
   ends one that loops, and by a minute on the clock, after which the
@@ -543,7 +550,9 @@ without notice, and none of it can be exercised from CI.
   tab whose browse id starts with `MPLY` (`lyrics.rs`). `Catalog::watch`
   notes that id whenever the queue after a track is asked for, so lyrics
   for that track cost one more request, not two. Read from recordings
-  only; never tried against the live service.
+  only; never tried against the live service. A reply whose tabs cannot
+  be found is not noted (`known_page_of`): "no lyrics" is only
+  remembered when the reply says so.
 - **Comments come in two halves.** The token for a song's first comments
   is built from its id (`comments::first_token`, a small protobuf message
   as base64) and sent to `next` in the body; each reply carries the token
@@ -619,6 +628,11 @@ without notice, and none of it can be exercised from CI.
   every tracking value. Three listeners' names were in fixtures that
   reached `main` on 2026-12-22 and were replaced two days later; they are
   still in that history.
+- **A program run with a time limit is started as the leader of a
+  process group** (`process_group(0)`), and the group is ended when the
+  limit runs out (`end_group` in `requirements.rs`): yt-dlp starts the
+  JavaScript runtimes, and one of those hanging is what keeps it. What
+  such a program prints is read up to a limit.
 - Streams come from the external `yt-dlp` program (`ytdlp.rs`). It is not
   bundled on purpose, so users can update it without an azmusic release. Ids are
   validated (`is_video_id`) before reaching its command line.
@@ -681,6 +695,9 @@ Things that cost time once and are not obvious from the code:
   restores the value from before the binding.
 - **A hidden menu entry must also be disabled**, or the arrow keys stop
   on it.
+- **A row menu goes by the row's number**, so each page puts its menu
+  away when its model is reset or loses rows (the `Connections` beside
+  each list).
 - **A queue drag is kept by the model** (`dragRow`, `follow` in
   `queue.rs`), so a drop never carries a row number from before a queue
   change. Keep that when adding a `Change`. `move_row` lets one move

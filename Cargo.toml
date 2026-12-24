@@ -63,6 +63,9 @@ reqwest = { version = "0.13", default-features = false, features = ["native-tls"
 # The system's OpenSSL, which reqwest already links, for checking a
 # release's signature. Never with `vendored`.
 openssl = "0.10"
+# Ending a program together with whatever it started (a process group),
+# without unsafe code. Already in the tree through wasmtime.
+rustix = { version = "1", features = ["process"] }
 # D-Bus, for single instance. The same version mpris-server builds on.
 zbus = { version = "6", features = ["tokio"] }
 

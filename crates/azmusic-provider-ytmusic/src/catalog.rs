@@ -355,7 +355,12 @@ impl Catalog {
     async fn watch(&self, video_id: &str) -> Result<String> {
         let query = GetWatchPlaylistQuery::new_from_video_id(VideoID::from_raw(video_id));
         let reply = self.send(query).await?;
-        self.lyrics_pages.note(video_id, lyrics::page_of(&reply));
+        // Only what the reply says: one whose tabs cannot be found is
+        // not noted, and the song is asked about again when its lyrics
+        // are wanted.
+        if let Some(page) = lyrics::known_page_of(&reply) {
+            self.lyrics_pages.note(video_id, page);
+        }
         Ok(reply)
     }
 

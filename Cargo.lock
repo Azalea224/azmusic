@@ -272,6 +272,7 @@ dependencies = [
  "async-trait",
  "azmusic-model",
  "azmusic-provider",
+ "rustix",
  "serde",
  "serde_json",
  "tokio",

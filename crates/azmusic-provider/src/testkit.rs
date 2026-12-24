@@ -1380,6 +1380,9 @@ pub async fn check_conformance(provider: &dyn Provider, known_track: &TrackId) {
     }
 
     check_catalog(provider).await;
+    // Not from inside that: a provider with podcasts and no catalogue
+    // pages is held to its podcasts too.
+    check_podcasts(provider).await;
 
     for (capability, page) in [
         (Capability::Home, provider.home().await),
@@ -2018,7 +2021,6 @@ async fn check_catalog(provider: &dyn Provider) {
         }
     };
     let own_items = |items: &[Item], what: &str| assert_own(&id, items, what);
-    check_podcasts(provider).await;
     for filter in [
         None,
         Some(SearchFilter::Albums),

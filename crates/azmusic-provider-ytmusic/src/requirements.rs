@@ -24,6 +24,7 @@ use std::process::Stdio;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use azmusic_provider::{Requirement, RequirementState};
+use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::process::Command;
 
 /// The oldest yt-dlp that can be expected to play anything from YouTube.
@@ -136,23 +137,72 @@ enum Ran {
     },
 }
 
+/// The most that is read of what a program prints, on each of its two
+/// outputs. `yt-dlp --verbose` says a few dozen lines; one that prints
+/// without end is not given the memory to do it in.
+const SAID_LIMIT: u64 = 256 * 1024;
+
 /// Runs a program with nothing to read, for no longer than `wait`.
 async fn run(program: &Path, args: &[&str], wait: Duration) -> Ran {
-    let output = Command::new(program)
+    let started = Command::new(program)
         .args(args)
         .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        // A group of its own, so that what it starts can be ended with it.
+        .process_group(0)
         // Ended with the wait, not left behind.
         .kill_on_drop(true)
-        .output();
-    match tokio::time::timeout(wait, output).await {
-        Err(_) => Ran::Failed(format!("did not answer within {} seconds", wait.as_secs())),
-        Ok(Err(error)) if error.kind() == std::io::ErrorKind::NotFound => Ran::Missing,
-        Ok(Err(error)) => Ran::Failed(format!("could not be started: {error}")),
-        Ok(Ok(output)) => Ran::Finished {
-            success: output.status.success(),
-            stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
-            stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+        .spawn();
+    let mut child = match started {
+        Ok(child) => child,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ran::Missing,
+        Err(error) => return Ran::Failed(format!("could not be started: {error}")),
+    };
+    let group = child.id();
+    let (stdout, stderr) = (child.stdout.take(), child.stderr.take());
+    let finished = async {
+        let (stdout, stderr) = tokio::join!(said(stdout), said(stderr));
+        (child.wait().await, stdout, stderr)
+    };
+    match tokio::time::timeout(wait, finished).await {
+        Err(_) => {
+            // yt-dlp asks each JavaScript runtime for its version, and a
+            // runtime that hangs is what keeps it: both go.
+            end_group(group);
+            Ran::Failed(format!("did not answer within {} seconds", wait.as_secs()))
+        }
+        Ok((Err(error), ..)) => Ran::Failed(format!("could not be waited for: {error}")),
+        Ok((Ok(status), stdout, stderr)) => Ran::Finished {
+            success: status.success(),
+            stdout,
+            stderr,
         },
+    }
+}
+
+/// What a program printed on one of its outputs, as far as
+/// [`SAID_LIMIT`]. The output is closed after that: a program still
+/// talking is not waited on for room to talk in.
+async fn said(output: Option<impl AsyncRead + Unpin>) -> String {
+    let mut bytes = Vec::new();
+    if let Some(output) = output {
+        let _ = output.take(SAID_LIMIT).read_to_end(&mut bytes).await;
+    }
+    String::from_utf8_lossy(&bytes).into_owned()
+}
+
+/// Ends the process group a program was started as the leader of
+/// (`process_group(0)`), which takes what it started with it. `leader` is
+/// the program's id while it has not been waited for: until then the
+/// number cannot have gone to another program.
+pub(crate) fn end_group(leader: Option<u32>) {
+    let group = leader
+        .and_then(|id| i32::try_from(id).ok())
+        .and_then(rustix::process::Pid::from_raw);
+    if let Some(group) = group {
+        // It may have gone by itself a moment ago, which is no failure.
+        let _ = rustix::process::kill_process_group(group, rustix::process::Signal::KILL);
     }
 }
 
