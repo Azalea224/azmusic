@@ -13,8 +13,11 @@ A row is ticked in two steps (decided 2026-12-23):
    down too, and is not this step.
 2. **Ticked.** It passed its line of the
    [manual checks](../maintainers/releasing.md#manual-checks-before-publishing)
-   on the AppImage of a release candidate. That list does not have a line
-   for every row yet. A row about a page that needs a sign-in needs one
+   on the AppImage of a release candidate. That list has a line for every
+   row that is built (since 2026-12-24; the lines were written from this
+   table and the user guide, and a first walk through them may show one
+   that asks for the wrong thing). A row about a page that needs a
+   sign-in needs one
    thing more: a recorded reply among the provider's fixtures, or a dated
    check against a real account.
 

@@ -81,14 +81,108 @@ commit>`) shows what a later release would look like. Nothing is pushed.
 
 ## Manual checks before publishing
 
-- The app starts on a Wayland session and on an X11 session.
+Done by hand on the AppImage of the release candidate, on a home
+connection and signed in where a line says so. A row of the
+[parity checklist](../contributing/parity.md) is ticked when its line
+here passed, so write the day and the desktop beside what you tick.
+What fails goes into an issue and holds the release, or is written into
+the release notes as known.
+
+Nothing here can be done by CI: it has no sound, no desktop, no account,
+and an address YouTube turns away.
+
+### Starting and playing
+
+- The app starts on a Wayland session and on an X11 session. On the
+  Wayland one its window is a Wayland window, not one of XWayland
+  (`xlsclients` does not list it; `xprop` cannot pick it).
+- Search: typing shows suggestions under the field, and picking one or
+  pressing Enter searches. The results list songs, albums, artists and
+  playlists with the top result first; each button above them narrows
+  to one kind, podcasts and episodes included.
 - Search for a track and play it to the end; the next one starts.
-- Media keys work. The tray icon appears and its menu works; closing the
-  window leaves azmusic in the tray and a click on the icon brings it back.
+  Starting the first takes around ten seconds signed out; the one after
+  it starts within about a second.
+- The queue page: jump to a song, remove one, clear; **Play next** and
+  **Add to queue** from a song's menu; drag a song to another place,
+  and move one with Alt+Up and Alt+Down; shuffle on and off puts the
+  order back; repeat one and repeat all do what they say; previous goes
+  back.
 - Start radio from a song; let the last song of a short queue end with
   autoplay on, and the music carries on.
-- A second launch with a `https://music.youtube.com/watch?v=` link plays
-  that song in the running window.
+- Home and Explore show lists under the service's headings. **Moods &
+  genres** on Explore opens the grid, and one of them opens its
+  playlists.
+- An album, an artist and a playlist page open from a search, show
+  their cover, and **Play**, **Shuffle** and **Add to queue** work on
+  each; back returns through the pages opened; **Go to artist** and
+  **Go to album** in a song's menu open the right page. A playlist of
+  more than a hundred songs lists them all.
+- Speed: a preset from the player bar changes the pace and not the
+  pitch. Volume: the wheel over it, the arrow keys and a typed
+  percentage all set it. **Ctrl+M** swaps the window for the mini
+  player and back, and the mini player's controls work.
+- Audio quality: with *Low* chosen the next song is fetched at the lower
+  rate, and the song playing is not interrupted. Started with
+  `AZMUSIC_LOG=debug`, the log's line "yt-dlp found the stream" names
+  the codec and the rate of each.
+- Podcasts: a show's page lists its episodes, one plays and can be
+  queued, and a long show lists more when scrolled to its end.
+- Comments: the speech bubble in the player bar shows the playing
+  song's comments; **More** fetches the next twenty; another song
+  starting offers **Show its comments** and fetches nothing by itself.
+- Lyrics: the **Lyrics** switch in the player bar offers the Lyrics
+  Overlay plugin with what it asks for; **Switch on** shows the lyrics.
+  A well-known song shows lines that move with the singing; a song no
+  source has says so. With the plugin's network access failing (unplug,
+  or a song only the service has) the service's own lyrics are shown
+  with their source line.
+
+### Signed in
+
+These lines need a real account. The pages behind most of them are read
+without a recorded reply to test against, so this is the only check
+they get.
+
+- Sign-in works with fresh cookies: from a browser by name, from a
+  `cookies.txt` file through the desktop's file chooser, and pasted.
+  The account's name and picture appear; a restart keeps the sign-in;
+  **Sign out** forgets it, and the keyring no longer holds it.
+- The library's tabs each list what the web app lists: playlists,
+  songs, albums, artists, liked songs, history, podcasts, uploads.
+- Like a song from a row, from its menu and from the player bar; it is
+  on the Liked tab. Take the like back; it leaves the tab and stays
+  off it. Dislike a song and take that back; the web app agrees each
+  time.
+- Playlists: make one (title, description, privacy), add a song to it
+  and remove one, rename it, delete it after the confirmation. The web
+  app shows each change. A playlist that is not yours offers no rename
+  or delete.
+- History: with *Add what I play to my YouTube Music history* on, a song
+  played here appears in the web app's history; with it off, a second
+  song does not.
+- *Fetch audio with my sign-in* on: a song plays, and one that needs
+  the account (a Premium-only song, an upload of yours) plays where it
+  did not before. Off again, nothing of the sign-in is left under
+  `$XDG_RUNTIME_DIR/azmusic`.
+- An uploaded song plays.
+
+### Window and system
+
+- Media keys and the lock screen's controls work, with the title, the
+  artists, the cover and a position that moves. `playerctl` can seek,
+  set the volume and stop.
+- The tray icon appears and its menu works: Show, Play or Pause, Next,
+  Previous, Settings, Quit. Closing the window leaves azmusic in the
+  tray and a click on the icon brings it back. With *Start hidden in the
+  tray* on it starts there. On a desktop with no tray, closing the
+  window quits.
+- A second launch brings the running window forward and starts nothing
+  new. With a `https://music.youtube.com/watch?v=` link it plays that
+  song in the running window; with an album's, an artist's or a
+  playlist's link it opens that page and plays nothing; the same for
+  `azmusic://` and `youtubemusic://open?url=` links opened from a
+  browser.
 - On a Wayland session, with azmusic running behind another window or on
   another workspace, starting it again from the application menu brings
   its window to the front (the launcher's activation token is passed
@@ -96,9 +190,64 @@ commit>`) shows what a later release would look like. Nothing is pushed.
 - *Launch at login* on: `~/.config/autostart/io.github.azalea224.azmusic.desktop`
   appears and names the program that is running; after logging out and
   in azmusic is running. Off: the file is gone.
-- Sign-in still works with fresh cookies.
-- A theme file edited on disk restyles the running app.
-- The lyrics plugin shows synced lyrics.
+- Every shortcut in **Settings → Keyboard** does what the list says,
+  and Tab reaches every control of the main window with the focus
+  always visible.
+- With yt-dlp taken off the `PATH`, the notice at the top of the window
+  says what is missing and how to get it; put back, **Check again**
+  takes the notice away.
+- **Settings → About → Log and diagnostics** (or Ctrl+Shift+D) lists the
+  versions, what playback needs, the folders and the log; *Copy
+  everything* gives text with the home folder written as `~` and
+  nothing of the account but signed in or not.
+
+### Settings and appearance
+
+- A change in the settings survives a restart, and `settings.toml`
+  holds it.
+- With the old app's `settings.json` in place, the settings offer to
+  import it and say what did not carry over.
+- Theme: *Dark* and *Light* look right. *Portal* follows the desktop's
+  light or dark choice, and its accent where the desktop has one, as
+  they change. *System* takes the desktop's Qt colours (on Plasma, and
+  with qt6ct or a generated scheme), follows a change to them without a
+  restart, and stays readable. One of the other built-in themes looks
+  right.
+- Accent: the theme's own, a typed `#rrggbb`, a swatch; on Plasma, the
+  desktop's accent is offered and followed when it changes.
+- Text size: small, medium and large each change the whole window.
+- A theme file edited on disk restyles the running app, and a mistake
+  in one is reported with its line instead of breaking the window.
+
+### Plugins
+
+- **Settings → Plugins** lists the three that ship, each off, each with
+  what it asks to be allowed. Switching one on starts it and off stops
+  it; both survive a restart.
+- A plugin folder copied into `~/.local/share/azmusic/plugins` is
+  listed after a restart. The example plugin, built as the plugin guide
+  says, is one to use.
+- Sleep Timer: fifteen minutes, left to run out, pauses the music; *the
+  end of the song* pauses as the next one would start.
+- The lyrics plugin shows synced lyrics (see above).
+
+### Discord
+
+- With Discord's own client running, and again with Vesktop: switch on
+  *Show what I am listening to on my Discord profile* and play a song.
+  The profile says *Listening to azmusic* with the title, the artists,
+  the cover and a bar that moves; pausing takes the bar away; quitting
+  azmusic takes the song away within a few seconds. Nothing in CI can
+  check this: the tests only ever meet a stand-in for Discord. See
+  [The Discord application](#the-discord-application).
+- **Add a link to the song** puts one button on the profile, which
+  opens the song. **Hide what I am listening to for now** clears the
+  profile and playing on shows nothing.
+- A fresh install has the Discord switch off. Left running for five
+  minutes beside arRPC or Vesktop, the song stays on the profile.
+
+### The release itself
+
 - The AppImage of the release before this one, kept in a folder of yours,
   offers the new release in the settings once it is published; *Update*
   fetches it, *Restart now* comes back as the new version (check
@@ -108,16 +257,18 @@ commit>`) shows what a later release would look like. Nothing is pushed.
 - The same older AppImage, started with `AZMUSIC_NO_UPDATE=1`, says it
   does not update itself and asks GitHub nothing.
 - `gh attestation verify` passes on each AppImage (the command is under
-  [What the updater expects](#what-the-updater-expects)).
+  [Signing a release](#signing-a-release)).
+- Once there is a release key: the release has `SHA256SUMS.sig`, and
+  `release-signing.sh verify` says *Good* for the two files as
+  downloaded from the published release.
+- Both AppImages start: the x86_64 one and, on an arm64 machine, the
+  aarch64 one, which no one has run yet.
 - For the first release, and after a change to how the AppImage is built:
   it starts and plays on a second distribution, one it was not built on.
-- With Discord's own client running, and again with Vesktop: switch on
-  *Show what I am listening to on my Discord profile* and play a song.
-  The profile says *Listening to azmusic* with the title, the artists,
-  the cover and a bar that moves; pausing takes the bar away; quitting
-  azmusic takes the song away within a few seconds. Nothing in CI can
-  check this: the tests only ever meet a stand-in for Discord. See
-  [The Discord application](#the-discord-application).
+- The Arch package: `makepkg -si` in `packaging/arch/azmusic` builds
+  from the tag and installs; the installed azmusic starts from the
+  application menu, plays, and says in the settings that it was
+  installed as a package and is updated the same way.
 
 ## What the updater expects
 
