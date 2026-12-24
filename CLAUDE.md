@@ -360,6 +360,27 @@ choice was made. The shape to keep in mind:
   `download`: the file the server has, untouched. Both keep their
   crates' rules about the key and the address, and the leak tests read
   a save too. Neither has met a real server.
+- **The interface reads saving through the `Offline` singleton**
+  (`offline.rs` in `azmusic-ui-qt`) and sends a save from the list that
+  holds the track (`saveRow`, `addRowToOffline`, `newOfflinePlaylist` on
+  `PageModel`, `SearchModel` and `QueueModel`): a command needs the
+  whole track, and only the list has it. The two that open a second
+  menu or a dialog first take the track's id beside the row, since the
+  row may be another song by then. Each track row has the role `saved`
+  (`no`, `waiting`, `saving`, `saved`, `failed`); a binding that calls
+  `Offline.stateOf` reads `Offline.revision` to run again. Saving is
+  offered by `Sources.canSave(trackId)`, asked as a menu opens, never by
+  the source on show. A playlist made in a source that is not on show
+  is kept out of that source's lists (`PageModel`,
+  `Account.playlistNames`): keep that, or an offline playlist turns up
+  under a service's "Add to playlist". The fake service saves only
+  signed in (`demo`), as YouTube Music does, and its saves never fail:
+  a failed save has only met unit tests.
+- **Ctrl+C and SIGTERM are a quit** (`signals.rs` in the binary): the
+  first one dispatches `Command::Quit`, so `App::shut_down` ends a save
+  under way and silences a source's own player; a second one, or ten
+  seconds, ends azmusic at once. A headless test may therefore end its
+  azmusic with `kill` and expect exit 0.
 - **A song's link is made from its id** (`Provider::track_url`,
   `Sources.trackLink`), never taken from the service's own share
   answer, so it carries no tracker. `LinkClipboard.qml` copies it and
