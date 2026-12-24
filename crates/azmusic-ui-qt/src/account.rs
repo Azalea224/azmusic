@@ -392,7 +392,26 @@ fn addable(items: Vec<Item>) -> (Vec<String>, Vec<String>) {
 ///
 /// The list is not read again for this: asked straight after a change,
 /// the service may still give it as it was.
-fn follow(names: &mut Vec<String>, ids: &mut Vec<String>, event: &Event) -> bool {
+///
+/// Only a playlist of `source`, the one on show, belongs on the list: an
+/// offline playlist is made from a song's menu whichever source is on
+/// show, and is no playlist of that source's account.
+fn follow(
+    names: &mut Vec<String>,
+    ids: &mut Vec<String>,
+    event: &Event,
+    source: &ProviderId,
+) -> bool {
+    let of = match event {
+        Event::PlaylistCreated(playlist) => playlist.id.provider(),
+        Event::PlaylistEdited { playlist, .. } | Event::PlaylistDeleted(playlist) => {
+            playlist.provider()
+        }
+        _ => return false,
+    };
+    if of != source {
+        return false;
+    }
     match event {
         Event::PlaylistCreated(playlist) => {
             let id = playlist.id.to_string();
@@ -520,7 +539,10 @@ impl cxx_qt::Initialize for qobject::Account {
                         Ok(event) => event,
                         Err(RecvError::Closed) => return,
                     };
-                    if !follow(&mut names, &mut ids, &event) {
+                    // The offline playlists are `Offline`'s to list, also
+                    // while their source is the one on show.
+                    let offline = context.app.offline_source().as_ref() == Some(&source);
+                    if offline || !follow(&mut names, &mut ids, &event, &source) {
                         continue;
                     }
                     let (shown_names, shown_ids) = (names.clone(), ids.clone());
@@ -1058,33 +1080,51 @@ mod tests {
         let mut names = vec!["Evening".to_owned()];
         let mut ids = vec!["ytmusic:PLa".to_owned()];
 
+        let heard = |names: &mut Vec<String>, ids: &mut Vec<String>, event: &Event| {
+            follow(names, ids, event, &provider)
+        };
+
         // The newest leads, and one already listed is not listed twice.
-        assert!(follow(&mut names, &mut ids, &made("PLb", "Morning")));
-        assert!(!follow(&mut names, &mut ids, &made("PLb", "Morning")));
+        assert!(heard(&mut names, &mut ids, &made("PLb", "Morning")));
+        assert!(!heard(&mut names, &mut ids, &made("PLb", "Morning")));
         assert_eq!(names, ["Morning", "Evening"]);
         assert_eq!(ids, ["ytmusic:PLb", "ytmusic:PLa"]);
 
-        assert!(follow(&mut names, &mut ids, &renamed("PLa", Some("Late"))));
+        assert!(heard(&mut names, &mut ids, &renamed("PLa", Some("Late"))));
         assert_eq!(names, ["Morning", "Late"]);
         // The same title again, a change of description only, and a
         // playlist that is not listed change nothing.
-        assert!(!follow(&mut names, &mut ids, &renamed("PLa", Some("Late"))));
-        assert!(!follow(&mut names, &mut ids, &renamed("PLa", None)));
-        assert!(!follow(&mut names, &mut ids, &renamed("PLz", Some("x"))));
+        assert!(!heard(&mut names, &mut ids, &renamed("PLa", Some("Late"))));
+        assert!(!heard(&mut names, &mut ids, &renamed("PLa", None)));
+        assert!(!heard(&mut names, &mut ids, &renamed("PLz", Some("x"))));
 
-        assert!(follow(
+        // A playlist of another source, as an offline one made while
+        // this source is on show, is none of this account's.
+        let offline = ProviderId::new("offline").expect("valid");
+        let elsewhere = Event::PlaylistCreated(Playlist {
+            id: PlaylistId::new(offline, "0a1b").expect("valid"),
+            title: "On this computer".into(),
+            owner: None,
+            track_count: Some(1),
+            artwork: Artwork::default(),
+            editable: true,
+        });
+        assert!(!heard(&mut names, &mut ids, &elsewhere));
+        assert_eq!(names, ["Morning", "Late"]);
+
+        assert!(heard(
             &mut names,
             &mut ids,
             &Event::PlaylistDeleted(id("PLb"))
         ));
-        assert!(!follow(
+        assert!(!heard(
             &mut names,
             &mut ids,
             &Event::PlaylistDeleted(id("PLb"))
         ));
         assert_eq!(names, ["Late"]);
         assert_eq!(ids, ["ytmusic:PLa"]);
-        assert!(!follow(&mut names, &mut ids, &Event::QueueChanged));
+        assert!(!heard(&mut names, &mut ids, &Event::QueueChanged));
     }
 
     #[test]

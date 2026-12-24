@@ -22,6 +22,7 @@ pub mod diagnostics;
 pub mod extensions;
 mod format;
 mod items;
+pub mod offline;
 pub mod pages;
 pub mod player;
 pub mod preferences;

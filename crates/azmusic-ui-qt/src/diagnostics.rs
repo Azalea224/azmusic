@@ -320,7 +320,7 @@ fn state_word(state: RequirementState) -> &'static str {
 
 /// A path as the user would write it: under their home folder, `~`. It
 /// reads better, and keeps their login name out of a pasted report.
-fn tidy(path: &Path, home: Option<&Path>) -> String {
+pub(crate) fn tidy(path: &Path, home: Option<&Path>) -> String {
     match home.and_then(|home| path.strip_prefix(home).ok()) {
         Some(rest) if rest.as_os_str().is_empty() => "~".to_owned(),
         Some(rest) => format!("~/{}", rest.display()),
@@ -328,7 +328,7 @@ fn tidy(path: &Path, home: Option<&Path>) -> String {
     }
 }
 
-fn home() -> Option<std::path::PathBuf> {
+pub(crate) fn home() -> Option<std::path::PathBuf> {
     std::env::var_os("HOME")
         .filter(|home| !home.is_empty())
         .map(std::path::PathBuf::from)

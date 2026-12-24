@@ -7,6 +7,13 @@
 // to the core, and the window closes when the core says it was done. A
 // failure is shown here and the window stays, so a title is not typed
 // twice.
+//
+// A playlist kept on this computer alone (an offline playlist) has a
+// title and nothing else: no description, and nobody else to see it or
+// not. A new one is made by the list that holds the songs it starts
+// with, which have to be handed over whole, or by `Offline` when it
+// starts empty; the window closes at once, and a failure is told by the
+// core as any other is.
 import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
@@ -24,6 +31,17 @@ Popup {
     property string trackId: ""
     // Who may see a new playlist: "private", "unlisted" or "public".
     property string privacy: "private"
+
+    // Whether a new playlist is to be an offline one, and where what it
+    // starts with comes from: "page", "search" or "queue" for the track
+    // with `trackId`, which was on `row` of that list; "copy" for every
+    // track of the open page; "empty" for nothing.
+    property bool makesOffline: false
+    property string origin: "empty"
+    property int row: -1
+
+    // Whether the playlist the window is about is an offline one.
+    readonly property bool onThisComputer: dialog.mode === "new" ? dialog.makesOffline : Offline.sourceId.length > 0 && dialog.playlistId.split(":")[0] === Offline.sourceId
 
     readonly property bool titleGiven: title.text.trim().length > 0
     readonly property var privacies: [
@@ -47,10 +65,40 @@ Popup {
     // Asks for a new playlist, with a track to start it with or "".
     function openNew(trackId) {
         dialog.mode = "new";
+        dialog.makesOffline = false;
         dialog.playlistId = "";
         dialog.playlistTitle = "";
         dialog.trackId = trackId;
         dialog.open();
+    }
+
+    // Asks for a new offline playlist. `origin`, `row` and `trackId` say
+    // what it starts with, as above; `suggested` is a title to start
+    // from, or "".
+    function openOffline(origin, row, trackId, suggested) {
+        dialog.mode = "new";
+        dialog.makesOffline = true;
+        dialog.origin = origin;
+        dialog.row = row;
+        dialog.playlistId = "";
+        dialog.playlistTitle = suggested;
+        dialog.trackId = trackId;
+        dialog.open();
+    }
+
+    // Makes the offline playlist the window was opened for.
+    function makeOffline() {
+        if (dialog.origin === "page")
+            PageModel.newOfflinePlaylist(dialog.row, dialog.trackId, title.text);
+        else if (dialog.origin === "search")
+            SearchModel.newOfflinePlaylist(dialog.row, dialog.trackId, title.text);
+        else if (dialog.origin === "queue")
+            QueueModel.newOfflinePlaylist(dialog.row, dialog.trackId, title.text);
+        else if (dialog.origin === "copy")
+            PageModel.copyToOffline(title.text);
+        else
+            Offline.createPlaylist(title.text);
+        dialog.close();
     }
 
     // Asks for another title for a playlist.
@@ -89,7 +137,10 @@ Popup {
                 Account.renamePlaylist(dialog.playlistId, title.text);
             return;
         }
-        Account.createPlaylist(title.text, description.text, dialog.privacy, dialog.trackId);
+        if (dialog.makesOffline)
+            dialog.makeOffline();
+        else
+            Account.createPlaylist(title.text, description.text, dialog.privacy, dialog.trackId);
     }
 
     anchors.centerIn: Overlay.overlay
@@ -101,7 +152,8 @@ Popup {
 
     onAboutToShow: {
         Account.dismissPlaylistError();
-        title.text = dialog.mode === "rename" ? dialog.playlistTitle : "";
+        // A new offline playlist may come with a title to start from.
+        title.text = dialog.mode === "rename" || (dialog.mode === "new" && dialog.makesOffline) ? dialog.playlistTitle : "";
         description.clear();
         dialog.privacy = "private";
         if (dialog.mode === "delete") {
@@ -161,7 +213,7 @@ Popup {
         Label {
             textFormat: Text.PlainText
             Layout.fillWidth: true
-            text: dialog.mode === "new" ? qsTr("New playlist") : dialog.mode === "rename" ? qsTr("Rename playlist") : qsTr("Delete this playlist?")
+            text: dialog.mode === "new" ? (!dialog.makesOffline ? qsTr("New playlist") : dialog.origin === "copy" ? qsTr("Copy to an offline playlist") : qsTr("New offline playlist")) : dialog.mode === "rename" ? qsTr("Rename playlist") : qsTr("Delete this playlist?")
             color: Theme.text
             font.pixelSize: Theme.baseSize * 1.4
             font.weight: Font.DemiBold
@@ -173,7 +225,7 @@ Popup {
         Label {
             Layout.fillWidth: true
             visible: dialog.mode === "delete"
-            text: qsTr("“%1” will be deleted from your %2 library, with the list of songs in it. This cannot be undone.").arg(dialog.playlistTitle).arg(Account.service)
+            text: dialog.onThisComputer ? qsTr("“%1” will be deleted from this computer, with the list of songs in it. The songs it lists stay saved. This cannot be undone.").arg(dialog.playlistTitle) : qsTr("“%1” will be deleted from your %2 library, with the list of songs in it. This cannot be undone.").arg(dialog.playlistTitle).arg(Account.service)
             color: Theme.text
             wrapMode: Text.WordWrap
             // A title is the user's own words, not markup.
@@ -192,7 +244,7 @@ Popup {
         Field {
             id: description
 
-            visible: dialog.mode === "new"
+            visible: dialog.mode === "new" && !dialog.onThisComputer
             maximumLength: 5000
             placeholderText: qsTr("Description (optional)")
             Accessible.name: qsTr("Playlist description, optional")
@@ -205,6 +257,7 @@ Popup {
 
             Flow {
                 Layout.fillWidth: true
+                visible: !dialog.onThisComputer
                 spacing: Theme.spacing
 
                 Repeater {
@@ -227,7 +280,8 @@ Popup {
             Label {
                 textFormat: Text.PlainText
                 Layout.fillWidth: true
-                text: (dialog.privacies.find(entry => entry.name === dialog.privacy) ?? dialog.privacies[0]).hint
+                // An offline playlist is nobody else's to see.
+                text: dialog.onThisComputer ? qsTr("Kept on this computer only. It can hold songs from any of your music sources; the ones that can be saved are saved to play offline.") : (dialog.privacies.find(entry => entry.name === dialog.privacy) ?? dialog.privacies[0]).hint
                 color: Theme.textMuted
                 wrapMode: Text.WordWrap
             }
@@ -235,8 +289,8 @@ Popup {
             Label {
                 textFormat: Text.PlainText
                 Layout.fillWidth: true
-                visible: dialog.trackId.length > 0
-                text: qsTr("The song you picked will be its first.")
+                visible: dialog.trackId.length > 0 || (dialog.makesOffline && dialog.origin === "copy")
+                text: dialog.makesOffline && dialog.origin === "copy" ? qsTr("It starts with the songs of the page that is open.") : qsTr("The song you picked will be its first.")
                 color: Theme.textMuted
                 wrapMode: Text.WordWrap
             }

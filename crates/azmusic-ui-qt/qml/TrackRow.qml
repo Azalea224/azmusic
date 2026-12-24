@@ -42,6 +42,29 @@ ItemDelegate {
     property bool isLiked: false
     property bool isDisliked: false
 
+    // How the row's track stands with being saved to play offline:
+    // "saved", "waiting", "saving" or "failed" put a small mark before
+    // its length, and anything else none.
+    property string savedMark: ""
+    // Why the track could not be saved, for a mark that says so; empty
+    // otherwise.
+    property string savedWhy: ""
+    // What the mark means, in words; empty when there is no mark.
+    readonly property string savedWords: {
+        switch (row.savedMark) {
+        case "saved":
+            return qsTr("Saved to play offline");
+        case "saving":
+            return qsTr("Being saved to play offline");
+        case "waiting":
+            return qsTr("Waiting to be saved");
+        case "failed":
+            return qsTr("Could not be saved");
+        default:
+            return "";
+        }
+    }
+
     // Sent when the user picks this track, by mouse or keyboard.
     signal activated
     // Sent when the user asks what else can be done with this track: the
@@ -64,6 +87,7 @@ ItemDelegate {
     leftPadding: Theme.spacing * 3
     rightPadding: Theme.spacing * 2
     Accessible.name: row.current ? qsTr("%1 by %2, playing").arg(row.title).arg(row.artists) : qsTr("%1 by %2").arg(row.title).arg(row.artists)
+    Accessible.description: row.savedWords
 
     // A list is one stop for Tab, on the row the keyboard was last on;
     // the arrow keys go from row to row. A click does not give a row the
@@ -264,6 +288,37 @@ ItemDelegate {
             opacity: row.isDisliked || row.hovered || dislike.hovered || row.activeFocus ? 1 : 0
             onClicked: row.dislikeToggled()
             Accessible.name: row.isDisliked ? qsTr("Remove dislike from %1").arg(row.title) : qsTr("Dislike %1").arg(row.title)
+        }
+
+        // Whether the track is saved to play offline, or on its way to
+        // be: a small mark, told apart by its shape and said in words to
+        // whoever points at it or cannot see it. Its room is kept on a
+        // row without one wherever songs can be saved, so that what
+        // stands beside it lines up from row to row.
+        TransportIcon {
+            id: savedIcon
+
+            readonly property bool marked: row.savedWords.length > 0
+
+            visible: savedIcon.marked || Offline.available
+            opacity: savedIcon.marked ? 1 : 0
+            Layout.preferredWidth: Theme.baseSize * 1.8
+            Layout.preferredHeight: Theme.baseSize * 1.8
+            glyph: row.savedMark === "saved" ? "saved" : row.savedMark === "failed" ? "save-failed" : "saving"
+            ink: Theme.textMuted
+            Accessible.role: Accessible.StaticText
+            Accessible.name: row.savedWords
+            Accessible.ignored: !savedIcon.marked
+
+            HoverHandler {
+                id: overSaved
+
+                enabled: savedIcon.marked
+            }
+
+            ToolTip.visible: savedIcon.marked && overSaved.hovered
+            ToolTip.delay: 600
+            ToolTip.text: row.savedWhy.length > 0 ? qsTr("Could not be saved: %1").arg(row.savedWhy) : row.savedWords
         }
 
         Label {

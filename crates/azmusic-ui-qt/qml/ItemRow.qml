@@ -29,8 +29,13 @@ TrackRow {
     required property bool disliked
     // What an episode of a podcast is about; empty for anything else.
     required property string detail
+    // How a track stands with being saved to play offline; empty for
+    // anything else.
+    required property string saved
 
     detailLine: row.detail
+    savedMark: row.saved
+    savedWhy: row.saved === "failed" ? Offline.failureOf(row.trackId) : ""
 
     artSource: row.art
     // Only a track has things to do besides opening it.

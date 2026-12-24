@@ -471,6 +471,19 @@ ApplicationWindow {
         id: playlistDialog
     }
 
+    // What a source says before it saves a song for the first time. It
+    // opens by itself when there is something to answer.
+    SaveNoticeDialog {}
+
+    // The last of the songs asked for was saved, or could not be.
+    Connections {
+        target: Offline
+
+        function onBatchEnded(summary) {
+            notice.show(summary);
+        }
+    }
+
     // A playlist deleted while it was the only page open: back to what
     // the window showed before it, as "back" would go.
     Connections {
@@ -537,10 +550,13 @@ ApplicationWindow {
 
                     onPageRequested: (kind, id) => window.browse(kind, id)
                     onNewPlaylistRequested: trackId => playlistDialog.openNew(trackId)
+                    onOfflinePlaylistRequested: (origin, row, trackId, title) => playlistDialog.openOffline(origin, row, trackId, title)
                 }
 
                 QueuePage {
                     id: queuePage
+
+                    onOfflinePlaylistRequested: (origin, row, trackId, title) => playlistDialog.openOffline(origin, row, trackId, title)
                 }
 
                 BrowsePage {
@@ -552,6 +568,7 @@ ApplicationWindow {
                     onNewPlaylistRequested: trackId => playlistDialog.openNew(trackId)
                     onRenamePlaylistRequested: (id, title) => playlistDialog.openRename(id, title)
                     onDeletePlaylistRequested: (id, title) => playlistDialog.openDelete(id, title)
+                    onOfflinePlaylistRequested: (origin, row, trackId, title) => playlistDialog.openOffline(origin, row, trackId, title)
                 }
 
                 SettingsPage {

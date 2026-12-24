@@ -261,7 +261,12 @@ fn main() -> ExitCode {
     // Plugins: found, told to the core, and the ones switched on run.
     let plugin_dirs = plugin_dirs();
     let plugins_folder = plugin_dirs.as_ref().map(|dirs| dirs.user.clone());
-    let places = diagnostics::places(settings_file.as_ref(), plugin_dirs.as_ref());
+    let mut places = diagnostics::places(settings_file.as_ref(), plugin_dirs.as_ref());
+    // Where saved songs are kept, for the settings to say and the
+    // diagnostics page to list: only while this run can save at all.
+    if let Some(folder) = offline_dir(demo).filter(|_| app.offline_source().is_some()) {
+        places.push((azmusic_ui_qt::offline::FOLDER_PLACE.to_owned(), folder));
+    }
     let plugins = plugin_dirs.map(|dirs| {
         let _inside_runtime = runtime.enter();
         PluginHost::start(app.clone(), dirs)

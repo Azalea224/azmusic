@@ -16,13 +16,15 @@
 use std::pin::Pin;
 
 use azmusic_core::{Command, Event};
-use azmusic_model::Track;
+use azmusic_model::{Track, TrackId};
 use cxx_qt::{CxxQtType, Threading};
-use cxx_qt_lib::{QByteArray, QHash, QHashPair_i32_QByteArray, QModelIndex, QString, QVariant};
+use cxx_qt_lib::{
+    QByteArray, QHash, QHashPair_i32_QByteArray, QList, QModelIndex, QString, QVariant,
+};
 use tokio::sync::broadcast::error::RecvError;
 
 use crate::context::{self, Context};
-use crate::format;
+use crate::{format, items};
 
 #[cxx_qt::bridge]
 pub mod qobject {
@@ -46,6 +48,27 @@ pub mod qobject {
         include!("cxx-qt-lib/qhash.h");
         /// The role-number-to-name table Qt models expose.
         type QHash_i32_QByteArray = cxx_qt_lib::QHash<cxx_qt_lib::QHashPair_i32_QByteArray>;
+
+        include!("cxx-qt-lib/qlist.h");
+        /// A list of role numbers.
+        type QList_i32 = cxx_qt_lib::QList<i32>;
+    }
+
+    unsafe extern "RustQt" {
+        /// Qt's signal that rows hold new values for some roles.
+        #[inherit]
+        #[qsignal]
+        #[cxx_name = "dataChanged"]
+        fn data_changed(
+            self: Pin<&mut QueueModel>,
+            top_left: &QModelIndex,
+            bottom_right: &QModelIndex,
+            roles: &QList_i32,
+        );
+
+        /// The index of a row, for telling views which one changed.
+        #[inherit]
+        fn index(self: &QueueModel, row: i32, column: i32, parent: &QModelIndex) -> QModelIndex;
     }
 
     extern "RustQt" {
@@ -53,7 +76,10 @@ pub mod qobject {
         /// uses it as a `ListView` model.
         ///
         /// Each row has the roles `title`, `artists`, `duration` (as text)
-        /// and `explicit`. `currentRow` is the row that is playing, or -1.
+        /// and `explicit`, and `saved`, which says how its track stands
+        /// with being saved to play offline (`no`, `waiting`, `saving`,
+        /// `saved` or `failed`). `currentRow` is the row that is playing,
+        /// or -1.
         /// `autoplay` says whether the queue carries on with similar tracks
         /// at its end. `dragRow` is the row being dragged to another
         /// place, or -1; it follows its track when the queue changes
@@ -113,6 +139,37 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "changeAutoplay"]
         fn change_autoplay(self: Pin<&mut QueueModel>, on: bool);
+
+        /// Saves the track on `row` to play offline.
+        #[qinvokable]
+        #[cxx_name = "saveRow"]
+        fn save_row(self: Pin<&mut QueueModel>, row: i32);
+
+        /// Adds the track with this id to the offline playlist with
+        /// this id. The track was on `row` when its menu was opened and
+        /// is looked for by its id if the rows have changed since: the
+        /// list of playlists is a second menu, open after the first.
+        #[qinvokable]
+        #[cxx_name = "addRowToOffline"]
+        fn add_row_to_offline(
+            self: Pin<&mut QueueModel>,
+            row: i32,
+            track_id: &QString,
+            playlist_id: &QString,
+        );
+
+        /// Makes an offline playlist with this title that holds the
+        /// track with this id, which was on `row` when its menu was
+        /// opened and is looked for by its id if the rows have changed
+        /// since.
+        #[qinvokable]
+        #[cxx_name = "newOfflinePlaylist"]
+        fn new_offline_playlist(
+            self: Pin<&mut QueueModel>,
+            row: i32,
+            track_id: &QString,
+            title: &QString,
+        );
 
         #[qinvokable]
         #[cxx_override]
@@ -188,6 +245,7 @@ mod role {
     pub(super) const ARTISTS: i32 = 257;
     pub(super) const DURATION: i32 = 258;
     pub(super) const EXPLICIT: i32 = 259;
+    pub(super) const SAVED: i32 = 260;
 }
 
 /// Backing data for [`qobject::QueueModel`].
@@ -356,6 +414,9 @@ impl cxx_qt::Initialize for qobject::QueueModel {
                         let autoplay = context.app.settings().playback.autoplay;
                         qt_thread.queue(move |model| model.set_autoplay(autoplay))
                     }
+                    Ok(Event::SaveChanged { track, .. }) => {
+                        qt_thread.queue(move |model| model.saved_changed(&track))
+                    }
                     // Some events were missed, so start again from the truth.
                     Err(RecvError::Lagged(_)) => {
                         let (tracks, current) =
@@ -445,6 +506,66 @@ impl qobject::QueueModel {
         let length = qml_number(self.tracks.len());
         self.as_mut().set_length(length);
         self.set_current_row(current.map_or(-1.0, qml_number));
+    }
+
+    /// Tells views that a track's saved state changed, on the rows that
+    /// hold the track. The rows keep nothing of it: it is read from the
+    /// core when a view asks.
+    fn saved_changed(mut self: Pin<&mut Self>, track: &TrackId) {
+        let mut roles = QList::<i32>::default();
+        roles.append(role::SAVED);
+        let rows: Vec<i32> = self
+            .tracks
+            .iter()
+            .enumerate()
+            .filter(|(_, queued)| &queued.id == track)
+            .map(|(row, _)| qt_row(row))
+            .collect();
+        for row in rows {
+            let index = self.index(row, 0, &QModelIndex::default());
+            self.as_mut().data_changed(&index, &index, &roles);
+        }
+    }
+
+    /// The track on a row, if there is such a row.
+    fn track_at(&self, row: i32) -> Option<&Track> {
+        self.tracks.get(usize::try_from(row).ok()?)
+    }
+
+    /// Saves a row. See the bridge declaration.
+    pub fn save_row(self: Pin<&mut Self>, row: i32) {
+        let track = self.track_at(row).cloned();
+        items::send_if(items::save_command(track.into_iter().collect()));
+    }
+
+    /// Adds a row to an offline playlist. See the bridge declaration.
+    pub fn add_row_to_offline(
+        self: Pin<&mut Self>,
+        row: i32,
+        track_id: &QString,
+        playlist_id: &QString,
+    ) {
+        let track =
+            items::track_named(self.tracks.iter().map(Some), row, &track_id.to_string()).cloned();
+        items::send_if(items::offline_add_command(
+            &playlist_id.to_string(),
+            track.into_iter().collect(),
+        ));
+    }
+
+    /// Makes an offline playlist of a row. See the bridge declaration.
+    pub fn new_offline_playlist(
+        self: Pin<&mut Self>,
+        row: i32,
+        track_id: &QString,
+        title: &QString,
+    ) {
+        let track = items::track_named(self.tracks.iter().map(Some), row, &track_id.to_string());
+        let Some(track) = track.cloned() else {
+            tracing::warn!("the song to start an offline playlist with has left the queue");
+            return;
+        };
+        items::send_if(items::offline_new_command(&title.to_string(), vec![track]));
     }
 
     /// Notes which row is being dragged, if any.
@@ -579,6 +700,7 @@ impl qobject::QueueModel {
                 QVariant::from(&QString::from(text))
             }
             role::EXPLICIT => QVariant::from(&track.explicit),
+            role::SAVED => QVariant::from(&QString::from(items::saved_now(&track.id))),
             _ => QVariant::default(),
         }
     }
@@ -590,6 +712,7 @@ impl qobject::QueueModel {
             (role::ARTISTS, "artists"),
             (role::DURATION, "duration"),
             (role::EXPLICIT, "explicit"),
+            (role::SAVED, "saved"),
         ] {
             roles.insert_clone(&role, &QByteArray::from(name));
         }

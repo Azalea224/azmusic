@@ -17,6 +17,10 @@ Item {
     signal pageRequested(string kind, string id)
     // Sent when a song's menu asks for a new playlist to put the song in.
     signal newPlaylistRequested(string trackId)
+    // Sent when a song's menu asks for a new offline playlist to put the
+    // song in: where the song is ("search"), its row, its id, and a
+    // title to start from, which is empty.
+    signal offlinePlaylistRequested(string origin, int row, string trackId, string title)
 
     // Gives the keyboard to the search field, with what is in it
     // selected, to type over.
@@ -282,5 +286,8 @@ Item {
         onRadioRequested: row => SearchModel.startRadio(row)
         onPageRequested: (kind, id) => page.pageRequested(kind, id)
         onNewPlaylistRequested: trackId => page.newPlaylistRequested(trackId)
+        onSaveRequested: row => SearchModel.saveRow(row)
+        onOfflineAddRequested: (row, trackId, playlistId) => SearchModel.addRowToOffline(row, trackId, playlistId)
+        onNewOfflinePlaylistRequested: (row, trackId) => page.offlinePlaylistRequested("search", row, trackId, "")
     }
 }
