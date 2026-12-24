@@ -13,13 +13,14 @@ use std::fmt;
 use std::time::Duration;
 
 use azmusic_provider::{ProviderError, Result};
-use reqwest::header::{ACCEPT, AUTHORIZATION, LOCATION};
+use reqwest::header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE, HeaderValue, LOCATION};
 use reqwest::{Method, StatusCode};
 use serde::Deserialize;
 use serde_json::Value;
+use tokio::time::timeout;
 use url::Url;
 
-use crate::address;
+use crate::{address, save};
 
 /// How long a server gets to take a connection, and to answer in full.
 const CONNECT_WAIT: Duration = Duration::from_secs(10);
@@ -28,6 +29,17 @@ const WAIT: Duration = Duration::from_secs(30);
 /// The most of a reply that is read. A full page of tracks is well under
 /// one megabyte.
 const MOST_READ: usize = 16 * 1024 * 1024;
+
+/// How long a song may take to arrive in all. This is no judgement of a
+/// slow line, only an end to one that would never have any.
+const WAIT_FOR_SONG: Duration = Duration::from_secs(6 * 60 * 60);
+
+/// How much blank is read in search of how a reply begins.
+const ENOUGH_TO_TELL: usize = 1024;
+
+/// The most of a cover that is read. One of the size asked for is some
+/// tens of kilobytes.
+const MOST_OF_PICTURE: usize = 8 * 1024 * 1024;
 
 /// How often looking for the server follows it to another address.
 const MOST_MOVES: usize = 5;
@@ -123,6 +135,58 @@ impl Reply {
     pub(crate) fn json<T: serde::de::DeserializeOwned>(&self) -> Result<T> {
         serde_json::from_slice(&self.body)
             .map_err(|_| ProviderError::Incompatible("the reply could not be read".into()))
+    }
+}
+
+/// A reply that is read as it comes in, for what is too large to hold.
+pub(crate) struct Incoming {
+    response: reqwest::Response,
+    stall: Duration,
+}
+
+impl Incoming {
+    pub(crate) fn status(&self) -> StatusCode {
+        self.response.status()
+    }
+
+    /// How long the reply says it is, in bytes.
+    pub(crate) fn length(&self) -> Option<u64> {
+        self.response.content_length()
+    }
+
+    /// What kind of thing the reply says it is, in lower case and without
+    /// what comes after the kind. Empty when it does not say.
+    pub(crate) fn kind(&self) -> String {
+        self.response
+            .headers()
+            .get(CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.split(';').next())
+            .map(|kind| kind.trim().to_ascii_lowercase())
+            .unwrap_or_default()
+    }
+
+    /// Reads the next of it onto the end of `buffer`. `false` when that
+    /// was all. A reply that ends before the length it gave is an error.
+    pub(crate) async fn read_into(&mut self, buffer: &mut Vec<u8>) -> Result<bool> {
+        let chunk = timeout(self.stall, self.response.chunk())
+            .await
+            .map_err(|_| stopped())?
+            .map_err(|error| unreachable(&error))?;
+        if let Some(chunk) = &chunk {
+            buffer.extend_from_slice(chunk);
+        }
+        Ok(chunk.is_some())
+    }
+
+    /// Reads enough to tell a document from sound.
+    pub(crate) async fn beginning(&mut self) -> Result<Vec<u8>> {
+        let mut begun = Vec::new();
+        while save::words(&begun).is_empty()
+            && begun.len() < ENOUGH_TO_TELL
+            && self.read_into(&mut begun).await?
+        {}
+        Ok(begun)
     }
 }
 
@@ -226,14 +290,11 @@ impl Http {
             .request(method, url)
             .header(ACCEPT, "application/json");
         if let Some(authorization) = authorization {
-            let mut value = reqwest::header::HeaderValue::from_str(authorization)
-                .map_err(|_| ProviderError::Other("the sign-in cannot be sent".into()))?;
-            value.set_sensitive(true);
-            request = request.header(AUTHORIZATION, value);
+            request = request.header(AUTHORIZATION, sensitive(authorization)?);
         }
         if let Some(body) = body {
             request = request
-                .header(reqwest::header::CONTENT_TYPE, "application/json")
+                .header(CONTENT_TYPE, "application/json")
                 .body(body.to_string());
         }
         let mut response = request.send().await.map_err(|error| unreachable(&error))?;
@@ -259,6 +320,53 @@ impl Http {
             body,
             location,
         })
+    }
+
+    /// Asks for a file on the server, whose reply is read as it comes in.
+    /// It is given up on when nothing arrives for as long as `stall`.
+    pub(crate) async fn open(
+        &self,
+        url: Url,
+        authorization: &str,
+        stall: Duration,
+    ) -> Result<Incoming> {
+        self.incoming(url, authorization, stall, WAIT_FOR_SONG)
+            .await
+    }
+
+    /// A picture on the server. `None` for whatever else it answers.
+    pub(crate) async fn picture(&self, url: Url, authorization: &str) -> Result<Option<Vec<u8>>> {
+        let mut incoming = self.incoming(url, authorization, WAIT, WAIT).await?;
+        if incoming.status() != StatusCode::OK {
+            return Ok(None);
+        }
+        let mut picture = Vec::new();
+        while incoming.read_into(&mut picture).await? {
+            if picture.len() > MOST_OF_PICTURE {
+                return Ok(None);
+            }
+        }
+        Ok(Some(picture))
+    }
+
+    async fn incoming(
+        &self,
+        url: Url,
+        authorization: &str,
+        stall: Duration,
+        whole: Duration,
+    ) -> Result<Incoming> {
+        let request = self
+            .0
+            .get(url)
+            .header(ACCEPT, "*/*")
+            .header(AUTHORIZATION, sensitive(authorization)?)
+            .timeout(whole);
+        let response = timeout(stall, request.send())
+            .await
+            .map_err(|_| stopped())?
+            .map_err(|error| unreachable(&error))?;
+        Ok(Incoming { response, stall })
     }
 
     /// Finds the Jellyfin server at what the user typed and gives the
@@ -350,6 +458,14 @@ impl Http {
     }
 }
 
+/// The header's value, marked as one that is not to be shown.
+fn sensitive(authorization: &str) -> Result<HeaderValue> {
+    let mut value = HeaderValue::from_str(authorization)
+        .map_err(|_| ProviderError::Other("the sign-in cannot be sent".into()))?;
+    value.set_sensitive(true);
+    Ok(value)
+}
+
 /// The first two numbers of a version such as `10.11.4`.
 fn version(text: &str) -> Option<(u32, u32)> {
     let mut parts = text.split('.');
@@ -359,6 +475,11 @@ fn version(text: &str) -> Option<(u32, u32)> {
 /// The server is there and not up to answering yet.
 pub(crate) fn not_ready() -> ProviderError {
     ProviderError::Network("the Jellyfin server is not ready yet".into())
+}
+
+/// The server took the request, or sent a part, and then nothing more.
+fn stopped() -> ProviderError {
+    ProviderError::Network("the Jellyfin server stopped sending".into())
 }
 
 /// Why a server could not be reached, in words of azmusic's own.

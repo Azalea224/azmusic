@@ -9,9 +9,13 @@
 //! right header is refused, and lists come in the parts asked for.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
 
-use azmusic_model::{LyricsBody, SearchFilter};
+use azmusic_model::{Artwork, LyricsBody, SearchFilter};
 use azmusic_provider::testkit::{check_account, check_members_only};
 use azmusic_provider::{MemorySecrets, SecretError};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -27,6 +31,89 @@ const ARTIST: &str = "00000000000000000000000000000c01";
 const THEIRS: &str = "00000000000000000000000000000d01";
 const MIXED: &str = "00000000000000000000000000000d02";
 const FILM: &str = "00000000000000000000000000000e01";
+
+/// Enough of a picture to be taken for one.
+const PICTURE: &[u8] = b"\xff\xd8\xff\xe0 a made-up cover";
+/// Something a server says that no error may repeat.
+const SERVERS_WORDS: &str = "mind the gap";
+
+/// A folder of a test's own, gone when the test is.
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new() -> Self {
+        static MADE: AtomicU32 = AtomicU32::new(0);
+        let made = MADE.fetch_add(1, Ordering::Relaxed);
+        let name = format!("azmusic-jellyfin-{}-{made}", std::process::id());
+        let path = std::env::temp_dir().join(name);
+        std::fs::create_dir_all(&path).expect("a scratch folder");
+        Self(path)
+    }
+
+    fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// What the server sends for a song's file, as it goes over the line.
+#[derive(Clone)]
+struct Raw {
+    /// The status line and the headers, each with its line's end.
+    head: String,
+    body: Vec<u8>,
+    /// Whether it sends that and then neither more nor the end.
+    hangs: bool,
+}
+
+impl Raw {
+    fn new(status: u16, kind: &str, length: usize, body: &[u8]) -> Self {
+        Self {
+            head: format!(
+                "HTTP/1.1 {status} Whatever\r\nContent-Type: {kind}\r\n\
+                 Content-Length: {length}\r\nConnection: close\r\n"
+            ),
+            body: body.to_vec(),
+            hangs: false,
+        }
+    }
+
+    /// The song, as a server sends it.
+    fn song() -> Self {
+        let song = song();
+        Self::new(200, "audio/x-flac", song.len(), &song)
+    }
+
+    /// The first of a song, and then nothing.
+    fn that_hangs() -> Self {
+        let song = song();
+        Self {
+            hangs: true,
+            ..Self::new(200, "audio/flac", song.len(), &song[..song.len() / 2])
+        }
+    }
+
+    async fn send(&self, stream: &mut TcpStream) -> std::io::Result<()> {
+        stream.write_all(self.head.as_bytes()).await?;
+        stream.write_all(b"\r\n").await?;
+        stream.write_all(&self.body).await?;
+        if self.hangs {
+            std::future::pending::<()>().await;
+        }
+        stream.shutdown().await
+    }
+}
+
+/// Something that begins like a song and is too long to come in one piece.
+fn song() -> Vec<u8> {
+    let sound = (0..700_000_u32).map(|at| (at % 251) as u8);
+    b"fLaC".iter().copied().chain(sound).collect()
+}
 
 /// One request the stand-in was sent.
 #[derive(Debug, Clone)]
@@ -59,6 +146,9 @@ struct World {
     played: Vec<String>,
     deleted: Vec<String>,
     version: String,
+    /// What comes for a track's file, and its album's picture.
+    sends: Raw,
+    cover: Option<Vec<u8>>,
     seen: Vec<Seen>,
 }
 
@@ -106,6 +196,8 @@ impl Server {
             played: Vec::new(),
             deleted: Vec::new(),
             version: "12.4.0".into(),
+            sends: Raw::song(),
+            cover: Some(PICTURE.to_vec()),
             seen: Vec::new(),
         }));
         let served = world.clone();
@@ -192,11 +284,18 @@ async fn serve(mut stream: TcpStream, world: &Mutex<World>) -> std::io::Result<(
         authorization: headers.get("authorization").cloned().unwrap_or_default(),
         body: serde_json::from_slice(&bytes[head_end..]).unwrap_or(Value::Null),
     };
-    let (status, extra, body) = {
+    let raw = {
         let mut world = world.lock().expect("no test panicked holding it");
         world.seen.push(seen.clone());
-        world.answer(&seen)
+        world.file(&seen)
     };
+    if let Some(raw) = raw {
+        return raw.send(&mut stream).await;
+    }
+    let (status, extra, body) = world
+        .lock()
+        .expect("no test panicked holding it")
+        .answer(&seen);
     let body = if body.is_null() {
         String::new()
     } else {
@@ -318,6 +417,21 @@ impl World {
         let limit = number("limit").expect("every list is asked for with a limit");
         let items: Vec<Value> = items.into_iter().skip(start).take(limit).collect();
         ok(json!({ "Items": items, "TotalRecordCount": total, "StartIndex": start }))
+    }
+
+    /// What comes for a request for a file and not for an answer, once it
+    /// is made with the key.
+    fn file(&self, seen: &Seen) -> Option<Raw> {
+        let path: Vec<&str> = seen.path.trim_matches('/').split('/').collect();
+        Self::token(seen).filter(|token| self.tokens.contains(token))?;
+        match path.as_slice() {
+            ["Audio", KELP, "stream"] => Some(self.sends.clone()),
+            ["Items", ALBUM, "Images", "Primary"] => Some(match &self.cover {
+                Some(cover) => Raw::new(200, "image/jpeg", cover.len(), cover),
+                None => Raw::new(404, "text/plain", 0, b""),
+            }),
+            _ => None,
+        }
     }
 
     fn answer(&mut self, seen: &Seen) -> Answer {
@@ -1046,6 +1160,356 @@ async fn moving_to_another_server_ends_the_session_on_the_first() {
     assert!(first.world().tokens.is_empty());
     assert_eq!(second.world().tokens.len(), 1);
     provider.home().await.expect("it opens");
+}
+
+/// Where a test's song goes.
+fn target(folder: &Path) -> SaveTarget {
+    SaveTarget::new(folder, "s1").expect("a target")
+}
+
+/// The names of what is in a folder.
+fn within(folder: &Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(folder)
+        .expect("a folder")
+        .map(|entry| entry.expect("an entry").file_name())
+        .map(|name| name.into_string().expect("a plain name"))
+        .collect();
+    names.sort();
+    names
+}
+
+/// Saves a song into an empty folder that has to be empty again after.
+async fn cannot_save(provider: &JellyfinProvider) -> ProviderError {
+    let folder = Scratch::new();
+    let track = plain_track(KELP);
+    let saved = provider
+        .save(&track, &target(folder.path()), &ResolveOptions::default())
+        .await;
+    assert!(within(folder.path()).is_empty(), "something was left");
+    saved.expect_err("it cannot be saved")
+}
+
+/// A track with nothing to it but its id.
+fn plain_track(raw: &str) -> Track {
+    Track {
+        id: id(raw),
+        title: "Kelp Garden".into(),
+        artists: Vec::new(),
+        album: None,
+        duration: None,
+        artwork: Artwork::default(),
+        explicit: false,
+        like: LikeStatus::Indifferent,
+    }
+}
+
+#[tokio::test]
+async fn saves_the_file_the_server_has_with_its_cover() {
+    let server = Server::start().await;
+    let provider = signed_in(&server).await;
+    // An address that comes in from outside is not one to send the key to.
+    let stranger = Server::start().await;
+    let mut track = plain_track(KELP);
+    track.artwork.0.push(azmusic_model::Thumbnail {
+        url: format!("{}/Items/{ALBUM}/Images/Primary", stranger.address),
+        width: Some(600),
+        height: Some(600),
+    });
+
+    let folder = Scratch::new();
+    let target = target(folder.path());
+    // What a run that was cut short left there is in nobody's way.
+    std::fs::create_dir(target.scratch()).expect("a folder");
+    std::fs::write(target.scratch().join("audio"), b"old").expect("a file");
+    server.world().seen.clear();
+    // The quality makes no difference: it is a copy to keep.
+    let options = ResolveOptions {
+        quality: AudioQuality::Low,
+        ..ResolveOptions::default()
+    };
+    let saved = provider
+        .save(&track, &target, &options)
+        .await
+        .expect("it is saved");
+    assert_eq!(saved.audio, folder.path().join("s1.flac"));
+    assert_eq!(std::fs::read(&saved.audio).expect("it is there"), song());
+    let cover = saved.cover.expect("a cover");
+    assert_eq!(cover, folder.path().join("s1.cover.jpg"));
+    assert_eq!(std::fs::read(&cover).expect("it is there"), PICTURE);
+    assert_eq!(within(folder.path()), ["s1.cover.jpg", "s1.flac"]);
+    assert!(stranger.world().seen.is_empty());
+
+    // The key is in the header of every request and the address of none.
+    let seen = std::mem::take(&mut server.world().seen);
+    assert_eq!(seen.len(), 3);
+    for seen in &seen {
+        assert!(seen.authorization.contains("Token=\"t0ken1\""));
+        assert!(!seen.target.contains("t0ken"), "{}", seen.target);
+    }
+    assert_eq!(seen[1].path, format!("/Audio/{KELP}/stream"));
+    assert_eq!(seen[1].query["static"], "true");
+    assert_eq!(seen[2].query["fillWidth"], "600");
+}
+
+#[tokio::test]
+async fn a_song_is_saved_without_the_cover_it_cannot_have() {
+    let server = Server::start().await;
+    let provider = signed_in(&server).await;
+    for cover in [
+        None,
+        Some(b"<svg>not one of ours</svg>".to_vec()),
+        // Longer than any that is wanted.
+        Some([PICTURE, &[0; 9 * 1024 * 1024]].concat()),
+    ] {
+        server.world().cover = cover;
+        let folder = Scratch::new();
+        let track = plain_track(KELP);
+        let saved = provider
+            .save(&track, &target(folder.path()), &ResolveOptions::default())
+            .await
+            .expect("it is saved");
+        assert_eq!(saved.cover, None);
+        assert_eq!(within(folder.path()), ["s1.flac"]);
+    }
+}
+
+#[tokio::test]
+async fn a_song_that_does_not_come_whole_leaves_nothing() {
+    let server = Server::start().await;
+    let mut provider = signed_in(&server).await;
+    provider.limits.stall = Duration::from_millis(300);
+
+    // One that stops half way, and one that never begins.
+    for sends in [
+        Raw::that_hangs(),
+        Raw {
+            head: String::new(),
+            body: Vec::new(),
+            hangs: true,
+        },
+    ] {
+        server.world().sends = sends;
+        let error = cannot_save(&provider).await;
+        assert!(error.to_string().contains("stopped sending"), "{error}");
+        assert!(error.is_transient());
+    }
+
+    // One that breaks off before the length it gave.
+    let song = song();
+    server.world().sends = Raw::new(200, "audio/flac", song.len(), &song[..400_000]);
+    let error = cannot_save(&provider).await;
+    assert!(matches!(error, ProviderError::Network(_)), "{error:?}");
+
+    // And one with nothing in it.
+    server.world().sends = Raw::new(200, "audio/flac", 0, b"");
+    let error = cannot_save(&provider).await;
+    assert!(error.to_string().contains("empty"), "{error}");
+}
+
+#[tokio::test]
+async fn a_server_that_sends_too_much_does_not_fill_the_disk() {
+    let server = Server::start().await;
+    let mut provider = signed_in(&server).await;
+    provider.limits.most = 300_000;
+    let song = song();
+    // One that says how much is coming, and one that does not and would
+    // never be done.
+    for sends in [
+        Raw::song(),
+        Raw {
+            head: "HTTP/1.1 200 OK\r\nContent-Type: audio/flac\r\n".into(),
+            body: song.clone(),
+            hangs: true,
+        },
+    ] {
+        server.world().sends = sends;
+        let error = cannot_save(&provider).await;
+        assert!(error.to_string().contains("too large"), "{error}");
+    }
+    // As much as is allowed is not too much.
+    provider.limits.most = song.len() as u64;
+    server.world().sends = Raw::song();
+    let folder = Scratch::new();
+    let track = plain_track(KELP);
+    provider
+        .save(&track, &target(folder.path()), &ResolveOptions::default())
+        .await
+        .expect("it is saved");
+}
+
+#[tokio::test]
+async fn a_save_that_is_dropped_leaves_nothing() {
+    let server = Server::start().await;
+    let provider = signed_in(&server).await;
+    server.world().sends = Raw::that_hangs();
+    let folder = Scratch::new();
+    let (track, target) = (plain_track(KELP), target(folder.path()));
+    let options = ResolveOptions::default();
+    let some_is_written = async {
+        let part = target.scratch().join("audio");
+        while !std::fs::metadata(&part).is_ok_and(|about| about.len() > 0) {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    };
+    tokio::select! {
+        saved = provider.save(&track, &target, &options) => panic!("it ended: {saved:?}"),
+        () = some_is_written => {}
+    }
+    assert!(within(folder.path()).is_empty());
+}
+
+#[tokio::test]
+async fn what_is_not_the_song_is_not_saved_as_one() {
+    let server = Server::start().await;
+    let provider = signed_in(&server).await;
+    for (kind, body) in [
+        ("text/html", &b"<html>Welcome</html>"[..]),
+        ("application/json; charset=utf-8", b"{}"),
+        // A page under a song's name.
+        ("audio/flac", b"\r\n<!DOCTYPE html>"),
+    ] {
+        server.world().sends = Raw::new(200, kind, body.len(), body);
+        let error = cannot_save(&provider).await.to_string();
+        assert!(error.contains("other than the song"), "{kind}: {error}");
+    }
+    for (status, words) in [
+        (403, "does not let this account"),
+        (404, "not found"),
+        (206, "206"),
+        (500, "500"),
+        (503, "not ready"),
+    ] {
+        server.world().sends = Raw::new(status, "audio/flac", 4, b"fLaC");
+        let error = cannot_save(&provider).await.to_string();
+        assert!(error.contains(words), "{status}: {error}");
+    }
+}
+
+#[tokio::test]
+async fn a_save_does_not_go_where_a_server_points() {
+    let (server, elsewhere) = (Server::start().await, Server::start().await);
+    let provider = signed_in(&server).await;
+    let mut sends = Raw::new(302, "audio/flac", 0, b"");
+    sends.head += &format!("Location: {}/Audio/{KELP}/stream\r\n", elsewhere.address);
+    server.world().sends = sends;
+    let error = cannot_save(&provider).await.to_string();
+    assert!(error.contains("has moved"), "{error}");
+    assert!(elsewhere.world().seen.is_empty());
+}
+
+#[tokio::test]
+async fn only_who_is_signed_in_saves() {
+    let server = Server::start().await;
+    let (nobody, _) = provider();
+    let error = cannot_save(&nobody).await;
+    assert!(matches!(error, ProviderError::AuthRequired), "{error:?}");
+
+    let provider = signed_in(&server).await;
+    // A 401 for this one thing is no reason to sign in again.
+    server.world().sends = Raw::new(401, "text/plain", 0, b"");
+    let error = cannot_save(&provider).await.to_string();
+    assert!(error.contains("does not let this account"), "{error}");
+    assert!(matches!(
+        provider.auth_state().await,
+        AuthState::SignedIn(_)
+    ));
+
+    server.world().tokens.clear();
+    let error = cannot_save(&provider).await;
+    assert!(matches!(error, ProviderError::AuthExpired), "{error:?}");
+    assert_eq!(provider.auth_state().await, AuthState::Expired);
+}
+
+/// Somewhere for log lines to go.
+#[derive(Clone, Default)]
+struct Log(Arc<Mutex<Vec<u8>>>);
+
+impl Write for Log {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().expect("no panic").extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn nothing_a_save_shows_or_logs_holds_the_key() {
+    let log = Log::default();
+    let writer = log.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .with_max_level(tracing::Level::TRACE)
+        .with_ansi(false)
+        .with_writer(move || writer.clone())
+        .finish();
+    // For every thread, and so for every test running beside this one:
+    // tracing settles per place in the code whether anyone listens, and a
+    // listener for one thread alone can miss what another settled first.
+    tracing::subscriber::set_global_default(subscriber).expect("the only one");
+
+    let server = Server::start().await;
+    let mut provider = signed_in(&server).await;
+    provider.limits.stall = Duration::from_millis(300);
+    let folder = Scratch::new();
+    let (track, target) = (plain_track(KELP), target(folder.path()));
+    let options = ResolveOptions::default();
+    let saved = provider.save(&track, &target, &options).await;
+    assert!(saved.is_ok());
+    let mut shown = vec![format!("{saved:?} {provider:?}")];
+
+    let mut fail = |error: ProviderError| {
+        let source = std::error::Error::source(&error).map(ToString::to_string);
+        shown.push(format!("{error} {error:?} {source:?}"));
+    };
+    // A server that repeats what it was asked, key and all.
+    let repeats = format!("<p>refused: {SERVERS_WORDS} t0ken1</p>");
+    let repeats = repeats.as_bytes();
+    let mut moved = Raw::new(302, "text/html", repeats.len(), repeats);
+    moved.head += &format!("Location: {}/?key=t0ken1\r\n", server.address);
+    for sends in [
+        Raw::new(200, "text/html", repeats.len(), repeats),
+        Raw::new(403, "text/html", repeats.len(), repeats),
+        Raw::new(500, "text/html", repeats.len(), repeats),
+        Raw::new(200, "audio/flac", 1_000_000, b"fLaC"),
+        Raw::that_hangs(),
+        moved,
+    ] {
+        server.world().sends = sends;
+        fail(cannot_save(&provider).await);
+    }
+    provider.limits.most = 1000;
+    server.world().sends = Raw::song();
+    fail(cannot_save(&provider).await);
+    server.world().tokens.clear();
+    fail(cannot_save(&provider).await);
+    // And with nobody there.
+    let gone = TcpListener::bind("127.0.0.1:0").await.expect("a port");
+    let address = format!("http://{}", gone.local_addr().expect("an address"));
+    drop(gone);
+    let (away, secrets) = self::provider();
+    away.sign_in(server.credentials()).await.expect("signed in");
+    let text = kept(&secrets).await.replace(&server.address, &address);
+    assert!(text.contains("t0ken2"), "the key is what is looked for");
+    secrets.save(PROVIDER_ID, &text).await.expect("it saves");
+    let away = JellyfinProvider::new(secrets).expect("a provider");
+    fail(cannot_save(&away).await);
+
+    for text in &shown {
+        for not_said in ["127.0.0.1", SERVERS_WORDS, "Authorization", "Token"] {
+            assert!(!text.contains(not_said), "{not_said} is in: {text}");
+        }
+    }
+    let logged = String::from_utf8(log.0.lock().expect("no panic").clone()).expect("text");
+    assert!(
+        logged.contains("no longer accepts the sign-in"),
+        "something is logged"
+    );
+    shown.push(logged);
+    for text in &shown {
+        assert!(!text.contains("t0ken"), "the key is in: {text}");
+    }
 }
 
 /// A keyring that is not there.
