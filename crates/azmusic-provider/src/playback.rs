@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use crate::Result;
 
 /// An audio stream the audio engine can open by itself.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct StreamDescriptor {
     /// Where the audio is. Usually HTTPS; `file://` for local music.
     pub url: String,
@@ -28,6 +28,26 @@ pub struct StreamDescriptor {
     /// When the URL stops working. Streaming services sign URLs for a few
     /// hours; the core re-resolves instead of playing an expired one.
     pub expires_at: Option<SystemTime>,
+}
+
+impl fmt::Debug for StreamDescriptor {
+    /// Names the headers and never prints their values: a service people
+    /// sign in to can take its token in one.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let headers: BTreeMap<&str, &str> = self
+            .headers
+            .keys()
+            .map(|name| (name.as_str(), "<redacted>"))
+            .collect();
+        f.debug_struct("StreamDescriptor")
+            .field("url", &self.url)
+            .field("headers", &headers)
+            .field("codec", &self.codec)
+            .field("bitrate_kbps", &self.bitrate_kbps)
+            .field("duration", &self.duration)
+            .field("expires_at", &self.expires_at)
+            .finish()
+    }
 }
 
 impl StreamDescriptor {
@@ -91,5 +111,21 @@ impl fmt::Debug for Playback {
             Self::Stream(stream) => f.debug_tuple("Stream").field(stream).finish(),
             Self::Session(_) => f.write_str("Session(..)"),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn debug_names_the_headers_and_not_their_values() {
+        let mut stream = StreamDescriptor::from_url("https://music.example/1");
+        stream
+            .headers
+            .insert("Authorization".into(), "hunter2".into());
+        let shown = format!("{:?}", Playback::Stream(stream));
+        assert!(shown.contains("Authorization"), "{shown}");
+        assert!(!shown.contains("hunter2"), "{shown}");
     }
 }

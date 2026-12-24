@@ -1293,8 +1293,82 @@ impl Provider for FakeProvider {
 ///     asked for, and its episodes are the provider's own.
 ///
 /// Nobody must be signed in when this is called. [`check_account`] has the
-/// rules for a provider that can be signed in to.
+/// rules for a provider that can be signed in to, and
+/// [`check_members_only`] stands in for this for one that has nothing to
+/// offer until someone is.
 pub async fn check_conformance(provider: &dyn Provider, known_track: &TrackId) {
+    check_browsing(provider, known_track).await;
+    check_signed_out(provider, known_track).await;
+    check_track_extras(provider, known_track).await;
+    check_surroundings(provider).await;
+    check_playing(provider, known_track).await;
+}
+
+/// The rules of [`check_conformance`] for a service that answers nobody
+/// but its own members, such as a server someone runs at home. What such
+/// a provider advertises has to work once `credentials`, which must be
+/// good, have signed in; until then every call that would ask the service
+/// says [`ProviderError::AuthRequired`].
+///
+/// Nobody must be signed in when this is called, and nobody is afterwards.
+pub async fn check_members_only(
+    provider: &dyn Provider,
+    credentials: Credentials,
+    known_track: &TrackId,
+) {
+    let caps = provider.capabilities();
+    assert!(
+        caps.has(Capability::Auth),
+        "check_members_only is for providers that advertise signing in"
+    );
+    check_signed_out(provider, known_track).await;
+    check_surroundings(provider).await;
+    let while_out = [
+        (
+            Capability::Search,
+            provider.search(&SearchQuery::new("a")).await.map(|_| ()),
+        ),
+        (Capability::Home, provider.home().await.map(|_| ())),
+        (
+            Capability::TrackInfo,
+            provider.track(known_track).await.map(|_| ()),
+        ),
+        (
+            Capability::Radio,
+            provider.radio(known_track).await.map(|_| ()),
+        ),
+        (
+            Capability::Lyrics,
+            provider.lyrics(known_track).await.map(|_| ()),
+        ),
+    ];
+    for (capability, result) in while_out {
+        assert!(
+            !caps.has(capability) || matches!(result, Err(ProviderError::AuthRequired)),
+            "{capability:?} with nobody signed in must be AuthRequired, got {result:?}"
+        );
+    }
+    let played = provider
+        .playback(known_track, &ResolveOptions::default())
+        .await;
+    assert!(
+        matches!(played, Err(ProviderError::AuthRequired)),
+        "playing with nobody signed in must be AuthRequired, got {played:?}"
+    );
+
+    provider
+        .sign_in(credentials)
+        .await
+        .expect("good credentials sign in");
+    check_browsing(provider, known_track).await;
+    check_track_extras(provider, known_track).await;
+    check_playing(provider, known_track).await;
+    provider.sign_out().await.expect("signing out works");
+    assert_eq!(provider.auth_state().await, AuthState::SignedOut);
+}
+
+/// The part of [`check_conformance`] about what can be looked through.
+async fn check_browsing(provider: &dyn Provider, known_track: &TrackId) {
     let id = provider.id().clone();
     let caps = provider.capabilities();
     assert_eq!(
@@ -1412,7 +1486,13 @@ pub async fn check_conformance(provider: &dyn Provider, known_track: &TrackId) {
     }
 
     check_moods(provider).await;
+}
 
+/// The part of [`check_conformance`] about what needs an account, while
+/// nobody is signed in.
+async fn check_signed_out(provider: &dyn Provider, known_track: &TrackId) {
+    let id = provider.id().clone();
+    let caps = provider.capabilities();
     if caps.has(Capability::Auth) {
         assert_eq!(
             provider.auth_state().await,
@@ -1498,7 +1578,11 @@ pub async fn check_conformance(provider: &dyn Provider, known_track: &TrackId) {
             "the saved podcasts with nobody signed in must be AuthRequired, got {saved:?}"
         );
     }
-    if caps.has(Capability::Lyrics) {
+}
+
+/// The part of [`check_conformance`] about the words that go with a track.
+async fn check_track_extras(provider: &dyn Provider, known_track: &TrackId) {
+    if provider.capabilities().has(Capability::Lyrics) {
         // Having none is an answer; refusing to say is not.
         if let Err(error) = provider.lyrics(known_track).await {
             panic!("lyrics are advertised, but asking for them failed: {error:?}");
@@ -1507,6 +1591,12 @@ pub async fn check_conformance(provider: &dyn Provider, known_track: &TrackId) {
         assert_unsupported(provider.lyrics(known_track).await, Capability::Lyrics);
     }
     check_comments(provider, known_track).await;
+}
+
+/// The part of [`check_conformance`] about the computer the provider runs
+/// on and the ways to sign in to it. Nobody is signed in.
+async fn check_surroundings(provider: &dyn Provider) {
+    let caps = provider.capabilities();
     if !caps.has(Capability::Auth) {
         assert_unsupported(provider.sign_out().await, Capability::Auth);
     }
@@ -1537,7 +1627,10 @@ pub async fn check_conformance(provider: &dyn Provider, known_track: &TrackId) {
         );
         assert_eq!(provider.auth_state().await, AuthState::SignedOut);
     }
+}
 
+/// The part of [`check_conformance`] about playing.
+async fn check_playing(provider: &dyn Provider, known_track: &TrackId) {
     provider
         .playback(known_track, &ResolveOptions::default())
         .await
