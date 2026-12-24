@@ -55,6 +55,10 @@ pub mod qobject {
         /// has podcasts to search for, and `landing` is the page to
         /// open when it comes on show (`home`, `library` or `search`).
         ///
+        /// `ratable` holds the ids of the sources whose songs can be
+        /// liked and disliked right now: switched on, able to, and
+        /// signed in to.
+        ///
         /// `folders` are the folders local music is played from, and
         /// `choosing` is set while the desktop's folder chooser is open.
         #[qobject]
@@ -70,6 +74,7 @@ pub mod qobject {
         #[qproperty(bool, has_library, cxx_name = "hasLibrary")]
         #[qproperty(bool, has_podcasts, cxx_name = "hasPodcasts")]
         #[qproperty(QString, landing)]
+        #[qproperty(QStringList, ratable)]
         #[qproperty(QStringList, folders)]
         #[qproperty(bool, choosing)]
         type Sources = super::SourcesRust;
@@ -129,6 +134,7 @@ pub struct SourcesRust {
     has_library: bool,
     has_podcasts: bool,
     landing: QString,
+    ratable: QStringList,
     folders: QStringList,
     choosing: bool,
 }
@@ -146,6 +152,7 @@ impl Default for SourcesRust {
             has_library: true,
             has_podcasts: true,
             landing: QString::from("home"),
+            ratable: QStringList::default(),
             folders: QStringList::default(),
             choosing: false,
         }
@@ -160,6 +167,7 @@ struct Shown {
     current_name: String,
     count: usize,
     pages: Pages,
+    ratable: Vec<String>,
     folders: Vec<String>,
 }
 
@@ -242,6 +250,15 @@ fn read(app: &App) -> Shown {
         current_name: current.map(|s| s.name.clone()).unwrap_or_default(),
         count: sources.iter().filter(|source| source.on).count(),
         pages,
+        ratable: sources
+            .iter()
+            .filter(|source| {
+                source.on
+                    && matches!(source.account, AuthState::SignedIn(_))
+                    && app.can(&source.id, Capability::Rating)
+            })
+            .map(|source| source.id.as_str().to_owned())
+            .collect(),
         folders: app.settings().sources.local_folders,
     }
 }
@@ -269,6 +286,7 @@ impl qobject::Sources {
         // A count is small enough to be exact as a float.
         #[allow(clippy::cast_precision_loss)]
         self.as_mut().set_count(shown.count as f64);
+        self.as_mut().set_ratable(string_list(&shown.ratable));
         self.as_mut().set_folders(string_list(&shown.folders));
         self.as_mut()
             .set_current_name(QString::from(shown.current_name));
