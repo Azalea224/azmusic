@@ -41,7 +41,7 @@ Popup {
     property int row: -1
 
     // Whether the playlist the window is about is an offline one.
-    readonly property bool onThisComputer: dialog.mode === "new" ? dialog.makesOffline : Offline.sourceId.length > 0 && dialog.playlistId.split(":")[0] === Offline.sourceId
+    readonly property bool keptHere: dialog.mode === "new" ? dialog.makesOffline : Offline.sourceId.length > 0 && dialog.playlistId.split(":")[0] === Offline.sourceId
 
     readonly property bool titleGiven: title.text.trim().length > 0
     readonly property var privacies: [
@@ -225,7 +225,7 @@ Popup {
         Label {
             Layout.fillWidth: true
             visible: dialog.mode === "delete"
-            text: dialog.onThisComputer ? qsTr("“%1” will be deleted from this computer, with the list of songs in it. The songs it lists stay saved. This cannot be undone.").arg(dialog.playlistTitle) : qsTr("“%1” will be deleted from your %2 library, with the list of songs in it. This cannot be undone.").arg(dialog.playlistTitle).arg(Account.service)
+            text: dialog.keptHere ? qsTr("“%1” will be deleted from this computer, with the list of songs in it. The songs it lists stay saved. This cannot be undone.").arg(dialog.playlistTitle) : qsTr("“%1” will be deleted from your %2 library, with the list of songs in it. This cannot be undone.").arg(dialog.playlistTitle).arg(Account.service)
             color: Theme.text
             wrapMode: Text.WordWrap
             // A title is the user's own words, not markup.
@@ -244,7 +244,7 @@ Popup {
         Field {
             id: description
 
-            visible: dialog.mode === "new" && !dialog.onThisComputer
+            visible: dialog.mode === "new" && !dialog.keptHere
             maximumLength: 5000
             placeholderText: qsTr("Description (optional)")
             Accessible.name: qsTr("Playlist description, optional")
@@ -257,7 +257,7 @@ Popup {
 
             Flow {
                 Layout.fillWidth: true
-                visible: !dialog.onThisComputer
+                visible: !dialog.keptHere
                 spacing: Theme.spacing
 
                 Repeater {
@@ -281,7 +281,7 @@ Popup {
                 textFormat: Text.PlainText
                 Layout.fillWidth: true
                 // An offline playlist is nobody else's to see.
-                text: dialog.onThisComputer ? qsTr("Kept on this computer only. It can hold songs from any of your music sources; the ones that can be saved are saved to play offline.") : (dialog.privacies.find(entry => entry.name === dialog.privacy) ?? dialog.privacies[0]).hint
+                text: dialog.keptHere ? qsTr("Kept on this computer only. It can hold songs from any of your music sources; the ones that can be saved are saved to play offline.") : (dialog.privacies.find(entry => entry.name === dialog.privacy) ?? dialog.privacies[0]).hint
                 color: Theme.textMuted
                 wrapMode: Text.WordWrap
             }
