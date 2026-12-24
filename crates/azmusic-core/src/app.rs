@@ -492,7 +492,13 @@ impl State {
             return None;
         }
         self.play_noted = Some(self.load_generation);
-        self.queue.current().map(|track| track.id.clone())
+        // The track this load was of, where it is known. A skip moves
+        // the queue on a moment before it begins the next load, and the
+        // track that has just started is then no longer the current one.
+        match &self.loaded {
+            Some((generation, track)) if *generation == self.load_generation => Some(track.clone()),
+            _ => self.queue.current().map(|track| track.id.clone()),
+        }
     }
 
     /// Notes that the engine is being stopped, or has stopped by itself:
@@ -570,6 +576,11 @@ struct State {
     /// start playing. A track counts as played once for each load that
     /// gets as far as playing, which is what the service is told.
     play_noted: Option<u64>,
+    /// The track [`App::load_current`] last began to load, and the load
+    /// it was. The engine moving on by itself is a load with no entry
+    /// here: the queue moves in the same breath, so its current track is
+    /// the one.
+    loaded: Option<(u64, TrackId)>,
 }
 
 /// The application core. Cheap to clone; all clones share one state.
@@ -579,7 +590,14 @@ pub struct App {
     engine: Arc<dyn AudioEngine>,
     state: Arc<Mutex<State>>,
     events: broadcast::Sender<Event>,
+    /// What was reported before anyone was there to show it: see
+    /// [`App::subscribe_from_the_start`]. `None` once that was called.
+    early_errors: Arc<Mutex<Option<Vec<String>>>>,
 }
+
+/// How many failures are kept for the window to show when it opens. The
+/// first few are the ones that say what went wrong.
+const EARLY_ERRORS: usize = 8;
 
 impl std::fmt::Debug for App {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -626,12 +644,14 @@ impl App {
             load_delay: LOAD_DELAY,
             ahead_delay: AHEAD_DELAY,
             play_noted: None,
+            loaded: None,
         };
         Self {
             providers: Arc::new(providers),
             engine,
             state: Arc::new(Mutex::new(state)),
             events,
+            early_errors: Arc::new(Mutex::new(Some(Vec::new()))),
         }
     }
 
@@ -816,6 +836,23 @@ impl App {
         self.events.subscribe()
     }
 
+    /// A new receiver, and the failures reported before this was first
+    /// called, for the one client that shows failures to the user.
+    ///
+    /// A task started with the application can fail before there is a
+    /// window: the login entry cannot be written, a link given at
+    /// start-up cannot be loaded. An event is only heard by who is
+    /// listening when it is sent, so those would be told to nobody. No
+    /// failure is both in the list and still to come on the receiver.
+    pub fn subscribe_from_the_start(&self) -> (broadcast::Receiver<Event>, Vec<String>) {
+        let mut early = self
+            .early_errors
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let events = self.events.subscribe();
+        (events, early.take().unwrap_or_default())
+    }
+
     /// The player's current state.
     pub fn snapshot(&self) -> PlayerSnapshot {
         Self::snapshot_of(&self.lock())
@@ -901,7 +938,7 @@ impl App {
         answer: Result<T, ProviderError>,
     ) -> Result<T, CoreError> {
         if let Err(error) = &answer {
-            self.emit(Event::Error(error.to_string()));
+            self.emit_error(error.to_string());
         }
         self.heard(provider, answer)
     }
@@ -1100,7 +1137,7 @@ impl App {
             Command::OpenLink(link) => {
                 let result = self.open_link(&link).await;
                 if let Err(error) = &result {
-                    self.emit(Event::Error(error.to_string()));
+                    self.emit_error(error.to_string());
                 }
                 result
             }
@@ -1266,7 +1303,7 @@ impl App {
                 Ok(())
             }
             Command::ReportError(message) => {
-                self.emit(Event::Error(message));
+                self.emit_error(message);
                 Ok(())
             }
             Command::ToggleWindow => {
@@ -1702,7 +1739,7 @@ impl App {
                 }
                 self.lock().status = PlayerStatus::Stopped;
                 self.emit_player();
-                self.emit(Event::Error(error.to_string()));
+                self.emit_error(error.to_string());
             }
         }
     }
@@ -1823,6 +1860,7 @@ impl App {
             state.duration = track.duration;
             // The engine is stopped below, which drops what it had queued.
             state.engine_unloaded();
+            state.loaded = Some((state.load_generation, track.id.clone()));
             (track, state.load_generation)
         };
         self.emit_player();
@@ -1876,7 +1914,7 @@ impl App {
             Err(error) => {
                 self.lock().status = PlayerStatus::Stopped;
                 self.emit_player();
-                self.emit(Event::Error(error.to_string()));
+                self.emit_error(error.to_string());
                 Err(error)
             }
         }
@@ -2204,9 +2242,7 @@ impl App {
         } else if gave_up {
             self.emit_player();
             if let Err(error) = &fetched {
-                self.emit(Event::Error(format!(
-                    "could not find more to play: {error}"
-                )));
+                self.emit_error(format!("could not find more to play: {error}"));
             }
         }
     }
@@ -2259,6 +2295,23 @@ impl App {
     fn emit(&self, event: Event) {
         // No listeners is fine.
         let _ = self.events.send(event);
+    }
+
+    /// Tells listeners of a failure, and keeps it for the window while
+    /// there has not been one to show it.
+    fn emit_error(&self, message: String) {
+        // Held while the event is sent, so that the window's first
+        // receiver either finds this in the list or hears it, not both.
+        let mut early = self
+            .early_errors
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(kept) = early.as_mut()
+            && kept.len() < EARLY_ERRORS
+        {
+            kept.push(message.clone());
+        }
+        self.emit(Event::Error(message));
     }
 }
 
@@ -2958,6 +3011,62 @@ mod tests {
             events.try_recv(),
             Ok(Event::Error("the autostart file is read-only".into()))
         );
+    }
+
+    #[tokio::test]
+    async fn a_play_that_starts_as_the_queue_moves_on_is_the_loaded_tracks() {
+        // Next moves the queue on and begins the load a moment later. A
+        // track whose first "playing" arrives in between has started, and
+        // it is not the one the queue now points at.
+        let mut fx = Fixture::new();
+        let tracks = fx.tracks.clone();
+        fx.send(Command::PlayTracks {
+            tracks: tracks.clone(),
+            start: 0,
+        })
+        .await;
+        let mut state = fx.app.lock();
+        state.status = PlayerStatus::Playing;
+        state.play_noted = None;
+        state.queue.advance();
+        assert_ne!(
+            state.queue.current().map(|track| &track.id),
+            Some(&tracks[0].id)
+        );
+        assert_eq!(state.play_started(), Some(tracks[0].id.clone()));
+        assert_eq!(state.play_started(), None, "and once only");
+    }
+
+    #[tokio::test]
+    async fn a_failure_from_before_the_window_is_kept_for_it_once() {
+        let mut fx = Fixture::new();
+        // Another client was listening all along; the window was not.
+        let mut other = fx.app.subscribe();
+        fx.send(Command::ReportError("the login entry is read-only".into()))
+            .await;
+        assert!(matches!(other.try_recv(), Ok(Event::Error(_))));
+
+        let (mut window, early) = fx.app.subscribe_from_the_start();
+        assert_eq!(early, ["the login entry is read-only"]);
+        assert!(window.try_recv().is_err(), "and it is not heard twice");
+
+        // From then on a failure is an event and nothing is kept.
+        fx.send(Command::ReportError("a later one".into())).await;
+        assert_eq!(window.try_recv(), Ok(Event::Error("a later one".into())));
+        let (_, early) = fx.app.subscribe_from_the_start();
+        assert!(early.is_empty());
+    }
+
+    #[tokio::test]
+    async fn only_the_first_few_early_failures_are_kept() {
+        let mut fx = Fixture::new();
+        for number in 0..EARLY_ERRORS + 5 {
+            fx.send(Command::ReportError(format!("failure {number}")))
+                .await;
+        }
+        let (_, early) = fx.app.subscribe_from_the_start();
+        assert_eq!(early.len(), EARLY_ERRORS);
+        assert_eq!(early[0], "failure 0");
     }
 
     #[tokio::test]

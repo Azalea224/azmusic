@@ -202,7 +202,7 @@ fn main() -> ExitCode {
                 "This azmusic was started beside another one, and leaves Discord to the first."
                     .to_owned(),
             );
-        } else if demo && std::env::var_os(discord::APPLICATION_ID_ENV).is_none() {
+        } else if demo && !discord::application_id_is_overridden() {
             options.left_alone =
                 Some("The demo's made-up songs are not shown on Discord.".to_owned());
         }

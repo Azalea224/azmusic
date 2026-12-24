@@ -81,6 +81,14 @@ pub fn application_id() -> Option<String> {
     application_id_from(overriding.as_deref(), APPLICATION_ID)
 }
 
+/// Whether the environment names an application to publish under, one
+/// that could be an application's id. A variable that is set and empty
+/// names none.
+pub fn application_id_is_overridden() -> bool {
+    let overriding = std::env::var(APPLICATION_ID_ENV).ok();
+    application_id_from(overriding.as_deref(), "").is_some()
+}
+
 fn application_id_from(overriding: Option<&str>, built_in: &str) -> Option<String> {
     let id = match overriding.map(str::trim) {
         Some(id) if !id.is_empty() => id,
@@ -618,6 +626,10 @@ mod tests {
         );
         // Not an id: nothing is sent under a name somebody typed.
         assert_eq!(application_id_from(Some("azmusic"), ""), None);
+        // What `--demo` goes by: a variable that is set and empty names
+        // no application, so the built-in one must not be published under.
+        assert!(application_id_from(Some(""), "").is_none());
+        assert!(application_id_from(Some("42"), "").is_some());
         assert_eq!(application_id_from(Some("123456789012345678901"), ""), None);
     }
 

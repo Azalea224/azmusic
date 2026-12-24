@@ -239,18 +239,24 @@ async fn bring_in_line(
                 file = %file.display(),
                 "an autostart entry azmusic did not write is in place, and is left as it is"
             );
-            // Switched off by the user just now, with a file in the way
-            // that goes on starting something: they should know.
-            if !wanted && !at_start {
-                report(
-                    app,
+            // Switched by the user just now, with a file in the way that
+            // azmusic will not touch: they should know that the switch
+            // is not what decides.
+            if !at_start {
+                let message = if wanted {
+                    format!(
+                        "azmusic did not write the autostart entry at {}, so it is left as \
+                         it is, and it decides whether azmusic starts at login.",
+                        file.display()
+                    )
+                } else {
                     format!(
                         "azmusic did not write the autostart entry at {}, so it is left in \
                          place and may still start azmusic at login.",
                         file.display()
-                    ),
-                )
-                .await;
+                    )
+                };
+                report(app, message).await;
             }
         }
         Err(error) => {
@@ -1191,7 +1197,7 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn switching_off_over_a_foreign_entry_says_it_stays() {
+    async fn switching_over_a_foreign_entry_says_it_stays_as_it_is() {
         let scratch = Scratch::new("foreign-run");
         let entry = scratch.entry();
         std::fs::create_dir_all(entry.parent().expect("a folder")).expect("made");
@@ -1203,18 +1209,24 @@ mod tests {
         let place = scratch.place(&scratch.program("azmusic"));
         let task = tokio::spawn(run_in(app.clone(), options(), place));
 
-        // At start-up, and when switched on, nothing is said: an entry is
-        // there, which is what was asked for.
-        switch(&app, true).await;
+        // At start-up nothing is said: nobody asked for anything.
         tokio::time::sleep(Duration::from_millis(100)).await;
         while let Ok(event) = events.try_recv() {
             assert!(!matches!(event, Event::Error(_)), "{event:?}");
         }
+
+        // Switched on, the switch did nothing, and says so: the file may
+        // be one that starts nothing (`Hidden=true`, say).
+        switch(&app, true).await;
+        let message = told(&mut events).await;
+        assert!(message.contains("did not write"), "{message}");
+        assert!(message.contains("decides whether"), "{message}");
         assert!(app.settings().general.launch_at_login);
+        assert_eq!(std::fs::read_to_string(&entry).expect("there"), theirs);
 
         switch(&app, false).await;
         let message = told(&mut events).await;
-        assert!(message.contains("did not write"), "{message}");
+        assert!(message.contains("may still start"), "{message}");
         assert_eq!(std::fs::read_to_string(&entry).expect("there"), theirs);
         task.abort();
     }

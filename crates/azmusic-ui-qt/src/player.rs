@@ -249,7 +249,13 @@ impl cxx_qt::Initialize for qobject::Player {
         self.as_mut().show(&context.app.snapshot());
 
         let qt_thread = self.qt_thread();
-        let mut events = context.app.subscribe();
+        // The player bar is where a failure is shown, so it is the one
+        // that takes what was reported before there was a window. The
+        // last of them is the one that stays on show.
+        let (mut events, early) = context.app.subscribe_from_the_start();
+        if let Some(message) = early.last() {
+            self.as_mut().set_error(QString::from(message.as_str()));
+        }
         context.runtime.spawn(async move {
             loop {
                 let queued = match events.recv().await {

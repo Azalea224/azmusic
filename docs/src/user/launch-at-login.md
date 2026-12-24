@@ -55,8 +55,9 @@ knows by the line `X-Azmusic-Managed=true`.
   whatever the setting says. That is what you get when you add azmusic
   through your desktop's own settings (KDE's *Autostart*, GNOME Tweaks'
   *Startup Applications*), which put a copy of the launcher's entry
-  there. Manage such an entry where you made it. When you switch azmusic's setting off
-  and one is in the way, azmusic tells you it is still there.
+  there. Manage such an entry where you made it. When you switch
+  azmusic's setting, on or off, and one is in the way, azmusic tells you
+  that it is left as it is and that it, not the switch, decides.
 - In an entry azmusic wrote, the setting wins: whatever you change in
   the file, `Hidden=true` included, is written over while the setting is
   on. To start azmusic at login your own way (after a delay, through a
