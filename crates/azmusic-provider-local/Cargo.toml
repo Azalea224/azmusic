@@ -1,0 +1,32 @@
+[package]
+name = "azmusic-provider-local"
+description = "The built-in Local files provider: music in folders on this computer"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+azmusic-model.workspace = true
+azmusic-provider.workspace = true
+async-trait.workspace = true
+# Unicode normalisation, for a search that ignores accents. Already in the
+# tree through `url`.
+icu_normalizer = { version = "2", default-features = false, features = ["compiled_data"] }
+# Reads the tags of every format azmusic lists. Pure Rust.
+lofty = "0.26"
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tokio = { workspace = true, features = ["rt", "sync"] }
+tracing.workspace = true
+url.workspace = true
+
+[dev-dependencies]
+azmusic-provider = { workspace = true, features = ["testkit"] }
+tokio = { workspace = true, features = ["macros", "rt", "time"] }
