@@ -390,13 +390,15 @@ three exit checks met, because each needs a real desktop.
 
 - **Discord Rich Presence** speaks the local socket of Discord's client,
   Vesktop and arRPC, and was tried against a stand-in for Discord only.
-  **No build shows anything yet**: the Discord application azmusic is to
-  appear as has to be made by the owner, and its id put in
-  `APPLICATION_ID` in `crates/azmusic-integrations/src/discord.rs`
-  ([Releasing](docs/src/maintainers/releasing.md#the-discord-application)).
+  The Discord application azmusic appears as exists since 24 December
+  2026 and its id is built in
+  ([Releasing](docs/src/maintainers/releasing.md#the-discord-application));
+  `v0.2.0-rc.1` is from before that and shows nothing. **Nobody has seen
+  it on a real Discord yet.**
   It is off until switched on, but a settings file written before this
   says on, since the old default was written out; only development
-  builds have such files.
+  builds have such files, and the owner chose to leave them as they are
+  (24 December 2026): a first-run choice is to come.
 - **Launch at login** writes and removes the desktop's autostart entry
   (marked as azmusic's own; a file of that name it did not write is left
   alone) and rewrites it when the program has moved. Not under `--demo`

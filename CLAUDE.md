@@ -75,7 +75,7 @@ Environment notes:
   kept), `AZMUSIC_DEMO_REQUIREMENTS` (with `--demo`: the real check for
   yt-dlp and its runtime, so a `PATH` without them shows the notice),
   `AZMUSIC_DISCORD_APP_ID` (a Discord application to publish under in
-  place of the built-in one, which is empty until the owner makes it).
+  place of the built-in one; set and empty, no application at all).
 - **A test of the real provider must set `AZMUSIC_SECRETS=memory`.**
   Without it azmusic asks the Secret Service for a kept sign-in at
   start-up, and a private bus starts a keyring daemon on demand, which
@@ -225,10 +225,12 @@ choice was made. The shape to keep in mind:
   follows the player (`discord/presence.rs`); it tells the core how it
   stands with `Command::SetDiscordState`, read through `App::discord`.
   The socket search takes its folders as a parameter; only
-  `ipc::socket_dirs` reads the real environment. With no application id
-  (`discord::APPLICATION_ID`, empty until the owner makes the
-  application, or `AZMUSIC_DISCORD_APP_ID`) nothing is started;
-  `--new-instance` and plain `--demo` leave Discord alone. The link
+  `ipc::socket_dirs` reads the real environment. The application is
+  `discord::APPLICATION_ID` (azmusic's own, built in since 2026-12-24)
+  or the one `AZMUSIC_DISCORD_APP_ID` names; with none nothing is
+  started. `--new-instance` and plain `--demo` leave Discord alone, so
+  an ordinary run on the developer's desk now shows on their Discord
+  when the setting is on. The link
   comes from `Provider::track_url`. Keep the activity free of a `name`
   and of anything about the account.
 - **The login entry is kept by a task, and only in an ordinary run.**

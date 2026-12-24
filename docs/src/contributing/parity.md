@@ -69,7 +69,7 @@ ticked: the row says what is missing and how far it was tried · ✅ ticked
 
 | | Feature in the Electron app | In azmusic | Milestone |
 |---|---|---|---|
-| 🟨 | Presence shows title, artists, progress | Built: title, artists, album, the song's cover and progress, under a Discord application of azmusic's own. That application's id is not filled in yet, so no build shows anything; tried against a stand-in for Discord only (2026-12-23) | 9 |
+| 🟨 | Presence shows title, artists, progress | Built: title, artists, album, the song's cover and progress, under a Discord application of azmusic's own. That application's id is built in since 2026-12-24 (the release candidate of that day is from before it); tried against a stand-in for Discord only (2026-12-23), not yet against Discord itself | 9 |
 | 🟨 | Rich Presence on unless switched off | **Changed:** off until switched on. A settings file that says on is kept as it is, and importing the Electron app's settings keeps what was set there | 9 |
 | 🟨 | Link buttons, switchable | One button, to the song. **Dropped:** the button to the service's front page | 9 |
 | 🟨 | "Hide what I'm listening to" | Built; seen to clear the presence at the stand-in | 9 |

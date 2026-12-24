@@ -478,11 +478,11 @@ found", which it takes to mean that there is no release.
 What a profile shows is published under a Discord application, and the
 words after *Listening to* are that application's name. azmusic has one
 of its own and never borrows another program's. Its id is the constant
-`APPLICATION_ID` in `crates/azmusic-integrations/src/discord.rs`; while
-that is empty the settings say that this build is not set up for
-Discord, and nothing looks for Discord at all.
+`APPLICATION_ID` in `crates/azmusic-integrations/src/discord.rs`, filled
+in on 24 December 2026; a build where that is empty says in its settings
+that it is not set up for Discord, and looks for Discord not at all.
 
-To set it up, once:
+How it was set up, for whoever has to do it again or forks azmusic:
 
 1. At <https://discord.com/developers/applications>, make an application
    named `azmusic`. The name is what people read, so no service's name

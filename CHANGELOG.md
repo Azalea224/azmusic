@@ -41,8 +41,8 @@ From the first tagged release this file is generated from commit messages by
   azmusic first.
 - Discord Rich Presence: the song that plays on your Discord profile,
   with its cover and a link, over the local socket of Discord's app,
-  Vesktop and arRPC. Off until switched on in the settings, and not
-  working in any build until azmusic's Discord application exists.
+  Vesktop and arRPC, as "Listening to azmusic". Off until switched on
+  in the settings; a settings file from an earlier build may say on.
 - Launch at login: a switch in the settings that writes and removes the
   desktop's autostart entry, and keeps it pointing at the AppImage when
   that is moved.

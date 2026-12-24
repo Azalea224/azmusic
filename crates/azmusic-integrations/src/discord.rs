@@ -30,14 +30,15 @@ pub use presence::{Options, Presence, spawn};
 
 /// The Discord application the presence is published under.
 ///
-/// **Empty until the project's owner has made one**; while it is empty
-/// nothing is ever sent, and the settings say that this build cannot show
-/// the song on Discord. To fill it in: create an application named
-/// `azmusic` at <https://discord.com/developers/applications> (the name is
-/// what Discord puts after "Listening to"), upload a picture under
-/// Rich Presence > Art Assets with the key [`FALLBACK_IMAGE_KEY`], and
-/// paste the application's id (a long number, not a secret) here.
-pub const APPLICATION_ID: &str = "";
+/// The project's own, named `azmusic`, made by its owner on 24 December
+/// 2026: the name is what Discord puts after "Listening to". The id is a
+/// number and no secret. A fork that publishes under a name of its own
+/// makes an application at <https://discord.com/developers/applications>,
+/// uploads a picture under Rich Presence > Art Assets with the key
+/// [`FALLBACK_IMAGE_KEY`], and puts its id here; left empty, nothing is
+/// ever sent, and the settings say that the build cannot show the song
+/// on Discord.
+pub const APPLICATION_ID: &str = "1585680154586386606";
 
 /// Names another Discord application to publish under, for trying things
 /// out before [`APPLICATION_ID`] is filled in, or with an application of
@@ -634,13 +635,15 @@ mod tests {
     }
 
     #[test]
-    fn this_build_has_no_application_of_the_electron_apps() {
-        // The id is the owner's to fill in. Whatever it becomes, it must
-        // be one Discord could take.
-        assert!(
-            APPLICATION_ID.is_empty() || application_id_from(None, APPLICATION_ID).is_some(),
+    fn this_build_has_an_application_of_its_own() {
+        // It is one Discord could take, and it is what is published
+        // under when nothing names another.
+        assert_eq!(
+            application_id_from(None, APPLICATION_ID).as_deref(),
+            Some(APPLICATION_ID),
             "APPLICATION_ID is not a Discord id"
         );
+        // Never the Electron app's.
         assert_ne!(APPLICATION_ID, "1477073382104371360");
     }
 }
