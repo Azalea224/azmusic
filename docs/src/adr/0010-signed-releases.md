@@ -1,7 +1,9 @@
 # 10. Releases are signed, and the updater checks
 
-**Status:** Accepted, December 2026. Decided by the project owner. Not
-built yet; it is due before 1.0.
+**Status:** Accepted, December 2026. Decided by the project owner. The
+checking was built on 24 December 2026; **the key is not made yet**, so
+no release is signed and no build asks for a signature. See *As built*
+at the end.
 
 ## Context
 
@@ -62,3 +64,41 @@ sources ([record 8](0008-packaging.md)).
 - The first versions that check a signature can only be reached from
   versions that do not, so the changeover release itself is trusted the
   old way.
+
+## As built
+
+What was left to whoever built it, and how it was settled
+(`crates/azmusic-integrations/src/updater/signature.rs`):
+
+- **What is signed is `SHA256SUMS`**, not each AppImage. The updater
+  already holds a download to that list, so one signature of a small
+  file covers every processor's AppImage, and signing needs no
+  hundred-megabyte file on the machine that holds the key.
+- **The format is bare Ed25519**: the 64 bytes of the signature in
+  base64, one line of `SHA256SUMS.sig` for each key; a public key is its
+  32 bytes in base64. `openssl` alone makes and checks one
+  (`packaging/release-signing.sh`). minisign and OpenSSH's signature
+  format were the other candidates; each would have needed its tool on
+  the maintainer's machine or a parser of its envelope in azmusic, for
+  nothing this needs.
+- **The checking is the system's OpenSSL's**, through the binding HTTPS
+  already brings in. No new library, and none built from its own sources.
+- **A signed list only vouches for the names in it**, so a build with a
+  key takes the AppImage only under `azmusic-<version>-<arch>.AppImage`
+  with the version of the release's tag. Otherwise an old release, signed
+  in its day, could be published again under a newer tag and be taken as
+  an update. Withholding a release altogether is not something a
+  signature can stop.
+- **Several keys may be built in, and a release may carry several
+  signatures**; any pair that verifies will do. That is how a key is
+  replaced.
+- **A key that cannot be read stops updates.** A slip in the list of keys
+  makes azmusic stricter, never laxer, and a test reads every key in it.
+- **With no key built in, no signature is asked for.** That is every
+  build until the owner has made the key.
+- **Where the key is kept is still the owner's to decide.** The handbook
+  describes keeping it away from GitHub and signing each release by hand
+  after checking the draft's provenance, which is the option that makes
+  the signature worth something if the GitHub account is taken over. A
+  key held as a workflow secret would sign whatever the account's holder
+  asked it to.

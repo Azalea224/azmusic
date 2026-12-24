@@ -45,9 +45,12 @@ request and check the result.
    [Setting up release-plz](ci.md#setting-up-release-plz).
 5. **Test the draft.** Download each AppImage and run through the manual
    checks below.
-6. **Publish the draft.** From this moment every AppImage older than it
+6. **Sign it**, once there is a signing key: see
+   [Signing a release](#signing-a-release). A release without its
+   signature is refused by every AppImage that has the key built in.
+7. **Publish the draft.** From this moment every AppImage older than it
    offers it to its user: see [What the updater expects](#what-the-updater-expects).
-7. **Update `packaging/arch/azmusic/PKGBUILD`**: set `pkgver` and the
+8. **Update `packaging/arch/azmusic/PKGBUILD`**: set `pkgver` and the
    checksum, and build it once with `makepkg`. Carry any change to how it
    builds over to `packaging/arch/azmusic-git/PKGBUILD`, its twin.
 
@@ -133,23 +136,101 @@ the release looking the way the workflow makes it:
 - `SHA256SUMS` is a release asset and has a line for each AppImage, in
   `sha256sum`'s format. Replacing an AppImage by hand without replacing
   `SHA256SUMS` makes every update fail (safely: nothing is changed).
+- `SHA256SUMS.sig` is a release asset too, once azmusic has a release key
+  built in: a signature of `SHA256SUMS` exactly as it is published.
+  Changing `SHA256SUMS` afterwards, by so much as a line ending, makes
+  every update fail until it is signed again.
+- A build with a key takes the AppImage only under its exact name,
+  `azmusic-<version>-<arch>.AppImage` with the version of the tag. That
+  is what stops an old signed release from being published again under a
+  newer tag, so never rename an AppImage in a release.
 - The `.zsync` files are for other update tools (AppImageUpdate, Gear
   Lever), which find them through update information embedded in the
   AppImage by `packaging/appimage/build.sh`. azmusic's own updater does
   not use them.
 
-The updater proves that a download is whole, not where it came from: the
-checksum is published with the file. The build provenance attestation is
-the stronger check. azmusic does not look at it; anyone can:
+The checksum proves that a download is whole, not where it came from: it
+is published with the file. Where it came from is what the signature
+proves, and the build provenance attestation, which azmusic does not
+look at but anyone can:
 
 ```bash
 gh attestation verify azmusic-*.AppImage --repo Azalea224/azmusic
 ```
 
-Releases are to be signed as well, with a key built into azmusic that the
-updater checks, before 1.0
-([decision record 10](../adr/0010-signed-releases.md)). That is not built
-yet.
+## Signing a release
+
+Every release's `SHA256SUMS` is signed with an Ed25519 key, and azmusic
+refuses an update whose signature does not verify against the keys built
+into it ([decision record 10](../adr/0010-signed-releases.md)). The
+checking is built (`crates/azmusic-integrations/src/updater/signature.rs`).
+**The key is not made yet**: `RELEASE_KEYS` in that file is empty, and
+while it is, azmusic asks for no signature and this section is something
+to do before 1.0.
+
+`packaging/release-signing.sh` does the work with `openssl` alone. It
+asks the network nothing.
+
+### Once: making the key
+
+On a machine you trust, away from the repository:
+
+```bash
+packaging/release-signing.sh new-key ~/azmusic-release.pem
+```
+
+It prints the public half. Put that line into `RELEASE_KEYS`, commit it,
+and release: from that version on, an AppImage takes only signed
+releases. The release that first carries the key should itself be
+signed, though the versions before it cannot tell.
+
+Where the key lives is yours to decide. What this handbook assumes is
+the careful way: the key never goes to GitHub, not as a secret of the
+release workflow either, and is used by hand on your own machine. Keep a
+copy somewhere that survives that machine (a password manager, a
+hardware token, paper). **If the key is lost, no AppImage that knows it
+takes another update**, and every user has to fetch one release by hand.
+If it leaks, whoever has it and the GitHub account can reach every user:
+replace it, as below, and say so in the release notes.
+
+### Each release
+
+After the workflow has drafted the release and you have tested it:
+
+```bash
+tag=v1.0.0
+mkdir sign && cd sign
+gh release download "$tag" --repo Azalea224/azmusic --pattern 'SHA256SUMS' --pattern '*.AppImage'
+gh attestation verify azmusic-*-x86_64.AppImage --repo Azalea224/azmusic
+gh attestation verify azmusic-*-aarch64.AppImage --repo Azalea224/azmusic
+sha256sum --check --ignore-missing SHA256SUMS
+/path/to/azmusic/packaging/release-signing.sh sign ~/azmusic-release.pem SHA256SUMS
+gh release upload "$tag" --repo Azalea224/azmusic SHA256SUMS.sig
+```
+
+The two checks in the middle are the point of signing by hand: the
+attestation says the AppImages are the ones the release workflow built
+from the tag, and `sha256sum` says the list you are about to sign
+describes them. Signing a list you have not checked signs whatever
+somebody put in the draft.
+
+Then publish. To check what users will check:
+
+```bash
+packaging/release-signing.sh verify "$(packaging/release-signing.sh public ~/azmusic-release.pem)" SHA256SUMS SHA256SUMS.sig
+```
+
+### Replacing the key
+
+1. Make a new key and add its public half to `RELEASE_KEYS` beside the
+   old one. Release that, signed with the old key.
+2. Sign every release from then on with both: run `sign` once with each
+   key, into two files, and join them into one `SHA256SUMS.sig`, a line
+   each. A build that knows either key takes the release.
+3. When every user can be expected to have a build that knows the new
+   key, take the old one out of `RELEASE_KEYS` and sign with the new one
+   alone. A user who skipped all the releases in between is refused the
+   update and told why, and fetches one by hand.
 
 Until the first release is published GitHub answers the updater with "not
 found", which it takes to mean that there is no release.

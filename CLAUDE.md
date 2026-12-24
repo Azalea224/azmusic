@@ -249,6 +249,19 @@ choice was made. The shape to keep in mind:
   events. The types are in `extras.rs` of the core. Only `azmusic` (the
   binary) depends on the plugin host, so wasmtime stays out of every
   other crate.
+- **A release is signed, and the updater checks before it believes the
+  checksums.** `updater/signature.rs` holds the keys built in
+  (`RELEASE_KEYS`, empty until the owner makes the key: then nothing is
+  asked for) and the check, which is the system OpenSSL's Ed25519 over
+  the whole of `SHA256SUMS`. With a key built in, `signed` refuses a
+  release with no `SHA256SUMS.sig` or whose AppImage is not named
+  `azmusic-<version>-<arch>.AppImage` for the tag's version, and
+  `download_and_replace` verifies before it asks for the AppImage. Keep
+  the name check: the signature covers the list, and the list only
+  vouches for the names in it. A key that cannot be read makes the check
+  stricter, never laxer. No environment variable or setting may add a
+  key or skip the check; a test gets its keys through `Setup`.
+  `packaging/release-signing.sh` is the maintainer's side.
 - **Switching a plugin on is agreeing to what it asks for.** The core
   writes the plugin's permissions at that moment into
   `settings.plugins.granted`; the host runs a plugin only while what its
@@ -598,7 +611,7 @@ without notice, and none of it can be exercised from CI.
   whoever makes it, with their ids and picture addresses, are made up,
   keeping each value's shape (an id's length and prefix), and so is
   every tracking value. Three listeners' names were in fixtures that
-  reached `main` on 2026-12-23 and were replaced the day after; they are
+  reached `main` on 2026-12-22 and were replaced two days later; they are
   still in that history.
 - Streams come from the external `yt-dlp` program (`ytdlp.rs`). It is not
   bundled on purpose, so users can update it without an azmusic release. Ids are

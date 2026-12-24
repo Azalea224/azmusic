@@ -67,8 +67,30 @@ your music. GitHub sees your address, as any site you visit does.
 This catches a download that was cut short or damaged. It does not protect
 against a release that was itself tampered with: the checksums come from
 the same release as the file, so whoever could replace one could replace
-the other. What you are trusting is GitHub and the azmusic project's
-account there.
+the other.
+
+That is what a release's signature is for. Each release is to carry
+`SHA256SUMS.sig`, a signature of the checksum file made with a key that
+is kept away from GitHub, and azmusic has the other half of that key
+built in. An azmusic with the key:
+
+- installs nothing whose checksum file the key has not signed, so taking
+  over the project's GitHub account is not enough to reach you through
+  the updater;
+- installs only an AppImage named for the version the release claims to
+  be, so an old release cannot be offered to you again under a newer
+  number;
+- says so in the settings when a release fails either test, and leaves
+  your AppImage as it was.
+
+**The versions before the key exists have none built in.** They ask for no
+signature, and what you are trusting with them is GitHub and the azmusic
+project's account there. The release notes say from which version on
+updates are signed. The first signed version can only be reached from
+one that is not, so that one step is trusted the old way.
+
+Other update tools (AppImageUpdate, Gear Lever) do not look at the
+signature.
 
 To check a download against how it was built, use GitHub's build
 provenance, which each release's AppImages are signed with:

@@ -48,6 +48,10 @@ From the first tagged release this file is generated from commit messages by
   that is moved.
 - A second launch from a launcher brings the running window to the front
   under Wayland: the activation token is passed on.
+- The AppImage's updater can check that a release was signed by the
+  project: a build with the project's release key in it installs nothing
+  the key has not signed. No key is built in yet, so for now updates are
+  checked as before.
 - Dragging a song to another place in the queue, and Alt+Up, Alt+Down and
   Delete for the same from the keyboard.
 - Keyboard shortcuts in the window: play and pause, next and previous,

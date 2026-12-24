@@ -288,7 +288,7 @@ it, and what that found:
 | 🟨 | **7. Web app parity** | What the web app does and azmusic does not yet: disliking; creating, renaming and deleting playlists; search suggestions; telling the service what was played; the service's own lyrics; comments; moods and genres, podcasts and uploads; a choice of audio quality; reading the cookies straight from a browser; NetEase as the lyrics plugin's first source | Each has a row in the parity checklist that was tried by hand while signed in, and each signed-in page it reads has a recorded reply among the fixtures |
 | 🟨 | **8. Daily use** | Reordering the queue by dragging; shortcuts in the window; every control reachable from the keyboard; saying at start-up what is missing when yt-dlp or its JavaScript runtime is not there or is too old; a log and diagnostics page; an offer to switch on the plugins that ship with azmusic | Search, the lists and the transport can be worked without a mouse, and a machine without yt-dlp is told what to install |
 | 🟨 | **9. Integrations** | Discord Rich Presence over the local socket, published as azmusic and off until switched on; launch at login; a second launch raising the window on desktops that ask for an activation token | Discord's own client and Vesktop show the song and clear it on quit; azmusic is running again after logging out and in; a second launch raises the window on Plasma |
-| ⬜ | **10. Release** | Releases signed, and an updater that checks the signature; an AppImage built for the oldest distribution it is meant to run on, for x86_64 and aarch64; the Arch `PKGBUILD`; complete docs | Every row of the parity checklist is ticked on the release candidate's AppImage, and a `0.x` AppImage updates itself to **1.0.0** |
+| 🟨 | **10. Release** | Releases signed, and an updater that checks the signature; an AppImage built for the oldest distribution it is meant to run on, for x86_64 and aarch64; the Arch `PKGBUILD`; complete docs | Every row of the parity checklist is ticked on the release candidate's AppImage, and a `0.x` AppImage updates itself to **1.0.0** |
 
 **Where milestone 7 stands** (24 December 2026): every part is built,
 and **neither exit check is met**. Nothing signed-in in it has met the
@@ -403,6 +403,27 @@ three exit checks met, because each needs a real desktop.
 - **The activation token** of a second launch reaches the window: with
   it a headless sway brought azmusic forward from another workspace.
   Plasma, which the exit check names, has not been tried.
+
+**Where milestone 10 stands** (24 December 2026): one part is built, and
+its exit checks wait on a release existing at all.
+
+- **The updater checks a release's signature**, as decision record 10
+  asks: an azmusic with a release key built in installs only a release
+  whose `SHA256SUMS` carries an Ed25519 signature by that key, and only
+  an AppImage named for the version the release claims. Tested against a
+  stand-in for GitHub with keys made for the tests, and against one
+  signature made with the `openssl` command the handbook gives.
+  **No key is built in**: it is the owner's to make and keep
+  (`packaging/release-signing.sh new-key`), and until it is, updates are
+  trusted on the checksum alone as before. No release has been signed
+  and the handbook's steps have not been followed against a real draft.
+- **Not started:** building the AppImage on the oldest distribution it
+  is meant to run on (it needs glibc 2.39 today), which is a change to a
+  workflow that has never run and is better made once milestone 6's
+  rehearsal has shown what that workflow does; the last look over the
+  docs; the checklist on a release candidate.
+- **For the owner to decide**: where the signing key is kept. The
+  handbook assumes away from GitHub, used by hand at each release.
 
 **What was decided on 23 December 2026**, and where it is written:
 
