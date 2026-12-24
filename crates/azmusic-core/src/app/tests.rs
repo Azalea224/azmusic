@@ -4,6 +4,7 @@
 //! Tests of [`App`](super::App): commands, playback, the queue and what
 //! the core keeps for its clients.
 
+mod offline;
 mod own_player;
 
 use azmusic_audio::NullEngine;

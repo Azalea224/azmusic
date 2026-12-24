@@ -3,7 +3,10 @@
 
 //! The App API: queries, commands and events.
 
+mod saving;
+
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -24,6 +27,9 @@ use crate::activation::ActivationToken;
 use crate::extras::{
     DiscordState, PluginInfo, PluginSlot, PluginWidget, Source, SourceApplication, UpdateState,
 };
+use crate::offline::SaveState;
+use crate::offline::source::OfflineSource;
+use crate::offline::store::{OpenError, Store};
 use crate::settings::{Appearance, Discord, General, is_application_id};
 use crate::streams::{Kept, Streams};
 use crate::{Queue, RepeatMode, Settings};
@@ -54,6 +60,12 @@ pub enum CoreError {
     /// A link that no provider recognises.
     #[error("this link is not one azmusic can open")]
     UnknownLink,
+    /// This run has no folder to keep saved songs and offline playlists
+    /// in: it was given none, or another azmusic has it open.
+    #[error(
+        "Songs cannot be kept for offline in this azmusic: it has no folder of its own for them."
+    )]
+    NoOfflineLibrary,
 }
 
 /// A page of the catalogue the interface can show.
@@ -403,6 +415,58 @@ pub enum Command {
     /// service's suggestions follow, or stop telling it. See
     /// [`crate::settings::PlaybackSettings::report_plays`].
     SetReportPlays(bool),
+    /// Save tracks to play with no network: each is fetched into
+    /// azmusic's own folder, one at a time, and from then on plays from
+    /// its file. A track that is saved or waits already is passed over;
+    /// one that failed before is tried again. Listeners hear
+    /// [`Event::SaveChanged`] as each track's state changes and
+    /// [`Event::SavesChanged`] as the queue does. A source that has
+    /// something to say first ([`App::save_notice`]) holds its tracks
+    /// back until [`Command::AnswerSaveNotice`].
+    SaveTracks(Vec<Track>),
+    /// Forget that tracks were saved and remove their files. One that
+    /// waits to be saved no longer does, one being saved is given up,
+    /// and one that failed is no longer listed as failed. An offline
+    /// playlist that lists the track keeps it; it plays from its service
+    /// again.
+    RemoveSaved(Vec<TrackId>),
+    /// Drop every track that waits to be saved and give up the one
+    /// being saved. What is saved stays.
+    CancelSaves,
+    /// Make a playlist that is kept on this computer alone, of tracks of
+    /// any source. Each track whose source can save, and that is not
+    /// saved yet, is saved as for [`Command::SaveTracks`]. Listeners
+    /// hear [`Event::PlaylistCreated`].
+    CreateOfflinePlaylist {
+        /// Its title.
+        title: String,
+        /// The tracks it starts with, in order. May be none.
+        tracks: Vec<Track>,
+    },
+    /// Add tracks of any source to the end of an offline playlist, but
+    /// for the ones it lists already, and save them as for
+    /// [`Command::CreateOfflinePlaylist`]. Listeners hear
+    /// [`Event::PlaylistChanged`].
+    AddToOfflinePlaylist {
+        /// The playlist: one of [`App::offline_playlists`].
+        playlist: PlaylistId,
+        /// What to add, in order.
+        tracks: Vec<Track>,
+    },
+    /// Save at another quality from the next track on. What is saved
+    /// stays as it is.
+    SetOfflineQuality(AudioQuality),
+    /// Answer what a source says before it saves for the first time
+    /// ([`App::save_notice`]). Agreeing is kept in the settings and lets
+    /// its tracks be saved, now and from then on; not agreeing drops the
+    /// tracks of it that wait, which stay in any offline playlist they
+    /// were added to.
+    AnswerSaveNotice {
+        /// The source the notice is of.
+        provider: ProviderId,
+        /// Whether the user agreed.
+        agreed: bool,
+    },
 }
 
 /// Something that changed, or that one client asked of another.
@@ -500,6 +564,20 @@ pub enum Event {
     },
     /// A playlist was deleted.
     PlaylistDeleted(PlaylistId),
+    /// How a track stands with being saved for offline changed. Carries
+    /// how it stands now.
+    SaveChanged {
+        /// The track.
+        track: TrackId,
+        /// Its state now.
+        state: SaveState,
+    },
+    /// The queue of saves changed: what waits, what is being saved, how
+    /// many are done or which failed. Read it with [`App::saves`].
+    SavesChanged,
+    /// What [`App::save_notice`] answers changed: a source has something
+    /// to say before its tracks are saved, or no longer has.
+    SaveNoticeChanged,
 }
 
 /// Whether more tracks are being fetched for the end of the queue.
@@ -706,6 +784,9 @@ struct State {
     /// The engine is unloaded meanwhile, and what it says is not about
     /// this track.
     own_player: Option<OwnPlayer>,
+    /// The tracks that wait to be saved for offline, and how the saving
+    /// goes.
+    saves: saving::SaveQueue,
 }
 
 /// The application core. Cheap to clone; all clones share one state.
@@ -721,6 +802,9 @@ pub struct App {
     /// What was reported before anyone was there to show it: see
     /// [`App::subscribe_from_the_start`]. `None` once that was called.
     early_errors: Arc<Mutex<Option<Vec<String>>>>,
+    /// The saved songs and the offline playlists. `None` in a run that
+    /// has no folder for them: [`App::new`].
+    offline: Option<Arc<Store>>,
 }
 
 /// How many failures are kept for the window to show when it opens. The
@@ -736,7 +820,10 @@ impl std::fmt::Debug for App {
 }
 
 impl App {
-    /// Builds the core around a set of providers and an audio engine.
+    /// Builds the core around a set of providers and an audio engine,
+    /// with no folder to keep saved songs in: nothing is saved, there
+    /// are no offline playlists, and the commands about them fail in
+    /// words. [`App::with_offline`] is the one with such a folder.
     pub fn new(
         providers: impl IntoIterator<Item = Arc<dyn Provider>>,
         engine: Arc<dyn AudioEngine>,
@@ -784,6 +871,7 @@ impl App {
             play_noted: None,
             loaded: None,
             own_player: None,
+            saves: saving::SaveQueue::default(),
         };
         Self {
             providers: Arc::new(providers),
@@ -792,7 +880,57 @@ impl App {
             state: Arc::new(Mutex::new(state)),
             events,
             early_errors: Arc::new(Mutex::new(Some(Vec::new()))),
+            offline: None,
         }
+    }
+
+    /// Builds the core as [`App::new`] does, with `folder` to keep saved
+    /// songs and offline playlists in. What it holds is one more music
+    /// source, listed last: [`OFFLINE_SOURCE`](crate::OFFLINE_SOURCE).
+    ///
+    /// The folder is read here, before anything else starts. If it
+    /// cannot be used the core is built without it, as by [`App::new`],
+    /// and says why to the window unless the reason is that another
+    /// azmusic has the folder open, which is how an extra instance is
+    /// meant to run.
+    pub fn with_offline(
+        providers: impl IntoIterator<Item = Arc<dyn Provider>>,
+        engine: Arc<dyn AudioEngine>,
+        folder: impl AsRef<Path>,
+    ) -> Self {
+        let mut providers: Vec<Arc<dyn Provider>> = providers.into_iter().collect();
+        let (store, trouble) = match Store::open(folder.as_ref()) {
+            Ok(opened) => {
+                let trouble = opened.put_aside.map(|aside| {
+                    format!(
+                        "The list of saved songs could not be read, so azmusic starts with \
+                         none saved. The list was kept as {}.",
+                        aside.display()
+                    )
+                });
+                (Some(Arc::new(opened.store)), trouble)
+            }
+            Err(OpenError::InUse) => {
+                tracing::info!(
+                    "another azmusic has the saved songs open; this one runs without them"
+                );
+                (None, None)
+            }
+            Err(error) => {
+                tracing::warn!(%error, "running without saved songs");
+                let trouble = format!("Songs cannot be saved for offline in this run: {error}.");
+                (None, Some(trouble))
+            }
+        };
+        let source = store.clone().and_then(OfflineSource::new);
+        let store = store.filter(|_| source.is_some());
+        providers.extend(source.map(|source| Arc::new(source) as Arc<dyn Provider>));
+        let mut app = Self::new(providers, engine);
+        app.offline = store;
+        if let Some(trouble) = trouble {
+            app.emit_error(trouble);
+        }
+        app
     }
 
     /// Sets the waits before a stream is asked for. The tests that are not
@@ -997,6 +1135,25 @@ impl App {
         } else {
             on
         }
+    }
+
+    /// Writes which of this run's sources are switched on into the
+    /// settings, in the order the sources are listed in. A name there
+    /// that is no provider here stays as it is: it is one of another
+    /// kind of run (the demo's, or an ordinary one's) and not this run's
+    /// to switch off.
+    fn set_on(&self, now_on: &[ProviderId]) {
+        let here: Vec<String> = self
+            .listed
+            .iter()
+            .filter(|id| now_on.contains(id))
+            .map(|id| id.as_str().to_owned())
+            .collect();
+        self.change_settings(|settings| {
+            let enabled = &mut settings.sources.enabled;
+            enabled.retain(|name| !self.listed.iter().any(|id| id.as_str() == name));
+            enabled.extend(here);
+        });
     }
 
     /// The music source the window is showing: the one the settings
@@ -1525,21 +1682,7 @@ impl App {
                     self.emit_error("One music source has to stay switched on.".to_owned());
                     return Ok(());
                 }
-                // Kept in the order the sources are listed in. A name
-                // that is no provider here stays as it is: it is one of
-                // another kind of run (the demo's, or an ordinary one's)
-                // and not this run's to switch off.
-                let here: Vec<String> = self
-                    .listed
-                    .iter()
-                    .filter(|id| now_on.contains(id))
-                    .map(|id| id.as_str().to_owned())
-                    .collect();
-                self.change_settings(|settings| {
-                    let enabled = &mut settings.sources.enabled;
-                    enabled.retain(|name| !self.listed.iter().any(|id| id.as_str() == name));
-                    enabled.extend(here);
-                });
+                self.set_on(&now_on);
                 if self.source() != before {
                     self.emit(Event::SourceChanged);
                 }
@@ -1628,6 +1771,9 @@ impl App {
                 self.change_settings(|settings| {
                     let before = std::mem::replace(settings, *imported);
                     settings.playback = before.playback;
+                    // Nor for saving songs, or for what the user agreed
+                    // to about it.
+                    settings.offline = before.offline;
                     // The old app had no word for this one.
                     settings.general.check_for_updates = before.general.check_for_updates;
                     // Plugins that are on stay on, with what was agreed
@@ -1826,6 +1972,12 @@ impl App {
                 Ok(())
             }
             Command::AddToPlaylist { playlist, tracks } => {
+                // An offline playlist is added to with what is known of
+                // each track, and what is added is saved.
+                if let Some(store) = self.offline_for(playlist.provider()) {
+                    let tracks = self.known_offline(&store, &tracks)?;
+                    return self.add_to_offline_playlist(playlist, tracks).await;
+                }
                 let provider = self.provider(playlist.provider())?;
                 let answer = provider.playlist_add(&playlist, &tracks).await;
                 self.told(playlist.provider(), answer)?;
@@ -1846,6 +1998,10 @@ impl App {
                 privacy,
                 tracks,
             } => {
+                if let Some(store) = self.offline_for(&provider) {
+                    let tracks = self.known_offline(&store, &tracks)?;
+                    return self.create_offline_playlist(title, tracks).await;
+                }
                 let new = NewPlaylist {
                     title: title.trim().to_owned(),
                     description: description.trim().to_owned(),
@@ -1889,6 +2045,25 @@ impl App {
             Command::SetReportPlays(on) => {
                 self.change_settings(|settings| settings.playback.report_plays = on);
                 Ok(())
+            }
+            Command::SaveTracks(tracks) => self.save_tracks(tracks),
+            Command::RemoveSaved(tracks) => self.remove_saved(tracks).await,
+            Command::CancelSaves => {
+                self.cancel_saves();
+                Ok(())
+            }
+            Command::CreateOfflinePlaylist { title, tracks } => {
+                self.create_offline_playlist(title, tracks).await
+            }
+            Command::AddToOfflinePlaylist { playlist, tracks } => {
+                self.add_to_offline_playlist(playlist, tracks).await
+            }
+            Command::SetOfflineQuality(quality) => {
+                self.change_settings(|settings| settings.offline.quality = quality);
+                Ok(())
+            }
+            Command::AnswerSaveNotice { provider, agreed } => {
+                self.answer_save_notice(&provider, agreed)
             }
         }
     }
@@ -2251,8 +2426,14 @@ impl App {
         let found = if self.plays_by_itself(&track) {
             self.play_with(&track).await
         } else {
-            let stream = self.stream_for(&track).await;
-            stream.map(|(stream, reused)| Found::Stream(stream, reused))
+            match self.stream_for(&track).await {
+                Ok((stream, reused)) => Ok(Found::Stream(stream, reused)),
+                // It was to play from its saved file, the file has gone,
+                // and its provider plays in a player of its own: now
+                // that it is the track's turn, that player is asked.
+                Err(_) if self.plays_by_itself(&track) => self.play_with(&track).await,
+                Err(error) => Err(error),
+            }
         };
         let result = match found {
             // An answer, or a failure, about what is no longer wanted.
@@ -2320,10 +2501,16 @@ impl App {
     }
 
     /// Whether a track plays in its provider's own player, and so is
-    /// asked for only when it is its turn.
+    /// asked for only when it is its turn. A track that was saved plays
+    /// from its file in the engine, whatever its provider plays in.
     fn plays_by_itself(&self, track: &Track) -> bool {
+        self.has_own_player(track.id.provider()) && !self.is_saved(&track.id)
+    }
+
+    /// Whether a provider plays in a player of its own.
+    fn has_own_player(&self, provider: &ProviderId) -> bool {
         self.providers
-            .get(track.id.provider())
+            .get(provider)
             .is_some_and(|provider| provider.capabilities().has(Capability::OwnPlayer))
     }
 
@@ -2527,8 +2714,10 @@ impl App {
         Ok(())
     }
 
-    /// Silences a provider's own player before azmusic exits. The engine
-    /// goes with the application; a player outside it would play on.
+    /// Silences a provider's own player before azmusic exits, and gives
+    /// up a song that is being saved. The engine goes with the
+    /// application; a player outside it would play on, and so would a
+    /// program a provider runs to fetch a song.
     pub async fn shut_down(&self) {
         let own_player = {
             let mut state = self.lock();
@@ -2536,6 +2725,7 @@ impl App {
             state.own_player_over()
         };
         let_go(own_player).await;
+        self.end_saves().await;
     }
 
     /// The stream for a track, and whether it was found earlier rather than
@@ -2621,7 +2811,18 @@ impl App {
     }
 
     async fn resolve(&self, track: &Track) -> Result<StreamDescriptor, CoreError> {
+        // A saved track plays from its file, and its provider is asked
+        // nothing.
+        if let Some(stream) = self.saved_stream(track).await {
+            return Ok(stream);
+        }
         let provider = self.provider(track.id.provider())?;
+        // Only a track whose saved file has just been found gone gets
+        // here with such a provider. Asking it is playing, so that waits
+        // until it is the track's turn (`load_current`).
+        if provider.capabilities().has(Capability::OwnPlayer) {
+            return Err(ProviderError::Other("the saved file of this song has gone".into()).into());
+        }
         let options = self.resolve_options(track);
         tracing::debug!(
             track = %track.id,
