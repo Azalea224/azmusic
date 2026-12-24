@@ -304,7 +304,7 @@ Popup {
             Label {
                 textFormat: Text.PlainText
                 Layout.fillWidth: true
-                text: qsTr("Give the address of your %1 server, and your user name and password there. The password goes to that server and is not kept: what is kept, in your desktop keyring or in a file only you can read where there is no keyring, is the key the server gives back, until you sign out.").arg(Account.signInService)
+                text: qsTr("Give the address of your %1 server, and your user name and password there. The password is used to sign in to that server and is not kept: what is kept, in your desktop keyring or in a file only you can read where there is no keyring, is a key for that server alone, until you sign out.").arg(Account.signInService)
                 color: Theme.textMuted
                 wrapMode: Text.WordWrap
             }

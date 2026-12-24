@@ -8,6 +8,7 @@ sources**, a switch for each:
 | YouTube Music | The service's catalogue and, signed in, your library | [Your browser's cookies](signing-in.md) |
 | Local files | Music in folders on this computer | None |
 | Jellyfin | The music on a Jellyfin server of yours | The server's address, your user name and password |
+| Subsonic | The music on a server that speaks the Subsonic API, such as Navidrome or Gonic | The server's address, your user name and password |
 
 YouTube Music is on to begin with and the others are off. A source that is
 switched off is not shown and is asked nothing: with YouTube Music off,
@@ -23,7 +24,8 @@ comes from, so a like button is only there for a song whose source has
 likes and is signed in to.
 
 Radio and autoplay come from the source of the song they start from,
-where it has them: YouTube Music and Jellyfin do, Local files does not.
+where it has them: YouTube Music, Jellyfin and Subsonic do, Local files
+does not.
 Lyrics from NetEase and LRCLIB, Discord and the media keys work with every
 source. On Discord, a song with no public page of its own (a local file, a
 song on your server) shows its title and artist and no cover: a cover's
@@ -64,7 +66,7 @@ Switch *Jellyfin* on and press **Sign in**. The window asks for:
   typed out, since it would send your password unprotected.
 - **Your user name and password** there.
 
-The password goes to that server and is not kept. What is kept, in your
+The password is used to sign in and is not kept. What is kept, in your
 desktop keyring or in a file only you can read where there is no keyring,
 is the key the server gives back, until you sign out. Signing out also
 tells the server to forget that key.
@@ -84,6 +86,51 @@ does not trust is refused, as a browser would refuse it.
 > built (2026-12-24). If something does not work with yours, the
 > [log and diagnostics page](index.md#the-log-and-diagnostics-page) and a
 > bug report are the way forward.
+
+## Subsonic
+
+*Subsonic* is for a server that speaks the Subsonic API: Navidrome,
+Gonic, Airsonic-Advanced and others. Switch it on and press **Sign in**;
+the window asks for the server's address and your user name and password
+there, with the same rule for addresses as [Jellyfin](#jellyfin) has.
+
+Signed in, you have the server's music: newest, recently played and most
+played albums on the home page, search, albums, artists, songs and
+playlists in the library, stars as likes, making and changing playlists,
+lyrics the server has (timed ones from a server with the OpenSubsonic
+additions), and *Start radio* from the server's similar songs.
+
+Things worth knowing:
+
+- **Your password is never sent and never kept.** The Subsonic API signs
+  every request with a value worked out from the password. azmusic works
+  one such value out when you sign in and keeps that, in your desktop
+  keyring or in a file only you can read. Whoever had it could use that
+  server as you, and unlike a session it cannot be taken back: it holds
+  until you change your password on the server. Signing out forgets it
+  here.
+- **A server that only takes the password itself is refused.** That is a
+  server older than API version 1.13, Nextcloud Music, and an account
+  the server checks against something like an LDAP directory. Ampache
+  wants its separate "Subsonic password" or an API key in the password
+  field.
+- **Covers are fetched by azmusic and kept as files** under
+  `~/.cache/azmusic/subsonic` (or `XDG_CACHE_HOME`), up to about 256 MB,
+  each for a month. A cover's address on such a server has the sign-in in
+  it, so it is never given to anything else. On a slow server a page may
+  show some covers only the next time it is opened.
+- **A play is counted when the song starts**, with *Add what I play to my
+  history* on. A server set up to pass plays on to Last.fm or
+  ListenBrainz passes that on too, a song skipped after a second
+  included.
+- **Low audio quality** asks the server to convert a song to 128 kbit/s
+  as it sends it; seeking then only works within what has arrived.
+  Normal and high play the file as it is.
+- There is no dislike: it only takes a star back.
+
+> The Subsonic source was written from the published descriptions of the
+> Subsonic API and OpenSubsonic and tried against a stand-in server. It
+> **had not met a real server** when it was built (2026-12-24).
 
 ## Tidal
 

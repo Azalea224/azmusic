@@ -24,13 +24,20 @@ const BETWEEN_NOTES: Duration = Duration::from_millis(300);
 /// Where the provider keeps what it read, from one run to the next:
 /// `$XDG_CACHE_HOME/azmusic/local`, or the same under `~/.cache`.
 pub(crate) fn cache_dir() -> Option<PathBuf> {
+    cache_of(PROVIDER_ID)
+}
+
+/// The folder a source may keep things in that can be fetched or read
+/// again: one of its own under `$XDG_CACHE_HOME/azmusic`, or the same
+/// under `~/.cache`.
+pub(crate) fn cache_of(source: &str) -> Option<PathBuf> {
     let set = |name: &str| {
         std::env::var_os(name)
             .map(PathBuf::from)
             .filter(|path| path.is_absolute())
     };
     let cache = set("XDG_CACHE_HOME").or_else(|| Some(set("HOME")?.join(".cache")))?;
-    Some(cache.join("azmusic").join("local"))
+    Some(cache.join("azmusic").join(source))
 }
 
 /// The folders to play from as the settings stand: the ones named there

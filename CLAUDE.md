@@ -91,7 +91,9 @@ Environment notes:
   and `[sources.folders] local = ["/a/folder"]`. That is how the Jellyfin
   sign-in was tried, against a few lines of Python on `127.0.0.1`
   answering Jellyfin's paths (plain `http` to this computer goes past
-  `HTTPS_PROXY`).
+  `HTTPS_PROXY`), and Subsonic's the same way (`/rest/<endpoint>.view`,
+  the token checked as the MD5 of password and salt). With one source
+  on there is no switcher, and the sidebar's entries sit higher.
 - **An ordinary run (no `--demo`) can be tried without reaching YouTube**
   inside `unshare --map-current-user -n`, which has no network at all.
   Only an ordinary run keeps the login entry, so that is how to try it;
@@ -177,9 +179,10 @@ choice was made. The shape to keep in mind:
 - **Ids are namespaced by provider** (`ytmusic:<id>`), so the core never
   assumes one service.
 - **There are several sources, and the window shows one.** The binary
-  registers YouTube Music, Local files (`azmusic-provider-local`) and
-  Jellyfin (`azmusic-provider-jellyfin`); `--demo` has the made-up
-  service and Local files. `settings.sources.enabled` says which are on;
+  registers YouTube Music, Local files (`azmusic-provider-local`),
+  Jellyfin (`azmusic-provider-jellyfin`) and Subsonic
+  (`azmusic-provider-subsonic`); `--demo` has the made-up service and
+  Local files. `settings.sources.enabled` says which are on;
   where it names no provider there is, the first registered one is on,
   and the last one on cannot be switched off. **A source that is off is
   asked nothing**: not who is signed in, not what it needs. `App::source`
@@ -213,6 +216,26 @@ choice was made. The shape to keep in mind:
   server says it is one the user may edit. It has never met a real
   server (2026-12-24): its tests and the headless window met stand-ins
   written from the same API description. Say so when changing it.
+- **A Subsonic address is as good as a password.** The API has no
+  header for a sign-in: `u`, a salt and the MD5 of password and salt go
+  in the query of every request, the audio's included. So: one salt and
+  token pair is made at sign-in and kept, never the password, and a
+  server that only takes the password itself (API before 1.13, Nextcloud
+  Music) is refused in words; nothing in the crate logs an address, only
+  the endpoint's name, and no error repeats the HTTP library's words or
+  the server's; **a cover's address never leaves the crate**, since
+  MPRIS publishes cover addresses to the session bus: `covers.rs`
+  fetches covers itself, four at a time and for at most four seconds a
+  page, and hands out `file://` addresses of files that are there. The
+  stream address has to reach mpv, so `StreamDescriptor`'s `Debug`
+  leaves out everything after the path, and the engine sets mpv's
+  `title` and `force-media-title` to "azmusic": mpv otherwise names its
+  stream to the sound server after the end of the address, query
+  included. Keep all of that, and never add a log line, an event or an
+  MPRIS field that carries a stream address. The leak test in the
+  crate's `tests.rs` reads every value, error and log line at TRACE for
+  the token, the salt and the password; a new request goes through it.
+  It has never met a real server (2026-12-24).
 - **Discord is sent a cover only for a track with a public link**
   (`Provider::track_url`), or a local or Jellyfin song would publish the
   user's own server's address.

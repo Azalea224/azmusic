@@ -565,6 +565,13 @@ part of what 1.0 is measured by.
   instant mix and play reporting. Seen signing in, searching and playing
   in a headless window against a stand-in server on the same machine. It
   has **never met a real Jellyfin server**.
+- 🟨 **Subsonic**: any server that speaks the Subsonic API (Navidrome,
+  Gonic and others), with stars, playlists, lyrics, similar songs and
+  play counts. The sign-in is a value worked out from the password,
+  never the password; covers are fetched by azmusic and kept as files
+  because their addresses carry the sign-in. Seen signing in, searching,
+  showing covers and playing in a headless window against a stand-in
+  server. It has **never met a real server**.
 - ⬜ **Tidal**: not built in. Tidal's developer terms allow no playback
   in a client like this one and do not allow its catalogue beside another
   service's without written approval; the decision record has the
@@ -582,7 +589,7 @@ Roughly in this order. Each will get its own milestone when it starts.
    permission prompt of its own. An unsigned plugin that asks for no files
    does not need the setting, only the usual permission prompt
 2. Freeze the plugin API at 1.0
-3. More providers: Subsonic. Local files and Jellyfin are built (see
+3. More providers. Local files, Jellyfin and Subsonic are built (see
    above); Tidal
    ([requested](https://github.com/Azalea224/azmusic/issues/1)) is left
    out because of its terms. Whether a provider can be a plugin is a question for

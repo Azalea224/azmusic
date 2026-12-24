@@ -54,8 +54,10 @@ From the first tagged release this file is generated from commit messages by
   checked as before.
 - Music sources beside YouTube Music, each with a switch in the
   settings: Local files (folders on this computer, read by their tags,
-  with covers and `.m3u` playlists) and Jellyfin (a server's music,
-  signed in to with its address, a user name and a password). With more
+  with covers and `.m3u` playlists), Jellyfin and Subsonic (a server's
+  music, signed in to with its address, a user name and a password;
+  Subsonic covers Navidrome, Gonic and other servers that speak its
+  API). With more
   than one switched on, a list in the sidebar picks the one on show; the
   queue can hold songs from all of them. A source that is off is asked
   nothing.
@@ -134,6 +136,9 @@ From the first tagged release this file is generated from commit messages by
 
 ### Fixed
 
+- The sound server was told a stream's address as the name of what
+  azmusic plays, where any program can read it, when the audio had no
+  title of its own. It is now told "azmusic", whatever plays.
 - Lyrics Overlay found nothing at NetEase for a song YouTube Music shows
   under a romanised artist ("Hiiragi Magnetite" for "柊マグネタイト") or
   under a title given twice ("テトリス - Tetoris"): the names never

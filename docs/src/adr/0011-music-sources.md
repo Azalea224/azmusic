@@ -19,8 +19,8 @@ source as a plugin would have meant designing all of that first.
 ## Decision
 
 - **A source is a provider crate in this repository**, registered by the
-  executable: `azmusic-provider-local` and `azmusic-provider-jellyfin`
-  beside `azmusic-provider-ytmusic`.
+  executable: `azmusic-provider-local`, `azmusic-provider-jellyfin` and
+  `azmusic-provider-subsonic` beside `azmusic-provider-ytmusic`.
 - **Each source has a switch**, kept in the settings (`[sources]`). One
   that is off is not shown and is asked nothing, requirements and
   accounts included. Where the settings name no source there is, the
@@ -71,7 +71,8 @@ its own tests.
 
 ## Consequences
 
-- Local files and Jellyfin ship with azmusic and need no plugin API.
+- Local files, Jellyfin and Subsonic ship with azmusic and need no
+  plugin API.
 - A source someone else wants to add is a pull request, not a plugin,
   until the plugin API can carry a provider. That stays a question for
   after 1.0.

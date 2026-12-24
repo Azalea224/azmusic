@@ -25,6 +25,7 @@ use azmusic_provider::testkit::FakeProvider;
 use azmusic_provider::{Provider, SecretError, SecretStore};
 use azmusic_provider_jellyfin::JellyfinProvider;
 use azmusic_provider_local::LocalFiles;
+use azmusic_provider_subsonic::SubsonicProvider;
 use azmusic_provider_ytmusic::{YtDlpResolver, YtMusicProvider};
 
 const HELP: &str = "\
@@ -396,9 +397,16 @@ fn backends() -> Backends {
     }
     let local = local_files();
     let mut providers: Vec<Arc<dyn Provider>> = vec![Arc::new(provider), local.clone()];
-    match JellyfinProvider::new(secrets) {
+    match JellyfinProvider::new(secrets.clone()) {
         Ok(jellyfin) => providers.push(Arc::new(jellyfin)),
         Err(error) => tracing::warn!(%error, "the Jellyfin source could not be set up"),
+    }
+    // Its covers are fetched by the provider and kept as files, since a
+    // cover's address on such a server has the sign-in in it.
+    let covers = local::cache_of(azmusic_provider_subsonic::PROVIDER_ID);
+    match SubsonicProvider::new(secrets, covers) {
+        Ok(subsonic) => providers.push(Arc::new(subsonic)),
+        Err(error) => tracing::warn!(%error, "the Subsonic source could not be set up"),
     }
     Backends {
         providers,
