@@ -79,8 +79,9 @@ nothing or less than is there. Please report what you see.
 The speech bubble at the right of the player bar opens what listeners
 wrote under the song that is playing: how many comments there are, then
 each with its author, its age, and how many liked and answered it.
-**More** at the end fetches the next twenty. *Close*, Escape or the bubble
-again goes back to the page underneath.
+**More** at the end fetches the next twenty and puts the first of them at
+the top; F5 fetches the comments afresh from the first. *Close*, Escape
+or the bubble again goes back to the page underneath.
 
 The comments stay those of the song you opened them for. When another
 song starts, a line at the top offers **Show its comments**: azmusic asks
