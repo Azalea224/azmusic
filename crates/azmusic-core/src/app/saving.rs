@@ -10,8 +10,10 @@
 //! - **One save at a time, with a pause between two** ([`SAVE_GAP`]).
 //!   For a service such as YouTube Music every save is a request to the
 //!   service, and a burst of them gets the address refused as a
-//!   program's. Three failures in a row end the batch for the same
-//!   reason: a refused address is not to be hammered.
+//!   program's. Three failures in a row from one source end the batch
+//!   for that source's songs for the same reason: a refused address is
+//!   not to be hammered. Only a save the source was asked for counts,
+//!   and another source's songs go on.
 //! - **A provider is believed in nothing.** What it says it wrote is
 //!   checked by the store before it counts, and whatever a save that
 //!   failed or was given up left behind is removed.
@@ -24,7 +26,7 @@
 //!   stream, and a song of a provider with a player of its own plays in
 //!   azmusic's engine.
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -50,8 +52,8 @@ const SAVE_LIMIT: Duration = Duration::from_secs(15 * 60);
 const FAILURES_IN_A_ROW: u32 = 3;
 
 /// What a track is told when the batch was given up before its turn.
-const NOT_TRIED: &str =
-    "Not tried: the three songs before it could not be saved. Ask again to try once more.";
+const NOT_TRIED: &str = "Not tried: three songs of the same source could not be saved, one after \
+     another. Ask again to try once more.";
 
 /// The tracks that wait to be saved, and how the saving goes.
 #[derive(Debug)]
@@ -64,8 +66,11 @@ pub(super) struct SaveQueue {
     failed: Vec<FailedSave>,
     /// How many were saved since the queue was last empty.
     done: usize,
-    /// How many failed one after another, up to now.
-    failures_in_a_row: u32,
+    /// For each source, how many of its songs failed one after another,
+    /// up to now. Only a save the source was asked for counts: the rule
+    /// is there for a service that refuses, and a song nobody could be
+    /// asked about says nothing of one.
+    failures_in_a_row: HashMap<ProviderId, u32>,
     /// Whether a failure was told to the user since the queue was last
     /// empty. The first is; an album that cannot be saved is one
     /// message, not twelve.
@@ -91,7 +96,7 @@ impl Default for SaveQueue {
             current: None,
             failed: Vec::new(),
             done: 0,
-            failures_in_a_row: 0,
+            failures_in_a_row: HashMap::new(),
             told: false,
             running: false,
             task: None,
@@ -125,7 +130,45 @@ enum Outcome {
     GivenUp,
 }
 
+/// Held by the task that saves. If the task ends by a panic, in a
+/// provider's `save` say, the queue is left as if nothing were at work,
+/// so that the next song asked for starts another task: otherwise
+/// nothing would be saved again until azmusic was started afresh.
+struct AtWork(App);
+
+impl Drop for AtWork {
+    fn drop(&mut self) {
+        if !std::thread::panicking() {
+            return;
+        }
+        let reason = "Saving stopped unexpectedly.";
+        let track = {
+            let mut state = self.0.lock();
+            let saves = &mut state.saves;
+            saves.running = false;
+            let track = saves.current.take().map(|now| now.track);
+            saves.failed.extend(track.iter().map(|track| FailedSave {
+                track: track.clone(),
+                reason: reason.to_owned(),
+            }));
+            track
+        };
+        if let Some(track) = track {
+            self.0
+                .save_changed(&track.id, SaveState::Failed(reason.to_owned()));
+        }
+        self.0.emit(Event::SavesChanged);
+    }
+}
+
 impl SaveQueue {
+    /// Forgets how the batch before went.
+    fn begin_batch(&mut self) {
+        self.done = 0;
+        self.failures_in_a_row.clear();
+        self.told = false;
+    }
+
     fn is_current(&self, job: u64) -> bool {
         self.current.as_ref().is_some_and(|now| now.job == job)
     }
@@ -334,6 +377,11 @@ impl App {
         if state.saves.running || !anything {
             return;
         }
+        // Nothing was being saved: this begins another batch, with its
+        // own count of what went wrong and its own first failure to
+        // tell. So too when what waited for the user's answer starts
+        // after the rest has ended.
+        state.saves.begin_batch();
         state.saves.running = true;
         let (app, store) = (self.clone(), store.clone());
         state.saves.task = Some(tokio::spawn(async move { app.run_saves(store).await }));
@@ -344,11 +392,23 @@ impl App {
     /// tracks of a source that cannot save are passed over too: they
     /// were not asked to be saved, only listed.
     fn queue_saves(&self, store: &Arc<Store>, tracks: Vec<Track>, only_if_able: bool) {
+        // Asked before the state is held: `can_save` looks at it too.
+        let able: HashSet<ProviderId> = tracks
+            .iter()
+            .map(|track| track.id.provider())
+            .collect::<HashSet<_>>()
+            .into_iter()
+            .filter(|provider| self.can_save(provider))
+            .cloned()
+            .collect();
         let queued: Vec<TrackId> = {
             let mut state = self.lock();
             let state = &mut *state;
             let mut queued = Vec::new();
             for track in tracks {
+                // With the song's own picture, not the saved cover a
+                // list of the Offline source showed it with.
+                let track = store.as_kept(track);
                 let id = &track.id;
                 let saves = &mut state.saves;
                 let known = saves.waiting.iter().any(|waiting| &waiting.id == id)
@@ -357,15 +417,13 @@ impl App {
                         .as_ref()
                         .is_some_and(|now| &now.track.id == id)
                     || store.is_saved(id);
-                if known || (only_if_able && !self.can(id.provider(), Capability::Saving)) {
+                if known || (only_if_able && !able.contains(id.provider())) {
                     continue;
                 }
                 if !saves.running || (saves.waiting.is_empty() && saves.current.is_none()) {
                     // Nothing was being saved: this begins another
                     // batch.
-                    saves.done = 0;
-                    saves.failures_in_a_row = 0;
-                    saves.told = false;
+                    saves.begin_batch();
                 }
                 // Asked for again, it is tried again.
                 saves.failed.retain(|failed| &failed.track.id != id);
@@ -384,10 +442,25 @@ impl App {
         self.saves_changed();
     }
 
+    /// Whether a source could be asked to save a song right now: it is
+    /// one of this run's, switched on, and saves.
+    fn can_save(&self, provider: &ProviderId) -> bool {
+        self.on().contains(provider) && self.can(provider, Capability::Saving)
+    }
+
     /// [`Command::SaveTracks`](super::Command::SaveTracks).
+    ///
+    /// Of a page that mixes sources, the songs whose source cannot save
+    /// are passed over: an offline playlist holds files of this computer
+    /// beside a service's songs, and "save these" means the ones that
+    /// can be. Where none can, they are all queued, so that the user is
+    /// told why in the source's own words.
     pub(super) fn save_tracks(&self, tracks: Vec<Track>) -> Result<(), CoreError> {
         let store = self.offline_library()?;
-        self.queue_saves(&store, tracks, false);
+        let some_can = tracks
+            .iter()
+            .any(|track| self.can_save(track.id.provider()));
+        self.queue_saves(&store, tracks, some_can);
         Ok(())
     }
 
@@ -632,6 +705,7 @@ impl App {
     /// Saves what waits, one track after another, until nothing waits
     /// that may be saved.
     async fn run_saves(self, store: Arc<Store>) {
+        let _at_work = AtWork(self.clone());
         loop {
             let next = {
                 let mut state = self.lock();
@@ -796,15 +870,19 @@ impl App {
                     if wanted {
                         saves.current = None;
                         saves.done += 1;
-                        saves.failures_in_a_row = 0;
+                        saves.failures_in_a_row.remove(track.id.provider());
                     }
                     wanted
                 };
                 if !wanted {
                     // Given up as it was being written down: it is not
-                    // to be saved after all.
-                    let (store, track) = (store.clone(), track.id.clone());
-                    let _ = off_the_workers(move || store.forget(&[track])).await;
+                    // to be saved after all. Whoever looked in between
+                    // saw it saved, so it is said once more that it is
+                    // not.
+                    let (store, id) = (store.clone(), track.id.clone());
+                    let _ = off_the_workers(move || store.forget(&[id])).await;
+                    self.save_changed(&track.id, SaveState::No);
+                    self.saves_changed();
                     return;
                 }
                 tracing::info!(track = %track.id, "saved a song for offline");
@@ -815,7 +893,7 @@ impl App {
                     self.show_offline_source();
                 }
             }
-            Outcome::Failed { reason, .. } => {
+            Outcome::Failed { reason, asked } => {
                 let (tell, not_tried) = {
                     let mut state = self.lock();
                     let state = &mut *state;
@@ -825,22 +903,34 @@ impl App {
                     let agreed = &state.settings.offline.agreed;
                     let saves = &mut state.saves;
                     saves.current = None;
-                    saves.failures_in_a_row += 1;
+                    let source = track.id.provider();
+                    // A failure nobody was asked about is no sign of a
+                    // source that refuses.
+                    let in_a_row = if asked {
+                        let count = saves.failures_in_a_row.entry(source.clone()).or_default();
+                        *count += 1;
+                        *count
+                    } else {
+                        0
+                    };
                     saves.failed.push(FailedSave {
                         track: track.clone(),
                         reason: reason.clone(),
                     });
                     let tell = !std::mem::replace(&mut saves.told, true);
-                    // Enough in a row, and the rest is not tried: all
-                    // but what waits for the user's answer, which was
-                    // not to be tried yet anyway.
+                    // Enough in a row, and the rest of that source's
+                    // songs is not tried: all but what waits for the
+                    // user's answer, which was not to be tried yet
+                    // anyway. Another source's songs go on: it has
+                    // refused nothing.
                     let mut not_tried = Vec::new();
-                    if saves.failures_in_a_row >= FAILURES_IN_A_ROW {
-                        let (held, dropped): (VecDeque<Track>, VecDeque<Track>) =
+                    if in_a_row >= FAILURES_IN_A_ROW {
+                        let (dropped, held): (VecDeque<Track>, VecDeque<Track>) =
                             std::mem::take(&mut saves.waiting)
                                 .into_iter()
                                 .partition(|track| {
-                                    self.unanswered(track.id.provider(), agreed).is_some()
+                                    track.id.provider() == source
+                                        && self.unanswered(source, agreed).is_none()
                                 });
                         saves.waiting = held;
                         for track in dropped {

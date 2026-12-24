@@ -7,6 +7,7 @@
 //! Every test keeps its songs in a folder of its own under the system's
 //! temporary one, and nothing here asks a network anything.
 
+use azmusic_model::{Artwork, Thumbnail};
 use azmusic_provider::testkit::{FakePlayer, FakeSave};
 use azmusic_provider::{SaveTarget, SavedFile};
 
@@ -1424,4 +1425,280 @@ async fn whatever_a_song_is_called_it_is_saved_inside_the_folder() {
     s.play(vec![tracks[0].clone()]).await;
     assert!(s.loaded().starts_with("file:///"));
     assert!(s.streams_asked().is_empty());
+}
+
+/// The messages among what was heard.
+fn errors(heard: &[Event]) -> Vec<String> {
+    heard
+        .iter()
+        .filter_map(|event| match event {
+            Event::Error(message) => Some(message.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn a_source_that_refuses_does_not_end_the_batch_for_another() {
+    let mut s = Saving::with(
+        "per-source",
+        Setup {
+            other: true,
+            ..Setup::default()
+        },
+    );
+    s.send(Command::SetSourceEnabled {
+        provider: id("other"),
+        on: true,
+    })
+    .await;
+    s.other.set_saves(FakeSave::Fails("no".into()));
+    let refused: Vec<Track> = (0..4).map(|at| s.of("other", at)).collect();
+    let fine: Vec<Track> = (0..3).map(|at| s.track(at)).collect();
+    s.save([refused.clone(), fine.clone()].concat()).await;
+
+    assert_eq!(s.other.saves_asked().len(), 3, "the fourth is not tried");
+    let SaveState::Failed(reason) = s.state(&refused[3]) else {
+        panic!("the fourth is told it was not tried");
+    };
+    assert!(reason.starts_with("Not tried"), "{reason}");
+    // The other source refused nothing, and its songs are saved.
+    for track in &fine {
+        assert_eq!(s.state(track), SaveState::Saved);
+    }
+    assert_eq!(s.app().saves().done, 3);
+}
+
+#[tokio::test]
+async fn songs_nobody_could_be_asked_about_do_not_end_the_batch() {
+    let mut s = Saving::with(
+        "not-counted",
+        Setup {
+            other: true,
+            second: true,
+            ..Setup::default()
+        },
+    );
+    s.send(Command::SetSourceEnabled {
+        provider: id("second"),
+        on: true,
+    })
+    .await;
+    // Three songs of a source that is off, three of one that cannot
+    // save, then songs that can be saved: a page of an offline playlist,
+    // say. The first six are passed over, with no failure and no
+    // message, and the rest is saved.
+    let off: Vec<Track> = (0..3).map(|at| s.of("other", at)).collect();
+    let unable: Vec<Track> = (0..3).map(|at| s.of("second", at)).collect();
+    let fine: Vec<Track> = (0..4).map(|at| s.track(at)).collect();
+    s.heard();
+    s.save([off.clone(), unable.clone(), fine.clone()].concat())
+        .await;
+    for track in &fine {
+        assert_eq!(s.state(track), SaveState::Saved);
+    }
+    for track in off.iter().chain(&unable) {
+        assert_eq!(s.state(track), SaveState::No);
+    }
+    assert!(s.app().saves().failed.is_empty());
+    assert!(errors(&s.heard()).is_empty());
+
+    // A playlist made of the same songs saves the same ones, and its
+    // other songs are listed without a word.
+    let mut s = Saving::with(
+        "not-counted-list",
+        Setup {
+            other: true,
+            ..Setup::default()
+        },
+    );
+    let off: Vec<Track> = (0..3).map(|at| s.of("other", at)).collect();
+    let fine: Vec<Track> = (0..4).map(|at| s.track(at)).collect();
+    s.heard();
+    s.send(Command::CreateOfflinePlaylist {
+        title: "Mixed".into(),
+        tracks: [off.clone(), fine.clone()].concat(),
+    })
+    .await;
+    s.app().saves_settled().await;
+    for track in &fine {
+        assert_eq!(s.state(track), SaveState::Saved);
+    }
+    assert!(s.app().saves().failed.is_empty());
+    assert!(errors(&s.heard()).is_empty());
+    assert_eq!(s.listed(&s.playlist().id).await.len(), 7);
+}
+
+#[tokio::test]
+async fn what_waited_for_an_answer_is_a_batch_of_its_own() {
+    let mut s = Saving::with("notice-batch", notice_setup());
+    s.send(Command::SetSourceEnabled {
+        provider: id("other"),
+        on: true,
+    })
+    .await;
+    // The other source's songs fail while the made-up one's wait for
+    // the user's answer.
+    s.other.set_saves(FakeSave::Fails("no".into()));
+    let refused: Vec<Track> = (0..3).map(|at| s.of("other", at)).collect();
+    let held: Vec<Track> = (0..4).map(|at| s.track(at)).collect();
+    s.save([refused, held.clone()].concat()).await;
+    assert_eq!(errors(&s.heard()).len(), 1);
+    assert_eq!(s.state(&held[0]), SaveState::Waiting);
+
+    // Agreed to, they are tried, every one, and their own first failure
+    // is told.
+    s.fake
+        .set_save_of(&held[0].id, FakeSave::Fails("not this one".into()));
+    s.send(Command::AnswerSaveNotice {
+        provider: id("fake"),
+        agreed: true,
+    })
+    .await;
+    s.app().saves_settled().await;
+    assert_eq!(s.saves_asked().len(), 4);
+    for track in &held[1..] {
+        assert_eq!(s.state(track), SaveState::Saved);
+    }
+    let told = errors(&s.heard());
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert!(told[0].contains("not this one"), "{}", told[0]);
+}
+
+#[tokio::test]
+async fn a_song_saved_while_its_own_player_plays_it_goes_on_there() {
+    let player = FakePlayer::new();
+    let mut s = Saving::with(
+        "saved-while-playing",
+        Setup {
+            player: Some(player.clone()),
+            ..Setup::default()
+        },
+    );
+    s.send(Command::SetSourceEnabled {
+        provider: id("other"),
+        on: true,
+    })
+    .await;
+    let track = s.of("other", 0);
+    s.play(vec![track.clone()]).await;
+    assert!(s.app().snapshot().own_player);
+
+    s.save(vec![track.clone()]).await;
+    assert_eq!(s.state(&track), SaveState::Saved);
+    // It still plays in the service's player, and the window is told
+    // so: a speed set now would do nothing.
+    assert!(s.app().snapshot().own_player);
+    assert!(s.fx.engine.loaded_url().is_none());
+}
+
+#[tokio::test]
+async fn a_song_listed_by_the_offline_source_keeps_its_own_picture() {
+    let mut s = Saving::new("own-picture");
+    let mut track = s.track(0);
+    track.artwork = Artwork(vec![Thumbnail {
+        url: "https://covers.invalid/one.jpg".into(),
+        width: None,
+        height: None,
+    }]);
+    let own = track.artwork.clone();
+    s.save(vec![track.clone()]).await;
+
+    // As the Offline source lists it, it shows its saved cover.
+    let offline = s.offline();
+    let listed = s
+        .app()
+        .library(&offline, LibrarySection::Tracks)
+        .await
+        .expect("the saved songs");
+    let Item::Track(shown) = listed[0].clone() else {
+        panic!("a saved song is a track");
+    };
+    assert!(shown.artwork.0[0].url.starts_with("file:///"));
+
+    // Put in a playlist from there, and the saved copy then removed: the
+    // playlist lists it with the picture it came with, not with the
+    // address of a file that has gone.
+    s.send(Command::CreateOfflinePlaylist {
+        title: "From the list".into(),
+        tracks: vec![shown.clone()],
+    })
+    .await;
+    s.app().saves_settled().await;
+    s.send(Command::RemoveSaved(vec![track.id.clone()])).await;
+    let (_, tracks) = s
+        .app()
+        .playlist(&s.playlist().id)
+        .await
+        .expect("the playlist");
+    assert_eq!(tracks[0].artwork, own);
+
+    // Saved again from the list's own row, the provider is handed the
+    // song's own picture to fetch.
+    s.save(vec![shown]).await;
+    assert_eq!(s.state(&track), SaveState::Saved);
+    s.send(Command::RemoveSaved(vec![track.id.clone()])).await;
+    let (_, tracks) = s
+        .app()
+        .playlist(&s.playlist().id)
+        .await
+        .expect("the playlist");
+    assert_eq!(tracks[0].artwork, own);
+}
+
+#[tokio::test]
+async fn a_rating_reaches_the_saved_copy_and_the_playlists() {
+    let mut s = Saving::new("rated");
+    s.send(Command::SignIn {
+        provider: id("fake"),
+        credentials: FakeProvider::credentials(),
+    })
+    .await;
+    let (saved, listed) = (s.track(0), s.track(1));
+    s.fake.set_save_of(&listed.id, FakeSave::Fails("no".into()));
+    s.send(Command::CreateOfflinePlaylist {
+        title: "Rated".into(),
+        tracks: vec![saved.clone(), listed.clone()],
+    })
+    .await;
+    s.app().saves_settled().await;
+    for track in [&saved, &listed] {
+        s.send(Command::Rate {
+            track: track.id.clone(),
+            status: LikeStatus::Liked,
+        })
+        .await;
+    }
+
+    let likes = |tracks: Vec<Track>| -> Vec<LikeStatus> {
+        tracks.into_iter().map(|track| track.like).collect()
+    };
+    let (_, tracks) = s
+        .app()
+        .playlist(&s.playlist().id)
+        .await
+        .expect("the playlist");
+    assert_eq!(likes(tracks), [LikeStatus::Liked, LikeStatus::Liked]);
+}
+
+#[tokio::test]
+async fn an_import_from_the_old_app_leaves_the_sources_as_they_are() {
+    let mut s = Saving::with(
+        "import",
+        Setup {
+            other: true,
+            ..Setup::default()
+        },
+    );
+    s.send(Command::SetSourceEnabled {
+        provider: id("other"),
+        on: true,
+    })
+    .await;
+    s.save(vec![s.track(0)]).await;
+    let before = s.app().settings().sources;
+    assert!(before.enabled.iter().any(|on| on == OFFLINE_SOURCE));
+
+    s.send(Command::ImportSettings(Box::default())).await;
+    assert_eq!(s.app().settings().sources, before);
 }

@@ -402,6 +402,66 @@ fn a_saved_track_whose_file_has_gone_is_forgotten_when_the_folder_is_opened() {
 }
 
 #[test]
+fn a_saved_track_that_cannot_be_looked_at_is_not_forgotten() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let scratch = Scratch::new("unreadable");
+    let song = track("a:1", "Artist", "Kept");
+    {
+        let store = scratch.open();
+        save(&store, &song).expect("saved");
+    }
+    let before = fs::read(scratch.index()).expect("the list");
+    // The folder may not be looked into: a disk that is not there just
+    // now, a permission someone took away.
+    let closed = |closed: bool| {
+        let mode = if closed { 0o000 } else { 0o700 };
+        fs::set_permissions(scratch.files(), fs::Permissions::from_mode(mode)).expect("set");
+    };
+    closed(true);
+    if fs::read_dir(scratch.files()).is_ok() {
+        // Whoever runs this may read anything: nothing to learn here.
+        closed(false);
+        return;
+    }
+    {
+        let store = scratch.open();
+        assert_eq!(ids(&store.saved_tracks()), ["a:1"], "still saved");
+        // Not to be played from here this once, and not forgotten.
+        assert_eq!(store.audio(&song.id), Audio::No);
+        assert!(store.is_saved(&song.id));
+    }
+    assert_eq!(fs::read(scratch.index()).expect("the list"), before);
+    closed(false);
+    // Back again, it plays from its file as before.
+    let store = scratch.open();
+    assert!(matches!(store.audio(&song.id), Audio::Here(_)));
+}
+
+#[test]
+fn a_rating_is_kept_with_the_saved_copy_and_in_the_playlists() {
+    let scratch = Scratch::new("rated");
+    let (saved, listed) = (track("a:1", "Artist", "One"), track("b:2", "Artist", "Two"));
+    {
+        let store = scratch.open();
+        save(&store, &saved).expect("saved");
+        store
+            .create_playlist("Both", vec![saved.clone(), listed.clone()])
+            .expect("made");
+        store.set_like(&saved.id, LikeStatus::Liked);
+        store.set_like(&listed.id, LikeStatus::Disliked);
+        // One the store has never seen changes nothing.
+        store.set_like(&id("c:3"), LikeStatus::Liked);
+    }
+    let store = scratch.open();
+    assert_eq!(store.saved_tracks()[0].like, LikeStatus::Liked);
+    let playlist = store.playlists().remove(0).id;
+    let (_, tracks) = store.playlist(&playlist).expect("the playlist");
+    let likes: Vec<LikeStatus> = tracks.iter().map(|track| track.like).collect();
+    assert_eq!(likes, [LikeStatus::Liked, LikeStatus::Disliked]);
+}
+
+#[test]
 fn a_folder_another_azmusic_has_open_is_not_opened() {
     let scratch = Scratch::new("in-use");
     let first = scratch.open();

@@ -34,12 +34,14 @@
 
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File, TryLockError};
-use std::io;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use azmusic_model::{Artwork, Playlist, PlaylistId, ProviderId, Thumbnail, Track, TrackId};
+use azmusic_model::{
+    Artwork, LikeStatus, Playlist, PlaylistId, ProviderId, Thumbnail, Track, TrackId,
+};
 use azmusic_provider::{ProviderError, SaveTarget, SavedFile};
 use serde::{Deserialize, Serialize};
 use url::Url;
@@ -126,6 +128,18 @@ impl Library {
 
     fn is_empty(&self) -> bool {
         self.saved.is_empty() && self.playlists.is_empty()
+    }
+
+    /// A track as it was when it was saved, or else when it was put in
+    /// a playlist.
+    fn known(&self, id: &TrackId) -> Option<&Track> {
+        let saved = self.saved_of(id).map(|saved| &saved.track);
+        saved.or_else(|| {
+            self.playlists
+                .iter()
+                .flat_map(|list| &list.tracks)
+                .find(|track| &track.id == id)
+        })
     }
 
     fn list_mut(&mut self, id: &PlaylistId) -> Result<&mut List, ProviderError> {
@@ -222,9 +236,31 @@ fn held<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 /// Whether there is a regular file at `path`, and no link to one.
 fn regular_file(path: &Path) -> Option<fs::Metadata> {
-    fs::symlink_metadata(path)
-        .ok()
-        .filter(|found| found.file_type().is_file())
+    match look(path) {
+        At::File(found) => Some(found),
+        At::Nothing | At::Unknown => None,
+    }
+}
+
+/// What is at a path, as far as can be told.
+enum At {
+    /// A regular file, and no link to one.
+    File(fs::Metadata),
+    /// Nothing, or something that is no regular file.
+    Nothing,
+    /// It could not be looked at: a folder that may not be read just
+    /// now, a disk that is not there. A saved song is not forgotten over
+    /// that, since its file may be back the next time.
+    Unknown,
+}
+
+fn look(path: &Path) -> At {
+    match fs::symlink_metadata(path) {
+        Ok(found) if found.file_type().is_file() => At::File(found),
+        Ok(_) => At::Nothing,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => At::Nothing,
+        Err(_) => At::Unknown,
+    }
 }
 
 /// Removes whatever is at `path`: a file, a link (and not what it points
@@ -352,23 +388,37 @@ impl Store {
         let mut seen = HashSet::new();
         for mut saved in read.saved {
             let stem = names::stem_of(&saved.track.id);
-            let audio = self
+            // How long the audio is, or `None` where it cannot be
+            // looked at just now and is believed to be as written down.
+            let audio = match self
                 .path_of(&stem, &saved.audio, Part::Audio)
-                .and_then(|path| regular_file(&path));
+                .map(|path| look(&path))
+            {
+                Some(At::File(found)) => Some(Some(found.len())),
+                Some(At::Unknown) => Some(None),
+                Some(At::Nothing) | None => None,
+            };
             let Some(audio) = audio.filter(|_| seen.insert(saved.track.id.clone())) else {
                 tracing::info!(track = %saved.track.id, "a saved song's file has gone; forgetting it");
                 mended = true;
                 continue;
             };
+            // The cover likewise.
+            let had_cover = saved.cover.is_some();
             let cover = saved.cover.take().and_then(|name| {
-                let found = regular_file(&self.path_of(&stem, &name, Part::Cover)?)?;
-                Some((name, found.len()))
+                match look(&self.path_of(&stem, &name, Part::Cover)?) {
+                    At::File(found) => Some((name, Some(found.len()))),
+                    At::Unknown => Some((name, None)),
+                    At::Nothing => None,
+                }
             });
-            let bytes = audio.len() + cover.as_ref().map_or(0, |(_, bytes)| *bytes);
-            let cover = cover.map(|(name, _)| name);
-            mended |= bytes != saved.bytes;
-            saved.bytes = bytes;
-            saved.cover = cover;
+            mended |= had_cover != cover.is_some();
+            let cover_bytes = cover.as_ref().map_or(Some(0), |(_, bytes)| *bytes);
+            if let (Some(audio), Some(cover)) = (audio, cover_bytes) {
+                mended |= audio + cover != saved.bytes;
+                saved.bytes = audio + cover;
+            }
+            saved.cover = cover.map(|(name, _)| name);
             library.saved.push(saved);
         }
         let mut ids = HashSet::new();
@@ -428,7 +478,13 @@ impl Store {
         };
         let text = serde_json::to_vec(&on_disk).map_err(io::Error::other)?;
         let partial = self.index.with_extension("json.partial");
-        fs::write(&partial, text)?;
+        // On the disk before it takes the old one's place: a power cut
+        // must not leave an index with nothing in it, which would be put
+        // aside with every playlist in it.
+        let mut file = File::create(&partial)?;
+        file.write_all(&text)?;
+        file.sync_all()?;
+        drop(file);
         fs::rename(&partial, &self.index)
     }
 
@@ -488,6 +544,65 @@ impl Store {
         track
     }
 
+    /// A track as it is kept: with its own artwork. One that comes back
+    /// from a list of this store ([`Store::listed`]) carries the address
+    /// of its saved cover, a file that is removed with the saved copy;
+    /// kept, it would hide the song's own picture for good.
+    fn kept(&self, library: &Library, mut track: Track) -> Track {
+        let Some(files) = Url::from_directory_path(&self.files).ok() else {
+            return track;
+        };
+        let ours = |artwork: &Artwork| {
+            artwork
+                .0
+                .iter()
+                .any(|art| art.url.starts_with(files.as_str()))
+        };
+        if ours(&track.artwork) {
+            track.artwork = library
+                .known(&track.id)
+                .map(|known| known.artwork.clone())
+                .filter(|artwork| !ours(artwork))
+                .unwrap_or_default();
+        }
+        track
+    }
+
+    /// [`Store::kept`], for a track about to be handed to its provider
+    /// to save: the provider is to see the song's own picture too.
+    pub(crate) fn as_kept(&self, track: Track) -> Track {
+        self.kept(&self.snapshot(), track)
+    }
+
+    /// Notes a rating wherever the store keeps the track, so that a
+    /// list of this store shows it after a restart too. Touches the
+    /// disk, unless nothing changes.
+    pub(crate) fn set_like(&self, id: &TrackId, like: LikeStatus) {
+        let differs = |track: &Track| &track.id == id && track.like != like;
+        let library = self.snapshot();
+        let anywhere = library.saved.iter().any(|saved| differs(&saved.track))
+            || library
+                .playlists
+                .iter()
+                .flat_map(|list| &list.tracks)
+                .any(differs);
+        if !anywhere {
+            return;
+        }
+        // Not written, it is still right until azmusic closes.
+        let _ = self.change(true, |library| {
+            let saved = library.saved.iter_mut().map(|saved| &mut saved.track);
+            let listed = library
+                .playlists
+                .iter_mut()
+                .flat_map(|list| &mut list.tracks);
+            for track in saved.chain(listed).filter(|track| &track.id == id) {
+                track.like = like;
+            }
+            Ok::<(), ProviderError>(())
+        });
+    }
+
     /// Every saved track, the one saved last first.
     pub(crate) fn saved_tracks(&self) -> Vec<Track> {
         let library = self.snapshot();
@@ -523,17 +638,7 @@ impl Store {
     /// A track the store knows, saved or in a playlist, as it was when
     /// it got there.
     pub(crate) fn known(&self, id: &TrackId) -> Option<Track> {
-        let library = self.snapshot();
-        let saved = library.saved_of(id).map(|saved| &saved.track);
-        saved
-            .or_else(|| {
-                library
-                    .playlists
-                    .iter()
-                    .flat_map(|list| &list.tracks)
-                    .find(|track| &track.id == id)
-            })
-            .cloned()
+        self.snapshot().known(id).cloned()
     }
 
     fn shown(&self, library: &Library, list: &List) -> Playlist {
@@ -699,6 +804,8 @@ impl Store {
         let files = [Some(saved.audio.clone()), saved.cover.clone()];
         let recorded = self.change(false, |library| {
             let first = library.is_empty();
+            let mut saved = saved;
+            saved.track = self.kept(library, saved.track);
             library
                 .saved
                 .retain(|other| other.track.id != saved.track.id);
@@ -720,10 +827,14 @@ impl Store {
         let Some(saved) = library.saved_of(id) else {
             return Audio::No;
         };
-        let url = self
-            .path_of(&names::stem_of(id), &saved.audio, Part::Audio)
-            .filter(|path| regular_file(path).is_some())
-            .and_then(|path| Url::from_file_path(path).ok());
+        let path = self.path_of(&names::stem_of(id), &saved.audio, Part::Audio);
+        let url = match path.as_deref().map(look) {
+            Some(At::File(_)) => path.and_then(|path| Url::from_file_path(path).ok()),
+            // Not to be had just now, and perhaps back later: the song
+            // stays saved, and this once it is not played from here.
+            Some(At::Unknown) => return Audio::No,
+            Some(At::Nothing) | None => None,
+        };
         match url {
             Some(url) => Audio::Here(url.into()),
             None => {
@@ -806,7 +917,8 @@ impl Store {
                 tracks: Vec::new(),
                 made_at: now(),
             };
-            add(&mut list, tracks);
+            let tracks = tracks.into_iter().map(|track| self.kept(library, track));
+            add(&mut list, tracks.collect());
             library.playlists.push(list);
             Ok((id, first))
         })?;
@@ -823,7 +935,11 @@ impl Store {
         id: &PlaylistId,
         tracks: Vec<Track>,
     ) -> Result<usize, ProviderError> {
-        self.change(false, |library| Ok(add(library.list_mut(id)?, tracks)))
+        self.change(false, |library| {
+            let tracks = tracks.into_iter().map(|track| self.kept(library, track));
+            let tracks = tracks.collect();
+            Ok(add(library.list_mut(id)?, tracks))
+        })
     }
 
     /// Takes tracks out of a playlist. A saved one stays saved. Touches

@@ -28,7 +28,7 @@ use crate::extras::{
     DiscordState, PluginInfo, PluginSlot, PluginWidget, Source, SourceApplication, UpdateState,
 };
 use crate::offline::SaveState;
-use crate::offline::source::OfflineSource;
+use crate::offline::source::{OfflineSource, off_the_workers};
 use crate::offline::store::{OpenError, Store};
 use crate::settings::{Appearance, Discord, General, is_application_id};
 use crate::streams::{Kept, Streams};
@@ -1771,6 +1771,10 @@ impl App {
                 self.change_settings(|settings| {
                     let before = std::mem::replace(settings, *imported);
                     settings.playback = before.playback;
+                    // The old app had one source and no word for the
+                    // others: which are on, their folders and their
+                    // applications stay as they are.
+                    settings.sources = before.sources;
                     // Nor for saving songs, or for what the user agreed
                     // to about it.
                     settings.offline = before.offline;
@@ -1967,6 +1971,12 @@ impl App {
                 };
                 if playing {
                     self.emit_player();
+                }
+                // The saved copy and the offline playlists list the track
+                // as it was when it got there: they are told too.
+                if let Some(store) = self.offline.clone() {
+                    let track = track.clone();
+                    let _ = off_the_workers(move || store.set_like(&track, status)).await;
                 }
                 self.emit(Event::Rated { track, status });
                 Ok(())
@@ -3097,7 +3107,10 @@ impl App {
         let track = state.queue.current().filter(|_| !stopped);
         // Said from the moment it is to play, not once the player is
         // there: between two of its tracks nothing changes for a listener.
-        let own_player = state.unloaded && track.is_some_and(|track| self.plays_by_itself(track));
+        // And for as long as the player has the track: one that is saved
+        // while it plays there goes on playing there.
+        let own_player = state.unloaded
+            && track.is_some_and(|track| state.own_player.is_some() || self.plays_by_itself(track));
         PlayerSnapshot {
             status: state.status,
             track: track.cloned(),
