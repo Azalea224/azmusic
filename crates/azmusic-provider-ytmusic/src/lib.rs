@@ -22,7 +22,8 @@
 //!   part that breaks most often. The resolver shipped today runs the
 //!   external `yt-dlp` program ([`YtDlpResolver`]), which its own maintainers
 //!   fix within days of a YouTube change and which users can update without
-//!   waiting for an azmusic release.
+//!   waiting for an azmusic release. Saving a song as a file is the
+//!   resolver's as well (`saving`); its cover is fetched in `cover`.
 //!
 //! azmusic is not affiliated with or endorsed by YouTube or Google.
 
@@ -31,6 +32,7 @@ mod browser;
 mod catalog;
 mod comments;
 mod cookies;
+mod cover;
 mod listing;
 mod lyrics;
 mod moods;
@@ -40,6 +42,7 @@ mod podcasts;
 mod ratings;
 mod request;
 mod requirements;
+mod saving;
 mod suggestions;
 mod ytdlp;
 
@@ -54,7 +57,7 @@ use azmusic_model::{
 use azmusic_provider::{
     Account, AuthState, Browser, Capabilities, Capability, Credentials, LibrarySection, LinkTarget,
     MemorySecrets, NewPlaylist, Playback, Provider, ProviderError, Requirement, ResolveOptions,
-    Result, SecretStore, SignInMethod, StreamResolver,
+    Result, SaveTarget, SavedFile, SecretStore, SignInMethod, StreamResolver,
 };
 
 use catalog::Landing;
@@ -291,6 +294,25 @@ impl YtMusicProvider {
         }
     }
 
+    /// `options` as the resolver is to have them: with the sign-in as a
+    /// file, when it is to ask as the account. The file lasts as long as
+    /// what is returned beside them.
+    async fn for_resolver(
+        &self,
+        options: &ResolveOptions,
+    ) -> (Option<cookies::CookieFile>, ResolveOptions) {
+        let cookies = if options.as_account {
+            self.cookie_file().await
+        } else {
+            None
+        };
+        let options = ResolveOptions {
+            cookies_file: cookies.as_ref().map(|file| file.path().to_owned()),
+            ..options.clone()
+        };
+        (cookies, options)
+    }
+
     /// Reads the service's cookies out of the browser with this id, and
     /// gives the browser with them. The error is in words for the user.
     async fn browser_cookies(&self, id: &str) -> Result<(browser::Known, String)> {
@@ -404,6 +426,7 @@ impl Provider for YtMusicProvider {
             .with(Capability::Comments)
             .with(Capability::Podcasts)
             .with(Capability::Uploads)
+            .with(Capability::Saving)
     }
 
     /// What the stream resolver needs: the catalogue needs nothing that
@@ -829,17 +852,47 @@ impl Provider for YtMusicProvider {
         }
         // The file lasts as long as the call, and is removed however the
         // call ends.
-        let cookies = if options.as_account {
-            self.cookie_file().await
-        } else {
-            None
-        };
-        let options = ResolveOptions {
-            cookies_file: cookies.as_ref().map(|file| file.path().to_owned()),
-            ..options.clone()
-        };
+        let (_cookies, options) = self.for_resolver(options).await;
         let stream = self.resolver.resolve(track, &options).await?;
         Ok(Playback::Stream(stream))
+    }
+
+    /// An episode of a podcast is a track, and is saved like one.
+    async fn save(
+        &self,
+        track: &Track,
+        target: &SaveTarget,
+        options: &ResolveOptions,
+    ) -> Result<SavedFile> {
+        if track.id.provider() != &self.id || !is_video_id(track.id.raw()) {
+            return Err(ProviderError::NotFound(track.id.to_string()));
+        }
+        let (cookies, options) = self.for_resolver(options).await;
+        let audio = self.resolver.download(&track.id, target, &options).await?;
+        // The sign-in has done its part.
+        drop(cookies);
+        if !target.holds(&audio) {
+            return Err(ProviderError::Other(
+                "the song was not saved where it was to go".into(),
+            ));
+        }
+        // Whoever gives up waiting for the cover gives up the whole.
+        let mut unkept = Unkept(Some(audio.clone()));
+        let cover = cover::save(&track.artwork, target).await;
+        unkept.0 = None;
+        Ok(SavedFile { audio, cover })
+    }
+}
+
+/// A file that was written, removed again when this is dropped with the
+/// file still in it.
+struct Unkept(Option<std::path::PathBuf>);
+
+impl Drop for Unkept {
+    fn drop(&mut self) {
+        if let Some(path) = &self.0 {
+            let _ = std::fs::remove_file(path);
+        }
     }
 }
 
@@ -1360,11 +1413,122 @@ mod tests {
         assert_eq!(needs.len(), 2, "{names:?}");
     }
 
+    /// A track with a cover at `cover`, and somewhere to save it.
+    fn to_save(folder: &std::path::Path, raw: &str, cover: &str) -> (Track, SaveTarget) {
+        std::fs::create_dir_all(folder).unwrap();
+        let track = Track {
+            artwork: azmusic_model::Artwork(vec![azmusic_model::Thumbnail {
+                url: cover.to_owned(),
+                width: Some(544),
+                height: Some(544),
+            }]),
+            ..stub_track(
+                &ProviderId::new(PROVIDER_ID).unwrap(),
+                raw,
+                "../A title/$HOME",
+            )
+        };
+        (track, SaveTarget::new(folder, "abc").unwrap())
+    }
+
+    #[tokio::test]
+    async fn a_song_is_saved_as_the_account_only_when_asked_for_and_only_for_the_call() {
+        let scratch = browser::tests::Scratch::new("save-as-account");
+        let cookie_dir = scratch.0.join("cookies");
+        let resolver = Arc::new(Watching::default());
+        let provider =
+            YtMusicProvider::with_catalog(resolver.clone(), Arc::new(StubCatalog::default()))
+                .with_cookie_dir(&cookie_dir);
+        provider.sign_in(good_cookies()).await.unwrap();
+        // The cover's address is not one to fetch from: the song is saved
+        // all the same, without one.
+        let (track, target) = to_save(&scratch.private(), "dQw4w9WgXcQ", "file:///etc/passwd");
+        let as_account = ResolveOptions {
+            as_account: true,
+            ..ResolveOptions::default()
+        };
+        let last = || resolver.seen.lock().unwrap().last().cloned().unwrap();
+
+        let saved = provider
+            .save(&track, &target, &ResolveOptions::default())
+            .await
+            .unwrap();
+        assert_eq!(last(), None);
+        assert_eq!(saved.audio, target.audio("webm").unwrap());
+        assert_eq!(saved.cover, None);
+        assert!(saved.audio.exists());
+
+        provider.save(&track, &target, &as_account).await.unwrap();
+        let (path, mode, text) = last().expect("a cookies file");
+        assert!(path.starts_with(&cookie_dir));
+        assert_eq!(mode, 0o600);
+        assert!(text.contains("\tSAPISID\tgood\n"));
+        assert_eq!(std::fs::read_dir(&cookie_dir).unwrap().count(), 0);
+
+        // Gone after a save that failed, too.
+        let (refused, target) = to_save(&scratch.private(), "refused0000", "");
+        assert!(provider.save(&refused, &target, &as_account).await.is_err());
+        assert!(last().is_some());
+        assert_eq!(std::fs::read_dir(&cookie_dir).unwrap().count(), 0);
+
+        // What is no track of the service's reaches no resolver.
+        let calls = resolver.seen.lock().unwrap().len();
+        for id in ["ytmusic:--exec=rm", "local:dQw4w9WgXcQ"] {
+            let other = Track {
+                id: id.parse().unwrap(),
+                ..track.clone()
+            };
+            assert!(matches!(
+                provider.save(&other, &target, &as_account).await,
+                Err(ProviderError::NotFound(_))
+            ));
+        }
+        assert_eq!(resolver.seen.lock().unwrap().len(), calls);
+    }
+
+    #[tokio::test]
+    async fn a_save_given_up_while_its_cover_is_fetched_leaves_nothing() {
+        let scratch = browser::tests::Scratch::new("save-given-up");
+        // Something that takes the call and never says a word.
+        let silent = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let cover = format!("https://{}/cover", silent.local_addr().unwrap());
+        let (track, target) = to_save(&scratch.private(), "dQw4w9WgXcQ", &cover);
+        let provider = YtMusicProvider::with_catalog(
+            Arc::new(Watching::default()),
+            Arc::new(StubCatalog::default()),
+        );
+        let options = ResolveOptions::default();
+        let called = async {
+            silent.accept().await.unwrap();
+            assert!(target.audio("webm").unwrap().exists());
+        };
+        tokio::select! {
+            _ = provider.save(&track, &target, &options) => panic!("nobody answered"),
+            () = called => {}
+        }
+        assert_eq!(scratch.left_behind(), 0);
+    }
+
     /// A resolver that notes the cookies file it was given, as it was
     /// during the call.
     #[derive(Default)]
     struct Watching {
         seen: std::sync::Mutex<Vec<Option<(std::path::PathBuf, u32, String)>>>,
+    }
+
+    impl Watching {
+        fn note(&self, track: &TrackId, options: &ResolveOptions) -> Result<()> {
+            use std::os::unix::fs::PermissionsExt;
+            let seen = options.cookies_file.as_ref().map(|path| {
+                let mode = std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+                (path.clone(), mode, std::fs::read_to_string(path).unwrap())
+            });
+            self.seen.lock().unwrap().push(seen);
+            if track.raw() == "refused0000" {
+                return Err(ProviderError::AuthRequired);
+            }
+            Ok(())
+        }
     }
 
     #[async_trait]
@@ -1378,16 +1542,20 @@ mod tests {
             track: &TrackId,
             options: &ResolveOptions,
         ) -> Result<StreamDescriptor> {
-            use std::os::unix::fs::PermissionsExt;
-            let seen = options.cookies_file.as_ref().map(|path| {
-                let mode = std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
-                (path.clone(), mode, std::fs::read_to_string(path).unwrap())
-            });
-            self.seen.lock().unwrap().push(seen);
-            if track.raw() == "refused0000" {
-                return Err(ProviderError::AuthRequired);
-            }
+            self.note(track, options)?;
             Ok(StreamDescriptor::from_url("https://stream.example/a"))
+        }
+
+        async fn download(
+            &self,
+            track: &TrackId,
+            target: &SaveTarget,
+            options: &ResolveOptions,
+        ) -> Result<std::path::PathBuf> {
+            self.note(track, options)?;
+            let audio = target.audio("webm").unwrap();
+            std::fs::write(&audio, "sound").unwrap();
+            Ok(audio)
         }
     }
 
