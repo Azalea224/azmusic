@@ -115,6 +115,11 @@ From the first tagged release this file is generated from commit messages by
 
 ### Fixed
 
+- Lyrics Overlay found nothing at NetEase for a song YouTube Music shows
+  under a romanised artist ("Hiiragi Magnetite" for "柊マグネタイト") or
+  under a title given twice ("テトリス - Tetoris"): the names never
+  matched. Such a song is now taken on its title in its own writing, or
+  its album, and its length.
 - F5 on the comments page fetches the comments afresh, as the guide said
   it did.
 - After a mouse click on a plugin's switch or button, Space is play and

@@ -35,6 +35,10 @@ pub(crate) const HEADERS: [(&str, &str); 2] = [
 /// How far a song's length may be from the track's, in milliseconds, for
 /// it to be taken for the same recording.
 const SAME_LENGTH_MS: u64 = 3000;
+/// How near in length a song has to be when its artist's name cannot be
+/// read against the track's: two seconds covers a length that one side
+/// gives in whole seconds.
+const VERY_SAME_LENGTH_MS: u64 = 2000;
 /// How many songs a search is asked for. The same song is often there
 /// several times, from one album after another, each a little longer or
 /// shorter.
@@ -75,6 +79,14 @@ pub(crate) fn lyric_url(song: u64) -> String {
 /// Reads the answer to [`search_url`] and gives the id of the song that is
 /// the track, if one is: the same title, one of the same artists, and a
 /// length within three seconds. Of several, the one nearest in length.
+///
+/// One song is taken without its artist's name being the same: where the
+/// track's artists are all written in Latin letters and the song's in
+/// none, which is what a service makes of "柊マグネタイト" when it shows
+/// "Hiiragi Magnetite". Nothing here can read one as the other, so
+/// something else has to say it is the same song: a title in letters
+/// that are not Latin, or the same album; and the length within two
+/// seconds. A song whose artist is the same in writing goes before it.
 pub(crate) fn read_search(json: &str, wanted: &Wanted) -> Result<Option<u64>, Unreadable> {
     let reply = read(json)?;
     let Some(songs) = reply.pointer("/result/songs").and_then(Value::as_array) else {
@@ -84,13 +96,25 @@ pub(crate) fn read_search(json: &str, wanted: &Wanted) -> Result<Option<u64>, Un
     let Some(wanted_ms) = wanted.duration_s.map(|seconds| seconds * 1000) else {
         return Ok(None);
     };
-    let title = title_key(&wanted.title);
+    let titles = title_keys(&wanted.title);
     let artists: Vec<String> = wanted.artists.iter().map(|name| artist_key(name)).collect();
-    if title.is_empty() {
+    if titles.is_empty() {
         return Ok(None);
     }
+    let in_latin = !wanted.artists.is_empty()
+        && wanted
+            .artists
+            .iter()
+            .all(|name| Script::of(name) == Script::Latin);
+    let album = wanted
+        .album
+        .as_deref()
+        .map(title_key)
+        .filter(|album| !album.is_empty());
 
-    let mut best: Option<(u64, u64)> = None;
+    // Whether the artist had to be taken on trust, how far off the length
+    // is, and the song.
+    let mut best: Option<(bool, u64, u64)> = None;
     for song in songs {
         let (Some(id), Some(name), Some(length_ms)) = (
             song.get("id").and_then(Value::as_u64),
@@ -100,22 +124,40 @@ pub(crate) fn read_search(json: &str, wanted: &Wanted) -> Result<Option<u64>, Un
             continue;
         };
         let off = length_ms.abs_diff(wanted_ms);
-        if off > SAME_LENGTH_MS || title_key(name) != title {
+        let title = title_key(name);
+        if off > SAME_LENGTH_MS || !titles.contains(&title) {
             continue;
         }
-        let by_one_of_them = song
+        let by: Vec<&str> = song
             .get("artists")
             .and_then(Value::as_array)
             .into_iter()
             .flatten()
             .filter_map(|artist| artist.get("name").and_then(Value::as_str))
-            .map(artist_key)
+            .collect();
+        let by_one_of_them = by
+            .iter()
+            .map(|name| artist_key(name))
             .any(|found| !found.is_empty() && artists.contains(&found));
-        if by_one_of_them && best.is_none_or(|(least, _)| off < least) {
-            best = Some((off, id));
+        let on_trust = !by_one_of_them
+            && in_latin
+            && off <= VERY_SAME_LENGTH_MS
+            && !by.is_empty()
+            && by.iter().all(|name| Script::of(name) == Script::Other)
+            && (Script::of(&title) != Script::Latin
+                || album.as_deref().is_some_and(|album| {
+                    song.pointer("/album/name")
+                        .and_then(Value::as_str)
+                        .is_some_and(|theirs| title_key(theirs) == album)
+                }));
+        if !(by_one_of_them || on_trust) {
+            continue;
+        }
+        if best.is_none_or(|(trusted, least, _)| (on_trust, off) < (trusted, least)) {
+            best = Some((on_trust, off, id));
         }
     }
-    Ok(best.map(|(_, id)| id))
+    Ok(best.map(|(_, _, id)| id))
 }
 
 /// Reads the answer to [`lyric_url`]. `Ok(None)` when NetEase has no
@@ -220,10 +262,20 @@ fn searched_title(title: &str) -> String {
 /// lyrics or whose timing would be different.
 fn title_key(title: &str) -> String {
     let (base, extras) = parts(title);
-    let mut key = letters(&folded(&base));
-    let mut kept: Vec<String> = extras
+    let kept: Vec<&str> = extras
         .iter()
         .filter(|extra| !is_note(extra))
+        .map(String::as_str)
+        .collect();
+    key_of(&base, &kept)
+}
+
+/// The key of a title that has `base` outside its brackets and `kept`
+/// inside them.
+fn key_of(base: &str, kept: &[&str]) -> String {
+    let mut key = letters(&folded(base));
+    let mut kept: Vec<String> = kept
+        .iter()
         .map(|extra| letters(&folded(extra)))
         .filter(|extra| !extra.is_empty())
         .collect();
@@ -234,6 +286,130 @@ fn title_key(title: &str) -> String {
         key.push(')');
     }
     key
+}
+
+/// Every key the track's title may be found under: [`title_key`] first,
+/// and, for a title that gives one name twice, each of the two alone.
+/// "テトリス - Tetoris" and "アイドル (Idol)" are how a service writes a
+/// song that is "テトリス" and "アイドル" everywhere else.
+///
+/// Two names are taken for one name given twice only when one is in Latin
+/// letters and the other in none, and neither says which recording it is:
+/// "夜に駆ける - Live" is not a song called "Live". Empty when the title
+/// has no letters at all.
+fn title_keys(title: &str) -> Vec<String> {
+    let whole = title_key(title);
+    if whole.is_empty() {
+        return Vec::new();
+    }
+    let (base, extras) = parts(title);
+    let kept: Vec<&str> = extras
+        .iter()
+        .filter(|extra| !is_note(extra))
+        .map(String::as_str)
+        .collect();
+    let twice = |one: &str, other: &str| {
+        matches!(
+            (Script::of(one), Script::of(other)),
+            (Script::Latin, Script::Other) | (Script::Other, Script::Latin)
+        ) && !names_a_recording(one)
+            && !names_a_recording(other)
+    };
+    let mut keys = vec![whole];
+    let halves = base.split_once(" - ").or_else(|| base.split_once(" / "));
+    if let Some((one, other)) = halves {
+        if twice(one, other) {
+            keys.push(key_of(one, &kept));
+            keys.push(key_of(other, &kept));
+        }
+    } else if let [extra] = kept.as_slice()
+        && twice(&base, extra)
+    {
+        keys.push(key_of(&base, &[]));
+        keys.push(key_of(extra, &[]));
+    }
+    keys.retain(|key| !key.is_empty());
+    keys.dedup();
+    keys
+}
+
+/// Whether `text` says which recording of a song this is, in the words
+/// that do so after a title.
+fn names_a_recording(text: &str) -> bool {
+    const WORDS: [&str; 30] = [
+        "live",
+        "remix",
+        "mix",
+        "acoustic",
+        "instrumental",
+        "inst",
+        "karaoke",
+        "cover",
+        "demo",
+        "edit",
+        "ver",
+        "version",
+        "piano",
+        "orchestra",
+        "orchestral",
+        "unplugged",
+        "reprise",
+        "session",
+        "take",
+        "size",
+        "short",
+        "long",
+        "sped",
+        "slowed",
+        "nightcore",
+        "vocal",
+        "tv",
+        "movie",
+        "extended",
+        "radio",
+    ];
+    const WITHIN: [&str; 12] = [
+        "ライブ",
+        "カラオケ",
+        "リミックス",
+        "アコースティック",
+        "インスト",
+        "バージョン",
+        "弾き語り",
+        "现场",
+        "現場",
+        "伴奏",
+        "翻唱",
+        "版",
+    ];
+    let text = folded(text);
+    text.split(|c: char| !c.is_alphanumeric())
+        .any(|word| WORDS.contains(&word))
+        || WITHIN.iter().any(|word| text.contains(word))
+}
+
+/// The letters a name is written in, as far as it matters for telling a
+/// name given in two writings: Latin ones, others, both or none.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Script {
+    Latin,
+    Other,
+    Both,
+    Neither,
+}
+
+impl Script {
+    fn of(text: &str) -> Self {
+        let text = folded(text);
+        let latin = text.chars().any(|c| c.is_ascii_alphabetic());
+        let other = text.chars().any(|c| c.is_alphabetic() && !c.is_ascii());
+        match (latin, other) {
+            (true, false) => Self::Latin,
+            (false, true) => Self::Other,
+            (true, true) => Self::Both,
+            (false, false) => Self::Neither,
+        }
+    }
 }
 
 /// What two spellings of one artist's name have in common.
@@ -514,6 +690,152 @@ mod tests {
         // Names in another script are compared as they are.
         assert_eq!(artist_key("周杰倫"), "周杰倫");
         assert_ne!(artist_key("周杰倫"), artist_key("Jay Chou"));
+    }
+
+    /// A search's answer with these songs: id, name, length, artists,
+    /// album.
+    fn songs(listed: &[(u64, &str, u64, &[&str], &str)]) -> String {
+        let songs: Vec<Value> = listed
+            .iter()
+            .map(|(id, name, length_ms, artists, album)| {
+                let artists: Vec<Value> = artists
+                    .iter()
+                    .map(|name| serde_json::json!({ "name": name }))
+                    .collect();
+                serde_json::json!({
+                    "id": id, "name": name, "duration": length_ms,
+                    "artists": artists, "album": { "name": album },
+                })
+            })
+            .collect();
+        serde_json::json!({ "code": 200, "result": { "songs": songs } }).to_string()
+    }
+
+    #[test]
+    fn a_name_the_service_gives_twice_is_found_under_either() {
+        assert_eq!(
+            title_keys("テトリス - Tetoris"),
+            ["テトリスtetoris", "テトリス", "tetoris"]
+        );
+        assert_eq!(
+            title_keys("アイドル (Idol)"),
+            ["アイドル(idol)", "アイドル", "idol"]
+        );
+        assert_eq!(title_keys("Idol / アイドル").len(), 3);
+        // A note beside it changes nothing, and what names a recording
+        // stays with both.
+        assert_eq!(
+            title_keys("テトリス - Tetoris (Remastered) [Remix]"),
+            [
+                "テトリスtetoris(remix)",
+                "テトリス(remix)",
+                "tetoris(remix)"
+            ]
+        );
+        // Two names in one writing are one title, not a name given twice.
+        assert_eq!(title_keys("Song - Another"), ["songanother"]);
+        assert_eq!(title_keys("Song (Another)"), ["song(another)"]);
+        assert_eq!(title_keys("夜に駆ける (群青)"), ["夜に駆ける(群青)"]);
+        // What says which recording it is is no second name.
+        assert_eq!(title_keys("夜に駆ける - Live"), ["夜に駆けるlive"]);
+        assert_eq!(title_keys("夜に駆ける (Piano Ver.)").len(), 1);
+        assert_eq!(title_keys("夜に駆ける (TV Size)").len(), 1);
+        assert_eq!(title_keys("Song (ライブ)").len(), 1);
+        assert_eq!(title_keys("Song (现场版)").len(), 1);
+        // Three names are not sorted out.
+        assert_eq!(title_keys("アイドル (Idol) (Another)").len(), 1);
+        assert_eq!(title_keys("  "), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_name_in_other_letters_is_taken_with_the_title_and_the_length() {
+        // What the service calls "テトリス - Tetoris" by "Hiiragi
+        // Magnetite", 142 seconds, as NetEase lists it and its covers.
+        let found = songs(&[
+            (2, "Tetoris", 142_811, &["Emetry"], "Tetoris"),
+            (
+                3,
+                "Tetoris (Russian ver.)",
+                143_000,
+                &["Sati Akura"],
+                "Tetoris",
+            ),
+            (
+                1,
+                "テトリス",
+                142_588,
+                &["柊マグネタイト", "重音テト"],
+                "テトリス",
+            ),
+            (4, "テトリス", 150_000, &["別の人"], "カバー"),
+        ]);
+        let mut track = wanted("テトリス - Tetoris", "Hiiragi Magnetite", 142);
+        assert_eq!(read_search(&found, &track), Ok(Some(1)));
+        // Not at a length that is merely near: three seconds is for a
+        // song whose artist is the same in writing.
+        track.duration_s = Some(145);
+        assert_eq!(read_search(&found, &track), Ok(None));
+        // The name in Latin letters alone says too little: "Tetoris" by
+        // somebody whose name cannot be read either.
+        let latin_only = songs(&[(5, "Tetoris", 142_000, &["別の人"], "何か")]);
+        let track = wanted("テトリス - Tetoris", "Hiiragi Magnetite", 142);
+        assert_eq!(read_search(&latin_only, &track), Ok(None));
+    }
+
+    #[test]
+    fn a_title_in_latin_letters_needs_the_album_too() {
+        // "Lemon" by "Kenshi Yonezu" is "Lemon" by "米津玄師" there, and
+        // so is a song of that name by anybody.
+        let found = songs(&[
+            (1, "Lemon", 256_000, &["米津玄師"], "Lemon"),
+            (2, "Lemon", 255_883, &["米津玄師"], "STRAY SHEEP"),
+            (3, "Lemon", 255_500, &["誰か"], "別のアルバム"),
+        ]);
+        let mut track = wanted("Lemon", "Kenshi Yonezu", 256);
+        assert_eq!(read_search(&found, &track), Ok(None), "no album to go by");
+        track.album = Some("STRAY SHEEP".to_owned());
+        assert_eq!(read_search(&found, &track), Ok(Some(2)));
+        track.album = Some("Lemon (Deluxe Edition)".to_owned());
+        assert_eq!(read_search(&found, &track), Ok(Some(1)));
+        track.album = Some("Something Else".to_owned());
+        assert_eq!(read_search(&found, &track), Ok(None));
+    }
+
+    #[test]
+    fn an_artist_that_can_be_read_is_never_taken_on_trust() {
+        // The same name in writing goes first, however near the other is.
+        let found = songs(&[
+            (1, "テトリス", 142_000, &["別の人"], "何か"),
+            (2, "テトリス", 144_500, &["Hiiragi Magnetite"], "何か"),
+        ]);
+        let track = wanted("テトリス", "Hiiragi Magnetite", 142);
+        assert_eq!(read_search(&found, &track), Ok(Some(2)));
+        // A name in Latin letters that is another name is another artist,
+        // alone or beside one that cannot be read.
+        let others = songs(&[
+            (3, "テトリス", 142_000, &["Somebody Else"], "何か"),
+            (
+                4,
+                "テトリス",
+                142_000,
+                &["Somebody Else", "重音テト"],
+                "何か",
+            ),
+            (5, "テトリス", 142_000, &[], "何か"),
+        ]);
+        assert_eq!(read_search(&others, &track), Ok(None));
+        // And a track whose artist is not in Latin letters is not one
+        // whose name was written over: it has to be the same.
+        let native = wanted("テトリス", "柊マグネタイト", 142);
+        let covers = songs(&[(6, "テトリス", 142_000, &["Emetry"], "何か")]);
+        assert_eq!(read_search(&covers, &native), Ok(None));
+        let mixed = Wanted {
+            artists: vec!["Hiiragi Magnetite".to_owned(), "重音テト".to_owned()],
+            ..wanted("テトリス", "", 142)
+        };
+        assert_eq!(read_search(&others, &mixed), Ok(Some(4)));
+        let found = songs(&[(7, "テトリス", 142_000, &["別の人"], "何か")]);
+        assert_eq!(read_search(&found, &mixed), Ok(None));
     }
 
     #[test]

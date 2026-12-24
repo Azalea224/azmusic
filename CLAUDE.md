@@ -300,7 +300,10 @@ choice was made. The shape to keep in mind:
   asks NetEase (`music.163.com`, unsigned,
   `plugins/lyrics-overlay/src/netease.rs`), then LRCLIB, then the
   service. A NetEase result is taken only when title, an artist and the
-  length match. No song's real lyrics go into the repository: fixtures
+  length match; an artist the service shows in Latin letters and NetEase
+  in the artist's own writing is taken on a title in that writing or the
+  same album, and a length within two seconds (`read_search`). Do not
+  loosen that further: lyrics of another song are worse than none. No song's real lyrics go into the repository: fixtures
   keep the shape and the time tags with made-up lines.
 - **Plugins do not draw.** They describe widgets for four slots
   (`PluginSlot`); `extensions.rs` hands them to QML as JSON text and

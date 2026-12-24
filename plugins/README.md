@@ -30,7 +30,12 @@ then goes on to LRCLIB, and says so in the log at `warn`. A search there
 finds something for nearly any words, which is why a result is only taken
 when its title, one of its artists and its length all match the track:
 the rules, and what counts as the same title, are in `netease.rs` with
-their tests. The recorded replies under `src/fixtures/` have made-up
+their tests. One song is taken without its artist's name matching: a
+service shows "柊マグネタイト" as "Hiiragi Magnetite" and "テトリス" as
+"テトリス - Tetoris", and NetEase has neither spelling. `read_search`
+says what has to match in the name's place. Without it NetEase answered
+for no song a listener sees under a name written over like that, which
+are the songs it knows best. The recorded replies under `src/fixtures/` have made-up
 lines in place of the lyrics. **Keep it that way**: no song's real lyrics
 belong in the repository.
 
