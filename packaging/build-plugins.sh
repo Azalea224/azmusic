@@ -31,6 +31,31 @@ if ! rustc --print target-libdir --target wasm32-wasip2 >/dev/null 2>&1 ||
   exit 1
 fi
 
+# A package is built with the flags of the machine it is for, and makepkg
+# hands them over in RUSTFLAGS: `-C target-cpu=native` on some systems.
+# WebAssembly has no such processor, and rustc says so once for every
+# feature of it and every crate, thousands of lines that mean nothing.
+# Those two flags are left out here; every other flag is passed on.
+if [[ -n ${RUSTFLAGS-} ]]; then
+  read -ra given <<<"$RUSTFLAGS"
+  kept=()
+  for ((i = 0; i < ${#given[@]}; i++)); do
+    case ${given[i]} in
+      -Ctarget-cpu=* | -Ctarget-feature=*) continue ;;
+      -C)
+        case ${given[i + 1]-} in
+          target-cpu=* | target-feature=*)
+            i=$((i + 1))
+            continue
+            ;;
+        esac
+        ;;
+    esac
+    kept+=("${given[i]}")
+  done
+  export RUSTFLAGS="${kept[*]}"
+fi
+
 cd "$root/plugins"
 # The target directory is given outright so that a CARGO_TARGET_DIR in the
 # environment, as makepkg sets up, does not move what is gathered below.
