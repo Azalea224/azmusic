@@ -23,7 +23,8 @@ use crate::api::endpoint;
 
 /// The sizes covers are offered in, in pixels. The server makes and keeps
 /// whichever is asked for.
-const COVER_SIZES: [u32; 3] = [120, 300, 600];
+const COVER_SIZES: [u32; 3] = [120, 300, LARGEST_COVER];
+pub(crate) const LARGEST_COVER: u32 = 600;
 
 /// Where lyrics are said to come from.
 const LYRICS_SOURCE: &str = "Jellyfin";
@@ -84,6 +85,8 @@ pub(crate) struct UserData {
 pub(crate) struct Source {
     pub(crate) id: Option<String>,
     pub(crate) bitrate: Option<u32>,
+    /// What kind of file it is, as an extension or several.
+    pub(crate) container: Option<String>,
     media_streams: Option<Vec<Stream>>,
 }
 
@@ -317,6 +320,20 @@ impl Reader<'_> {
                 })
                 .collect(),
         )
+    }
+}
+
+/// What kind of picture this is, by how it begins. `None` for anything
+/// else, whatever the server called it.
+pub(crate) fn picture_ending(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.starts_with(b"\xff\xd8\xff") {
+        Some("jpg")
+    } else if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        Some("png")
+    } else if bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP") {
+        Some("webp")
+    } else {
+        None
     }
 }
 

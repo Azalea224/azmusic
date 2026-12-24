@@ -132,7 +132,7 @@ impl Row {
 
     /// Whether a song's row is one: folders and films come in the same
     /// lists.
-    fn is_music(&self) -> bool {
+    pub(crate) fn is_music(&self) -> bool {
         flag(&self.value, "isDir") != Some(true) && flag(&self.value, "isVideo") != Some(true)
     }
 
