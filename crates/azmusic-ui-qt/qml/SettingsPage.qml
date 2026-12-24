@@ -792,7 +792,7 @@ Item {
             }
 
             Hint {
-                text: qsTr("These are wishes: %1 decides what a song and a listener are given, and a song with no stream of the size asked for plays at the nearest there is. High is better than Normal only with a paid membership and \"Fetch audio with my sign-in\" switched on; everyone else is given nothing above Normal. A change holds from the next song that is loaded, and the one playing carries on as it is.").arg(Account.service)
+                text: qsTr("These are wishes: %1 decides what a song and a listener are given, and a song with no stream of the size asked for plays at the nearest there is. High is better than Normal only with a paid membership and \"Fetch audio with my sign-in\" switched on; everyone else is given nothing above Normal. A change holds from the next song that is loaded, and the one playing carries on as it is.").arg(Offline.available && Sources.current === Offline.sourceId ? qsTr("the source a song comes from") : Account.service)
             }
 
             ThemedSwitch {
