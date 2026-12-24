@@ -175,7 +175,7 @@ ApplicationWindow {
     // The keys that work anywhere in the window: Shortcuts.qml has them
     // all, and says here which of them the window is to act on.
     Shortcuts {
-        canReload: window.page === "browse"
+        canReload: window.page === "browse" || window.page === "comments"
         canGoBack: window.page === "browse" && window.canGoBack
         canClose: pluginOverlay.visible || pluginOffer.visible || window.page === "queue" || window.page === "comments"
         onPageRequested: name => {

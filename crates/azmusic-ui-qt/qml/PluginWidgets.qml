@@ -82,6 +82,10 @@ GridLayout {
     }
 
     // Called by each control as the keyboard comes to it and leaves it.
+    // `has` is whether it has the keyboard the way Tab gives it: a click
+    // leaves the keyboard on a button too, and a control built afresh
+    // after one must not come back with a ring that the click never
+    // drew, or Space would press it instead of pausing.
     function noteFocus(key, has) {
         if (has)
             root.keyboardOn = key;
@@ -177,7 +181,8 @@ GridLayout {
                             text: slot.modelData.label ?? ""
                             onClicked: Plugins.act(entry.plugin, slot.modelData.id ?? "", "")
                             onPressedChanged: root.held += pressed ? 1 : -1
-                            onActiveFocusChanged: root.noteFocus(slot.key, activeFocus)
+                            onActiveFocusChanged: root.noteFocus(slot.key, visualFocus)
+                            onVisualFocusChanged: root.noteFocus(slot.key, visualFocus)
                             Component.onCompleted: root.built(slot.key, pushed)
                             Component.onDestruction: {
                                 if (pressed)
@@ -197,7 +202,8 @@ GridLayout {
                             checked: slot.modelData.on === true
                             onToggled: Plugins.act(entry.plugin, slot.modelData.id ?? "", checked ? "true" : "false")
                             onPressedChanged: root.held += pressed ? 1 : -1
-                            onActiveFocusChanged: root.noteFocus(slot.key, activeFocus)
+                            onActiveFocusChanged: root.noteFocus(slot.key, visualFocus)
+                            onVisualFocusChanged: root.noteFocus(slot.key, visualFocus)
                             Component.onCompleted: root.built(slot.key, flipped)
                             Component.onDestruction: {
                                 if (pressed)
@@ -229,7 +235,8 @@ GridLayout {
                                 to: slot.modelData.max ?? 1
                                 value: slot.modelData.value ?? 0
                                 Accessible.name: slot.modelData.label ?? ""
-                                onActiveFocusChanged: root.noteFocus(slot.key, activeFocus)
+                                onActiveFocusChanged: root.noteFocus(slot.key, visualFocus)
+                                onVisualFocusChanged: root.noteFocus(slot.key, visualFocus)
                                 Component.onCompleted: root.built(slot.key, slid)
                                 // One answer when the user lets go, not
                                 // one for every step on the way.

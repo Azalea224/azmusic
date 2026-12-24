@@ -373,6 +373,9 @@ impl PageCache {
 
     /// Follows a rating on every page kept.
     fn rated(&mut self, track: &TrackId, status: LikeStatus) {
+        // A page being fetched was asked for before this, and would come
+        // with the rating from then: it is shown, and not kept.
+        self.epoch += 1;
         let liked = Open::Library(LibrarySection::Liked);
         if status == LikeStatus::Liked {
             // The song belongs on these lists now, and only the service
@@ -1300,12 +1303,13 @@ mod tests {
         };
 
         // A like taken back: the song leaves the liked songs, and its
-        // heart empties everywhere else. Nothing needs fetching.
+        // heart empties everywhere else. Nothing kept is dropped; a page
+        // on its way was asked for before, and is not kept when it comes.
         let mut cache = PageCache::default();
         fill(&mut cache);
         let asked_at = cache.epoch();
         cache.rated(&track("a"), LikeStatus::Indifferent);
-        assert_eq!(cache.epoch(), asked_at);
+        assert_ne!(cache.epoch(), asked_at);
         let liked = cache.get(&LIKED, start).expect("kept");
         assert_eq!(likes(&liked), [("b".to_owned(), LikeStatus::Liked)]);
         for other in [&SONGS, &album] {
@@ -1432,7 +1436,11 @@ mod tests {
         // taken back does, and shows as disliked everywhere else.
         let asked_at = cache.epoch();
         cache.rated(&track, LikeStatus::Disliked);
-        assert_eq!(cache.epoch(), asked_at, "nothing needs fetching");
+        assert_ne!(
+            cache.epoch(),
+            asked_at,
+            "a page on its way has the rating from before"
+        );
         let kept = cache.get(&LIKED, start).expect("kept");
         assert_eq!(likes(&kept), [("b".to_owned(), LikeStatus::Liked)]);
         let kept = cache.get(&album, start).expect("kept");

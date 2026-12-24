@@ -122,6 +122,13 @@ Item {
 
             function onModelReset() {
                 rows.currentIndex = -1;
+                // Its entries go by the row's number, and the rows are
+                // other rows now.
+                rowMenu.close();
+            }
+
+            function onRowsRemoved() {
+                rowMenu.close();
             }
         }
 

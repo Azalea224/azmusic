@@ -655,13 +655,19 @@ Item {
                         // switched: the new switch takes the keyboard its
                         // forerunner had. The keyboard going to another
                         // control is what ends that, not its being lost.
-                        onActiveFocusChanged: {
+                        // Only the keyboard Tab gave: after a click the
+                        // new switch must not come back with a ring, or
+                        // Space would flip it instead of pausing.
+                        function noteKeyboard() {
                             const now = pluginSwitch.Window.activeFocusItem;
-                            if (pluginSwitch.activeFocus)
+                            if (pluginSwitch.visualFocus)
                                 page.pluginKeyboard = plugin.modelData.id;
                             else if (now && now.parent && page.pluginKeyboard === plugin.modelData.id)
                                 page.pluginKeyboard = "";
                         }
+
+                        onActiveFocusChanged: pluginSwitch.noteKeyboard()
+                        onVisualFocusChanged: pluginSwitch.noteKeyboard()
                         Component.onCompleted: {
                             if (page.pluginKeyboard === plugin.modelData.id)
                                 pluginSwitch.forceActiveFocus(Qt.TabFocusReason);

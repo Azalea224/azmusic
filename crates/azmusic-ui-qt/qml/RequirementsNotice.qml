@@ -107,10 +107,13 @@ Rectangle {
 
         PageButton {
             Layout.alignment: Qt.AlignTop
-            enabled: !Diagnostics.checking
+            // Not disabled while it looks: the keyboard would leave it.
             text: Diagnostics.checking ? qsTr("Checking…") : qsTr("Check again")
             Accessible.description: qsTr("Looks again for what playback needs, after you have installed it")
-            onClicked: Diagnostics.checkRequirements()
+            onClicked: {
+                if (!Diagnostics.checking)
+                    Diagnostics.checkRequirements();
+            }
         }
 
         PageButton {

@@ -325,17 +325,28 @@ Item {
                         list.positionViewAtIndex(QueueModel.currentRow, ListView.Contain);
                 }
 
+                // The row menu's entries go by the row's number: it is put
+                // away when the rows are no longer the ones it was opened
+                // over. Songs added after its row change nothing.
+                function onModelReset() {
+                    rowMenu.close();
+                }
+
                 // The rows changed places under a drag: the gap the
                 // pointer is over has another number now.
                 function onRowsMoved() {
+                    rowMenu.close();
                     Qt.callLater(list.aim);
                 }
 
-                function onRowsInserted() {
+                function onRowsInserted(parent, first, last) {
+                    if (first <= rowMenu.row)
+                        rowMenu.close();
                     Qt.callLater(list.aim);
                 }
 
                 function onRowsRemoved() {
+                    rowMenu.close();
                     Qt.callLater(list.aim);
                 }
             }

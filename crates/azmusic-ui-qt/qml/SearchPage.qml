@@ -214,6 +214,13 @@ Item {
 
                 function onModelReset() {
                     results.currentIndex = -1;
+                    // Its entries go by the row's number, and the rows
+                    // are other rows now.
+                    rowMenu.close();
+                }
+
+                function onRowsRemoved() {
+                    rowMenu.close();
                 }
             }
             // Up from the first result is back to the field.
