@@ -193,6 +193,9 @@ Popup {
         Label {
             textFormat: Text.PlainText
             Layout.fillWidth: true
+            // The other ways say this themselves, with what it is that
+            // is kept.
+            visible: dialog.takesCookies || dialog.takesBrowser
             text: qsTr("The sign-in is kept in your desktop keyring, or in a file only you can read where there is no keyring, until you sign out.")
             color: Theme.textMuted
             wrapMode: Text.WordWrap

@@ -145,6 +145,10 @@ ApplicationWindow {
         target: Sources
 
         function onCurrentChanged() {
+            // A search of the other source's is not this one's, and
+            // neither is a kind of thing this one does not have.
+            SearchModel.changeFilter("all");
+            SearchModel.search("");
             if (window.page === "settings" || window.page === "diagnostics")
                 return;
             window.showMainPage(Sources.landing);

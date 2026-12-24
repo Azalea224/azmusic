@@ -51,9 +51,9 @@ pub mod qobject {
         /// `current` and `currentName` are the id and the name of the
         /// source on show, and `count` is how many are switched on.
         /// `hasHome`, `hasExplore`, `hasSearch` and `hasLibrary` say
-        /// which pages the source on show has, and `landing` is the one
-        /// to open when it comes on show (`home`, `library` or
-        /// `search`).
+        /// which pages the source on show has, `hasPodcasts` whether it
+        /// has podcasts to search for, and `landing` is the page to
+        /// open when it comes on show (`home`, `library` or `search`).
         ///
         /// `folders` are the folders local music is played from, and
         /// `choosing` is set while the desktop's folder chooser is open.
@@ -68,6 +68,7 @@ pub mod qobject {
         #[qproperty(bool, has_explore, cxx_name = "hasExplore")]
         #[qproperty(bool, has_search, cxx_name = "hasSearch")]
         #[qproperty(bool, has_library, cxx_name = "hasLibrary")]
+        #[qproperty(bool, has_podcasts, cxx_name = "hasPodcasts")]
         #[qproperty(QString, landing)]
         #[qproperty(QStringList, folders)]
         #[qproperty(bool, choosing)]
@@ -126,6 +127,7 @@ pub struct SourcesRust {
     has_explore: bool,
     has_search: bool,
     has_library: bool,
+    has_podcasts: bool,
     landing: QString,
     folders: QStringList,
     choosing: bool,
@@ -142,6 +144,7 @@ impl Default for SourcesRust {
             has_explore: true,
             has_search: true,
             has_library: true,
+            has_podcasts: true,
             landing: QString::from("home"),
             folders: QStringList::default(),
             choosing: false,
@@ -167,6 +170,7 @@ pub(crate) struct Pages {
     pub(crate) explore: bool,
     pub(crate) search: bool,
     pub(crate) library: bool,
+    pub(crate) podcasts: bool,
 }
 
 impl Pages {
@@ -177,6 +181,7 @@ impl Pages {
             explore: app.can(source, Capability::Explore),
             search: app.can(source, Capability::Search),
             library: app.can(source, Capability::Library),
+            podcasts: app.can(source, Capability::Podcasts),
         }
     }
 
@@ -226,6 +231,7 @@ fn read(app: &App) -> Shown {
             explore: false,
             search: false,
             library: false,
+            podcasts: false,
         },
     };
     Shown {
@@ -256,6 +262,7 @@ impl qobject::Sources {
         self.as_mut().set_has_explore(shown.pages.explore);
         self.as_mut().set_has_search(shown.pages.search);
         self.as_mut().set_has_library(shown.pages.library);
+        self.as_mut().set_has_podcasts(shown.pages.podcasts);
         self.as_mut()
             .set_landing(QString::from(shown.pages.landing()));
         self.as_mut().set_rows(QString::from(shown.rows));
@@ -441,6 +448,7 @@ mod tests {
             explore: true,
             search: true,
             library: true,
+            podcasts: true,
         };
         assert_eq!(all.landing(), "home");
         assert_eq!(Pages { home: false, ..all }.landing(), "library");
