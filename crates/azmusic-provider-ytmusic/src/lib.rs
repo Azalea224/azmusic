@@ -54,7 +54,7 @@ use azmusic_model::{
 use azmusic_provider::{
     Account, AuthState, Browser, Capabilities, Capability, Credentials, LibrarySection, LinkTarget,
     MemorySecrets, NewPlaylist, Playback, Provider, ProviderError, Requirement, ResolveOptions,
-    Result, SecretStore, StreamResolver,
+    Result, SecretStore, SignInMethod, StreamResolver,
 };
 
 use catalog::Landing;
@@ -515,6 +515,12 @@ impl Provider for YtMusicProvider {
             .clear(PROVIDER_ID)
             .await
             .map_err(|error| ProviderError::Other(format!("signed out, but {error}")))
+    }
+
+    /// A browser that is signed in, read by yt-dlp, or the cookies the
+    /// user brings from one.
+    fn sign_in_methods(&self) -> Vec<SignInMethod> {
+        vec![SignInMethod::Browser, SignInMethod::Cookies]
     }
 
     /// The browsers yt-dlp could read that have been used on this

@@ -23,7 +23,8 @@ use azmusic_model::{LyricLine, Lyrics, LyricsBody};
 use crate::{
     Account, AudioQuality, AuthState, Browser, Capabilities, Capability, Credentials,
     LibrarySection, LinkTarget, NewPlaylist, Playback, PlaylistPrivacy, Provider, ProviderError,
-    Requirement, RequirementState, ResolveOptions, Result, StreamDescriptor, StreamResolver,
+    Requirement, RequirementState, ResolveOptions, Result, SignInMethod, StreamDescriptor,
+    StreamResolver,
 };
 
 /// What the fake service knows about its one listener.
@@ -663,6 +664,10 @@ impl Provider for FakeProvider {
         }
     }
 
+    fn sign_in_methods(&self) -> Vec<SignInMethod> {
+        vec![SignInMethod::Browser, SignInMethod::Cookies]
+    }
+
     /// Two made-up browsers, whatever the computer has: one that is
     /// signed in and one that is not, so both ends of reading a sign-in
     /// out of a browser can be seen with no browser and no service.
@@ -1296,6 +1301,14 @@ pub async fn check_conformance(provider: &dyn Provider, known_track: &TrackId) {
         known_track.provider(),
         &id,
         "known_track must belong to the provider under test"
+    );
+
+    // The window offers a sign-in by what is listed here: a provider
+    // that can be signed in to and lists nothing could not be.
+    assert_eq!(
+        caps.has(Capability::Auth),
+        !provider.sign_in_methods().is_empty(),
+        "a provider lists its ways to sign in exactly when it advertises Auth"
     );
 
     if caps.has(Capability::Search) {

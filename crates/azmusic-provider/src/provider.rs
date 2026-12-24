@@ -61,6 +61,53 @@ pub enum Credentials {
     /// [`Browser::id`] of one of [`Provider::sign_in_browsers`]. The
     /// provider reads the service's cookies out of it by itself.
     Browser(String),
+    /// A server of the user's own and an account on it, for a service
+    /// people host themselves.
+    Server {
+        /// The server's address as the user typed it, such as
+        /// `https://music.example.org` or `192.168.1.20:8096`. The
+        /// provider decides what it accepts and tidies it.
+        address: String,
+        /// Login name.
+        username: String,
+        /// Password. A provider keeps the token the server gives for it,
+        /// never the password itself.
+        password: String,
+    },
+    /// The sign-in the provider began with [`Provider::sign_in_link`],
+    /// which the user finishes in a web browser. Signing in with this
+    /// waits until they have, or until the link runs out.
+    Link,
+}
+
+/// One of the ways a provider can be signed in to, for the window to
+/// offer. A provider lists the ones it takes in
+/// [`Provider::sign_in_methods`], the one to offer first at the front.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SignInMethod {
+    /// A browser on this computer that is signed in:
+    /// [`Credentials::Browser`].
+    Browser,
+    /// Cookies copied or exported from a browser:
+    /// [`Credentials::CookieHeader`].
+    Cookies,
+    /// A server's address, a user name and a password:
+    /// [`Credentials::Server`].
+    Server,
+    /// A page to open and, as a rule, a short code to type there:
+    /// [`Provider::sign_in_link`], then [`Credentials::Link`].
+    Link,
+}
+
+/// A sign-in the user finishes in a web browser, on any device.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LinkSignIn {
+    /// The page to open. Always `https`.
+    pub url: String,
+    /// What to type on that page, where the address does not carry it.
+    pub code: Option<String>,
+    /// How long the user has.
+    pub expires_in: std::time::Duration,
 }
 
 /// A web browser on this computer that a provider can read its service's
@@ -88,6 +135,13 @@ impl std::fmt::Debug for Credentials {
             Self::Token(_) => f.write_str("Credentials::Token(<redacted>)"),
             // Which browser is no secret; what is in it never gets here.
             Self::Browser(id) => write!(f, "Credentials::Browser({id:?})"),
+            Self::Server {
+                address, username, ..
+            } => write!(
+                f,
+                "Credentials::Server {{ address: {address:?}, username: {username:?}, password: <redacted> }}"
+            ),
+            Self::Link => f.write_str("Credentials::Link"),
         }
     }
 }
@@ -222,6 +276,21 @@ pub trait Provider: Send + Sync {
     /// provider says otherwise.
     async fn sign_in_browsers(&self) -> Vec<Browser> {
         Vec::new()
+    }
+
+    /// The ways this provider can be signed in to, the one to offer
+    /// first at the front. None, unless the provider says otherwise; a
+    /// provider with [`Capability::Auth`] lists at least one.
+    fn sign_in_methods(&self) -> Vec<SignInMethod> {
+        Vec::new()
+    }
+
+    /// Begins a sign-in that the user finishes in a web browser
+    /// ([`SignInMethod::Link`]) and says where. Signing in with
+    /// [`Credentials::Link`] then waits for them. Beginning another
+    /// gives up on the one before.
+    async fn sign_in_link(&self) -> Result<LinkSignIn> {
+        Err(ProviderError::Unsupported(Capability::Auth))
     }
 
     /// The home page.

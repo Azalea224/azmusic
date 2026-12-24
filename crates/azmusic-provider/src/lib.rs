@@ -28,8 +28,8 @@ pub use capability::{Capabilities, Capability};
 pub use error::{ProviderError, Result};
 pub use playback::{Playback, PlayerSession, SessionCommand, StreamDescriptor};
 pub use provider::{
-    Account, AuthState, Browser, Credentials, LibrarySection, LinkTarget, NewPlaylist,
-    PlaylistPrivacy, Provider,
+    Account, AuthState, Browser, Credentials, LibrarySection, LinkSignIn, LinkTarget, NewPlaylist,
+    PlaylistPrivacy, Provider, SignInMethod,
 };
 pub use requirement::{Requirement, RequirementState};
 pub use resolver::{AudioQuality, ResolveOptions, StreamResolver};
