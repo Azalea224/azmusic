@@ -97,6 +97,10 @@ pub struct General {
     /// Look for a newer version at start-up, where azmusic updates
     /// itself (the AppImage). Nothing is fetched without being asked.
     pub check_for_updates: bool,
+    /// Draw the windows with the processor, with no graphics driver
+    /// loaded: a good deal less memory, and more work for the processor
+    /// while something moves. Read once, as azmusic starts.
+    pub software_rendering: bool,
 }
 
 impl Default for General {
@@ -106,6 +110,7 @@ impl Default for General {
             minimize_to_tray: true,
             launch_at_login: false,
             check_for_updates: true,
+            software_rendering: false,
         }
     }
 }
@@ -622,6 +627,7 @@ mod tests {
         let s = Settings::default();
         assert!(!s.general.start_minimized);
         assert!(s.general.minimize_to_tray);
+        assert!(!s.general.software_rendering);
         assert_eq!(s.appearance.theme, "system");
         assert_eq!(s.appearance.accent_color, "#b0b0b0");
         assert!(s.discord.show_buttons && !s.discord.use_arrpc);
@@ -738,6 +744,16 @@ mod tests {
         assert_eq!(s.appearance.font_size, FontSize::Medium);
         assert_eq!(s.appearance.floating_lyrics, FloatingLyrics::Line);
         assert!(s.general.minimize_to_tray);
+    }
+
+    #[test]
+    fn drawing_without_the_graphics_card_is_off_unless_the_file_says_so() {
+        let before = Settings::from_toml("[general]\nstart_minimized = true\n").expect("parses");
+        assert!(!before.general.software_rendering);
+        let chosen = Settings::from_toml("[general]\nsoftware_rendering = true\n").expect("parses");
+        assert!(chosen.general.software_rendering);
+        // The rest of the section keeps its defaults.
+        assert!(chosen.general.minimize_to_tray);
     }
 
     #[test]

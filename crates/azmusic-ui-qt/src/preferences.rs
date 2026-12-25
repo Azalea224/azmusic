@@ -60,6 +60,7 @@ pub mod qobject {
         #[qproperty(bool, start_minimized, cxx_name = "startMinimized")]
         #[qproperty(bool, close_to_tray, cxx_name = "closeToTray")]
         #[qproperty(bool, launch_at_login, cxx_name = "launchAtLogin")]
+        #[qproperty(bool, software_rendering, cxx_name = "softwareRendering")]
         #[qproperty(bool, login_needs_helper, cxx_name = "loginNeedsHelper")]
         #[qproperty(bool, autoplay)]
         #[qproperty(bool, signed_in_streams, cxx_name = "signedInStreams")]
@@ -87,6 +88,13 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "chooseCloseToTray"]
         fn choose_close_to_tray(self: Pin<&mut Preferences>, on: bool);
+
+        /// Whether the windows are drawn with the processor, with no
+        /// graphics driver. It is read as azmusic starts, so a change
+        /// shows the next time.
+        #[qinvokable]
+        #[cxx_name = "chooseSoftwareRendering"]
+        fn choose_software_rendering(self: Pin<&mut Preferences>, on: bool);
 
         /// Whether the desktop starts azmusic when the user logs in. The
         /// task that keeps the desktop's autostart entry acts on it, and
@@ -151,6 +159,7 @@ pub struct PreferencesRust {
     start_minimized: bool,
     close_to_tray: bool,
     launch_at_login: bool,
+    software_rendering: bool,
     login_needs_helper: bool,
     autoplay: bool,
     signed_in_streams: bool,
@@ -265,6 +274,8 @@ impl qobject::Preferences {
             .set_close_to_tray(settings.general.minimize_to_tray);
         self.as_mut()
             .set_launch_at_login(settings.general.launch_at_login);
+        self.as_mut()
+            .set_software_rendering(settings.general.software_rendering);
         self.as_mut().set_autoplay(settings.playback.autoplay);
         self.as_mut()
             .set_signed_in_streams(settings.playback.signed_in_streams);
@@ -314,6 +325,15 @@ impl qobject::Preferences {
         if let Some(context) = context::get() {
             let mut general = context.app.settings().general;
             general.minimize_to_tray = on;
+            Self::send(context, Command::SetGeneral(general));
+        }
+    }
+
+    /// See the bridge declaration.
+    pub fn choose_software_rendering(self: Pin<&mut Self>, on: bool) {
+        if let Some(context) = context::get() {
+            let mut general = context.app.settings().general;
+            general.software_rendering = on;
             Self::send(context, Command::SetGeneral(general));
         }
     }

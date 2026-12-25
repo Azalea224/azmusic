@@ -697,6 +697,27 @@ Item {
             }
 
             ThemedSwitch {
+                id: softwareRendering
+
+                Layout.fillWidth: true
+                leftPadding: 0
+                text: qsTr("Draw the window without the graphics card")
+                onToggled: Preferences.chooseSoftwareRendering(checked)
+
+                Binding {
+                    softwareRendering.checked: Preferences.softwareRendering
+                }
+            }
+
+            Hint {
+                // What this run draws with, which is what was chosen
+                // when it started.
+                readonly property bool now: GraphicsInfo.api === GraphicsInfo.Software
+
+                text: Preferences.softwareRendering === now ? qsTr("The processor then draws the window. azmusic takes a good deal less memory that way, and the processor has more to do while a list scrolls or lyrics move.") : qsTr("This takes effect the next time azmusic starts.")
+            }
+
+            ThemedSwitch {
                 id: launchAtLogin
 
                 Layout.fillWidth: true

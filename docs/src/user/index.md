@@ -294,6 +294,11 @@ and the compositor may only mark the window as wanting attention.
 - **Keep playing in the tray when the window is closed**, and **Start
   hidden in the tray**. Both need a tray icon to come back from, and do
   nothing on a desktop that shows none.
+- **Draw the window without the graphics card**: the processor draws
+  it then, and no graphics driver is loaded. azmusic takes a good deal
+  less memory that way (about a third less on an NVIDIA card) and
+  looks the same; the processor has more to do while something on
+  show moves. It takes effect the next time azmusic starts.
 - **Launch at login**: see [starting at login](launch-at-login.md) for
   what it writes, and for the desktops that need a helper for it.
 - **Carry on with similar music when the queue ends** (autoplay, which

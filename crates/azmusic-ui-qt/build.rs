@@ -56,6 +56,7 @@ fn main() {
         "src/comments.rs",
         "src/diagnostics.rs",
         "src/extensions.rs",
+        "src/graphics.rs",
         "src/offline.rs",
         "src/pages.rs",
         "src/player.rs",
@@ -71,6 +72,8 @@ fn main() {
     .cpp_file("cpp/qtmessages.cpp")
     // The choice of how text is drawn, which has none either.
     .cpp_file("cpp/text.cpp")
+    // And what the windows are drawn with.
+    .cpp_file("cpp/graphics.cpp")
     .build()
     .export();
 }

@@ -21,6 +21,7 @@ mod context;
 pub mod diagnostics;
 pub mod extensions;
 mod format;
+mod graphics;
 mod items;
 mod memory;
 pub mod offline;
@@ -78,6 +79,8 @@ pub fn run(context: Context) -> i32 {
     // the warnings from loading the interface too.
     diagnostics::catch_qt_messages(&context.log);
     memory::keep_handing_back(&context.app, &context.runtime);
+    // Read once: Qt asks what to draw with when the first window is made.
+    let by_the_processor = context.app.settings().general.software_rendering;
     context::set(context);
 
     let mut app = QGuiApplication::new();
@@ -92,6 +95,10 @@ pub fn run(context: Context) -> i32 {
     keep_c_numeric_locale();
     // Before the first text there is.
     text::draw_natively();
+    if by_the_processor {
+        tracing::info!("the windows are drawn without the graphics card, as the settings say");
+        graphics::draw_without_card();
+    }
 
     // Without this check a QML error would leave the process running with
     // no window, which looks like a hang.
