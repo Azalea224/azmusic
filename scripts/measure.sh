@@ -22,22 +22,32 @@
 #                    run). A short one makes the queue move on
 #   --grow <secs>    Read memory once more that much later, and say which
 #                    mappings grew: for finding what is never given back
+#   --songs <n>      After the reading, play n songs of an ordinary size
+#                    one after another, fetched over HTTP from this
+#                    computer the way a service's stream is, and print the
+#                    anonymous memory after each: for memory that grows
+#                    with every song. The queue repeats, so the made-up
+#                    service's radio is not asked
 #   --set KEY=VALUE  An environment variable for azmusic (may be repeated)
 #   --shot <file>    A picture of the window as the reading is taken
 #   --here           Use the display this is run on instead of Xvfb: for a
 #                    headless Wayland compositor, which is the only place
 #                    the render loop behaves as it does on a desktop.
 #                    MEASURE_CLICK must then name a command that clicks at
-#                    the x and y it is given. No --tour, no --shot.
+#                    the x and y it is given, counted from the window's
+#                    corner; MEASURE_PLACE, if set, is run with azmusic's
+#                    process id once its window is up, to put the window
+#                    where those clicks land. No --tour, no --shot.
 #   --keep           Leave the scratch folder (the log is in it)
 #
 # Needs xvfb-run, xdotool, dbus-run-session, gdbus and ffmpeg; --shot
-# needs ImageMagick's import. The plugins in target/plugins are loaded
-# when they are there (`just plugins`), Lyrics Overlay switched on.
+# needs ImageMagick's import and --songs needs python3. The plugins in
+# target/plugins are loaded when they are there (`just plugins`), Lyrics
+# Overlay switched on.
 
 set -euo pipefail
 
-label="" settle=20 over=10 tour=0 here=0 keep=0 shot="" sets=() floating=line plugin=1 play=1 lyrics=0 song=1800 grow=0
+label="" settle=20 over=10 tour=0 here=0 keep=0 shot="" sets=() floating=line plugin=1 play=1 lyrics=0 song=1800 grow=0 songs=0
 while [ $# -gt 0 ]; do
     case "$1" in
         --label) label=$2; shift 2 ;;
@@ -50,11 +60,12 @@ while [ $# -gt 0 ]; do
         --lyrics) lyrics=1; shift ;;
         --song) song=$2; shift 2 ;;
         --grow) grow=$2; shift 2 ;;
+        --songs) songs=$2; shift 2 ;;
         --set) sets+=("$2"); shift 2 ;;
         --shot) shot=$(realpath -m "$2"); shift 2 ;;
         --here) here=1; shift ;;
         --keep) keep=1; shift ;;
-        -h | --help) sed -n '5,39p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h | --help) sed -n '5,46p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         --) shift; break ;;
         -*) echo "measure.sh: unknown option $1" >&2; exit 2 ;;
         *) break ;;
@@ -67,7 +78,9 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 
 # A short path: a Unix socket's may be 107 bytes.
 scratch=$(mktemp -d /tmp/azm.XXXXXX)
+served=""
 finish() {
+    [ -z "$served" ] || kill "$served" 2> /dev/null || true
     if [ "$keep" = 1 ]; then echo "scratch: $scratch"; else rm -rf "$scratch"; fi
 }
 trap finish EXIT
@@ -93,19 +106,33 @@ EOF
 ffmpeg -v error -y -f lavfi -i "sine=frequency=220:duration=$song" \
     -c:a libopus -b:a 128k "$scratch/tone.opus"
 
+# With --songs, noise instead, which does not compress: the size of a
+# real song, and fetched as one is. mpv reads a stream ahead in full and
+# a file hardly at all, and what it read ahead is the memory in question.
+audio="$scratch/tone.opus"
+if [ "$songs" -gt 0 ]; then
+    mkdir "$scratch/www"
+    ffmpeg -v error -y -f lavfi -i "anoisesrc=d=220:c=pink:a=0.3:r=48000" \
+        -ac 2 -c:a libopus -b:a 160k -vbr off "$scratch/www/song.opus"
+    port=$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
+    python3 -m http.server "$port" --bind 127.0.0.1 --directory "$scratch/www" > /dev/null 2>&1 &
+    served=$!
+    audio="http://127.0.0.1:$port/song.opus"
+fi
+
 export HOME="$scratch/home" XDG_CONFIG_HOME="$scratch/config" \
     XDG_DATA_HOME="$scratch/data" XDG_CACHE_HOME="$scratch/cache" \
     XDG_STATE_HOME="$scratch/state" TMPDIR="$scratch/tmp" \
     TMP="$scratch/tmp" TEMP="$scratch/tmp"
 export AZMUSIC_SECRETS=memory AZMUSIC_AUDIO_OUTPUT=null \
-    AZMUSIC_DEMO_AUDIO="$scratch/tone.opus" AZMUSIC_NO_UPDATE=1 \
+    AZMUSIC_DEMO_AUDIO="$audio" AZMUSIC_NO_UPDATE=1 \
     HTTPS_PROXY=http://127.0.0.1:9 QT_FORCE_STDERR_LOGGING=1
 [ -d "$root/target/plugins" ] && export AZMUSIC_PLUGINS="$root/target/plugins"
 unset QT_QPA_PLATFORMTHEME
 for pair in "${sets[@]}"; do export "${pair?}"; done
 
 export M_SCRATCH="$scratch" M_BINARY="$binary" M_LABEL="$label" \
-    M_SETTLE="$settle" M_OVER="$over" M_TOUR="$tour" M_HERE="$here" M_SHOT="$shot" M_PLAY="$play" M_LYRICS="$lyrics" M_GROW="$grow"
+    M_SETTLE="$settle" M_OVER="$over" M_TOUR="$tour" M_HERE="$here" M_SHOT="$shot" M_PLAY="$play" M_LYRICS="$lyrics" M_GROW="$grow" M_SONGS="$songs"
 
 # Everything from here runs on the private bus and display.
 inside='
@@ -144,7 +171,9 @@ click() {
         xdotool mousemove "$1" "$2" click --repeat 2 --delay 80 1
     fi
 }
-if [ "$M_HERE" != 1 ]; then
+if [ "$M_HERE" = 1 ]; then
+    if [ -n "${MEASURE_PLACE:-}" ]; then $MEASURE_PLACE "$pid"; fi
+else
     window=$(xdotool search --onlyvisible --pid "$pid" | head -1)
     xdotool windowmove "$window" 0 0 windowfocus "$window"
     sleep 0.5
@@ -241,6 +270,25 @@ if [ "$M_GROW" -gt 0 ]; then
     join -t "|" -a 1 -a 2 -e 0 -o 0,1.2,2.2 "$M_SCRATCH/maps-before" "$M_SCRATCH/maps-after" \
         | awk -F "|" "{ d = \$3 - \$2; if (d > 512 || d < -512) printf \"%+8.1f  %7.1f %7.1f  %s\n\", d / 1024, \$2 / 1024, \$3 / 1024, \$1 }" \
         | sort -k1,1nr | head -14
+fi
+
+if [ "$M_SONGS" -gt 0 ]; then
+    player() {
+        gdbus call --session --dest org.mpris.MediaPlayer2.azmusic \
+            --object-path /org/mpris/MediaPlayer2 --method "$@" > /dev/null
+    }
+    anonymous() { awk "/^Pss_Anon:/ {printf \"%.1f\", \$2 / 1024}" /proc/"$pid"/smaps_rollup; }
+    # Round and round the few songs queued: at the end of a queue that
+    # does not repeat, autoplay would ask the made-up service for radio.
+    player org.freedesktop.DBus.Properties.Set org.mpris.MediaPlayer2.Player LoopStatus "<\"Playlist\">"
+    echo ""
+    printf "anonymous MB, then after each of %d songs: %s" "$M_SONGS" "$(anonymous)"
+    for _ in $(seq "$M_SONGS"); do
+        player org.mpris.MediaPlayer2.Player.Next
+        sleep 15
+        printf " %s" "$(anonymous)"
+    done
+    echo ""
 fi
 '
 
