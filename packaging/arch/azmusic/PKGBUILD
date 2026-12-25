@@ -40,6 +40,12 @@ sha256sums=('SKIP')
 prepare() {
   cd "$pkgname-$_pkgver"
   export RUSTUP_TOOLCHAIN=stable
+  # The plugins are built for WebAssembly. rust-wasm gives the system's
+  # Rust that target. rustup says it provides rust-wasm and brings no
+  # target with it: there this adds the target to the toolchain named
+  # above, which need not be the one a plain `rustup target add` picks.
+  # Without the target it stops here, before anything is built.
+  packaging/build-plugins.sh --add-target
   cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
   cargo fetch --locked --manifest-path plugins/Cargo.toml --target wasm32-wasip2
 }
@@ -55,9 +61,8 @@ build() {
   CFLAGS+=' -ffat-lto-objects'
   CXXFLAGS+=' -ffat-lto-objects'
   cargo build --frozen --release --package azmusic
-  # The plugins that ship with azmusic, as WebAssembly. rust-wasm gives
-  # the system's Rust the target; with rustup it is
-  # `rustup target add wasm32-wasip2`.
+  # The plugins that ship with azmusic, as WebAssembly, for the target
+  # prepare() made sure of.
   packaging/build-plugins.sh "$PWD/target/plugins" lyrics-overlay sleep-timer
 }
 

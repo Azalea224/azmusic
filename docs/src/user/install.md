@@ -74,6 +74,15 @@ cd azmusic/packaging/arch/azmusic-git
 makepkg -si
 ```
 
+The plugins are built for WebAssembly. With Arch's `rust` package,
+makepkg installs `rust-wasm` for that. With rustup, the build adds the
+`wasm32-wasip2` target to the `stable` toolchain, which is the one it
+builds with whatever your default is. To add it yourself:
+
+```bash
+rustup target add --toolchain stable wasm32-wasip2
+```
+
 The top of that `PKGBUILD` shows how to point it at a checkout you
 already have. `packaging/arch/azmusic/` holds the `PKGBUILD` for tagged
 releases.
