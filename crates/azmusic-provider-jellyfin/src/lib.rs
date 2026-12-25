@@ -13,6 +13,7 @@
 //! - The token goes in the `Authorization` header, never in an address
 //!   (`api`). That holds for the audio too, whose header the audio engine
 //!   sends. Pictures need no token.
+//! - A song is saved as the file the server has, with its cover (`save`).
 //! - A favourite is a like, and Jellyfin's thumbs-down is a dislike.
 //! - Lists are read a page at a time and up to a limit, since a server
 //!   can hold any amount of music.
@@ -28,6 +29,7 @@
 mod address;
 mod api;
 mod items;
+mod save;
 #[cfg(test)]
 mod tests;
 
@@ -42,7 +44,7 @@ use azmusic_model::{
 use azmusic_provider::{
     Account, AudioQuality, AuthState, Capabilities, Capability, Credentials, LibrarySection,
     NewPlaylist, Playback, PlaylistPrivacy, Provider, ProviderError, ResolveOptions, Result,
-    SecretStore, SignInMethod, StreamDescriptor,
+    SaveTarget, SavedFile, SecretStore, SignInMethod, StreamDescriptor,
 };
 use reqwest::StatusCode;
 use serde::{Deserialize, Serialize};
@@ -51,7 +53,8 @@ use tokio::sync::Mutex;
 use url::Url;
 
 use api::{Ask, Http, Reply, Session};
-use items::{Reader, Row, UserData};
+use items::{Reader, Row, Source, UserData};
+use save::{Limits, Workplace};
 
 /// The provider id that prefixes every Jellyfin item id, and the name the
 /// sign-in is kept under.
@@ -129,6 +132,8 @@ pub struct JellyfinProvider {
     state: Mutex<State>,
     /// Held through a sign-in or a sign-out, so that two do not mix.
     changing: Mutex<()>,
+    /// What a server is held to while a song is saved.
+    limits: Limits,
 }
 
 impl std::fmt::Debug for JellyfinProvider {
@@ -192,6 +197,7 @@ impl JellyfinProvider {
             secrets,
             state: Mutex::default(),
             changing: Mutex::default(),
+            limits: Limits::default(),
         })
     }
 
@@ -254,14 +260,20 @@ impl JellyfinProvider {
             .http
             .send(&session.base, Some(&session.authorization()), ask)
             .await?;
-        match reply.status.as_u16() {
+        self.look_at(session, reply.status).await?;
+        Ok(reply)
+    }
+
+    /// Fails for a status that means the same whatever was asked.
+    async fn look_at(&self, session: &Arc<Session>, status: StatusCode) -> Result<()> {
+        match status.as_u16() {
             401 => Err(self.refused(session).await),
             429 => Err(ProviderError::RateLimited),
             502..=504 => Err(api::not_ready()),
             300..=399 => Err(ProviderError::Other(
                 "The Jellyfin server has moved. Sign in again with its new address.".into(),
             )),
-            _ => Ok(reply),
+            _ => Ok(()),
         }
     }
 
@@ -386,6 +398,25 @@ impl JellyfinProvider {
         }
     }
 
+    /// The cover of a track the server has just told of, for saving with
+    /// it. `None` for whatever goes wrong: a song without its cover is
+    /// still the song.
+    async fn cover(&self, session: &Session, known: &Track) -> Option<save::Cover> {
+        let address = &known.artwork.best_for(items::LARGEST_COVER)?.url;
+        let url = Url::parse(address).ok()?;
+        match self.http.picture(url, &session.authorization()).await {
+            Ok(picture) => {
+                let bytes = picture?;
+                let ending = items::picture_ending(&bytes)?;
+                Some((bytes, ending))
+            }
+            Err(error) => {
+                tracing::debug!(%error, "a saved song goes without its cover");
+                None
+            }
+        }
+    }
+
     /// The server's own id for an item, if it is this provider's and
     /// could be one.
     fn raw<'a>(&self, provider: &ProviderId, raw: &'a str) -> Result<&'a str> {
@@ -476,6 +507,24 @@ impl JellyfinProvider {
     }
 }
 
+/// Where a track's file is, as the server has it.
+fn file_address(session: &Session, raw: &str, source: &Source) -> Url {
+    let mut query = vec![("deviceId", session.device_id.as_str())];
+    if let Some(id) = &source.id {
+        query.push(("mediaSourceId", id));
+    }
+    query.push(("static", "true"));
+    api::endpoint(&session.base, &["Audio", raw, "stream"], &query)
+}
+
+/// The file behind a track: the first, where there are several versions.
+fn source_of(row: &Row) -> Result<&Source> {
+    row.media_sources
+        .as_ref()
+        .and_then(|sources| sources.first())
+        .ok_or_else(|| ProviderError::Unplayable("the server has no file for it".into()))
+}
+
 /// What a status that is not a success comes to.
 fn failure(status: StatusCode, what: &str) -> ProviderError {
     match status.as_u16() {
@@ -546,6 +595,7 @@ impl Provider for JellyfinProvider {
             .with(Capability::Lyrics)
             .with(Capability::Radio)
             .with(Capability::PlayReporting)
+            .with(Capability::Saving)
     }
 
     /// Finds the audio.
@@ -567,20 +617,16 @@ impl Provider for JellyfinProvider {
             .reader(&session)
             .track(&row)
             .ok_or_else(|| ProviderError::NotFound(track.to_string()))?;
-        let source = row
-            .media_sources
-            .as_ref()
-            .and_then(|sources| sources.first())
-            .ok_or_else(|| ProviderError::Unplayable("the server has no file for it".into()))?;
+        let source = source_of(&row)?;
         let mut stream = StreamDescriptor::from_url("");
         let smaller = options.quality == AudioQuality::Low
             && source.bitrate.is_none_or(|bitrate| bitrate > SMALL);
-        let mut query = vec![("deviceId", session.device_id.as_str())];
-        if let Some(id) = &source.id {
-            query.push(("mediaSourceId", id));
-        }
-        let limit = SMALL.to_string();
-        let path = if smaller {
+        let url = if smaller {
+            let limit = SMALL.to_string();
+            let mut query = vec![("deviceId", session.device_id.as_str())];
+            if let Some(id) = &source.id {
+                query.push(("mediaSourceId", id));
+            }
             query.extend([
                 ("userId", session.user_id.as_str()),
                 ("container", "ts|aac"),
@@ -591,19 +637,87 @@ impl Provider for JellyfinProvider {
             ]);
             stream.codec = Some("aac".into());
             stream.bitrate_kbps = Some(SMALL / 1000);
-            "universal"
+            api::endpoint(&session.base, &["Audio", raw, "universal"], &query)
         } else {
-            query.push(("static", "true"));
             stream.codec = source.codec();
             stream.bitrate_kbps = source.bitrate.map(|bitrate| bitrate / 1000);
-            "stream"
+            file_address(&session, raw, source)
         };
-        stream.url = api::endpoint(&session.base, &["Audio", raw, path], &query).into();
+        stream.url = url.into();
         stream.duration = known.duration;
         stream
             .headers
             .insert("Authorization".into(), session.authorization());
         Ok(Playback::Stream(stream))
+    }
+
+    /// Saves the file the server has, and the track's cover.
+    ///
+    /// It is always the original, whatever quality is asked for: there is
+    /// nothing better to be had, and a copy to keep is not the place to
+    /// lose some of it. The quality a stream is limited to is about the
+    /// line it goes over.
+    ///
+    /// It is asked for through `/Items/{id}/Download` and not as
+    /// [`Self::playback`] asks: whoever runs the server can switch
+    /// downloads off for an account, and that is not to be got around by
+    /// way of the stream. A 403 is taken to say so.
+    ///
+    /// Only the id of `track` is used. The rest, where its cover is
+    /// included, is asked of the server again: the key goes along, and an
+    /// address from anywhere else must not get it.
+    ///
+    /// Like the rest of this crate, this has not met a real server. The
+    /// download path and what its 403 means were written from memory too,
+    /// and not checked against the API description.
+    async fn save(
+        &self,
+        track: &Track,
+        target: &SaveTarget,
+        _options: &ResolveOptions,
+    ) -> Result<SavedFile> {
+        let raw = self.raw(track.id.provider(), track.id.raw())?;
+        let session = self.session().await?;
+        let what = track.id.to_string();
+        let row = self.row(&session, raw, &what).await?;
+        let known = self
+            .reader(&session)
+            .track(&row)
+            .ok_or_else(|| ProviderError::NotFound(what.clone()))?;
+        let source = source_of(&row)?;
+
+        let mut incoming = self
+            .http
+            .open(
+                api::endpoint(&session.base, &["Items", raw, "Download"], &[]),
+                &session.authorization(),
+                self.limits.stall,
+            )
+            .await?;
+        self.look_at(&session, incoming.status()).await?;
+        if incoming.status() == StatusCode::FORBIDDEN {
+            return Err(ProviderError::Other(
+                "The Jellyfin server does not let this account save songs.".into(),
+            ));
+        }
+        // A part of the file, which nobody asked for, will not do either.
+        if incoming.status() != StatusCode::OK {
+            return Err(failure(incoming.status(), &what));
+        }
+        let begun = incoming.beginning().await?;
+        let kind = incoming.kind();
+        if save::is_document(&kind, &begun) {
+            return Err(ProviderError::Incompatible(
+                "the Jellyfin server sent something other than the song".into(),
+            ));
+        }
+        let audio = save::place(target, source.container.as_deref(), &kind)?;
+        let workplace = Workplace::new(target)?;
+        workplace
+            .take_in(&mut incoming, begun, self.limits.most)
+            .await?;
+        let cover = self.cover(&session, &known).await;
+        workplace.finish(target, audio, cover).await
     }
 
     /// Answers from what is kept, and asks the server once in a run

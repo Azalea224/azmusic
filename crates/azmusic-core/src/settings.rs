@@ -34,6 +34,32 @@ pub struct Settings {
     pub plugins: Plugins,
     /// The music sources: which are switched on, and where local music is.
     pub sources: Sources,
+    /// Saving songs to play with no network.
+    pub offline: Offline,
+}
+
+/// Saving songs to play with no network.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Offline {
+    /// How good a file to ask for when a song is saved. A wish, as for a
+    /// stream: the provider saves the nearest the service lets this
+    /// listener have.
+    pub quality: AudioQuality,
+    /// The ids of the providers whose notice about saving the user has
+    /// agreed to (`Provider::save_notice`). Nothing is saved from a
+    /// provider that has one until its id is here.
+    pub agreed: Vec<String>,
+}
+
+impl Default for Offline {
+    fn default() -> Self {
+        Self {
+            // What is kept is listened to many times, and is fetched once.
+            quality: AudioQuality::High,
+            agreed: Vec::new(),
+        }
+    }
 }
 
 /// The music sources.
@@ -299,6 +325,7 @@ impl Settings {
             *id = id.trim().to_owned();
         }
         sources.applications.retain(|_, id| is_application_id(id));
+        without_repeats(&mut self.offline.agreed);
         self
     }
 }
@@ -678,6 +705,30 @@ mod tests {
         assert_eq!(Settings::from_toml(&text).expect("parses"), s);
         let low = Settings::from_toml("[playback]\naudio_quality = \"low\"\n").expect("parses");
         assert_eq!(low.playback.audio_quality, AudioQuality::Low);
+    }
+
+    #[test]
+    fn songs_are_saved_at_the_best_quality_until_another_is_chosen() {
+        // A file from before songs could be saved says nothing of it.
+        let s = Settings::from_toml("[playback]\naudio_quality = \"low\"\n").expect("parses");
+        assert_eq!(s.offline.quality, AudioQuality::High);
+        assert!(s.offline.agreed.is_empty());
+        // And the quality to save at is not the one to stream at.
+        assert_eq!(s.playback.audio_quality, AudioQuality::Low);
+
+        let mut s = Settings::default();
+        s.offline.quality = AudioQuality::Normal;
+        s.offline.agreed = vec!["ytmusic".into()];
+        let text = s.to_toml().expect("serialises");
+        assert!(text.contains("[offline]"), "{text}");
+        assert!(text.contains("quality = \"normal\""), "{text}");
+        assert_eq!(Settings::from_toml(&text).expect("parses"), s);
+
+        // A list edited by hand is tidied as the others are.
+        let text = "[offline]\nagreed = [\" ytmusic \", \"ytmusic\", \"\", \"tidal\"]\n";
+        let s = Settings::from_toml(text).expect("parses").sanitised();
+        assert_eq!(s.offline.agreed, ["ytmusic", "tidal"]);
+        assert_eq!(s.offline.quality, AudioQuality::High);
     }
 
     #[test]

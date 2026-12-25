@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Azalea224 and azmusic contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Resolving streams by running `yt-dlp`.
+//! Resolving streams, and saving songs as files, by running `yt-dlp`.
 //!
 //! The command line and the output parsing are covered by tests against a
 //! recorded sample. Whether it works against live YouTube can only be checked
@@ -13,6 +13,16 @@
 //! skipped, typically five seconds. yt-dlp reports that moment as
 //! `available_at` and its own downloader sleeps until then; so does
 //! [`YtDlpResolver::resolve`], so the stream it returns can be opened at once.
+//!
+//! A song is saved by yt-dlp's own downloader ([`YtDlpResolver::download`]),
+//! as the service has it: Opus in WebM or AAC in M4A, with nothing converted
+//! and so no need for ffmpeg. The user's yt-dlp configuration stays in force,
+//! as it does for streams, since that is where a sign-in or a proxy may be
+//! set. What in it would keep a song from being saved, or put something else
+//! beside it, is overruled; a conversion it asks for is made, and what comes
+//! out of that is the file that is kept. Saving has only been tried with
+//! stand-ins for yt-dlp and with a real yt-dlp fetching a file from this
+//! computer: never against YouTube (2026-12-25).
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -22,24 +32,69 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use async_trait::async_trait;
 use azmusic_model::TrackId;
 use azmusic_provider::{
-    AudioQuality, ProviderError, Requirement, ResolveOptions, Result, StreamDescriptor,
+    AudioQuality, ProviderError, Requirement, ResolveOptions, Result, SaveTarget, StreamDescriptor,
     StreamResolver,
 };
 use serde::Deserialize;
 use tokio::process::Command;
 use url::Url;
 
-use crate::{is_video_id, requirements, watch_url};
+use crate::{is_video_id, requirements, saving, watch_url};
 
 /// The longest `resolve` waits for a stream to become available. Far above
 /// the few seconds YouTube asks for, so only a nonsensical time is cut short.
 const MAX_AVAILABILITY_WAIT: Duration = Duration::from_secs(120);
+
+/// What of a yt-dlp configuration is overruled when a song is saved. The
+/// configuration is read first, so these win.
+///
+/// The list was tried against yt-dlp 2026.12.12 itself, with a made-up
+/// song in a file and no network (2026-12-25): every option is one it
+/// knows, and a configuration with `--max-downloads 1`,
+/// `--embed-thumbnail` and `--batch-file` no longer spoils a save.
+const OVERRULED: [&str; 19] = [
+    // These would leave the song out: pretending, a list of what was
+    // fetched before, and filters meant for something else.
+    "--no-simulate",
+    "--no-download-archive",
+    "--no-match-filters",
+    "--no-break-match-filters",
+    // A list of other addresses is fetched before this one, into a file
+    // of the same name, and all of it as the account.
+    "--no-batch-file",
+    // A limit of one makes yt-dlp end as if it had failed, the song
+    // saved. There is one song, so two is no limit.
+    "--max-downloads",
+    "2",
+    // These would put other files beside it, or the song in pieces.
+    "--no-write-thumbnail",
+    // A picture cannot be put into every kind of file, and yt-dlp then
+    // ends in an error with the song saved. The cover is fetched apart.
+    "--no-embed-thumbnail",
+    "--no-write-info-json",
+    "--no-write-description",
+    "--no-write-subs",
+    "--no-write-auto-subs",
+    "--no-split-chapters",
+    "--no-keep-video",
+    // This one asks the service for every comment, page by page.
+    "--no-write-comments",
+    // A command run on every download could move the file away.
+    "--no-exec",
+    // A browser's whole jar would be read, mixed with the account's
+    // cookies and written into the file they were handed over in.
+    "--no-cookies-from-browser",
+    // Said for every call: the address may name a playlist too.
+    "--no-playlist",
+];
 
 /// Finds audio streams by running the `yt-dlp` program.
 #[derive(Debug, Clone)]
 pub struct YtDlpResolver {
     program: PathBuf,
     cookies_file: Option<PathBuf>,
+    /// How long fetching one song into a file may take.
+    download_limit: Duration,
 }
 
 impl YtDlpResolver {
@@ -48,6 +103,7 @@ impl YtDlpResolver {
         Self {
             program: PathBuf::from("yt-dlp"),
             cookies_file: None,
+            download_limit: saving::LIMIT,
         }
     }
 
@@ -66,11 +122,18 @@ impl YtDlpResolver {
         self
     }
 
+    /// Gives a download less time than [`saving::LIMIT`].
+    #[cfg(test)]
+    fn with_download_limit(mut self, limit: Duration) -> Self {
+        self.download_limit = limit;
+        self
+    }
+
     /// The arguments for one resolve call. Separate from running the program
     /// so it can be tested.
     fn args(&self, track: &TrackId, options: &ResolveOptions) -> Vec<String> {
         let format = format_for(options.quality);
-        let mut args: Vec<String> = [
+        let args: Vec<String> = [
             "--dump-single-json",
             "--no-playlist",
             "--no-warnings",
@@ -80,9 +143,52 @@ impl YtDlpResolver {
         ]
         .map(String::from)
         .into();
+        self.finish_args(args, track, options)
+    }
+
+    /// The arguments for fetching a song into a file. yt-dlp is started in
+    /// the folder the file is to go into, so that is `.` here, and the
+    /// file is called `stem`, which is letters, digits and `-` only
+    /// ([`SaveTarget::new`]), with the extension of what was fetched.
+    fn download_args(&self, track: &TrackId, stem: &str, options: &ResolveOptions) -> Vec<String> {
+        let output = format!("{stem}.%(ext)s");
+        let mut args: Vec<String> = OVERRULED.map(String::from).into();
+        args.extend(
+            [
+                "--no-warnings",
+                "--no-progress",
+                "--format",
+                format_for(options.quality),
+                "--paths",
+                "home:.",
+                "--paths",
+                "temp:.",
+                "--output",
+                &output,
+                // Said once the file has its last name, after whatever a
+                // configuration had done to it, with the song it is: a
+                // configuration can make yt-dlp fetch another one.
+                "--print",
+                saving::SAID,
+            ]
+            .map(String::from),
+        );
+        self.finish_args(args, track, options)
+    }
+
+    /// Adds what ends every command line: the cookies, if any, and the
+    /// track's address.
+    fn finish_args(
+        &self,
+        mut args: Vec<String>,
+        track: &TrackId,
+        options: &ResolveOptions,
+    ) -> Vec<String> {
         // The file a provider wrote for this call comes before one given
         // for every call.
         if let Some(cookies) = options.cookies_file.as_ref().or(self.cookies_file.as_ref()) {
+            // Whole, since yt-dlp is not always started where azmusic is.
+            let cookies = std::path::absolute(cookies).unwrap_or_else(|_| cookies.clone());
             args.push("--cookies".into());
             args.push(cookies.to_string_lossy().into_owned());
         }
@@ -159,16 +265,7 @@ impl StreamResolver for YtDlpResolver {
             .map_err(|e| not_runnable(&self.program, &e))?;
         if !output.status.success() {
             let stderr = String::from_utf8_lossy(&output.stderr);
-            let error = classify_failure(&stderr);
-            // The interface shows the short, sorted error. yt-dlp's own
-            // words go to the log, because they say what to do about it.
-            tracing::warn!(
-                %track,
-                shown_as = %error,
-                yt_dlp_said = %error_lines(&stderr),
-                "yt-dlp could not find the stream"
-            );
-            return Err(error);
+            return Err(failed(track, &stderr, "yt-dlp could not find the stream"));
         }
         let resolved = parse_output(&output.stdout)?;
         tracing::debug!(
@@ -188,6 +285,77 @@ impl StreamResolver for YtDlpResolver {
         }
         Ok(resolved.stream)
     }
+
+    /// Fetches the song with yt-dlp's own downloader, which waits by
+    /// itself until the service gives the stream out.
+    async fn download(
+        &self,
+        track: &TrackId,
+        target: &SaveTarget,
+        options: &ResolveOptions,
+    ) -> Result<PathBuf> {
+        if !is_video_id(track.raw()) {
+            return Err(ProviderError::NotFound(track.to_string()));
+        }
+        // Dropped last, once yt-dlp is gone.
+        let place = saving::Workplace::new(target).map_err(|e| not_writable(&e))?;
+        let args = self.download_args(track, &target.stem, options);
+        let finished = saving::run(&self.program, &args, &place, self.download_limit)
+            .await
+            .map_err(|e| not_runnable(&self.program, &e))?;
+        let Some(finished) = finished else {
+            tracing::warn!(%track, "yt-dlp took too long to save the song and was ended");
+            return Err(ProviderError::Network(format!(
+                "the song was not there after {} minutes, and saving it was given up",
+                self.download_limit.as_secs() / 60
+            )));
+        };
+        if !finished.status.success() {
+            return Err(failed(
+                track,
+                &finished.stderr,
+                "yt-dlp could not save the song",
+            ));
+        }
+        let Some((written, extension)) =
+            saving::written(&finished.stdout, place.path(), &target.stem, track.raw())
+        else {
+            tracing::warn!(%track, "yt-dlp ended well and left no file of the song");
+            return Err(ProviderError::Other(
+                "yt-dlp did not save the song and did not say why. Its own configuration file \
+                 may be what keeps it from it, with a limit on the size of a file for example."
+                    .into(),
+            ));
+        };
+        let Some(audio) = target.audio(&extension) else {
+            tracing::warn!(%track, %extension, "yt-dlp saved something that is no audio file");
+            return Err(ProviderError::Incompatible(
+                "yt-dlp saved the song as a kind of file azmusic does not know".into(),
+            ));
+        };
+        std::fs::rename(&written, &audio).map_err(|e| not_writable(&e))?;
+        tracing::debug!(%track, wished = ?options.quality, %extension, "yt-dlp saved the song");
+        Ok(audio)
+    }
+}
+
+/// The error for a run of yt-dlp that failed. The interface shows the
+/// short, sorted error. yt-dlp's own words go to the log, after `what`,
+/// because they say what to do about it.
+fn failed(track: &TrackId, stderr: &str, what: &str) -> ProviderError {
+    let error = classify_failure(stderr);
+    tracing::warn!(
+        %track,
+        shown_as = %error,
+        yt_dlp_said = %error_lines(stderr),
+        "{what}"
+    );
+    error
+}
+
+/// The error for a folder a song cannot be saved into.
+fn not_writable(error: &std::io::Error) -> ProviderError {
+    ProviderError::Other(format!("the song's file could not be written: {error}"))
 }
 
 /// How long to wait before a stream that becomes usable at `available_at`
@@ -367,6 +535,7 @@ fn expiry_of(stream_url: &str) -> Option<SystemTime> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::browser::tests::Scratch;
 
     fn track() -> TrackId {
         "ytmusic:dQw4w9WgXcQ".parse().expect("valid id")
@@ -605,6 +774,253 @@ mod tests {
         assert_eq!(error_lines("first\nTraceback: boom\n"), "Traceback: boom");
         assert_eq!(error_lines(""), "(nothing)");
         assert!(error_lines(&format!("ERROR: {}", "x".repeat(2000))).len() < 700);
+    }
+
+    #[test]
+    fn builds_a_safe_command_line_for_saving() {
+        let resolver = YtDlpResolver::new().with_cookies_file("/tmp/cookies.txt");
+        let options = |quality| ResolveOptions {
+            quality,
+            ..ResolveOptions::default()
+        };
+        let args = resolver.download_args(&track(), "a1-b2", &options(AudioQuality::High));
+        assert_eq!(
+            args,
+            [
+                "--no-simulate",
+                "--no-download-archive",
+                "--no-match-filters",
+                "--no-break-match-filters",
+                "--no-batch-file",
+                "--max-downloads",
+                "2",
+                "--no-write-thumbnail",
+                "--no-embed-thumbnail",
+                "--no-write-info-json",
+                "--no-write-description",
+                "--no-write-subs",
+                "--no-write-auto-subs",
+                "--no-split-chapters",
+                "--no-keep-video",
+                "--no-write-comments",
+                "--no-exec",
+                "--no-cookies-from-browser",
+                "--no-playlist",
+                "--no-warnings",
+                "--no-progress",
+                "--format",
+                "bestaudio/best",
+                "--paths",
+                "home:.",
+                "--paths",
+                "temp:.",
+                "--output",
+                "a1-b2.%(ext)s",
+                "--print",
+                "after_move:%(id)s\t%(filepath)s",
+                "--cookies",
+                "/tmp/cookies.txt",
+                "--",
+                "https://music.youtube.com/watch?v=dQw4w9WgXcQ",
+            ]
+        );
+        for quality in [AudioQuality::Low, AudioQuality::Normal] {
+            let args = resolver.download_args(&track(), "a", &options(quality));
+            let at = args.iter().position(|arg| arg == "--format").unwrap();
+            assert_eq!(args[at + 1], format_for(quality));
+        }
+    }
+
+    /// Somewhere to save a song as `abc`.
+    fn target(scratch: &Scratch) -> SaveTarget {
+        std::fs::create_dir_all(scratch.private()).unwrap();
+        SaveTarget::new(scratch.private(), "abc").unwrap()
+    }
+
+    /// Saves the song with a stand-in for yt-dlp that runs `script`, which
+    /// is started in the folder yt-dlp is to write into.
+    ///
+    /// `say` in a script prints a file's name as yt-dlp is told to: the
+    /// song's id and a tab before it.
+    async fn save_with(scratch: &Scratch, script: &str) -> Result<PathBuf> {
+        let script = format!("say() {{ printf 'dQw4w9WgXcQ\\t%s\\n' \"$1\"; }}\n{script}");
+        YtDlpResolver::new()
+            .with_program(scratch.yt_dlp(&script))
+            .download(&track(), &target(scratch), &ResolveOptions::default())
+            .await
+    }
+
+    #[tokio::test]
+    async fn a_song_is_saved_under_the_name_asked_for() {
+        let _alone = requirements::ONE_AT_A_TIME.lock().await;
+        let scratch = Scratch::new("save");
+        let saved = save_with(&scratch, "printf sound > abc.webm; say ./abc.webm")
+            .await
+            .unwrap();
+        assert_eq!(saved, scratch.private().join("abc.webm"));
+        assert_eq!(std::fs::read_to_string(&saved).unwrap(), "sound");
+        assert_eq!(scratch.left_behind(), 1, "the song and nothing else");
+        assert_eq!(
+            scratch.asked(),
+            YtDlpResolver::new().download_args(&track(), "abc", &ResolveOptions::default())
+        );
+
+        // A configuration that converts and keeps what it converted from:
+        // the file yt-dlp ended up with is the one kept. Saved again, it
+        // takes the place of the one before.
+        let script = "printf sound > abc.webm; printf music > abc.WEBM; printf pic > abc.png\n\
+                      say abc.webm; say \"$PWD/abc.WEBM\"";
+        let saved = save_with(&scratch, script).await.unwrap();
+        assert_eq!(saved, scratch.private().join("abc.webm"));
+        assert_eq!(std::fs::read_to_string(&saved).unwrap(), "music");
+        assert_eq!(scratch.left_behind(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_failed_save_says_why_and_leaves_nothing() {
+        let _alone = requirements::ONE_AT_A_TIME.lock().await;
+        let scratch = Scratch::new("save-fails");
+        let error = save_with(
+            &scratch,
+            "printf half > abc.webm.part; printf sound > abc.webm; say abc.webm\n\
+             echo \"ERROR: [youtube] x: Sign in to confirm you're not a bot\" >&2; exit 1",
+        )
+        .await
+        .unwrap_err();
+        assert!(matches!(error, ProviderError::AuthRequired), "{error}");
+        assert_eq!(scratch.left_behind(), 0);
+
+        // Ended well, and nothing there: a configuration can do that.
+        let error = save_with(&scratch, "exit 0").await.unwrap_err();
+        assert!(error.to_string().contains("configuration"), "{error}");
+        assert_eq!(scratch.left_behind(), 0);
+    }
+
+    #[tokio::test]
+    async fn a_file_with_another_name_or_place_is_not_taken() {
+        let _alone = requirements::ONE_AT_A_TIME.lock().await;
+        let scratch = Scratch::new("save-hostile");
+        let outside = scratch.0.join("abc.webm");
+        for script in [
+            // Somewhere else, said so, and under the name expected.
+            format!("printf theirs > '{0}'; say '{0}'", outside.display()),
+            // A link out of the folder.
+            format!("ln -s '{}' abc.webm; say abc.webm", outside.display()),
+            "printf sound > 'abc.we bm'; say 'abc.we bm'".into(),
+            "printf sound > abc.part; say abc.part".into(),
+            "printf sound > abc.webm.sh; say abc.webm.sh".into(),
+            "printf sound > -rf; say -rf".into(),
+            "mkdir abc.webm; say abc.webm".into(),
+            // The file of another song than the one asked for.
+            "printf sound > abc.webm; printf 'another0000\\t%s\\n' abc.webm".into(),
+            // And a name with no song said before it.
+            "printf sound > abc.webm; echo abc.webm".into(),
+        ] {
+            assert!(save_with(&scratch, &script).await.is_err(), "{script}");
+            assert_eq!(scratch.left_behind(), 0, "{script}");
+        }
+        // Nor is it touched.
+        assert_eq!(std::fs::read_to_string(&outside).unwrap(), "theirs");
+    }
+
+    /// A stand-in that starts a program of its own and never ends. It
+    /// notes both numbers, then starts writing.
+    fn hangs(scratch: &Scratch) -> String {
+        format!(
+            "sleep 300 &\necho \"$$ $!\" > '{0}.new'\nprintf half > abc.webm.part\n\
+             mv '{0}.new' '{0}'\nwait",
+            scratch.0.join("running").display()
+        )
+    }
+
+    /// Whether every program [`hangs`] noted is gone, or only waiting to
+    /// be cleared away by whoever inherited it. Looks for a while: a
+    /// program that was ended takes a moment to go.
+    async fn are_gone(scratch: &Scratch) -> bool {
+        let noted = std::fs::read_to_string(scratch.0.join("running")).unwrap();
+        let numbers: Vec<&str> = noted.split_whitespace().collect();
+        assert_eq!(numbers.len(), 2, "{noted}");
+        for _ in 0..500 {
+            let runs = |number: &&str| {
+                std::fs::read_to_string(format!("/proc/{number}/stat"))
+                    .is_ok_and(|stat| !stat.contains(") Z "))
+            };
+            if !numbers.iter().any(runs) {
+                return true;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        false
+    }
+
+    #[tokio::test]
+    async fn a_save_that_takes_too_long_is_ended_with_all_it_started() {
+        let _alone = requirements::ONE_AT_A_TIME.lock().await;
+        let scratch = Scratch::new("save-hangs");
+        let error = YtDlpResolver::new()
+            .with_program(scratch.yt_dlp(&hangs(&scratch)))
+            .with_download_limit(Duration::from_secs(1))
+            .download(&track(), &target(&scratch), &ResolveOptions::default())
+            .await
+            .unwrap_err();
+        assert!(matches!(error, ProviderError::Network(_)), "{error}");
+        assert_eq!(scratch.left_behind(), 0);
+        assert!(are_gone(&scratch).await);
+    }
+
+    #[tokio::test]
+    async fn a_save_nobody_waits_for_any_more_is_ended_with_all_it_started() {
+        let _alone = requirements::ONE_AT_A_TIME.lock().await;
+        let scratch = Scratch::new("save-dropped");
+        let resolver = YtDlpResolver::new().with_program(scratch.yt_dlp(&hangs(&scratch)));
+        let (track, target, options) = (track(), target(&scratch), ResolveOptions::default());
+        let started = async {
+            while !scratch.0.join("running").exists() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            assert_eq!(scratch.left_behind(), 1, "it is at work");
+        };
+        tokio::select! {
+            ended = resolver.download(&track, &target, &options) => panic!("{ended:?}"),
+            () = started => {}
+        }
+        assert_eq!(scratch.left_behind(), 0);
+        assert!(are_gone(&scratch).await);
+    }
+
+    #[tokio::test]
+    async fn what_cannot_be_saved_is_refused_before_anything_runs() {
+        let _alone = requirements::ONE_AT_A_TIME.lock().await;
+        let scratch = Scratch::new("save-refused");
+        let resolver = YtDlpResolver::new().with_program(scratch.yt_dlp("exit 0"));
+        let options = ResolveOptions::default();
+        let not_a_video: TrackId = "ytmusic:--exec=rm".parse().unwrap();
+        assert!(matches!(
+            resolver
+                .download(&not_a_video, &target(&scratch), &options)
+                .await,
+            Err(ProviderError::NotFound(_))
+        ));
+        let nowhere = SaveTarget::new(scratch.0.join("missing"), "abc").unwrap();
+        assert!(
+            resolver
+                .download(&track(), &nowhere, &options)
+                .await
+                .is_err()
+        );
+        assert_eq!(scratch.asked(), Vec::<String>::new());
+
+        // And a yt-dlp that is not there is said to be missing.
+        let error = resolver
+            .with_program("/nonexistent/yt-dlp")
+            .download(&track(), &target(&scratch), &options)
+            .await
+            .unwrap_err();
+        assert!(
+            error.to_string().starts_with("yt-dlp is missing"),
+            "{error}"
+        );
+        assert_eq!(scratch.left_behind(), 0);
     }
 
     #[tokio::test]

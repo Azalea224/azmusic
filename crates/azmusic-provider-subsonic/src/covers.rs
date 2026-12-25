@@ -34,6 +34,7 @@ use tokio::task::{JoinSet, spawn_blocking};
 use url::Url;
 
 use crate::api::{Http, Session, hex};
+use crate::save::Cover;
 
 /// How many covers are fetched at once. Navidrome refuses more than a few
 /// and suggests this many.
@@ -41,6 +42,10 @@ const AT_ONCE: usize = 4;
 
 /// How long a page waits for covers that are not at hand.
 const MOST_WAIT: Duration = Duration::from_secs(4);
+
+/// How long a song being saved waits for its cover. It has only this one
+/// chance of having it.
+const MOST_WAIT_TO_SAVE: Duration = Duration::from_secs(30);
 
 /// How long a cover is good for.
 const FRESH_FOR: Duration = Duration::from_secs(30 * 24 * 60 * 60);
@@ -99,6 +104,36 @@ impl Covers {
         session: &Arc<Session>,
         ids: Vec<String>,
     ) -> HashMap<String, String> {
+        self.files(http, session, ids, MOST_WAIT)
+            .await
+            .into_iter()
+            .filter_map(|(id, file)| Some((id, Url::from_file_path(file).ok()?.into())))
+            .collect()
+    }
+
+    /// One cover for a song that is being saved, with the ending its file
+    /// gets. It comes from the file kept here, fetched now if need be.
+    pub(crate) async fn to_save(
+        &self,
+        http: &Http,
+        session: &Arc<Session>,
+        id: String,
+    ) -> Option<Cover> {
+        let files = self.files(http, session, vec![id], MOST_WAIT_TO_SAVE).await;
+        let file = files.into_values().next()?;
+        let bytes = spawn_blocking(move || fs::read(file)).await.ok()?.ok()?;
+        let ending = ending_of(&bytes)?;
+        Some((bytes, ending))
+    }
+
+    /// The file of each cover that can be had within `wait`, by its id.
+    async fn files(
+        &self,
+        http: &Http,
+        session: &Arc<Session>,
+        ids: Vec<String>,
+        wait: Duration,
+    ) -> HashMap<String, PathBuf> {
         let Some(folder) = self.folder.clone().filter(|_| !ids.is_empty()) else {
             return HashMap::new();
         };
@@ -136,7 +171,7 @@ impl Covers {
                 fetch(&http, &session, folder, name, id).await
             });
         }
-        let deadline = tokio::time::Instant::now() + MOST_WAIT;
+        let deadline = tokio::time::Instant::now() + wait;
         // Leaving this drops what is still being fetched, which ends it.
         while let Ok(Some(done)) = tokio::time::timeout_at(deadline, fetching.join_next()).await {
             match done {
@@ -161,9 +196,6 @@ impl Covers {
             }
         }
         files
-            .into_iter()
-            .filter_map(|(id, file)| Some((id, Url::from_file_path(file).ok()?.into())))
-            .collect()
     }
 }
 

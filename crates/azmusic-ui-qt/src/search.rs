@@ -111,6 +111,37 @@ pub mod qobject {
         #[cxx_name = "startRadio"]
         fn start_radio(self: Pin<&mut SearchModel>, row: i32);
 
+        /// Saves the track on `row` to play offline.
+        #[qinvokable]
+        #[cxx_name = "saveRow"]
+        fn save_row(self: Pin<&mut SearchModel>, row: i32);
+
+        /// Adds the track with this id to the offline playlist with
+        /// this id. The track was on `row` when its menu was opened and
+        /// is looked for by its id if the rows have changed since: the
+        /// list of playlists is a second menu, open after the first.
+        #[qinvokable]
+        #[cxx_name = "addRowToOffline"]
+        fn add_row_to_offline(
+            self: Pin<&mut SearchModel>,
+            row: i32,
+            track_id: &QString,
+            playlist_id: &QString,
+        );
+
+        /// Makes an offline playlist with this title that holds the
+        /// track with this id, which was on `row` when its menu was
+        /// opened and is looked for by its id if the rows have changed
+        /// since.
+        #[qinvokable]
+        #[cxx_name = "newOfflinePlaylist"]
+        fn new_offline_playlist(
+            self: Pin<&mut SearchModel>,
+            row: i32,
+            track_id: &QString,
+            title: &QString,
+        );
+
         #[qinvokable]
         #[cxx_override]
         fn data(self: &SearchModel, index: &QModelIndex, role: i32) -> QVariant;
@@ -154,6 +185,7 @@ impl cxx_qt::Initialize for qobject::SearchModel {
                 let event = match events.recv().await {
                     Ok(
                         event @ (Event::Rated { .. }
+                        | Event::SaveChanged { .. }
                         | Event::PlaylistEdited { title: Some(_), .. }
                         | Event::PlaylistDeleted(_)),
                     ) => event,
@@ -178,6 +210,12 @@ impl qobject::SearchModel {
                 roles.append(items::LIKED_ROLE);
                 roles.append(items::DISLIKED_ROLE);
                 items::mark_rated(&mut self.as_mut().rust_mut().rows, &track, status)
+            }
+            // The rows hold nothing of it: views read it from the core
+            // again.
+            Event::SaveChanged { track, .. } => {
+                roles.append(items::SAVED_ROLE);
+                items::rows_showing(&self.rows, &track)
             }
             Event::PlaylistEdited {
                 playlist,
@@ -335,6 +373,42 @@ impl qobject::SearchModel {
     /// Starts a radio from a row. See the bridge declaration.
     pub fn start_radio(self: Pin<&mut Self>, row: i32) {
         self.send_for_row(row, Command::StartRadio);
+    }
+
+    /// Saves a row. See the bridge declaration.
+    pub fn save_row(self: Pin<&mut Self>, row: i32) {
+        let track = items::track_at(&self.rows, row).cloned();
+        items::send_if(items::save_command(track.into_iter().collect()));
+    }
+
+    /// Adds a row to an offline playlist. See the bridge declaration.
+    pub fn add_row_to_offline(
+        self: Pin<&mut Self>,
+        row: i32,
+        track_id: &QString,
+        playlist_id: &QString,
+    ) {
+        let track =
+            items::track_named(items::tracks_of(&self.rows), row, &track_id.to_string()).cloned();
+        items::send_if(items::offline_add_command(
+            &playlist_id.to_string(),
+            track.into_iter().collect(),
+        ));
+    }
+
+    /// Makes an offline playlist of a row. See the bridge declaration.
+    pub fn new_offline_playlist(
+        self: Pin<&mut Self>,
+        row: i32,
+        track_id: &QString,
+        title: &QString,
+    ) {
+        let track = items::track_named(items::tracks_of(&self.rows), row, &track_id.to_string());
+        let Some(track) = track.cloned() else {
+            tracing::warn!("the song to start an offline playlist with is no longer listed");
+            return;
+        };
+        items::send_if(items::offline_new_command(&title.to_string(), vec![track]));
     }
 
     /// Swaps the whole list, telling attached views to rebuild.

@@ -2,8 +2,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // The settings: where music comes from, how azmusic looks, how its
-// window behaves, what plays when the queue ends, whether the song is
-// shown on Discord, which plugins run and how azmusic is updated.
+// window behaves, what plays when the queue ends, how songs are saved to
+// play offline, whether the song is shown on Discord, which plugins run
+// and how azmusic is updated.
 //
 // Nothing here keeps a setting. Each control shows what `Sources`,
 // `Theme` or `Preferences` says and asks them for a change, which goes
@@ -791,7 +792,7 @@ Item {
             }
 
             Hint {
-                text: qsTr("These are wishes: %1 decides what a song and a listener are given, and a song with no stream of the size asked for plays at the nearest there is. High is better than Normal only with a paid membership and \"Fetch audio with my sign-in\" switched on; everyone else is given nothing above Normal. A change holds from the next song that is loaded, and the one playing carries on as it is.").arg(Account.service)
+                text: qsTr("These are wishes: %1 decides what a song and a listener are given, and a song with no stream of the size asked for plays at the nearest there is. High is better than Normal only with a paid membership and \"Fetch audio with my sign-in\" switched on; everyone else is given nothing above Normal. A change holds from the next song that is loaded, and the one playing carries on as it is.").arg(Offline.available && Sources.current === Offline.sourceId ? qsTr("the source a song comes from") : Account.service)
             }
 
             ThemedSwitch {
@@ -811,6 +812,80 @@ Item {
                 // Said of whichever source a song comes from: the core
                 // tells only a source that takes this and is signed in to.
                 text: qsTr("Tells the source a song comes from about each song as it starts playing here, while you are signed in there, as its own player does: the song shows in your history and counts towards what is suggested to you. Switched off, or signed out, no source is told what you play.")
+            }
+
+            // Songs saved to play offline. Not there at all in an
+            // azmusic that has nowhere to keep them.
+            Heading {
+                visible: Offline.available
+                text: qsTr("Offline")
+            }
+
+            Hint {
+                visible: Offline.available
+                text: qsTr("A song saved to play offline is fetched once and plays from its file from then on, with no network. Save a song, an album or a playlist from its menu or its page. Offline playlists are kept on this computer only and can mix songs from every source.")
+            }
+
+            Name {
+                visible: Offline.available
+                text: qsTr("Quality of saved songs")
+            }
+
+            Flow {
+                Layout.fillWidth: true
+                visible: Offline.available
+                spacing: Theme.spacing
+
+                Repeater {
+                    model: [
+                        {
+                            "name": "low",
+                            "text": qsTr("Low")
+                        },
+                        {
+                            "name": "normal",
+                            "text": qsTr("Normal")
+                        },
+                        {
+                            "name": "high",
+                            "text": qsTr("High")
+                        }
+                    ]
+
+                    PageButton {
+                        id: savedQuality
+
+                        required property var modelData
+
+                        text: savedQuality.modelData.text
+                        primary: Offline.quality === savedQuality.modelData.name
+                        Accessible.role: Accessible.RadioButton
+                        Accessible.name: qsTr("Quality of saved songs: %1").arg(savedQuality.text)
+                        Accessible.checked: savedQuality.primary
+                        onClicked: Offline.chooseQuality(savedQuality.modelData.name)
+                    }
+                }
+            }
+
+            Hint {
+                visible: Offline.available
+                text: qsTr("A wish, as the audio quality above is: the source a song comes from saves the nearest it lets you have. A change holds from the next song that is saved; what is saved stays as it is.")
+            }
+
+            Name {
+                visible: Offline.available
+                text: qsTr("Saved on this computer")
+            }
+
+            Hint {
+                visible: Offline.available
+                color: Theme.text
+                text: Offline.songs === 0 ? qsTr("No songs yet.") : Offline.songs === 1 ? qsTr("1 song, %1.").arg(Offline.size) : qsTr("%L1 songs, %2.").arg(Offline.songs).arg(Offline.size)
+            }
+
+            Hint {
+                visible: Offline.available && Offline.folder.length > 0
+                text: qsTr("Kept in %1").arg(Offline.folder)
             }
 
             // Showing the song on Discord. The switches go to the core by

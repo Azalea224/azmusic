@@ -19,6 +19,7 @@ mod activation;
 mod app;
 mod diagnostics;
 mod extras;
+mod offline;
 mod persist;
 mod queue;
 pub mod settings;
@@ -38,6 +39,7 @@ pub use extras::{
     DiscordState, LYRICS_ROLE, PluginInfo, PluginSlot, PluginWidget, Source, SourceApplication,
     UpdateState,
 };
+pub use offline::{FailedSave, OFFLINE_SOURCE, OfflineUsage, SaveNotice, SaveState, Saves};
 pub use persist::keep_settings_saved;
 pub use queue::{Queue, RepeatMode};
 pub use settings::{Settings, SettingsFile};

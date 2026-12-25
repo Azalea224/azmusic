@@ -303,6 +303,34 @@ Rectangle {
             onClicked: sidebar.pageRequested("settings")
         }
 
+        // How far the saving of songs to play offline is, while any are
+        // being saved, with the way to give it up. It takes its room
+        // from what plugins show above it, so nothing else moves.
+        ColumnLayout {
+            Layout.fillWidth: true
+            visible: Offline.busy
+            spacing: Theme.spacing / 2
+
+            Label {
+                textFormat: Text.PlainText
+                Layout.fillWidth: true
+                text: Offline.progress
+                color: Theme.textMuted
+                font.pixelSize: Theme.baseSize * 0.85
+                wrapMode: Text.WordWrap
+                maximumLineCount: 3
+                elide: Text.ElideRight
+                Accessible.name: Offline.progress
+            }
+
+            WideButton {
+                text: qsTr("Cancel")
+                Accessible.name: qsTr("Cancel saving songs")
+                Accessible.description: qsTr("The songs saved so far stay saved")
+                onClicked: Offline.cancel()
+            }
+        }
+
         // Who is signed in. Left out for a service without accounts.
         ColumnLayout {
             Layout.fillWidth: true

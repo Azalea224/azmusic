@@ -12,7 +12,10 @@ Item {
     // "shuffle", "queue", "volume", "more", "remove", "back", "heart" (an
     // outline), "heart-filled", "thumb-down" (an outline),
     // "thumb-down-filled", "mini" (a small window in the corner of a
-    // large one), "window" or "comments" (a speech bubble).
+    // large one), "window", "comments" (a speech bubble), "saved" (an
+    // arrow down onto a line: kept on this computer), "saving" (three
+    // dots over that line: on its way there) or "save-failed" (an
+    // exclamation mark).
     property string glyph: "play"
     property color ink: "white"
 
@@ -185,6 +188,28 @@ Item {
                 shape.triangle(context, 0.2, 0.7, 0.2, 0.98, 0.48, 0.7);
                 context.fillRect(width * 0.26, height * 0.28, width * 0.48, height * 0.08);
                 context.fillRect(width * 0.26, height * 0.46, width * 0.32, height * 0.08);
+                break;
+            case "saved":
+                // An arrow pointing down at a line under it.
+                context.fillRect(width * 0.4, 0, width * 0.2, height * 0.42);
+                shape.triangle(context, 0.12, 0.34, 0.88, 0.34, 0.5, 0.76);
+                context.fillRect(width * 0.06, height * 0.86, width * 0.88, height * 0.14);
+                break;
+            case "saving":
+                // Three dots over the same line.
+                for (const x of [0.16, 0.5, 0.84]) {
+                    context.beginPath();
+                    context.arc(width * x, height * 0.42, width * 0.11, 0, Math.PI * 2);
+                    context.fill();
+                }
+                context.fillRect(width * 0.06, height * 0.86, width * 0.88, height * 0.14);
+                break;
+            case "save-failed":
+                // An exclamation mark.
+                context.fillRect(width * 0.41, 0, width * 0.18, height * 0.62);
+                context.beginPath();
+                context.arc(width * 0.5, height * 0.88, width * 0.12, 0, Math.PI * 2);
+                context.fill();
                 break;
             case "volume":
                 // A loudspeaker and one sound wave.

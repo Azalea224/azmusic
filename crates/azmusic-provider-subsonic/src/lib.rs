@@ -25,6 +25,8 @@
 //!   which the audio engine has to be given. A cover's address would
 //!   travel further than that, so covers are fetched here and handed out
 //!   as files (`covers`).
+//! - A song is saved as the file the server has (`save`), with a copy of
+//!   the cover fetched here.
 //! - A star is a like. There is no dislike: one only takes the star back.
 //! - Lists are read a page at a time where the API has pages, and up to a
 //!   limit, since a server can hold any amount of music.
@@ -41,6 +43,7 @@ mod address;
 mod api;
 mod covers;
 mod items;
+mod save;
 #[cfg(test)]
 mod tests;
 
@@ -55,8 +58,9 @@ use azmusic_model::{
 use azmusic_provider::{
     Account, AudioQuality, AuthState, Capabilities, Capability, Credentials, LibrarySection,
     NewPlaylist, Playback, PlaylistPrivacy, Provider, ProviderError, ResolveOptions, Result,
-    SecretStore, SignInMethod, StreamDescriptor,
+    SaveTarget, SavedFile, SecretStore, SignInMethod, StreamDescriptor,
 };
+use reqwest::StatusCode;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio::sync::Mutex;
@@ -65,6 +69,7 @@ use url::Url;
 use api::{Answer, Http, Session};
 use covers::Covers;
 use items::{Kind, Pictures, Reader, Row};
+use save::{Limits, Workplace};
 
 /// The provider id that prefixes every Subsonic item id, and the name the
 /// sign-in is kept under.
@@ -135,6 +140,8 @@ pub struct SubsonicProvider {
     standing: Mutex<Standing>,
     /// Held through a sign-in or a sign-out, so that two do not mix.
     changing: Mutex<()>,
+    /// What a server is held to while a song is saved.
+    limits: Limits,
 }
 
 impl std::fmt::Debug for SubsonicProvider {
@@ -158,6 +165,7 @@ impl SubsonicProvider {
             covers: Covers::new(cache_dir),
             standing: Mutex::default(),
             changing: Mutex::default(),
+            limits: Limits::default(),
         })
     }
 
@@ -215,6 +223,16 @@ impl SubsonicProvider {
         query: &[(&str, &str)],
     ) -> Result<Answer> {
         let answer = self.http.ask(session, endpoint, query).await?;
+        self.look_at(session, endpoint, answer).await
+    }
+
+    /// Fails for an answer about who is asking and gives back any other.
+    async fn look_at(
+        &self,
+        session: &Arc<Session>,
+        endpoint: &str,
+        answer: Answer,
+    ) -> Result<Answer> {
         match answer {
             Answer::Failed(code) if api::refuses_sign_in(code) => {
                 tracing::warn!(code, "the Subsonic server no longer accepts the sign-in");
@@ -533,6 +551,7 @@ impl Provider for SubsonicProvider {
             .with(Capability::Lyrics)
             .with(Capability::Radio)
             .with(Capability::PlayReporting)
+            .with(Capability::Saving)
     }
 
     /// Finds the audio.
@@ -573,6 +592,60 @@ impl Provider for SubsonicProvider {
             stream.bitrate_kbps = bitrate.and_then(|bitrate| u32::try_from(bitrate).ok());
         }
         Ok(Playback::Stream(stream))
+    }
+
+    /// Saves the file the server has, and the track's cover.
+    ///
+    /// It is always the original, whatever quality is asked for: there is
+    /// nothing better to be had, and a copy to keep is not the place to
+    /// lose some of it. The quality a stream is limited to is about the
+    /// line it goes over.
+    ///
+    /// It is asked for through `download` and not `stream`: an API with an
+    /// endpoint for this lets whoever runs the server say who may use it,
+    /// and a refusal there is not to be got around by way of the other.
+    ///
+    /// Like the rest of this crate, this has not met a real server.
+    async fn save(
+        &self,
+        track: &Track,
+        target: &SaveTarget,
+        _options: &ResolveOptions,
+    ) -> Result<SavedFile> {
+        let raw = self.raw(track.id.provider(), track.id.raw())?;
+        let session = self.session().await?;
+        let what = track.id.to_string();
+        let row = self.song(&session, raw, &what).await?;
+        if !row.is_music() {
+            return Err(ProviderError::NotFound(what));
+        }
+
+        let mut incoming = self.http.open(&session, raw, self.limits.stall).await?;
+        let begun = incoming.beginning().await?;
+        let kind = incoming.kind();
+        // A part of the file, which nobody asked for, will not do either.
+        if incoming.status() != StatusCode::OK || save::is_document(&kind, &begun) {
+            let answer = incoming.answer(begun).await?;
+            let answer = self.look_at(&session, api::DOWNLOAD, answer).await?;
+            return Err(match answer {
+                Answer::Done(_) | Answer::Strange(StatusCode::OK) => ProviderError::Incompatible(
+                    "the Subsonic server sent something other than the song".into(),
+                ),
+                other => failure(&other, &what),
+            });
+        }
+        let suffix = items::text(&row.value, "suffix");
+        let audio = save::place(target, suffix.as_deref(), &kind)?;
+        let workplace = Workplace::new(target)?;
+        workplace
+            .take_in(&mut incoming, begun, self.limits.most)
+            .await?;
+        let (_, wanted) = Pictures::wanted([&row]);
+        let cover = match wanted.into_iter().next() {
+            Some(id) => self.covers.to_save(&self.http, &session, id).await,
+            None => None,
+        };
+        workplace.finish(target, audio, cover).await
     }
 
     /// Answers from what is kept, and asks the server once in a run

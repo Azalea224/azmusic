@@ -15,7 +15,7 @@ use async_trait::async_trait;
 use azmusic_model::TrackId;
 use serde::{Deserialize, Serialize};
 
-use crate::{Requirement, Result, StreamDescriptor};
+use crate::{Capability, ProviderError, Requirement, Result, SaveTarget, StreamDescriptor};
 
 /// How much bitrate to ask for. A wish, not a promise: a resolver gives
 /// the nearest stream the service has for the track and the listener, and
@@ -77,4 +77,17 @@ pub trait StreamResolver: Send + Sync {
 
     /// Resolves `track` to a stream.
     async fn resolve(&self, track: &TrackId, options: &ResolveOptions) -> Result<StreamDescriptor>;
+
+    /// Fetches `track`'s audio into a file and says where it is:
+    /// [`SaveTarget::audio`] with the extension of what was fetched. The
+    /// rules of [`SaveTarget`] hold for a resolver as for a provider. A
+    /// resolver that only finds streams does not have this.
+    async fn download(
+        &self,
+        _track: &TrackId,
+        _target: &SaveTarget,
+        _options: &ResolveOptions,
+    ) -> Result<PathBuf> {
+        Err(ProviderError::Unsupported(Capability::Saving))
+    }
 }

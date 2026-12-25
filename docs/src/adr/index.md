@@ -22,7 +22,8 @@ not overturned, is added to its record as a dated amendment (records 5,
 | [9](0009-app-api.md) | One App API for every client | Accepted |
 | [10](0010-signed-releases.md) | Releases are signed, and the updater checks | Accepted; not built yet |
 | [11](0011-music-sources.md) | Music sources are built in | Accepted; 12 replaces the part on Tidal |
-| [12](0012-tidal.md) | Tidal plays in TIDAL Hi-Fi, a separate program | Accepted |
+| [12](0012-tidal.md) | Tidal plays in TIDAL Hi-Fi, a separate program | Accepted; 13 amends it for saved songs |
+| [13](0013-saving.md) | Songs are saved by programs the user installs, and kept by azmusic | Accepted; the part on streamrip is before the owner |
 
 ## Writing a new record
 

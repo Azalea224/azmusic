@@ -65,6 +65,15 @@ pub mod qobject {
         /// liked and disliked right now: switched on, able to, and
         /// signed in to.
         ///
+        /// `savable` holds the ids of the sources whose songs can be
+        /// saved to play offline right now: this azmusic can save at
+        /// all, the source is switched on and able to, and it is signed
+        /// in to if it has accounts. It is worked out again whenever a
+        /// source is switched, signed in to or out of, or what the
+        /// sources need from the computer was looked at again; a menu
+        /// asks `canSave` as it opens, which is the answer of that
+        /// moment.
+        ///
         /// `choosing` is set while the desktop's folder chooser is open.
         #[qobject]
         #[qml_element = "Sources"]
@@ -80,6 +89,7 @@ pub mod qobject {
         #[qproperty(bool, has_podcasts, cxx_name = "hasPodcasts")]
         #[qproperty(QString, landing)]
         #[qproperty(QStringList, ratable)]
+        #[qproperty(QStringList, savable)]
         #[qproperty(bool, choosing)]
         type Sources = super::SourcesRust;
 
@@ -124,6 +134,22 @@ pub mod qobject {
         #[cxx_name = "chooseFolder"]
         fn choose_folder(self: Pin<&mut Sources>, id: &QString, title: &QString);
 
+        /// The address of a song's own page at its service, for handing
+        /// to somebody else: made from the song's id alone, so it says
+        /// nothing about who shared it. Empty for a song with no such
+        /// page, as one from a folder or from a server of the user's own.
+        #[qinvokable]
+        #[cxx_name = "trackLink"]
+        fn track_link(self: &Sources, track_id: &QString) -> QString;
+
+        /// Whether the song with this id can be saved to play offline
+        /// right now: `savable`, asked of the core afresh. A source may
+        /// become able to save while azmusic runs, as when the program
+        /// it saves with is installed, and nothing says so when it does.
+        #[qinvokable]
+        #[cxx_name = "canSave"]
+        fn can_save(self: &Sources, track_id: &QString) -> bool;
+
         /// The desktop has no folder chooser to ask, for this source.
         #[qsignal]
         #[cxx_name = "chooserUnavailable"]
@@ -148,6 +174,7 @@ pub struct SourcesRust {
     has_podcasts: bool,
     landing: QString,
     ratable: QStringList,
+    savable: QStringList,
     choosing: bool,
 }
 
@@ -165,6 +192,7 @@ impl Default for SourcesRust {
             has_podcasts: true,
             landing: QString::from("home"),
             ratable: QStringList::default(),
+            savable: QStringList::default(),
             choosing: false,
         }
     }
@@ -179,6 +207,7 @@ struct Shown {
     count: usize,
     pages: Pages,
     ratable: Vec<String>,
+    savable: Vec<String>,
 }
 
 /// The pages a source has.
@@ -249,6 +278,29 @@ fn rows_json(sources: &[Source]) -> String {
     Value::Array(rows.collect()).to_string()
 }
 
+/// Whether a source's songs can be saved to play offline, going by how
+/// the source stands and whether it is able to (`saves`): it has to be
+/// switched on, and signed in to if it is a source with accounts. One
+/// with no way to sign in needs nobody signed in.
+fn may_save(source: &Source, saves: bool) -> bool {
+    saves
+        && source.on
+        && (source.sign_in.is_empty() || matches!(source.account, AuthState::SignedIn(_)))
+}
+
+/// The sources whose songs can be saved to play offline right now. None
+/// in a run that has nowhere to keep them.
+pub(crate) fn savable(app: &App, sources: &[Source]) -> Vec<ProviderId> {
+    if app.offline_source().is_none() {
+        return Vec::new();
+    }
+    sources
+        .iter()
+        .filter(|source| may_save(source, app.can(&source.id, Capability::Saving)))
+        .map(|source| source.id.clone())
+        .collect()
+}
+
 fn read(app: &App) -> Shown {
     let sources = app.sources();
     let current = sources.iter().find(|source| source.current);
@@ -278,6 +330,10 @@ fn read(app: &App) -> Shown {
                     && app.can(&source.id, Capability::Rating)
             })
             .map(|source| source.id.as_str().to_owned())
+            .collect(),
+        savable: savable(app, &sources)
+            .iter()
+            .map(|id| id.as_str().to_owned())
             .collect(),
     }
 }
@@ -320,6 +376,7 @@ impl qobject::Sources {
         #[allow(clippy::cast_precision_loss)]
         self.as_mut().set_count(shown.count as f64);
         self.as_mut().set_ratable(string_list(&shown.ratable));
+        self.as_mut().set_savable(string_list(&shown.savable));
         self.as_mut()
             .set_current_name(QString::from(shown.current_name));
         self.as_mut().set_current(QString::from(shown.current));
@@ -385,6 +442,26 @@ impl qobject::Sources {
         }
     }
 
+    /// A song's own page. See the bridge declaration.
+    pub fn track_link(&self, track_id: &QString) -> QString {
+        let link = context::get().and_then(|context| {
+            let track = track_id.to_string().parse().ok()?;
+            context.app.track_url(&track)
+        });
+        QString::from(link.unwrap_or_default().as_str())
+    }
+
+    /// Whether a song can be saved now. See the bridge declaration.
+    pub fn can_save(&self, track_id: &QString) -> bool {
+        let Some(context) = context::get() else {
+            return false;
+        };
+        let Ok(track) = track_id.to_string().parse::<azmusic_model::TrackId>() else {
+            return false;
+        };
+        savable(&context.app, &context.app.sources()).contains(track.provider())
+    }
+
     /// Asks the desktop for a folder. See the bridge declaration.
     pub fn choose_folder(mut self: Pin<&mut Self>, id: &QString, title: &QString) {
         let id = id.clone();
@@ -438,7 +515,10 @@ impl cxx_qt::Initialize for qobject::Sources {
                         Event::SettingsChanged
                         | Event::SourceChanged
                         | Event::SourceNoteChanged
-                        | Event::AccountChanged(_),
+                        | Event::AccountChanged(_)
+                        // What a source can do may hang on a program
+                        // being there, which this is the look for.
+                        | Event::RequirementsChanged,
                     )
                     | Err(RecvError::Lagged(_)) => {}
                     Ok(_) => continue,
@@ -518,6 +598,37 @@ mod tests {
             rows[1]["application"]["page"],
             "https://two.invalid/register"
         );
+    }
+
+    #[test]
+    fn a_source_saves_when_it_is_on_able_and_signed_in_to_where_it_has_accounts() {
+        let account = || {
+            AuthState::SignedIn(azmusic_core::Account {
+                name: "Nadia".into(),
+                avatar_url: None,
+                premium: None,
+            })
+        };
+        // Signed in, on and able.
+        assert!(may_save(&source("one", true, true, account()), true));
+        // Not able, off, or with nobody signed in: no.
+        assert!(!may_save(&source("one", true, true, account()), false));
+        assert!(!may_save(&source("one", false, false, account()), true));
+        assert!(!may_save(
+            &source("one", true, true, AuthState::SignedOut),
+            true
+        ));
+        assert!(!may_save(
+            &source("one", true, true, AuthState::Expired),
+            true
+        ));
+        // A source with no accounts needs nobody signed in.
+        let mut folders = source("two", true, false, AuthState::SignedOut);
+        folders.sign_in.clear();
+        assert!(may_save(&folders, true));
+        assert!(!may_save(&folders, false));
+        folders.on = false;
+        assert!(!may_save(&folders, true));
     }
 
     #[test]

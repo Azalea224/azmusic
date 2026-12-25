@@ -12,17 +12,22 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+async-trait.workspace = true
 azmusic-audio.workspace = true
 azmusic-model.workspace = true
 azmusic-provider.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+# The plain names saved songs are written under, made from their ids.
+sha2.workspace = true
 thiserror.workspace = true
-tokio = { workspace = true, features = ["sync", "rt", "time"] }
+tokio = { workspace = true, features = ["macros", "sync", "rt", "time"] }
 toml.workspace = true
 tracing.workspace = true
+# The `file://` address of a saved song, as the local files source makes
+# them.
+url.workspace = true
 
 [dev-dependencies]
-async-trait.workspace = true
 azmusic-provider = { workspace = true, features = ["testkit"] }
 tokio = { workspace = true, features = ["macros", "rt", "test-util"] }

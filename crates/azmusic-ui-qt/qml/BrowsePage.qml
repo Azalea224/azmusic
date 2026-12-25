@@ -25,6 +25,11 @@ Item {
     // open, which is one of their own.
     signal renamePlaylistRequested(string id, string title)
     signal deletePlaylistRequested(string id, string title)
+    // Sent when the user asks for a new offline playlist. `origin` says
+    // what it starts with: "page" for the track with `trackId` on `row`,
+    // "copy" for every track of this page, "empty" for nothing. `title`
+    // is one to start from, or empty.
+    signal offlinePlaylistRequested(string origin, int row, string trackId, string title)
 
     // Whether there is anywhere to go back to.
     property bool canLeave: true
@@ -42,7 +47,37 @@ Item {
 
     // Whether the page is a playlist of the user's own, to rename or
     // delete. A playlist nobody said is theirs is left alone.
-    readonly property bool ownPlaylist: PageModel.kind === "playlist" && PageModel.editable && Account.state === "in"
+    // An offline playlist is the user's own with nobody signed in
+    // anywhere.
+    readonly property bool ownPlaylist: PageModel.kind === "playlist" && PageModel.editable && (Account.state === "in" || page.offlinePlaylist)
+
+    // Whether the source on show is the one that lists what was saved
+    // and the offline playlists, and whether the open page is one of
+    // those playlists.
+    readonly property bool offlineSource: Offline.available && Sources.current === Offline.sourceId
+    readonly property bool offlinePlaylist: PageModel.kind === "playlist" && Offline.available && PageModel.pageId.split(":")[0] === Offline.sourceId
+
+    // Whether the songs of the open page can be saved to play offline:
+    // an album's or a playlist's of a source that saves, the songs of
+    // such a source's library, or an offline playlist's while any source
+    // saves, since it mixes them.
+    readonly property bool savable: {
+        if (!Offline.available || !PageModel.playable)
+            return false;
+        if (page.offlinePlaylist)
+            return Sources.savable.length > 0;
+        if (PageModel.kind === "album" || PageModel.kind === "playlist")
+            return Sources.savable.indexOf(PageModel.pageId.split(":")[0]) >= 0;
+        return PageModel.kind === "library" && !page.offlineSource && Sources.savable.indexOf(Sources.current) >= 0;
+    }
+
+    // Saves every song of the page that can be and is not yet. The line
+    // in the sidebar says how that goes; this only says when there was
+    // nothing to ask for.
+    function saveAll() {
+        if (PageModel.saveAll() === 0)
+            App.say(qsTr("Every song here that can be saved is saved or waiting already."));
+    }
 
     // Gives the keyboard to the rows, or to the list to hand on to them
     // when they arrive.
@@ -93,6 +128,10 @@ Item {
         // Read so that this is worked out again for another source.
         void Sources.current;
         if (!PageModel.offers(name))
+            return false;
+        // What is saved is songs and playlists: it keeps no albums and
+        // follows no artists.
+        if (page.offlineSource && (name === "albums" || name === "artists"))
             return false;
         return name !== "uploads" || Account.state === "in";
     }
@@ -205,10 +244,17 @@ Item {
                     }
                 }
 
+                // An offline playlist needs no account: it is made on
+                // this computer, and asks for a title only.
                 PageButton {
-                    visible: PageModel.kind === "library" && PageModel.section === "playlists" && Account.state === "in"
+                    visible: PageModel.kind === "library" && PageModel.section === "playlists" && (Account.state === "in" || page.offlineSource)
                     text: qsTr("New playlist")
-                    onClicked: page.newPlaylistRequested("")
+                    onClicked: {
+                        if (page.offlineSource)
+                            page.offlinePlaylistRequested("empty", -1, "", "");
+                        else
+                            page.newPlaylistRequested("");
+                    }
                 }
 
                 RowLayout {
@@ -223,6 +269,13 @@ Item {
                     PageButton {
                         text: qsTr("Shuffle")
                         onClicked: PageModel.playAll(true)
+                    }
+
+                    PageButton {
+                        visible: page.savable
+                        text: qsTr("Save for offline")
+                        Accessible.name: qsTr("Save these songs to play offline")
+                        onClicked: page.saveAll()
                     }
                 }
             }
@@ -283,7 +336,10 @@ Item {
                         Accessible.name: PageModel.description
                     }
 
-                    RowLayout {
+                    // A row that goes on to a second line where the
+                    // window is too narrow for all of it.
+                    Flow {
+                        Layout.fillWidth: true
                         Layout.topMargin: Theme.spacing
                         visible: PageModel.playable
                         spacing: Theme.spacing
@@ -304,6 +360,22 @@ Item {
                         PageButton {
                             text: qsTr("Add to queue")
                             onClicked: PageModel.enqueueAll()
+                        }
+
+                        PageButton {
+                            visible: page.savable && (PageModel.kind === "album" || PageModel.kind === "playlist")
+                            text: qsTr("Save for offline")
+                            Accessible.name: qsTr("Save these songs to play offline")
+                            onClicked: page.saveAll()
+                        }
+
+                        // Songs of any source go into an offline
+                        // playlist; an offline playlist is one already.
+                        PageButton {
+                            visible: Offline.available && !page.offlinePlaylist && (PageModel.kind === "album" || PageModel.kind === "playlist")
+                            text: qsTr("Copy to offline playlist")
+                            Accessible.name: qsTr("Copy these songs to a new offline playlist")
+                            onClicked: page.offlinePlaylistRequested("copy", -1, "", PageModel.title)
                         }
                     }
 
@@ -417,5 +489,8 @@ Item {
         onRadioRequested: row => PageModel.startRadio(row)
         onPageRequested: (kind, id) => PageModel.open(kind, id)
         onNewPlaylistRequested: trackId => page.newPlaylistRequested(trackId)
+        onSaveRequested: row => PageModel.saveRow(row)
+        onOfflineAddRequested: (row, trackId, playlistId) => PageModel.addRowToOffline(row, trackId, playlistId)
+        onNewOfflinePlaylistRequested: (row, trackId) => page.offlinePlaylistRequested("page", row, trackId, "")
     }
 }

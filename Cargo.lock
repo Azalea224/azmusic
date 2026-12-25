@@ -161,6 +161,7 @@ dependencies = [
  "azmusic-provider-ytmusic",
  "azmusic-ui-qt",
  "cxx-qt",
+ "rustix",
  "tokio",
  "tracing",
  "tracing-subscriber",
@@ -186,10 +187,12 @@ dependencies = [
  "azmusic-provider",
  "serde",
  "serde_json",
+ "sha2",
  "thiserror 2.0.21",
  "tokio",
  "toml",
  "tracing",
+ "url",
 ]
 
 [[package]]
@@ -281,6 +284,7 @@ dependencies = [
  "serde_json",
  "tokio",
  "tracing",
+ "tracing-subscriber",
  "url",
 ]
 
@@ -327,10 +331,13 @@ dependencies = [
  "azmusic-provider",
  "openssl",
  "reqwest",
+ "rustix",
  "serde",
  "serde_json",
  "tokio",
+ "toml",
  "tracing",
+ "tracing-subscriber",
  "url",
 ]
 
@@ -341,6 +348,7 @@ dependencies = [
  "async-trait",
  "azmusic-model",
  "azmusic-provider",
+ "reqwest",
  "rustix",
  "serde",
  "serde_json",

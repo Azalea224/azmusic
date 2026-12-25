@@ -12,9 +12,9 @@
 //! everything a track row can do, an episode's can: it differs in what
 //! its lines say, which [`podcast_data`] holds.
 
-use azmusic_core::Command;
+use azmusic_core::{Command, OFFLINE_SOURCE, SaveState};
 use azmusic_model::{
-    Artwork, Episode, Item, LikeStatus, PlaylistId, SearchResults, Shelf, Track, TrackId,
+    Artwork, Episode, Item, LikeStatus, Playlist, PlaylistId, SearchResults, Shelf, Track, TrackId,
 };
 use cxx_qt_lib::{QByteArray, QHash, QHashPair_i32_QByteArray, QString, QVariant};
 
@@ -46,6 +46,7 @@ mod role {
     pub(super) const LIKED: i32 = 267;
     pub(super) const STRIPE: i32 = 268;
     pub(super) const DISLIKED: i32 = 269;
+    pub(super) const SAVED: i32 = 270;
     // What an episode of a podcast is about. Numbered apart from the
     // rest, so a role added after `LIKED` does not meet it.
     pub(super) const DETAIL: i32 = 300;
@@ -66,7 +67,10 @@ mod role {
 /// never both set; `stripe` is the colour a mood or genre is marked
 /// with, as `#rrggbb`, empty when it has none and for every other kind
 /// of row. `detail` is a further line, which only an episode of a podcast
-/// has: what it is about.
+/// has: what it is about. `saved` says how a track stands with being saved
+/// to play offline, in one of the words of [`save_word`], and is empty for
+/// a row that is not a track; it is read from the core each time it is
+/// asked for, so a page kept from before shows it as it is now.
 pub(crate) fn role_names() -> QHash<QHashPair_i32_QByteArray> {
     let mut roles = QHash::<QHashPair_i32_QByteArray>::default();
     for (role, name) in [
@@ -84,6 +88,7 @@ pub(crate) fn role_names() -> QHash<QHashPair_i32_QByteArray> {
         (role::LIKED, "liked"),
         (role::STRIPE, "stripe"),
         (role::DISLIKED, "disliked"),
+        (role::SAVED, "saved"),
         (role::DETAIL, "detail"),
     ] {
         roles.insert_clone(&role, &QByteArray::from(name));
@@ -211,6 +216,7 @@ fn track_data(track: &Track, role: i32) -> Option<QVariant> {
         role::DISLIKED => QVariant::from(&(track.like == LikeStatus::Disliked)),
         role::ART => text(&art_url(&track.artwork, ROW_ART_PX)),
         role::TRACK_ID => text(&track.id.to_string()),
+        role::SAVED => text(saved_now(&track.id)),
         role::ARTIST_ID => id(track
             .artists
             .iter()
@@ -261,6 +267,7 @@ pub(crate) fn data(row: &Row, role: i32) -> QVariant {
         (role::ART, Item::Playlist(playlist)) => text(&art_url(&playlist.artwork, ROW_ART_PX)),
         (role::SECTION, _) => text(&row.section),
         (role::TRACK_ID, Item::Track(track)) => text(&track.id.to_string()),
+        (role::SAVED, Item::Track(track)) => text(saved_now(&track.id)),
         (role::PAGE_ID, Item::Track(_)) => text(""),
         (role::PAGE_ID, Item::Album(album)) => text(&album.id.to_string()),
         (role::PAGE_ID, Item::Artist(artist)) => text(&artist.id.to_string()),
@@ -318,6 +325,107 @@ pub(crate) const DISLIKED_ROLE: i32 = role::DISLIKED;
 
 /// The role a new title changes.
 pub(crate) const TITLE_ROLE: i32 = role::TITLE;
+
+/// The roles that change when a playlist holds other songs than before:
+/// the line that says how many, and its picture.
+pub(crate) const SUBTITLE_ROLE: i32 = role::ARTISTS;
+pub(crate) const ART_ROLE: i32 = role::ART;
+
+/// Puts playlists as they now are over the rows that show them, and says
+/// which rows changed.
+pub(crate) fn refresh_playlists(rows: &mut [Row], playlists: &[Playlist]) -> Vec<usize> {
+    rows.iter_mut()
+        .enumerate()
+        .filter_map(|(index, row)| {
+            let Item::Playlist(shown) = &mut row.item else {
+                return None;
+            };
+            let now = playlists.iter().find(|now| now.id == shown.id)?;
+            (shown != now).then(|| {
+                shown.clone_from(now);
+                index
+            })
+        })
+        .collect()
+}
+
+/// The role that says how a track stands with being saved for offline.
+pub(crate) const SAVED_ROLE: i32 = role::SAVED;
+
+/// How a track stands with being saved to play offline, in the word QML
+/// uses: `no`, `waiting`, `saving`, `saved` or `failed`.
+pub(crate) fn save_word(state: &SaveState) -> &'static str {
+    match state {
+        SaveState::No => "no",
+        SaveState::Waiting => "waiting",
+        SaveState::Saving => "saving",
+        SaveState::Saved => "saved",
+        SaveState::Failed(_) => "failed",
+    }
+}
+
+/// How a track stands with being saved right now, as the core has it.
+/// The core answers from memory, so this is asked for every row drawn.
+pub(crate) fn saved_now(track: &TrackId) -> &'static str {
+    context::get().map_or("no", |context| save_word(&context.app.save_state(track)))
+}
+
+/// The track a menu's entry means: the one on `row`, if that is still the
+/// track with the id the menu was opened over, and otherwise the first
+/// track with that id, wherever the list shows it now. An entry that
+/// asks for a title first is answered a while after the menu was opened,
+/// and the list may have changed under it meanwhile.
+///
+/// `rows` gives each row's track, or nothing for a row that is no track.
+pub(crate) fn track_named<'a>(
+    rows: impl Iterator<Item = Option<&'a Track>> + Clone,
+    row: i32,
+    id: &str,
+) -> Option<&'a Track> {
+    let id: TrackId = id.parse().ok()?;
+    let at = usize::try_from(row).ok();
+    at.and_then(|at| rows.clone().nth(at))
+        .flatten()
+        .filter(|track| track.id == id)
+        .or_else(|| rows.flatten().find(|track| track.id == id))
+}
+
+/// The track of each of some rows, for [`track_named`].
+pub(crate) fn tracks_of(rows: &[Row]) -> impl Iterator<Item = Option<&Track>> + Clone {
+    rows.iter().map(|row| row.item.track())
+}
+
+/// The command that saves tracks to play offline, or nothing for none.
+pub(crate) fn save_command(tracks: Vec<Track>) -> Option<Command> {
+    (!tracks.is_empty()).then_some(Command::SaveTracks(tracks))
+}
+
+/// The command that adds tracks to an offline playlist. Nothing when the
+/// id is not one of an offline playlist, or there is nothing to add.
+pub(crate) fn offline_add_command(playlist: &str, tracks: Vec<Track>) -> Option<Command> {
+    let playlist: PlaylistId = playlist.parse().ok()?;
+    if playlist.provider().as_str() != OFFLINE_SOURCE || tracks.is_empty() {
+        return None;
+    }
+    Some(Command::AddToOfflinePlaylist { playlist, tracks })
+}
+
+/// The command that makes an offline playlist of these tracks, which may
+/// be none. Nothing for a title that says nothing.
+pub(crate) fn offline_new_command(title: &str, tracks: Vec<Track>) -> Option<Command> {
+    let title = title.trim();
+    (!title.is_empty()).then(|| Command::CreateOfflinePlaylist {
+        title: title.to_owned(),
+        tracks,
+    })
+}
+
+/// Sends the core a command, if there is one to send.
+pub(crate) fn send_if(command: Option<Command>) {
+    if let Some(command) = command {
+        send(vec![command]);
+    }
+}
 
 /// Records a playlist's new title on every row that shows the playlist,
 /// and says which rows those were.
@@ -418,7 +526,7 @@ pub(crate) fn send(commands: Vec<Command>) {
 
 #[cfg(test)]
 mod tests {
-    use azmusic_model::{Album, AlbumId, Category, CategoryId, Playlist, ProviderId};
+    use azmusic_model::{Album, AlbumId, Category, CategoryId, ProviderId};
 
     use super::*;
 
@@ -664,6 +772,109 @@ mod tests {
         assert_eq!(rows_showing_playlist(&rows, &p1), [3, 0]);
         let other = PlaylistId::new(provider(), "zz").expect("valid");
         assert!(rows_showing_playlist(&rows, &other).is_empty());
+    }
+
+    #[test]
+    fn a_saved_state_has_a_word_and_a_row_that_is_no_track_has_none() {
+        assert_eq!(save_word(&SaveState::No), "no");
+        assert_eq!(save_word(&SaveState::Waiting), "waiting");
+        assert_eq!(save_word(&SaveState::Saving), "saving");
+        assert_eq!(save_word(&SaveState::Saved), "saved");
+        assert_eq!(save_word(&SaveState::Failed("why".into())), "failed");
+
+        let rows = rows_of(vec![shelf("Songs", vec![track("a"), album("x")])]);
+        // With no core to ask, as here, a track is not saved.
+        assert_eq!(data(&rows[0], SAVED_ROLE), text("no"));
+        assert_eq!(data(&rows[1], SAVED_ROLE), text(""));
+        // An episode is a track for this too.
+        let rows = rows_of(vec![shelf("Episodes", vec![episode("e1")])]);
+        assert_eq!(data(&rows[0], SAVED_ROLE), text("no"));
+    }
+
+    #[test]
+    fn a_menus_track_is_the_one_on_its_row_or_else_the_one_with_its_id() {
+        let rows = rows_of(vec![shelf(
+            "Songs",
+            vec![track("a"), album("x"), track("b"), track("c")],
+        )]);
+        let named = |row: i32, id: &str| {
+            track_named(tracks_of(&rows), row, id).map(|track| track.id.raw().to_owned())
+        };
+        assert_eq!(named(0, "fake:a").as_deref(), Some("a"));
+        assert_eq!(named(2, "fake:b").as_deref(), Some("b"));
+        // The rows changed under the menu: found where it is now.
+        assert_eq!(named(0, "fake:c").as_deref(), Some("c"));
+        assert_eq!(named(9, "fake:a").as_deref(), Some("a"));
+        assert_eq!(named(-1, "fake:b").as_deref(), Some("b"));
+        // A row that is no track is passed over for the id.
+        assert_eq!(named(1, "fake:b").as_deref(), Some("b"));
+        // Gone, or not an id at all: nothing, never another track.
+        assert_eq!(named(0, "fake:zz"), None);
+        assert_eq!(named(0, ""), None);
+        assert_eq!(named(0, "a"), None);
+    }
+
+    #[test]
+    fn offline_commands_are_made_only_of_what_can_be_sent() {
+        let Item::Track(a) = track("a") else {
+            unreachable!()
+        };
+        assert!(save_command(Vec::new()).is_none());
+        assert!(matches!(
+            save_command(vec![a.clone()]),
+            Some(Command::SaveTracks(tracks)) if tracks.len() == 1
+        ));
+
+        // Only an offline playlist is added to this way.
+        assert!(matches!(
+            offline_add_command("offline:0a1b", vec![a.clone()]),
+            Some(Command::AddToOfflinePlaylist { playlist, tracks })
+                if playlist.raw() == "0a1b" && tracks.len() == 1
+        ));
+        assert!(offline_add_command("fake:pl1", vec![a.clone()]).is_none());
+        assert!(offline_add_command("", vec![a.clone()]).is_none());
+        assert!(offline_add_command("offline:0a1b", Vec::new()).is_none());
+
+        // A title is taken without the blanks around it; none is no
+        // playlist. An empty playlist is one all the same.
+        assert!(matches!(
+            offline_new_command("  Evening ", vec![a]),
+            Some(Command::CreateOfflinePlaylist { title, tracks })
+                if title == "Evening" && tracks.len() == 1
+        ));
+        assert!(matches!(
+            offline_new_command("Empty", Vec::new()),
+            Some(Command::CreateOfflinePlaylist { tracks, .. }) if tracks.is_empty()
+        ));
+        assert!(offline_new_command("   ", Vec::new()).is_none());
+    }
+
+    #[test]
+    fn a_playlists_rows_are_brought_up_to_date() {
+        let playlist = |raw: &str, count: u32| Playlist {
+            id: PlaylistId::new(provider(), raw).expect("valid"),
+            title: raw.to_owned(),
+            owner: None,
+            track_count: Some(count),
+            artwork: Artwork::default(),
+            editable: true,
+        };
+        let mut rows = rows_of(vec![shelf(
+            "Playlists",
+            vec![
+                Item::Playlist(playlist("p1", 1)),
+                track("a"),
+                Item::Playlist(playlist("p2", 4)),
+            ],
+        )]);
+        let now = [playlist("p1", 2), playlist("p2", 4), playlist("p3", 9)];
+        assert_eq!(refresh_playlists(&mut rows, &now), [0]);
+        assert_eq!(
+            data(&rows[0], SUBTITLE_ROLE),
+            text("Playlist \u{2022} 2 songs")
+        );
+        // Nothing changes the second time, so no row is reported.
+        assert!(refresh_playlists(&mut rows, &now).is_empty());
     }
 
     #[test]

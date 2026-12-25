@@ -6,6 +6,7 @@
 
 mod diagnostics;
 mod local;
+mod signals;
 mod tidal;
 
 use std::path::PathBuf;
@@ -76,6 +77,9 @@ Environment:
 Settings are kept in $XDG_CONFIG_HOME/azmusic/settings.toml (usually
 ~/.config/azmusic/settings.toml). Plugins go in
 $XDG_DATA_HOME/azmusic/plugins (usually ~/.local/share/azmusic/plugins).
+Songs saved to play offline, and the offline playlists, are kept in
+$XDG_DATA_HOME/azmusic/offline (usually ~/.local/share/azmusic/offline);
+the ones saved under --demo in azmusic/demo-offline beside it.
 ";
 
 /// How long the settings must stay unchanged before they are written, so a
@@ -151,7 +155,13 @@ fn main() -> ExitCode {
     // The source the window shows where the settings name none that is
     // there: the first one.
     let provider_id = providers[0].id().clone();
-    let app = App::new(providers, engine);
+    let app = match offline_dir(demo) {
+        Some(folder) => App::with_offline(providers, engine, folder),
+        None => {
+            tracing::warn!("no home directory is set, so songs cannot be saved for offline");
+            App::new(providers, engine)
+        }
+    };
     let settings_file = SettingsFile::in_user_config();
     match &settings_file {
         Some(file) => app.restore(file.load()),
@@ -252,7 +262,12 @@ fn main() -> ExitCode {
     // Plugins: found, told to the core, and the ones switched on run.
     let plugin_dirs = plugin_dirs();
     let plugins_folder = plugin_dirs.as_ref().map(|dirs| dirs.user.clone());
-    let places = diagnostics::places(settings_file.as_ref(), plugin_dirs.as_ref());
+    let mut places = diagnostics::places(settings_file.as_ref(), plugin_dirs.as_ref());
+    // Where saved songs are kept, for the settings to say and the
+    // diagnostics page to list: only while this run can save at all.
+    if let Some(folder) = offline_dir(demo).filter(|_| app.offline_source().is_some()) {
+        places.push((azmusic_ui_qt::offline::FOLDER_PLACE.to_owned(), folder));
+    }
     let plugins = plugin_dirs.map(|dirs| {
         let _inside_runtime = runtime.enter();
         PluginHost::start(app.clone(), dirs)
@@ -264,6 +279,10 @@ fn main() -> ExitCode {
     // Heard again after the window has closed, to tell a restart from a
     // quit without depending on which task woke first.
     let mut heard = app.subscribe();
+
+    // Ctrl+C and `kill` close azmusic as Quit does, so that nothing it
+    // started is left running.
+    signals::quit_when_told(runtime.handle(), app.clone());
 
     // Keeps the Qt registration code generated in the UI crate from being
     // dropped by the linker.
@@ -337,6 +356,25 @@ fn restart_was_asked(events: &mut tokio::sync::broadcast::Receiver<Event>) -> bo
             Err(TryRecvError::Empty | TryRecvError::Closed) => return false,
         }
     }
+}
+
+/// Where songs saved to play offline, and the offline playlists, are
+/// kept: `azmusic/offline` under `XDG_DATA_HOME`, or `None` when the user
+/// has no home directory to hold it.
+///
+/// `--demo` has a folder of its own beside it. What it saves is a made-up
+/// service's made-up songs, which must not turn up among the real ones,
+/// and an ordinary run may have the real folder open at the same moment.
+fn offline_dir(demo: bool) -> Option<PathBuf> {
+    let data = std::env::var_os("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .filter(|dir| dir.is_absolute())
+        .or_else(|| {
+            let home = std::env::var_os("HOME").filter(|home| !home.is_empty())?;
+            Some(PathBuf::from(home).join(".local/share")).filter(|dir| dir.is_absolute())
+        })?;
+    let name = if demo { "demo-offline" } else { "offline" };
+    Some(data.join("azmusic").join(name))
 }
 
 /// Where plugins are looked for and where they keep what they store, or
@@ -510,7 +548,12 @@ impl SecretStore for SignInStore {
 /// is off unless the settings switch it on, and then a second source is
 /// there to try the switcher with.
 fn demo_backends() -> Backends {
-    let mut provider = FakeProvider::new().with_generated(10_000);
+    // It says something before it saves a song, as a real service may,
+    // so that the question can be seen and answered without one.
+    let mut provider = FakeProvider::new().with_generated(10_000).with_save_notice(
+        "Fake Music is made up, and so is this notice: a real service says here what \
+             saving its songs means for your account. Nothing leaves this computer.",
+    );
     if std::env::var_os("AZMUSIC_DEMO_REQUIREMENTS").is_some_and(|value| value == "1") {
         provider = provider.with_requirements_of(Arc::new(YtDlpResolver::new()));
     }

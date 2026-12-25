@@ -1,6 +1,6 @@
 [package]
 name = "azmusic-provider-tidal"
-description = "The built-in Tidal provider: catalogue and library through Tidal's developer platform, songs through TIDAL Hi-Fi"
+description = "The built-in Tidal provider: catalogue and library through Tidal's developer platform, songs through TIDAL Hi-Fi, saved through streamrip"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -19,12 +19,17 @@ async-trait.workspace = true
 # OpenSSL, which reqwest links already.
 openssl.workspace = true
 reqwest.workspace = true
+# Ending streamrip together with whatever it started.
+rustix.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tokio = { workspace = true, features = ["io-util", "macros", "net", "process", "rt", "sync", "time"] }
+# Whether streamrip's configuration has a sign-in.
+toml.workspace = true
 tracing.workspace = true
 url.workspace = true
 
 [dev-dependencies]
 azmusic-provider = { workspace = true, features = ["testkit"] }
 tokio = { workspace = true, features = ["macros", "rt"] }
+tracing-subscriber.workspace = true

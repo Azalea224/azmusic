@@ -16,8 +16,12 @@
 use std::pin::Pin;
 use std::time::{Duration, Instant};
 
-use azmusic_core::{Capability, Command, CoreError, Event, LibrarySection, PageRef, ProviderError};
-use azmusic_model::{CategoryId, Item, LikeStatus, Playlist, PlaylistId, Track, TrackId};
+use azmusic_core::{
+    Capability, Command, CoreError, Event, LibrarySection, PageRef, ProviderError, SaveState,
+};
+use azmusic_model::{
+    CategoryId, Item, LikeStatus, Playlist, PlaylistId, ProviderId, Track, TrackId,
+};
 use cxx_qt::{CxxQtType, Threading};
 use cxx_qt_lib::{
     QHash, QHashPair_i32_QByteArray, QList, QModelIndex, QString, QStringList, QVariant,
@@ -179,6 +183,50 @@ pub mod qobject {
         #[qsignal]
         #[cxx_name = "pageGone"]
         fn page_gone(self: Pin<&mut PageModel>);
+
+        /// Saves the track on `row` to play offline.
+        #[qinvokable]
+        #[cxx_name = "saveRow"]
+        fn save_row(self: Pin<&mut PageModel>, row: i32);
+
+        /// Adds the track with this id to the offline playlist with
+        /// this id. The track was on `row` when its menu was opened and
+        /// is looked for by its id if the rows have changed since: the
+        /// list of playlists is a second menu, open after the first.
+        #[qinvokable]
+        #[cxx_name = "addRowToOffline"]
+        fn add_row_to_offline(
+            self: Pin<&mut PageModel>,
+            row: i32,
+            track_id: &QString,
+            playlist_id: &QString,
+        );
+
+        /// Makes an offline playlist with this title that holds the
+        /// track with this id, which was on `row` when its menu was
+        /// opened and is looked for by its id if the rows have changed
+        /// since.
+        #[qinvokable]
+        #[cxx_name = "newOfflinePlaylist"]
+        fn new_offline_playlist(
+            self: Pin<&mut PageModel>,
+            row: i32,
+            track_id: &QString,
+            title: &QString,
+        );
+
+        /// Saves every track of the page that can be saved and is not
+        /// saved or waiting yet, and says how many that was: the tracks
+        /// "play all" means, of a source that can save right now.
+        #[qinvokable]
+        #[cxx_name = "saveAll"]
+        fn save_all(self: Pin<&mut PageModel>) -> i32;
+
+        /// Makes an offline playlist with this title of the tracks
+        /// "play all" means, whatever their sources.
+        #[qinvokable]
+        #[cxx_name = "copyToOffline"]
+        fn copy_to_offline(self: Pin<&mut PageModel>, title: &QString);
 
         /// Whether the service has the part of the library that `open`
         /// takes by this name. A part it has not is not offered.
@@ -510,6 +558,32 @@ fn page_named(kind: &str, id: &str) -> Option<Open> {
         "category" => id.parse().ok().map(Open::Category),
         _ => None,
     }
+}
+
+/// Whether a provider is the music source on show.
+fn on_show(provider: &ProviderId) -> bool {
+    context::get().is_some_and(|context| &context.source() == provider)
+}
+
+/// Whether the source on show is the one that lists what was saved and
+/// the offline playlists. Its pages are read from this computer.
+fn on_show_is_offline() -> bool {
+    context::get().is_some_and(|context| context.app.offline_source() == Some(context.source()))
+}
+
+/// The tracks of a page to save when the whole page is asked for: those
+/// of a source that can save, without the ones that are saved, wait or
+/// are being saved already. One that failed before is tried again.
+fn to_save(
+    tracks: Vec<Track>,
+    able: &[ProviderId],
+    state: impl Fn(&TrackId) -> SaveState,
+) -> Vec<Track> {
+    tracks
+        .into_iter()
+        .filter(|track| able.contains(track.id.provider()))
+        .filter(|track| matches!(state(&track.id), SaveState::No | SaveState::Failed(_)))
+        .collect()
 }
 
 /// A plain list of tracks as rows under no heading.
@@ -859,19 +933,31 @@ impl qobject::PageModel {
                     self.rated(&track, status);
                 }
             }
+            Event::SaveChanged { track, .. } => self.saved_changed(&track),
             Event::PlaylistChanged(changed) => {
+                let listed_here = on_show(changed.provider());
                 let page = Open::Catalogue(PageRef::Playlist(changed));
                 self.as_mut().rust_mut().cache.forget(&page);
                 if self.current == Some(page) {
                     self.reload();
+                } else if listed_here && on_show_is_offline() {
+                    self.as_mut().recounted();
                 }
             }
             Event::PlaylistCreated(playlist) => {
+                // A playlist of another source than the one on show, as
+                // an offline one made from a song's menu, is no part of
+                // the lists here.
+                if !on_show(playlist.id.provider()) {
+                    return;
+                }
                 self.as_mut().rust_mut().cache.playlist_made();
                 // Shown where the user is looking, without asking: the
                 // service may not list it yet.
                 if self.current == Some(PLAYLISTS) && !self.busy {
                     self.added(playlist);
+                } else if on_show_is_offline() {
+                    self.as_mut().relisted();
                 }
             }
             Event::PlaylistEdited {
@@ -941,6 +1027,68 @@ impl qobject::PageModel {
                 }
             }
             _ => {}
+        }
+    }
+
+    /// Follows an offline playlist that was made while the Offline
+    /// source is on show and its list of playlists is not: the kept
+    /// copies of its lists are dropped, and its home, which lists the
+    /// playlists too, is read again if it is the page on show. Reading
+    /// it asks no service anything.
+    fn relisted(mut self: Pin<&mut Self>) {
+        self.as_mut().rust_mut().cache.forget(&Open::Home);
+        self.as_mut().rust_mut().cache.forget(&PLAYLISTS);
+        if self.current == Some(Open::Home) && !self.busy {
+            self.reload();
+        }
+    }
+
+    /// Follows songs going into or out of an offline playlist while the
+    /// Offline source is on show: the rows that show the playlist say
+    /// how many songs it holds, and are told the new number where they
+    /// are, so the list stays where the user has it.
+    fn recounted(mut self: Pin<&mut Self>) {
+        self.as_mut().rust_mut().cache.forget(&Open::Home);
+        self.as_mut().rust_mut().cache.forget(&PLAYLISTS);
+        let Some(context) = context::get() else {
+            return;
+        };
+        let generation = self.generation;
+        let qt_thread = self.qt_thread();
+        context.runtime.spawn(async move {
+            let playlists = context.app.offline_playlists();
+            let _ = qt_thread.queue(move |mut model| {
+                if model.generation != generation {
+                    return;
+                }
+                let changed =
+                    items::refresh_playlists(&mut model.as_mut().rust_mut().rows, &playlists);
+                let mut roles = QList::<i32>::default();
+                roles.append(items::SUBTITLE_ROLE);
+                roles.append(items::ART_ROLE);
+                for row in changed
+                    .into_iter()
+                    .filter_map(|row| i32::try_from(row).ok())
+                {
+                    let index = model.index(row, 0, &QModelIndex::default());
+                    model.as_mut().data_changed(&index, &index, &roles);
+                }
+            });
+        });
+    }
+
+    /// Tells views that a track's saved state changed, on the rows that
+    /// show the track. The rows hold nothing of it: it is read from the
+    /// core when a view asks.
+    fn saved_changed(mut self: Pin<&mut Self>, track: &TrackId) {
+        let mut roles = QList::<i32>::default();
+        roles.append(items::SAVED_ROLE);
+        for row in items::rows_showing(&self.rows, track)
+            .into_iter()
+            .filter_map(|row| i32::try_from(row).ok())
+        {
+            let index = self.index(row, 0, &QModelIndex::default());
+            self.as_mut().data_changed(&index, &index, &roles);
         }
     }
 
@@ -1117,6 +1265,65 @@ impl qobject::PageModel {
         self.send_for_row(row, Command::StartRadio);
     }
 
+    /// Saves a row. See the bridge declaration.
+    pub fn save_row(self: Pin<&mut Self>, row: i32) {
+        let track = items::track_at(&self.rows, row).cloned();
+        items::send_if(items::save_command(track.into_iter().collect()));
+    }
+
+    /// Adds a row to an offline playlist. See the bridge declaration.
+    pub fn add_row_to_offline(
+        self: Pin<&mut Self>,
+        row: i32,
+        track_id: &QString,
+        playlist_id: &QString,
+    ) {
+        let track =
+            items::track_named(items::tracks_of(&self.rows), row, &track_id.to_string()).cloned();
+        items::send_if(items::offline_add_command(
+            &playlist_id.to_string(),
+            track.into_iter().collect(),
+        ));
+    }
+
+    /// Makes an offline playlist of a row. See the bridge declaration.
+    pub fn new_offline_playlist(
+        self: Pin<&mut Self>,
+        row: i32,
+        track_id: &QString,
+        title: &QString,
+    ) {
+        let track = items::track_named(items::tracks_of(&self.rows), row, &track_id.to_string());
+        let Some(track) = track.cloned() else {
+            tracing::warn!("the song to start an offline playlist with is no longer listed");
+            return;
+        };
+        items::send_if(items::offline_new_command(&title.to_string(), vec![track]));
+    }
+
+    /// Saves the page. See the bridge declaration.
+    pub fn save_all(self: Pin<&mut Self>) -> i32 {
+        let Some(context) = context::get() else {
+            return 0;
+        };
+        let able = crate::sources::savable(&context.app, &context.app.sources());
+        let tracks = to_save(self.tracks_to_play(), &able, |track| {
+            context.app.save_state(track)
+        });
+        let count = i32::try_from(tracks.len()).unwrap_or(i32::MAX);
+        items::send_if(items::save_command(tracks));
+        count
+    }
+
+    /// Copies the page into an offline playlist. See the bridge
+    /// declaration.
+    pub fn copy_to_offline(self: Pin<&mut Self>, title: &QString) {
+        let tracks = self.tracks_to_play();
+        if !tracks.is_empty() {
+            items::send_if(items::offline_new_command(&title.to_string(), tracks));
+        }
+    }
+
     /// Whether a part of the library is there. See the bridge declaration.
     pub fn offers(&self, section: &QString) -> bool {
         let name = section.to_string();
@@ -1164,6 +1371,7 @@ impl cxx_qt::Initialize for qobject::PageModel {
                 let event = match events.recv().await {
                     Ok(
                         event @ (Event::Rated { .. }
+                        | Event::SaveChanged { .. }
                         | Event::PlaylistChanged(_)
                         | Event::PlaylistCreated(_)
                         | Event::PlaylistEdited { .. }
@@ -1496,6 +1704,44 @@ mod tests {
                 ("b".to_owned(), LikeStatus::Liked)
             ]
         );
+    }
+
+    #[test]
+    fn saving_a_page_asks_for_the_songs_that_can_be_saved_and_are_not_yet() {
+        let track = |id: &str| -> Track {
+            let Item::Track(mut track) = song("x", LikeStatus::Indifferent).item else {
+                unreachable!()
+            };
+            track.id = id.parse().expect("a track id");
+            track
+        };
+        let page = || {
+            vec![
+                track("fake:a"),
+                track("fake:b"),
+                track("local:c"),
+                track("fake:d"),
+                track("fake:e"),
+                track("fake:f"),
+            ]
+        };
+        let able = [ProviderId::new("fake").expect("a provider id")];
+        let state = |id: &TrackId| match id.raw() {
+            "b" => SaveState::Saved,
+            "d" => SaveState::Waiting,
+            "e" => SaveState::Saving,
+            "f" => SaveState::Failed("no".into()),
+            _ => SaveState::No,
+        };
+        let asked = |tracks: Vec<Track>| -> Vec<String> {
+            tracks.iter().map(|track| track.id.to_string()).collect()
+        };
+        // Not the saved one, the two under way or the one of a source
+        // that cannot save; the one that failed is tried again.
+        assert_eq!(asked(to_save(page(), &able, state)), ["fake:a", "fake:f"]);
+        // With no source able to save, nothing is asked for.
+        assert!(to_save(page(), &[], state).is_empty());
+        assert!(to_save(Vec::new(), &able, state).is_empty());
     }
 
     #[test]

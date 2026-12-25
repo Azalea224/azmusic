@@ -53,7 +53,7 @@ plugins/ (a workspace of its own, built for WebAssembly) ─► azmusic-plugin-s
 | `azmusic-provider-subsonic` | The music on a server that speaks the Subsonic API (Navidrome, Gonic and others). Its sign-in goes in every address, so it fetches covers itself and hands them out as files | provider, model |
 | `azmusic-provider-tidal` | Tidal's catalogue and library through its published API, in the name of an application the user registers. Its songs play in TIDAL Hi-Fi, a separate program, which this crate finds, starts and steers | provider, model |
 | `azmusic-audio` | The `AudioEngine` trait; the libmpv engine (feature `mpv`); a silent engine for tests | provider (for the stream type) |
-| `azmusic-core` | The `App` API, the queue, player state, settings | model, provider, audio |
+| `azmusic-core` | The `App` API, the queue, player state, settings, and the offline library: the songs saved as files, the offline playlists, and the Offline source that lists them | model, provider, audio |
 | `azmusic-theme` | Design tokens, theme files, the built-in themes, and turning a desktop's colours (a `.colors` scheme, Qt's palette, the portal's settings) into a theme | Nothing else |
 | `azmusic-plugin-api` | The plugin API as a WIT file | Nothing else |
 | `azmusic-plugin-host` | Finds plugins, reads their manifests, and runs the ones switched on as WebAssembly components (wasmtime), each shut in with only what its manifest asks for. A client of the `App`; only the binary depends on it | plugin-api, core |
@@ -131,6 +131,7 @@ asking is playing.
 | Show something new in the player | `PlayerSnapshot` in `azmusic-core` |
 | Support a feature of a service | The `Provider` trait and its `Capability`, then the provider |
 | Add a music service | A new crate implementing `Provider`; run the conformance suite |
+| Let a service's songs be saved | `Provider::save` and `Capability::Saving` in its crate: write into the `SaveTarget`'s scratch folder and hand back a file the target holds. The core queues, checks, names and keeps it |
 | Add a colour or size the interface can use | A token in `azmusic-theme` (and in every file in `themes/`), then `ThemeTokens` in `theme.rs` (QML sees it as `Theme`) |
 | Add a built-in theme | A file in `themes/` and its id in `azmusic-theme`'s `library.rs` |
 | Let plugins do something new | The WIT file in `azmusic-plugin-api`, then the host (`runtime.rs`) and the SDK |

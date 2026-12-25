@@ -10,8 +10,11 @@ sources**, a switch for each:
 | Jellyfin | The music on a Jellyfin server of yours | The server's address, your user name and password |
 | Subsonic | The music on a server that speaks the Subsonic API, such as Navidrome or Gonic | The server's address, your user name and password |
 | Tidal | The service's catalogue and your library, with a subscription. The songs play in [TIDAL Hi-Fi](#tidal), a separate program | Tidal's own page, after registering an application |
+| Offline | The songs [saved on this computer](offline.md) and the offline playlists, which mix songs of every source | None |
 
-YouTube Music is on to begin with and the others are off. A source that is
+YouTube Music is on to begin with and the others are off; Offline
+switches itself on the first time a song is saved or an offline playlist
+is made. A source that is
 switched off is not shown and is asked nothing: with YouTube Music off,
 azmusic makes no request to YouTube and does not look for yt-dlp, and with
 Tidal off it does not look for TIDAL Hi-Fi. One source always stays on.

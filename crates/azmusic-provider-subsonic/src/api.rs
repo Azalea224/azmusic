@@ -16,13 +16,14 @@ use std::time::Duration;
 use azmusic_provider::{ProviderError, Result};
 use openssl::hash::{MessageDigest, hash};
 use reqwest::StatusCode;
-use reqwest::header::LOCATION;
+use reqwest::header::{CONTENT_TYPE, LOCATION};
 use serde_json::Value;
 use tokio::sync::OnceCell;
+use tokio::time::timeout;
 use url::Url;
 
-use crate::address;
 use crate::items::{flag, list, number, text};
+use crate::{address, save};
 
 /// How long a server gets to take a connection, and to answer in full.
 const CONNECT_WAIT: Duration = Duration::from_secs(10);
@@ -35,6 +36,16 @@ const MOST_READ: usize = 32 * 1024 * 1024;
 /// The most of a picture that is read. One of the size asked for is some
 /// tens of kilobytes, but a server may give the original.
 const MOST_OF_PICTURE: usize = 8 * 1024 * 1024;
+
+/// How long a song may take to arrive in all. This is no judgement of a
+/// slow line, only an end to one that would never have any.
+const WAIT_FOR_SONG: Duration = Duration::from_secs(6 * 60 * 60);
+
+/// How much blank is read in search of how a reply begins.
+const ENOUGH_TO_TELL: usize = 1024;
+
+/// The most that is read of a document that came in a song's place.
+const MOST_OF_REFUSAL: usize = 64 * 1024;
 
 /// How often looking for the server follows it to another address.
 const MOST_MOVES: usize = 5;
@@ -49,6 +60,9 @@ const OLDEST: (u32, u32) = (1, 13);
 
 /// The endpoint that does nothing but answer.
 pub(crate) const PING: &str = "ping";
+
+/// The endpoint that gives a song's file.
+pub(crate) const DOWNLOAD: &str = "download";
 
 /// How wide a cover is asked for, in pixels: the most the window shows.
 const COVER_SIZE: &str = "400";
@@ -191,6 +205,74 @@ impl Reply {
     }
 }
 
+/// A reply that is read as it comes in, for what is too large to hold.
+pub(crate) struct Incoming {
+    response: reqwest::Response,
+    stall: Duration,
+}
+
+impl Incoming {
+    pub(crate) fn status(&self) -> StatusCode {
+        self.response.status()
+    }
+
+    /// How long the reply says it is, in bytes.
+    pub(crate) fn length(&self) -> Option<u64> {
+        self.response.content_length()
+    }
+
+    /// What kind of thing the reply says it is, in lower case and without
+    /// what comes after the kind. Empty when it does not say.
+    pub(crate) fn kind(&self) -> String {
+        self.response
+            .headers()
+            .get(CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.split(';').next())
+            .map(|kind| kind.trim().to_ascii_lowercase())
+            .unwrap_or_default()
+    }
+
+    /// Reads the next of it onto the end of `buffer`. `false` when that
+    /// was all. A reply that ends before the length it gave is an error.
+    pub(crate) async fn read_into(&mut self, buffer: &mut Vec<u8>) -> Result<bool> {
+        let chunk = timeout(self.stall, self.response.chunk())
+            .await
+            .map_err(|_| stopped())?
+            .map_err(|error| unreachable(&error))?;
+        if let Some(chunk) = &chunk {
+            buffer.extend_from_slice(chunk);
+        }
+        Ok(chunk.is_some())
+    }
+
+    /// Reads enough to tell a document from sound.
+    pub(crate) async fn beginning(&mut self) -> Result<Vec<u8>> {
+        let mut begun = Vec::new();
+        while save::words(&begun).is_empty()
+            && begun.len() < ENOUGH_TO_TELL
+            && self.read_into(&mut begun).await?
+        {}
+        Ok(begun)
+    }
+
+    /// What the server said, for a reply that is not the song asked for.
+    /// `begun` is what has been read of it already.
+    pub(crate) async fn answer(mut self, begun: Vec<u8>) -> Result<Answer> {
+        let status = self.status();
+        let mut body = begun;
+        // One that is longer is no answer of the API's, and is not read as
+        // one: it ends in the middle.
+        while body.len() < MOST_OF_REFUSAL && self.read_into(&mut body).await? {}
+        Reply {
+            status,
+            body,
+            location: None,
+        }
+        .read()
+    }
+}
+
 /// The HTTP client.
 #[derive(Debug, Clone)]
 pub(crate) struct Http(reqwest::Client);
@@ -238,6 +320,26 @@ impl Http {
             Answer::Failed(code) if refuses_sign_in(code) => Err(ProviderError::AuthExpired),
             _ => Ok(None),
         }
+    }
+
+    /// Asks for a song's file, whose reply is read as it comes in. It is
+    /// given up on when nothing arrives for as long as `stall`.
+    pub(crate) async fn open(
+        &self,
+        session: &Session,
+        id: &str,
+        stall: Duration,
+    ) -> Result<Incoming> {
+        // `download` is the original by its definition. Asking for that
+        // by name as well, as `stream` is asked, is for a server set to
+        // convert what it hands out.
+        let url = session.signed(DOWNLOAD, &[("id", id), ("format", "raw")]);
+        let request = self.0.get(url).timeout(WAIT_FOR_SONG);
+        let response = timeout(stall, request.send())
+            .await
+            .map_err(|_| stopped())?
+            .map_err(|error| unreachable(&error))?;
+        Ok(Incoming { response, stall })
     }
 
     async fn fetch(&self, url: Url, most: usize) -> Result<Reply> {
@@ -389,6 +491,11 @@ pub(crate) fn too_old() -> ProviderError {
 /// The server is there and not up to answering yet.
 fn not_ready() -> ProviderError {
     ProviderError::Network("the Subsonic server is not ready yet".into())
+}
+
+/// The server took the request, or sent a part, and then nothing more.
+fn stopped() -> ProviderError {
+    ProviderError::Network("the Subsonic server stopped sending".into())
 }
 
 /// Why a server could not be reached, in words of azmusic's own: the

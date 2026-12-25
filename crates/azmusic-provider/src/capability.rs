@@ -55,6 +55,9 @@ pub enum Capability {
     /// engine: [`Playback::Session`](crate::Playback::Session). Such a
     /// provider is asked to play a track only when it is the track's turn.
     OwnPlayer,
+    /// A track's audio can be saved as a file, to play later with no
+    /// network: [`Provider::save`](crate::Provider::save).
+    Saving,
 }
 
 /// The set of optional features a provider supports.

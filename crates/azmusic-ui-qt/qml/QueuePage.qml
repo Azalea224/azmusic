@@ -17,6 +17,11 @@ import io.github.azalea224.azmusic
 Item {
     id: page
 
+    // Sent when a song's menu asks for a new offline playlist to put the
+    // song in: where the song is ("queue"), its row, its id, and a title
+    // to start from, which is empty.
+    signal offlinePlaylistRequested(string origin, int row, string trackId, string title)
+
     // Gives the keyboard to the list, on the song that is playing.
     function takeFocus() {
         if (QueueModel.currentRow >= 0)
@@ -181,6 +186,11 @@ Item {
             delegate: TrackRow {
                 id: queued
 
+                // How the song stands with being saved to play offline.
+                required property string saved
+
+                savedMark: queued.saved
+                savedWhy: queued.saved === "failed" ? Offline.failureOf(QueueModel.trackId(index)) : ""
                 width: ListView.view.width
                 current: index === QueueModel.currentRow
                 movable: true
@@ -369,6 +379,37 @@ Item {
 
         // The row the menu was opened for.
         property int row: -1
+        // The address of that row's song at its service, for sharing;
+        // empty for a song that has none.
+        property string shareLink: ""
+        // The id of that row's song, how the song stands with being
+        // saved to play offline, and whether its source can save it: all
+        // as they were when the menu opened.
+        property string trackId: ""
+        property string saveWord: "no"
+        property bool canSave: false
+
+        // What puts the link on the clipboard: a property and not a
+        // child, or the menu would list it as an entry.
+        property LinkClipboard linkClipboard: LinkClipboard {
+            id: clipboard
+        }
+
+        // The offline playlists the song can be added to: a property
+        // for the same reason.
+        property OfflinePlaylistMenu offlinePlaylistMenu: OfflinePlaylistMenu {
+            id: offlinePlaylists
+
+            onNewRequested: page.offlinePlaylistRequested("queue", rowMenu.row, rowMenu.trackId, "")
+            onPicked: playlistId => QueueModel.addRowToOffline(rowMenu.row, rowMenu.trackId, playlistId)
+        }
+
+        onAboutToShow: {
+            rowMenu.trackId = QueueModel.trackId(rowMenu.row);
+            rowMenu.shareLink = Sources.trackLink(rowMenu.trackId);
+            rowMenu.saveWord = Offline.available ? Offline.stateOf(rowMenu.trackId) : "no";
+            rowMenu.canSave = Offline.available && Sources.canSave(rowMenu.trackId);
+        }
 
         Action {
             text: qsTr("Play now")
@@ -393,6 +434,39 @@ Item {
             text: qsTr("Move down")
             enabled: rowMenu.row >= 0 && rowMenu.row < QueueModel.length - 1
             onTriggered: QueueModel.moveRow(rowMenu.row, rowMenu.row + 1)
+        }
+
+        Action {
+            text: qsTr("Share: copy link")
+            enabled: rowMenu.shareLink.length > 0
+            onTriggered: clipboard.share(rowMenu.shareLink)
+        }
+
+        // Saving, as in every other song's menu. An entry that is not
+        // shown is switched off as well, so the arrow keys pass it.
+        ThemedMenuItem {
+            readonly property bool offered: rowMenu.canSave && (rowMenu.saveWord === "no" || rowMenu.saveWord === "failed")
+
+            visible: offered
+            enabled: offered
+            text: rowMenu.saveWord === "failed" ? qsTr("Try saving for offline again") : qsTr("Save for offline")
+            onTriggered: QueueModel.saveRow(rowMenu.row)
+        }
+
+        ThemedMenuItem {
+            readonly property bool offered: rowMenu.saveWord === "saved" || rowMenu.saveWord === "waiting" || rowMenu.saveWord === "saving" || (rowMenu.saveWord === "failed" && !rowMenu.canSave)
+
+            visible: offered
+            enabled: offered
+            text: rowMenu.saveWord === "saved" ? qsTr("Remove saved copy") : rowMenu.saveWord === "failed" ? qsTr("Forget the failed save") : qsTr("Do not save for offline")
+            onTriggered: Offline.removeSaved(rowMenu.trackId)
+        }
+
+        ThemedMenuItem {
+            visible: Offline.available
+            enabled: Offline.available
+            text: qsTr("Add to offline playlist...")
+            onTriggered: offlinePlaylists.follow(rowMenu)
         }
 
         Action {
