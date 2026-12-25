@@ -122,6 +122,14 @@ asking is playing.
   thread. Nothing else crosses the boundary. `search.rs` and `player.rs`
   in `azmusic-ui-qt` are the two places this happens, and the pattern to
   copy.
+- Threads are kept few, and none waits about for work that may never
+  come: mpv's own scripts are off, plugins are compiled on the plugin's
+  thread, and the runtime's blocking threads are limited. Each thread
+  has a heap of its own in the C library, and memory freed in one is
+  of no use to another; `memory.rs` in `azmusic-ui-qt` has it given
+  back to the system after a song change.
+  [Measuring what azmusic costs](docs/src/contributing/performance.md)
+  has the figures.
 
 ## Where to add things
 

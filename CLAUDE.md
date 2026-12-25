@@ -64,6 +64,17 @@ Environment notes:
 - **A full debug build can run out of memory** compiling the Qt glue on
   every core at once (`cc1plus` is killed); `CARGO_BUILD_JOBS=10` gets
   through.
+- **`just measure` says what a build costs while a song plays**
+  (`scripts/measure.sh`: memory, threads, processor and wake-ups from
+  `/proc`, headless and in scratch folders). Its OpenGL is Mesa's
+  software renderer, whose own heaps grow at every song: to ask whether
+  azmusic grows, add `--set QT_QUICK_BACKEND=software`. `--songs 12`
+  plays streamed songs of an ordinary size one after another; a song
+  from a file shows nothing, since mpv reads only a stream ahead in
+  full. The made-up service's radio is ten thousand songs, so the first
+  time autoplay extends the queue costs 25 MB that is no leak.
+  `docs/src/contributing/performance.md` has the figures to compare
+  with.
 - `AZMUSIC_NO_UPDATE=1` keeps an AppImage from looking for updates; the
   updater does nothing at all outside an AppImage, and is not started
   under `--demo`.
@@ -931,6 +942,22 @@ Things that cost time once and are not obvious from the code:
 - Results from async work reach QML through `qt_thread().queue(...)`; nothing
   blocks the Qt thread. The Tokio runtime is owned by the binary and handed to
   the interface in `Context`.
+- **mpv's own scripts stay off** (`OWN_SCRIPTS` in `mpv.rs`):
+  `load-scripts=no` covers only the user's folder, and each built-in one
+  left on is a Lua interpreter and a thread. And wasmtime's
+  `parallel-compilation` stays out of `Cargo.toml`: it starts a thread
+  for every processor that never ends.
+- **An idle thread is not free.** glibc gives each a heap of its own,
+  and with some forty of them about, every song's read-ahead (12 MB,
+  freed when the song closes, and kept by glibc) was left in a
+  different heap: 665 MB to 1.3 GB in 78 minutes on the owner's desk
+  (2026-12-25). Before adding a thread that stays, and a pool of them
+  above all, run `just measure --songs 12` with and without it. The
+  Tokio runtime's blocking threads are limited to eight for the same
+  reason. What is still left behind is given back: `memory.rs` in the
+  interface calls glibc's `malloc_trim` ten seconds after a song
+  change and once after start-up, on a Tokio thread. Keep it tied to
+  something that happened; a timer would wake an idle azmusic.
 - **libmpv needs the C numeric locale**, which Qt changes at start-up. The
   engine is created before the Qt application, and the interface resets
   `LC_NUMERIC` afterwards. Keep both.
@@ -969,6 +996,14 @@ Things that cost time once and are not obvious from the code:
   change. Keep that when adding a `Change`. `move_row` lets one move
   through at a time and refuses one the core would refuse, since a move
   that changes nothing would never be shown and would hold up the next.
+- **A list that can have rows before its page is first shown waits for
+  its height** (`placed` in `QueuePage.qml`). A page in the
+  `StackLayout` has no size until it is shown once, and a `ListView`
+  with rows and no room for one builds them and lets them go again at
+  every frame: the whole window was redrawn at the screen's rate from
+  the first queued song (a quarter of a core at 240 Hz, 2026-12-25).
+  Nothing is logged; the sign is `QSGRenderThread` waking hundreds of
+  times a second with no animation running, which `just measure` shows.
 - **Lists scroll through `WheelScroll.qml`**, not Qt Quick's own wheel
   handling, which is several times slower than other applications. It
   tells a wheel from a touchpad by the scroll phase: under Wayland a wheel

@@ -25,6 +25,7 @@
 
 - [Getting started](contributing/index.md)
 - [Testing](contributing/testing.md)
+- [Measuring what azmusic costs](contributing/performance.md)
 - [Adding a music service](contributing/adding-a-provider.md)
 - [Parity checklist](contributing/parity.md)
 
