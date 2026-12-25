@@ -100,7 +100,7 @@ ApplicationWindow {
             if (window.page !== "queue")
                 window.pageBeforeQueue = window.page;
             window.page = "comments";
-            commentsPage.showPlaying();
+            window.built(commentsPage).showPlaying();
         } else if (window.pageBeforeQueue === "browse" && PageModel.kind.length === 0) {
             window.page = "search";
         } else {
@@ -241,6 +241,26 @@ ApplicationWindow {
         onQuitRequested: window.quit()
     }
 
+    // The settings, the diagnostics and the comments are built the first
+    // time they are asked for and kept from then on: together with the
+    // two dialogs below they are a third of the interface, and most
+    // sessions open none of them. This gives the page such a loader
+    // holds, building it if need be.
+    function built(loader) {
+        loader.active = true;
+        return loader.item;
+    }
+
+    // Whichever way a page is gone to, it is there before it is shown.
+    onPageChanged: {
+        if (window.page === "settings")
+            settingsPage.active = true;
+        else if (window.page === "diagnostics")
+            diagnosticsPage.active = true;
+        else if (window.page === "comments")
+            commentsPage.active = true;
+    }
+
     // Gives the keyboard to the page on show.
     function focusPage() {
         if (pluginOverlay.visible || pluginOffer.visible)
@@ -252,11 +272,11 @@ ApplicationWindow {
         else if (window.page === "browse")
             browsePage.takeFocus();
         else if (window.page === "diagnostics")
-            diagnosticsPage.nextItemInFocusChain(true).forceActiveFocus(Qt.TabFocusReason);
+            window.built(diagnosticsPage).nextItemInFocusChain(true).forceActiveFocus(Qt.TabFocusReason);
         else if (window.page === "comments")
-            commentsPage.nextItemInFocusChain(true).forceActiveFocus(Qt.TabFocusReason);
+            window.built(commentsPage).nextItemInFocusChain(true).forceActiveFocus(Qt.TabFocusReason);
         else
-            settingsPage.nextItemInFocusChain(true).forceActiveFocus(Qt.TabFocusReason);
+            window.built(settingsPage).nextItemInFocusChain(true).forceActiveFocus(Qt.TabFocusReason);
     }
 
     // Where the keyboard rests while nothing in sight has it. It comes
@@ -463,12 +483,33 @@ ApplicationWindow {
         }
     }
 
-    SignInDialog {
-        id: signIn
+    // The two dialogs are made the first time one is opened, as children
+    // of what a dialog written out here would be a child of.
+    Component {
+        id: signInComponent
+
+        SignInDialog {}
     }
 
-    PlaylistDialog {
-        id: playlistDialog
+    Component {
+        id: playlistComponent
+
+        PlaylistDialog {}
+    }
+
+    property SignInDialog signInMade: null
+    property PlaylistDialog playlistMade: null
+
+    function signInDialog() {
+        if (!window.signInMade)
+            window.signInMade = signInComponent.createObject(window.contentItem);
+        return window.signInMade;
+    }
+
+    function playlistDialog() {
+        if (!window.playlistMade)
+            window.playlistMade = playlistComponent.createObject(window.contentItem);
+        return window.playlistMade;
     }
 
     // What a source says before it saves a song for the first time. It
@@ -525,7 +566,7 @@ ApplicationWindow {
                 page: pluginOverlay.visible || pluginOffer.visible ? "overlay" : window.page === "queue" ? "queue" : window.root
                 overlayName: pluginOffer.visible ? qsTr("Lyrics") : pluginOverlay.showing ? pluginOverlay.title : ""
                 onPageRequested: name => window.showMainPage(name)
-                onSignInRequested: signIn.openFor("")
+                onSignInRequested: window.signInDialog().openFor("")
             }
 
             Rectangle {
@@ -549,14 +590,14 @@ ApplicationWindow {
                     id: searchPage
 
                     onPageRequested: (kind, id) => window.browse(kind, id)
-                    onNewPlaylistRequested: trackId => playlistDialog.openNew(trackId)
-                    onOfflinePlaylistRequested: (origin, row, trackId, title) => playlistDialog.openOffline(origin, row, trackId, title)
+                    onNewPlaylistRequested: trackId => window.playlistDialog().openNew(trackId)
+                    onOfflinePlaylistRequested: (origin, row, trackId, title) => window.playlistDialog().openOffline(origin, row, trackId, title)
                 }
 
                 QueuePage {
                     id: queuePage
 
-                    onOfflinePlaylistRequested: (origin, row, trackId, title) => playlistDialog.openOffline(origin, row, trackId, title)
+                    onOfflinePlaylistRequested: (origin, row, trackId, title) => window.playlistDialog().openOffline(origin, row, trackId, title)
                 }
 
                 BrowsePage {
@@ -564,28 +605,40 @@ ApplicationWindow {
 
                     canLeave: window.canGoBack
                     onBackRequested: window.goBack()
-                    onSignInRequested: signIn.openFor("")
-                    onNewPlaylistRequested: trackId => playlistDialog.openNew(trackId)
-                    onRenamePlaylistRequested: (id, title) => playlistDialog.openRename(id, title)
-                    onDeletePlaylistRequested: (id, title) => playlistDialog.openDelete(id, title)
-                    onOfflinePlaylistRequested: (origin, row, trackId, title) => playlistDialog.openOffline(origin, row, trackId, title)
+                    onSignInRequested: window.signInDialog().openFor("")
+                    onNewPlaylistRequested: trackId => window.playlistDialog().openNew(trackId)
+                    onRenamePlaylistRequested: (id, title) => window.playlistDialog().openRename(id, title)
+                    onDeletePlaylistRequested: (id, title) => window.playlistDialog().openDelete(id, title)
+                    onOfflinePlaylistRequested: (origin, row, trackId, title) => window.playlistDialog().openOffline(origin, row, trackId, title)
                 }
 
-                SettingsPage {
+                Loader {
                     id: settingsPage
 
-                    onDiagnosticsRequested: window.showDiagnostics()
-                    onSignInRequested: id => signIn.openFor(id)
+                    active: false
+
+                    sourceComponent: SettingsPage {
+                        onDiagnosticsRequested: window.showDiagnostics()
+                        onSignInRequested: id => window.signInDialog().openFor(id)
+                    }
                 }
 
-                DiagnosticsPage {
+                Loader {
                     id: diagnosticsPage
+
+                    active: false
+
+                    sourceComponent: DiagnosticsPage {}
                 }
 
-                CommentsPage {
+                Loader {
                     id: commentsPage
 
-                    onCloseRequested: window.toggleComments()
+                    active: false
+
+                    sourceComponent: CommentsPage {
+                        onCloseRequested: window.toggleComments()
+                    }
                 }
             }
 
