@@ -74,9 +74,20 @@ Item {
     // The page follows the log only while it is on show.
     onVisibleChanged: Diagnostics.watch(page.visible)
     Component.onCompleted: {
-        Diagnostics.describeWindow(Qt.platform.pluginName);
+        page.describe();
         Diagnostics.watch(page.visible);
     }
+
+    // What draws the window, which the settings can change and a report
+    // of something looking wrong should say. Qt knows it only once the
+    // page is in a window, so it is said again when it changes.
+    readonly property bool drawnByProcessor: GraphicsInfo.api === GraphicsInfo.Software
+
+    function describe() {
+        Diagnostics.describeWindow(Qt.platform.pluginName + (page.drawnByProcessor ? qsTr(", drawn without the graphics card") : ""));
+    }
+
+    onDrawnByProcessorChanged: page.describe()
 
     // Qt Quick has no clipboard of its own to call; a text field has.
     TextEdit {
