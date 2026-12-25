@@ -111,6 +111,9 @@ fn main() -> ExitCode {
     // Provider calls and stream resolving run here, off the Qt thread.
     let runtime = match tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
+        // What blocks is a write to disk now and then: a handful of
+        // threads at the most, where the default allows hundreds.
+        .max_blocking_threads(8)
         .thread_name("azmusic-core")
         .enable_all()
         .build()
