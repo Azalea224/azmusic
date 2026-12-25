@@ -996,6 +996,15 @@ Things that cost time once and are not obvious from the code:
   change. Keep that when adding a `Change`. `move_row` lets one move
   through at a time and refuses one the core would refuse, since a move
   that changes nothing would never be shown and would hold up the next.
+- **Text is drawn natively** (`text.rs` and `cpp/text.cpp`, before any
+  QML is loaded). Qt Quick's own way keeps a distance field for every
+  glyph ever drawn, and on the owner's NVIDIA card a Chinese, Japanese
+  or Korean one costs the better part of a megabyte: 980 of them took
+  azmusic from 338 MB to 1.4 GB (2026-12-25). Never give a `Text` or a
+  `Label` a `renderType`, and do not scale or turn text: native text is
+  sharp only at the size it was drawn for. A text whose size is
+  animated keeps a picture of each glyph at every size it passes
+  through, as the lyrics page's sung line does through five.
 - **A list that can have rows before its page is first shown waits for
   its height** (`placed` in `QueuePage.qml`). A page in the
   `StackLayout` has no size until it is shown once, and a `ListView`
@@ -1017,7 +1026,10 @@ Things that cost time once and are not obvious from the code:
   `systemd-run --user`, since started from a shell it is killed as it
   starts, with input from a client of wlroots' virtual pointer (wheel:
   `axis_source` 0 and `axis_discrete`; touchpad: `axis_source` 1, `axis`,
-  then `axis_stop`) and `grim` for screenshots. The unit inherits the
+  then `axis_stop`) and `grim` for screenshots. With
+  `WLR_RENDERER=gles2` the same sway gives azmusic the real graphics
+  driver and still no screen, which is the only way to see what the
+  driver's memory does (`QSG_INFO=1` prints which OpenGL Qt got). The unit inherits the
   real session bus, so start azmusic in it as
   `dbus-run-session -- azmusic --new-instance`.
 - **Qt's messages, QML warnings included, go to the journal when stderr is

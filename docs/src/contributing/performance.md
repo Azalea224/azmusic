@@ -125,6 +125,47 @@ minutes. What was found:
 So an idle thread is not free. One that stays for good, and a pool of
 them above all, is measured with `--songs` before it is added.
 
+## Text in Chinese, Japanese or Korean
+
+Following the render thread turned up a second way to a gigabyte.
+Whether it had a part in the desk's figure above is not known: nobody
+noted what was playing. Qt Quick draws text from a distance field for
+each glyph, made the first time the glyph is drawn and kept for good,
+which lets text be scaled and turned and stay sharp. For an alphabet
+that is a few megabytes. A title or a line of lyrics in Chinese,
+Japanese or Korean brings glyphs nobody has drawn yet, and on that
+desk's NVIDIA driver each one cost the better part of a megabyte. With the Songs list on show, on the graphics card:
+
+| | Resident | Anonymous |
+|---|---|---|
+| Fourteen songs with Latin titles | 338 MB | 137 MB |
+| The same with 980 different Chinese characters in their titles | 1,417 MB | 783 MB |
+| Those, with text drawn natively | 351 MB | 145 MB |
+| Latin titles, with text drawn natively | 342 MB | 141 MB |
+
+So the interface draws its text the way the desktop does
+(`QQuickWindow::setTextRenderType`, from `text.rs` before any QML is
+loaded). A window by itself that shows sixty new characters every half
+second says the same of its anonymous memory over a minute: 229 MB to
+1.1 GB by way of 2.4 GB as Qt Quick has it, 83 MB to 105 MB natively,
+and 107 MB to 582 MB with Qt's third way (`Text.CurveRendering`).
+Native text keeps a small picture of a glyph for every size it is drawn
+at, a few kilobytes each. The lyrics page animates the size of the line
+being sung, through five sizes, and a test window doing the same took
+some 30 kB for every new character (20 MB for 675 of them, with no sign
+of an upper limit). That is the one place left where new characters add
+up; a few thousand are in common use.
+
+The plain figures moved a little as well: the software renderer's
+reading is 177 MB resident and 63 MB anonymous, and Xvfb with OpenGL
+112 MB anonymous at 0.7% of a core.
+
+These need the real graphics driver and no screen. A headless sway
+started with `WLR_RENDERER=gles2` in place of `pixman` gives that: Qt
+then reports the card's own OpenGL (`QSG_INFO=1`). The songs were files
+with made-up tags and covers, played by Local files with YouTube Music
+switched off, so nothing was asked of any service.
+
 ## Tried and left out
 
 Because they measured too little, or nothing:
@@ -140,10 +181,15 @@ Because they measured too little, or nothing:
 
 ## Not followed up
 
-- In the session against the real service, the heap of the render
-  thread held some 50 MB on NVIDIA and grew by about a megabyte a song
-  over five songs. Whether that goes on was not measured.
+- The render thread's own heap, 43 MB on NVIDIA, was followed over
+  twenty-eight songs with covers and Latin titles and stayed at 43 MB.
+  The whole of the anonymous memory went from 140 MB to 151 MB in the
+  first nine songs and stayed there for the other nineteen. So what
+  looked like growth in the session against the real service was
+  either the window still settling or new glyphs, and that session
+  cannot say which.
 - A signed-in session, and one of an hour or more, have not been
-  measured with this build.
+  measured with this build, and neither have real lyrics in Chinese or
+  Japanese: the figures above are from titles and from a test window.
 - A queue of ten thousand songs costs about 25 MB. Where it goes was
   not measured.

@@ -493,9 +493,11 @@ its exit checks wait on a release existing at all.
 **What was measured on 25 December 2026**
 ([Measuring what azmusic costs](docs/src/contributing/performance.md)):
 the window was redrawn at the screen's rate for no reason (a quarter of
-a core), and the memory grew by some 12 MB with every song. Both are
-mended, and `just measure` is how the next change is held to it. Not yet
-measured: a signed-in session and one of an hour or more.
+a core), the memory grew by some 12 MB with every song, and every new
+Chinese, Japanese or Korean character on show cost the better part of a
+megabyte. All three are mended, and `just measure` is how the next
+change is held to it. Not yet measured: a signed-in session and one of
+an hour or more.
 
 ### Theming in milestone 4
 
