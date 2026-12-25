@@ -39,6 +39,13 @@ gain is not worth its risk.
 - Frame pacing is the desktop's. What the render loop does under Wayland
   can only be seen there: `--here` runs on the display the script is
   started on, such as a headless compositor's.
+- On a real graphics driver a first run costs more than every later
+  one. The script's folders are new each time, so the shaders are
+  compiled from their source and what the compiler leaves behind stays:
+  62 MB on NVIDIA. A desk has them cached from the second start on. To
+  measure that, keep the caches between runs and read the second:
+  `--set XDG_CACHE_HOME=<folder> --set
+  __GL_SHADER_DISK_CACHE_PATH=<folder>`.
 
 ## Figures
 
@@ -134,7 +141,8 @@ each glyph, made the first time the glyph is drawn and kept for good,
 which lets text be scaled and turned and stay sharp. For an alphabet
 that is a few megabytes. A title or a line of lyrics in Chinese,
 Japanese or Korean brings glyphs nobody has drawn yet, and on that
-desk's NVIDIA driver each one cost the better part of a megabyte. With the Songs list on show, on the graphics card:
+desk's NVIDIA driver each one cost the better part of a megabyte. With the Songs list on show, on the graphics card (first
+runs, with nothing cached: see above):
 
 | | Resident | Anonymous |
 |---|---|---|
@@ -166,6 +174,60 @@ then reports the card's own OpenGL (`QSG_INFO=1`). The songs were files
 with made-up tags and covers, played by Local files with YouTube Music
 switched off, so nothing was asked of any service.
 
+## What the graphics driver costs
+
+The same build, a song playing, in a headless sway at 2560 by 1440: on
+the card's own OpenGL with its shaders cached, and with Qt Quick's
+software renderer.
+
+| | Graphics card (NVIDIA) | Software renderer |
+|---|---|---|
+| Resident | 276 MB | 185 MB |
+| Anonymous | 82 MB | 62 MB |
+
+The 90 MB between them, by what `/proc` calls the mappings:
+
+| | |
+|---|---|
+| The driver's libraries (file pages) | +43 MB |
+| Mesa and LLVM, loaded though NVIDIA draws | +28 MB |
+| The driver's device mappings | +19 MB |
+| The render thread's heap and the other threads' | +9 MB |
+| Other allocations, fonts, Qt | +6 MB |
+| The window's contents, which only the software renderer keeps in shared memory | −14 MB |
+
+A window of 1280 by 720 costs the same as one of 2560 by 1440. A first
+run, with no shaders cached, stands at 338 MB: the render thread's heap
+alone is 42 MB then and 8 MB afterwards.
+
+Three things came of it:
+
+- **A setting** (*Draw the window without the graphics card*,
+  `general.software_rendering`, read as azmusic starts) for whoever
+  would rather have the memory: 269 MB to 177 MB on that card. In the
+  headless compositor at 240 Hz it cost no more processor than the
+  card did: 0.3% of a core on the lyrics page against 0.5%, and 5%
+  against 4% while the settings scrolled. How it feels on a real
+  screen at that rate has not been seen.
+- **Mesa is loaded for nothing** on a computer whose only card is
+  NVIDIA's: the library that finds the driver asks every one installed.
+  `__EGL_VENDOR_LIBRARY_FILENAMES=/usr/share/glvnd/egl_vendor.d/10_nvidia.json`
+  in the environment keeps it to NVIDIA's and saves 28 MB in every
+  program that draws this way. It is the user's to set: azmusic cannot
+  know which driver is the right one.
+- **The pages nobody may open** are built when they are: the settings,
+  the diagnostics, the comments and the two dialogs. Software renderer
+  under Xvfb, 177 MB to 168 MB resident and 63 MB to 55 MB anonymous;
+  on the card 276 MB to 269 MB. The mini player is still built at the
+  start: a window made by a `Loader` is tied to the window that made
+  it, and the mini player has to outlast the main window's hiding.
+
+What else is in the software renderer's 185 MB: 114 MB is code read from
+disk (Qt 32 MB, azmusic 27 MB, mpv and FFmpeg 25 MB, some 260 libraries
+in all), which other programs share and the system can drop. Lyrics
+Overlay and its WebAssembly runtime are 14 MB, a song that plays 8 MB,
+and the window with neither is 162 MB.
+
 ## Tried and left out
 
 Because they measured too little, or nothing:
@@ -178,16 +240,33 @@ Because they measured too little, or nothing:
   difference.
 - Sending the lyrics to the window in a smaller form: the Qt thread uses
   no measurable time with the lines showing.
+- Having a hidden window give back what it holds of the graphics driver
+  (`setPersistentGraphics(false)` and `setPersistentSceneGraph(false)`).
+  On NVIDIA the window in the tray stood at 262 MB instead of 271 MB,
+  and at 302 MB for good once it was shown again.
+- Vulkan in place of OpenGL (`QSG_RHI_BACKEND=vulkan`): 37 MB less of
+  azmusic's own memory and 53 MB more of the driver's, five more
+  threads. First runs only.
+- Drawing on the Qt thread (`QSG_RENDER_LOOP=basic`): 8 MB, which is the
+  render thread's heap moving into the main one.
+- Transparent huge pages switched off for azmusic: nothing. 4 MB of it
+  is in huge pages.
 
 ## Not followed up
 
-- The render thread's own heap, 43 MB on NVIDIA, was followed over
-  twenty-eight songs with covers and Latin titles and stayed at 43 MB.
-  The whole of the anonymous memory went from 140 MB to 151 MB in the
-  first nine songs and stayed there for the other nineteen. So what
-  looked like growth in the session against the real service was
-  either the window still settling or new glyphs, and that session
-  cannot say which.
+- The render thread's own heap was followed on NVIDIA over
+  twenty-eight songs with covers and Latin titles and stayed at 43 MB,
+  which is what it is on a first run (8 MB once the shaders are
+  cached). The whole of the anonymous memory went from 140 MB to
+  151 MB in the first nine songs and stayed there for the other
+  nineteen. So what looked like growth in the session against the real
+  service was either the window still settling or new glyphs, and that
+  session cannot say which.
+- What scrolling and the lyrics cost with the software renderer on a
+  real screen at 240 Hz, and the desk's own figures with its caches
+  warm.
+- Part of 7 MB that is there from the start is a table of the shader
+  compiler mpv's libraries bring along, which azmusic never uses.
 - A signed-in session, and one of an hour or more, have not been
   measured with this build, and neither have real lyrics in Chinese or
   Japanese: the figures above are from titles and from a test window.

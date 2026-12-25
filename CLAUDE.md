@@ -1005,6 +1005,23 @@ Things that cost time once and are not obvious from the code:
   sharp only at the size it was drawn for. A text whose size is
   animated keeps a picture of each glyph at every size it passes
   through, as the lyrics page's sung line does through five.
+- **The settings, the diagnostics and the comments are built on first
+  visit, and the two dialogs on first use** (`built(loader)`,
+  `signInDialog()` and `playlistDialog()` in `Main.qml`): 9 MB that
+  most sessions never need. A page or dialog that is seldom opened
+  goes the same way, and nothing may reach into one that is not built:
+  ask through those functions. The mini player stays built from the
+  start, because a window a `Loader` makes is tied to the window that
+  made it, and `MiniPlayer.qml` says `transientParent: null` on
+  purpose.
+- **The window may be drawn without the graphics card**
+  (`general.software_rendering`, read once in `run`, `graphics.rs`):
+  Qt Quick's software renderer, 92 MB less on NVIDIA. It draws no
+  shader effects, so the interface has none: no `ShaderEffect`,
+  `MultiEffect` or `layer.effect` without something for that renderer
+  to show in its place. Having a hidden window give back its graphics
+  memory (`setPersistentGraphics(false)`) was measured and left out:
+  10 MB less while hidden, 30 MB more for good once shown again.
 - **A list that can have rows before its page is first shown waits for
   its height** (`placed` in `QueuePage.qml`). A page in the
   `StackLayout` has no size until it is shown once, and a `ListView`
@@ -1029,7 +1046,13 @@ Things that cost time once and are not obvious from the code:
   then `axis_stop`) and `grim` for screenshots. With
   `WLR_RENDERER=gles2` the same sway gives azmusic the real graphics
   driver and still no screen, which is the only way to see what the
-  driver's memory does (`QSG_INFO=1` prints which OpenGL Qt got). The unit inherits the
+  driver's memory does (`QSG_INFO=1` prints which OpenGL Qt got). A
+  scratch home has no shaders cached, so the driver compiles them all
+  and keeps 62 MB more than a desk does from its second start on: for
+  a desk's figure keep `XDG_CACHE_HOME` and
+  `__GL_SHADER_DISK_CACHE_PATH` between runs and read the second.
+  `wtype` reaches the window only after a click has given it the
+  keyboard, and not always then: try keys under Xvfb with `xdotool`. The unit inherits the
   real session bus, so start azmusic in it as
   `dbus-run-session -- azmusic --new-instance`.
 - **Qt's messages, QML warnings included, go to the journal when stderr is

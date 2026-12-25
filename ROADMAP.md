@@ -496,8 +496,11 @@ the window was redrawn at the screen's rate for no reason (a quarter of
 a core), the memory grew by some 12 MB with every song, and every new
 Chinese, Japanese or Korean character on show cost the better part of a
 megabyte. All three are mended, and `just measure` is how the next
-change is held to it. Not yet measured: a signed-in session and one of
-an hour or more.
+change is held to it. A graphics driver turned out to be 90 MB of what
+the window costs on NVIDIA, so the settings can have the window drawn
+without one, and the pages most sessions never open are built when
+they are. Not yet measured: a signed-in session and one of an hour or
+more.
 
 ### Theming in milestone 4
 
