@@ -22,6 +22,7 @@ pub mod diagnostics;
 pub mod extensions;
 mod format;
 mod items;
+mod memory;
 pub mod offline;
 pub mod pages;
 pub mod player;
@@ -75,6 +76,7 @@ pub fn run(context: Context) -> i32 {
     // Before Qt has anything to say, so that the diagnostics page has
     // the warnings from loading the interface too.
     diagnostics::catch_qt_messages(&context.log);
+    memory::keep_handing_back(&context.app, &context.runtime);
     context::set(context);
 
     let mut app = QGuiApplication::new();
