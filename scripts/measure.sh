@@ -16,7 +16,12 @@
 #   --tour           Open every page once before the reading
 #   --floating <how> The floating lyrics: off, line (as shipped) or scroll
 #   --no-plugin      Lyrics Overlay switched off
+#   --lyrics         Press the plugin's "Lyrics" switch, so the lines show
 #   --no-play        Nothing is played: the window as it opens
+#   --song <secs>    How long every song is (1800: none ends during a
+#                    run). A short one makes the queue move on
+#   --grow <secs>    Read memory once more that much later, and say which
+#                    mappings grew: for finding what is never given back
 #   --set KEY=VALUE  An environment variable for azmusic (may be repeated)
 #   --shot <file>    A picture of the window as the reading is taken
 #   --here           Use the display this is run on instead of Xvfb: for a
@@ -32,7 +37,7 @@
 
 set -euo pipefail
 
-label="" settle=20 over=10 tour=0 here=0 keep=0 shot="" sets=() floating=line plugin=1 play=1
+label="" settle=20 over=10 tour=0 here=0 keep=0 shot="" sets=() floating=line plugin=1 play=1 lyrics=0 song=1800 grow=0
 while [ $# -gt 0 ]; do
     case "$1" in
         --label) label=$2; shift 2 ;;
@@ -42,11 +47,14 @@ while [ $# -gt 0 ]; do
         --floating) floating=$2; shift 2 ;;
         --no-plugin) plugin=0; shift ;;
         --no-play) play=0; shift ;;
+        --lyrics) lyrics=1; shift ;;
+        --song) song=$2; shift 2 ;;
+        --grow) grow=$2; shift 2 ;;
         --set) sets+=("$2"); shift 2 ;;
         --shot) shot=$(realpath -m "$2"); shift 2 ;;
         --here) here=1; shift ;;
         --keep) keep=1; shift ;;
-        -h | --help) sed -n '5,34p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h | --help) sed -n '5,39p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         --) shift; break ;;
         -*) echo "measure.sh: unknown option $1" >&2; exit 2 ;;
         *) break ;;
@@ -81,8 +89,8 @@ declined_offers = ["lyrics"]
 lyrics-overlay = ["player", "service_lyrics", "network:music.163.com", "network:lrclib.net"]
 EOF
 
-# A song long enough that it never ends during a run.
-ffmpeg -v error -y -f lavfi -i "sine=frequency=220:duration=1800" \
+# Every song of the made-up catalogue plays this.
+ffmpeg -v error -y -f lavfi -i "sine=frequency=220:duration=$song" \
     -c:a libopus -b:a 128k "$scratch/tone.opus"
 
 export HOME="$scratch/home" XDG_CONFIG_HOME="$scratch/config" \
@@ -97,7 +105,7 @@ unset QT_QPA_PLATFORMTHEME
 for pair in "${sets[@]}"; do export "${pair?}"; done
 
 export M_SCRATCH="$scratch" M_BINARY="$binary" M_LABEL="$label" \
-    M_SETTLE="$settle" M_OVER="$over" M_TOUR="$tour" M_HERE="$here" M_SHOT="$shot" M_PLAY="$play"
+    M_SETTLE="$settle" M_OVER="$over" M_TOUR="$tour" M_HERE="$here" M_SHOT="$shot" M_PLAY="$play" M_LYRICS="$lyrics" M_GROW="$grow"
 
 # Everything from here runs on the private bus and display.
 inside='
@@ -122,6 +130,13 @@ sleep 3
 
 # The second of the quick picks: the made-up service has timed lyrics
 # for it, so the captions follow the song.
+press() {
+    if [ "$M_HERE" = 1 ]; then
+        $MEASURE_CLICK "$1" "$2"
+    else
+        xdotool mousemove "$1" "$2" click 1
+    fi
+}
 click() {
     if [ "$M_HERE" = 1 ]; then
         $MEASURE_CLICK "$1" "$2"; sleep 0.08; $MEASURE_CLICK "$1" "$2"
@@ -144,6 +159,10 @@ if [ "$M_PLAY" = 1 ]; then
         *Playing*) ;;
         *) echo "the song did not start: $(mpris)" >&2; tail -20 "$M_SCRATCH/log" >&2; exit 1 ;;
     esac
+    if [ "$M_LYRICS" = 1 ]; then
+        sleep 1
+        press 735 767
+    fi
 fi
 
 if [ "$M_TOUR" = 1 ] && [ "$M_HERE" != 1 ]; then
@@ -200,6 +219,29 @@ join -t "|" "$M_SCRATCH/before" "$M_SCRATCH/after" | awk -F "|" -v over="$M_OVER
         for (name in count)
             printf \"%7d  %6.1f  %10.1f  %s\n\", count[name], cpu[name] / over, woke[name] / over, name
     }" | { sed -u 3q; sort -k1,1nr -k4; }
+
+if [ "$M_GROW" -gt 0 ]; then
+    # Resident kilobytes by mapping, named by what it is and where it
+    # starts; an anonymous one that is moved as it grows changes its name.
+    mapped() {
+        awk "
+            /^[0-9a-f]+-[0-9a-f]+ / { name = \$6; if (name == \"\") name = \"anonymous@\" substr(\$1, 1, index(\$1, \"-\") - 1) }
+            /^Rss:/ { rss[name] += \$2 }
+            END { for (name in rss) print name \"|\" rss[name] }" /proc/"$pid"/smaps | sort
+    }
+    mapped > "$M_SCRATCH/maps-before"
+    anon_before=$(awk "/^Pss_Anon:/ {print \$2}" /proc/"$pid"/smaps_rollup)
+    sleep "$M_GROW"
+    mapped > "$M_SCRATCH/maps-after"
+    anon_after=$(awk "/^Pss_Anon:/ {print \$2}" /proc/"$pid"/smaps_rollup)
+    echo ""
+    awk -v a="$anon_before" -v b="$anon_after" -v secs="$M_GROW" "BEGIN {
+        printf \"anonymous %.1f MB, and %d s later %.1f MB (%+.1f MB)\n\", a / 1024, secs, b / 1024, (b - a) / 1024 }"
+    echo "what grew, in MB (was, is):"
+    join -t "|" -a 1 -a 2 -e 0 -o 0,1.2,2.2 "$M_SCRATCH/maps-before" "$M_SCRATCH/maps-after" \
+        | awk -F "|" "{ d = \$3 - \$2; if (d > 512 || d < -512) printf \"%+8.1f  %7.1f %7.1f  %s\n\", d / 1024, \$2 / 1024, \$3 / 1024, \$1 }" \
+        | sort -k1,1nr | head -14
+fi
 '
 
 if [ "$here" = 1 ]; then
