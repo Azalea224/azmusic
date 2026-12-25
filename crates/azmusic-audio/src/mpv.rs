@@ -24,6 +24,19 @@ use crate::{AudioEngine, AudioError, AudioEvent, EngineState};
 /// should stop.
 const EVENT_WAIT_SECONDS: f64 = 0.25;
 
+/// The switches of the scripts mpv carries itself, all of them for a
+/// window azmusic never opens.
+const OWN_SCRIPTS: [&str; 8] = [
+    "osc",
+    "load-stats-overlay",
+    "load-console",
+    "load-auto-profiles",
+    "load-select",
+    "load-positioning",
+    "load-commands",
+    "load-context-menu",
+];
+
 /// How to set mpv up.
 #[derive(Debug, Clone, Default)]
 pub struct MpvOptions {
@@ -79,6 +92,15 @@ impl MpvEngine {
             // terminal output, and stay alive between tracks.
             init.set_option("config", false)?;
             init.set_option("load-scripts", false)?;
+            // `load-scripts` is only about the user's script folder. The
+            // scripts mpv carries itself (its console, its statistics
+            // page, its menus) each have a switch of their own, and each
+            // one left on is a Lua interpreter and a thread for a window
+            // that is never shown. An mpv from before one of them does
+            // not know its switch, which is no fault.
+            for script in OWN_SCRIPTS {
+                let _ = init.set_option(script, "no".to_owned());
+            }
             init.set_option("input-default-bindings", false)?;
             init.set_option("terminal", false)?;
             init.set_option("idle", "yes".to_owned())?;
