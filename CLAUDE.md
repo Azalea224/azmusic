@@ -350,8 +350,8 @@ choice was made. The shape to keep in mind:
   hands it a track number, a folder and a quality, and never a token,
   the user's application or anything about the account. streamrip
   carries a Tidal application id of its own and decrypts what Tidal
-  sends encrypted; the owner was told, and decision record 13 has what
-  was found. azmusic itself still does neither: do not move any of that
+  sends encrypted; the owner was shown that and decided to keep it
+  (2026-12-25, decision record 13). azmusic itself still does neither: do not move any of that
   into the crate, and do not read streamrip's token. Its command line
   was read from streamrip 2.2.0's source and has never been run
   (2026-12-25). Say so when changing it.

@@ -5,9 +5,9 @@
 roadmap, then in so many words on this day), who named yt-dlp and
 streamrip as the programs to save with. It amends
 [record 12](0012-tidal.md) in one place: a Tidal song that was saved
-plays in azmusic's own engine. **What was found in streamrip while this
-was built is set out below and is the owner's to weigh**; the part on
-Tidal stands until they say otherwise.
+plays in azmusic's own engine. What was found in streamrip while this
+was built is set out below; **the owner was shown it on the same day
+and decided to keep saving from Tidal through streamrip.**
 
 ## Context
 
@@ -94,8 +94,13 @@ Neither is in azmusic, and azmusic passes it nothing to do either with.
 But azmusic starts the program that does both, and that is as near as
 this project has come to the two things record 12 said it would not do.
 The owner asked for streamrip by name before this was known in this
-detail. Taking Tidal saving out again is one module
-(`streamrip.rs` in the Tidal provider) and a capability.
+detail, was then shown the two points above, and decided on 25 December
+2026 to keep it. That decision is about starting a program the user
+installed and signed in to. It does not move either thing into azmusic:
+no application id from anywhere but the user's own registration, no
+decryption, and streamrip's sign-in is never read. Taking Tidal saving
+out again, should that be wanted, is one module (`streamrip.rs` in the
+Tidal provider) and a capability.
 
 ## Consequences
 
