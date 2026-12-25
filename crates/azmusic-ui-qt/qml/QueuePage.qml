@@ -118,7 +118,18 @@ Item {
             Layout.fillWidth: true
             Layout.fillHeight: true
             clip: true
-            model: QueueModel
+            // Until the page has been shown once the list has no height,
+            // and a list with rows and no room for one builds them and
+            // lets them go again at every frame: the whole window was
+            // redrawn at the screen's rate for as long as songs were
+            // queued. So it is given its rows once it has room.
+            property bool placed: false
+            onHeightChanged: {
+                if (list.height > 0)
+                    list.placed = true;
+            }
+            onPlacedChanged: Qt.callLater(list.showCurrent)
+            model: list.placed ? QueueModel : null
             reuseItems: true
             boundsBehavior: Flickable.StopAtBounds
             // How soon a glide after a touchpad swipe comes to rest.
@@ -171,6 +182,13 @@ Item {
                     list.gap = y <= list.originY ? 0 : list.count;
                 else
                     list.gap = y > item.y + item.height / 2 ? row + 1 : row;
+            }
+
+            // Brings the track that is playing into view. Not under a
+            // drag: the list would move away from the pointer.
+            function showCurrent() {
+                if (list.placed && QueueModel.currentRow >= 0 && !reorder.active)
+                    list.positionViewAtIndex(QueueModel.currentRow, ListView.Contain);
             }
 
             // The drag is over: move the song, unless the drag was lost.
@@ -329,10 +347,7 @@ Item {
                 target: QueueModel
 
                 function onCurrentRowChanged() {
-                    // Not under a drag: the list would move away from
-                    // the pointer.
-                    if (QueueModel.currentRow >= 0 && !reorder.active)
-                        list.positionViewAtIndex(QueueModel.currentRow, ListView.Contain);
+                    list.showCurrent();
                 }
 
                 // The row menu's entries go by the row's number: it is put
