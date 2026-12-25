@@ -64,10 +64,13 @@ fn main() {
         "src/search.rs",
         "src/sources.rs",
         "src/suggestions.rs",
+        "src/text.rs",
         "src/theme.rs",
     ])
     // Qt's version and its message handler, which have no Rust binding.
     .cpp_file("cpp/qtmessages.cpp")
+    // The choice of how text is drawn, which has none either.
+    .cpp_file("cpp/text.cpp")
     .build()
     .export();
 }

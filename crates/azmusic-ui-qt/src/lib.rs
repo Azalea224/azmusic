@@ -31,6 +31,7 @@ pub mod queue;
 pub mod search;
 pub mod sources;
 pub mod suggestions;
+mod text;
 pub mod theme;
 
 pub use context::Context;
@@ -89,6 +90,8 @@ pub fn run(context: Context) -> i32 {
         QGuiApplication::set_desktop_file_name(&QString::from(APP_ID));
     }
     keep_c_numeric_locale();
+    // Before the first text there is.
+    text::draw_natively();
 
     // Without this check a QML error would leave the process running with
     // no window, which looks like a hang.
