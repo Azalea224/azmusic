@@ -56,8 +56,11 @@ wit-bindgen = "0.64"
 # newest long-term support line (every twelfth major: 24, 36, 48; the next
 # is 60), which gets security fixes for two years: see decision record 5.
 # Cranelift compiles a plugin when it is loaded; nothing else that is on by
-# default is wanted.
-wasmtime = { version = "48", default-features = false, features = ["runtime", "cranelift", "component-model", "parallel-compilation", "std"] }
+# default is wanted. Least of all `parallel-compilation`: it starts a
+# thread for every processor, which then stay for as long as azmusic runs
+# (32 of them on the machine this was measured on, each with a heap of
+# its own), to save a few milliseconds of the 50 a plugin takes to compile.
+wasmtime = { version = "48", default-features = false, features = ["runtime", "cranelift", "component-model", "std"] }
 # WASI for plugins, which are built for wasm32-wasip2. The host gives them a
 # context with nothing in it: no files, no environment, no network.
 wasmtime-wasi = { version = "48", default-features = false, features = ["p2"] }
