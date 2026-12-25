@@ -46,6 +46,14 @@ test:
 test-core:
     cargo test --workspace --exclude azmusic-ui-qt --exclude azmusic
 
+# What a release build costs while a song of the made-up catalogue plays:
+# memory, threads, processor time and wake-ups, on a display and a session
+# bus of its own. `just measure --help` lists the options. Run `just
+# plugins` first to have Lyrics Overlay in the figures.
+measure *args:
+    cargo build --release -p azmusic
+    scripts/measure.sh {{args}} target/release/azmusic
+
 # Search live YouTube Music and resolve the first result's audio.
 probe text:
     cargo run -p azmusic-provider-ytmusic --example probe -- --resolve "{{ text }}"
