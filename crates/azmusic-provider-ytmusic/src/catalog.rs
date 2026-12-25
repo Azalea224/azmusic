@@ -25,10 +25,12 @@ use azmusic_model::{
     SearchResults, SearchSuggestion, Shelf, Thumbnail, Track, TrackId,
 };
 use azmusic_provider::{Account, LibrarySection, PlaylistPrivacy, ProviderError, Result};
+use reqwest::header::{COOKIE, HeaderMap, HeaderValue};
 use serde_json::Value;
 use tokio::sync::OnceCell;
 use ytmapi_rs::auth::BrowserToken;
 use ytmapi_rs::auth::noauth::NoAuthToken;
+use ytmapi_rs::builder::YtMusicBuilder;
 use ytmapi_rs::common::{AlbumID, ArtistChannelID, VideoID, YoutubeID};
 use ytmapi_rs::error::ErrorKind;
 use ytmapi_rs::query::search::{
@@ -235,11 +237,28 @@ fn refusal(reply: &str) -> Option<ProviderError> {
     reply.get("error").map(reply_error)
 }
 
+/// The HTTP client for requests made signed out.
+///
+/// Without a consent cookie, YouTube sends a first visit from the EU
+/// through its consent page, and the page the visitor id is read from may
+/// not come back. `SOCS=CAI` is the answer "reject all".
+fn anonymous_client() -> Result<ytmapi_rs::Client> {
+    let headers = HeaderMap::from_iter([(COOKIE, HeaderValue::from_static("SOCS=CAI"))]);
+    reqwest::Client::builder()
+        .default_headers(headers)
+        // The service's reply headers can be longer than the default allows.
+        .http2_max_header_list_size(64 * 1024)
+        .build()
+        .map(ytmapi_rs::Client::new_from_reqwest_client)
+        .map_err(|_| ProviderError::Other("the network library did not start".into()))
+}
+
 impl Catalog {
     async fn anonymous(&self) -> Result<&ytmapi_rs::YtMusic<NoAuthToken>> {
         self.anonymous
             .get_or_try_init(|| async {
-                ytmapi_rs::YtMusic::new_unauthenticated()
+                YtMusicBuilder::new_with_client(anonymous_client()?)
+                    .build()
                     .await
                     .map_err(provider_error)
             })
@@ -1186,6 +1205,14 @@ pub(crate) fn provider_error(error: ytmapi_rs::Error) -> ProviderError {
     } else {
         tracing::debug!(error = %message, "YouTube Music request failed");
     }
+    // An empty page and one that starts with a blank line look the same in
+    // the first line, so the length is told as well.
+    if let ErrorKind::UnableToParseYtCfg { ytcfg } = &kind {
+        tracing::warn!(
+            bytes = ytcfg.len(),
+            "the YouTube Music page had no settings that could be read"
+        );
+    }
     match kind {
         ErrorKind::Web { .. } | ErrorKind::Io(_) => {
             ProviderError::Network("YouTube Music could not be reached".into())
@@ -1228,6 +1255,29 @@ mod tests {
 
     fn provider() -> ProviderId {
         ProviderId::new(crate::PROVIDER_ID).unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_signed_out_request_says_no_to_consent() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let server = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = format!("http://{}", server.local_addr().unwrap());
+        let client = anonymous_client().unwrap();
+        let asked = tokio::spawn(async move {
+            let (mut stream, _) = server.accept().await.unwrap();
+            let mut request = Vec::new();
+            while !request.ends_with(b"\r\n\r\n") {
+                request.push(stream.read_u8().await.unwrap());
+            }
+            stream
+                .write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 0\r\nconnection: close\r\n\r\n")
+                .await
+                .unwrap();
+            String::from_utf8(request).unwrap().to_lowercase()
+        });
+        client.get_query(&address, [], &()).await.unwrap();
+        assert!(asked.await.unwrap().contains("cookie: socs=cai\r\n"));
     }
 
     #[test]

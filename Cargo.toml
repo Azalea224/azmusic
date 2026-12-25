@@ -81,7 +81,7 @@ zbus = { version = "6", features = ["tokio"] }
 # See docs/src/adr/0002-ui-toolkit.md before touching these.
 libc = "0.2"
 # TLS through the system's OpenSSL, the same library Qt and mpv already use.
-ytmapi-rs = { version = "0.4.0", default-features = false, features = ["native-tls"] }
+ytmapi-rs = { version = "0.4.0", default-features = false, features = ["native-tls", "reqwest"] }
 libmpv2 = { version = "7.0.1", default-features = false }
 cxx = "1.0.176"
 cxx-qt = "=0.10.0"
