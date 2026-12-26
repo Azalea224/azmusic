@@ -383,6 +383,12 @@ impl App {
     /// it may save. Called with the state held, so that a track queued
     /// as the task ends is never left waiting for nobody.
     fn start_saving(&self, state: &mut State, store: &Arc<Store>) {
+        // A save is a request to a source, and its program would be
+        // left running: none begins once azmusic is closing.
+        if state.closing {
+            state.saves.waiting.clear();
+            return;
+        }
         let agreed = &state.settings.offline.agreed;
         let anything = state
             .saves

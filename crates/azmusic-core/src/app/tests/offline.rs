@@ -1334,6 +1334,19 @@ async fn closing_azmusic_gives_up_the_save_under_way() {
 }
 
 #[tokio::test]
+async fn a_save_asked_for_after_azmusic_closed_asks_no_source() {
+    let mut s = Saving::new("after-shut-down");
+    s.app().shut_down().await;
+
+    s.send(Command::SaveTracks(vec![s.track(0), s.track(1)]))
+        .await;
+    tokio::task::yield_now().await;
+    assert!(s.saves_asked().is_empty());
+    assert!(!s.app().saves().busy());
+    assert!(s.scratch.names().is_empty());
+}
+
+#[tokio::test]
 async fn without_a_folder_nothing_is_saved_and_the_commands_say_so() {
     let mut fx = Fixture::new();
     let track = fx.tracks[0].clone();
