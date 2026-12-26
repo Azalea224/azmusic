@@ -1,0 +1,99 @@
+{
+ "created": 1798258694,
+ "dir": "/0/items/45rpm0392010NamelessDancers-RainCafe",
+ "files": [
+  {
+   "name": "01Nameless_Dancers_-_Voyage_In_The_Night.mp3",
+   "source": "original",
+   "format": "VBR MP3",
+   "title": "Voyage In The Night",
+   "creator": "Nameless Dancers",
+   "artist": "Nameless Dancers",
+   "album": "Rain Cafe",
+   "track": "1",
+   "length": "306.52",
+   "size": "12264052"
+  },
+  {
+   "name": "01Nameless_Dancers_-_Voyage_In_The_Night.ogg",
+   "source": "derivative",
+   "format": "Ogg Vorbis",
+   "original": "01Nameless_Dancers_-_Voyage_In_The_Night.mp3",
+   "length": "306.5",
+   "size": "3532649"
+  },
+  {
+   "name": "01Nameless_Dancers_-_Voyage_In_The_Night.png",
+   "source": "derivative",
+   "format": "PNG",
+   "original": "01Nameless_Dancers_-_Voyage_In_The_Night.mp3",
+   "size": "10473"
+  },
+  {
+   "name": "02Nameless_Dancers_-_Smooth_smooth_smooth.mp3",
+   "source": "original",
+   "format": "VBR MP3",
+   "title": "Smooth! Smooth! Smooth!",
+   "creator": "Nameless Dancers",
+   "artist": "Nameless Dancers",
+   "album": "Rain Cafe",
+   "track": "2",
+   "length": "283.12",
+   "size": "11327824"
+  },
+  {
+   "name": "02Nameless_Dancers_-_Smooth_smooth_smooth.ogg",
+   "source": "derivative",
+   "format": "Ogg Vorbis",
+   "original": "02Nameless_Dancers_-_Smooth_smooth_smooth.mp3",
+   "length": "283.09",
+   "size": "3093464"
+  },
+  {
+   "name": "02Nameless_Dancers_-_Smooth_smooth_smooth.png",
+   "source": "derivative",
+   "format": "PNG",
+   "original": "02Nameless_Dancers_-_Smooth_smooth_smooth.mp3",
+   "size": "12113"
+  },
+  {
+   "name": "45rpm0392010NamelessDancers-RainCafe_archive.torrent",
+   "source": "metadata",
+   "format": "Archive BitTorrent",
+   "size": "12224"
+  },
+  {
+   "name": "45rpm0392010NamelessDancers-RainCafe_files.xml",
+   "source": "metadata",
+   "format": "Metadata"
+  },
+  {
+   "name": "45rpm0392010NamelessDancers-RainCafe_meta.xml",
+   "source": "metadata",
+   "format": "Metadata",
+   "size": "6785"
+  },
+  {
+   "name": "__ia_thumb.jpg",
+   "source": "original",
+   "format": "Item Tile",
+   "size": "19118"
+  }
+ ],
+ "files_count": 10,
+ "metadata": {
+  "identifier": "45rpm0392010NamelessDancers-RainCafe",
+  "title": "[45rpm039/2010] Nameless Dancers - Rain Cafe",
+  "creator": "Nameless Dancers",
+  "mediatype": "audio",
+  "collection": [
+   "45rpm-records",
+   "netlabels"
+  ],
+  "date": "2010-10-09",
+  "year": "2010",
+  "licenseurl": "http://creativecommons.org/licenses/by-nc-nd/3.0/",
+  "runtime": "29:04",
+  "uploader": "robin@example.org"
+ }
+}
