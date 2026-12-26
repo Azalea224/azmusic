@@ -12,14 +12,14 @@
 //! worked out from the core's [`PlayerSnapshot`]. The working-out is plain
 //! functions with tests; only [`run`] and [`Service`] need a session bus.
 //!
-//! Not offered yet: shuffle (the queue has none), `OpenUri` (arrives with
-//! deep links) and the optional track list and playlists interfaces.
+//! `OpenUri` takes the links a second launch does ([`crate::deep_link`]).
+//! Not offered: the optional track list and playlists interfaces.
 //!
 //! [MPRIS]: https://specifications.freedesktop.org/mpris-spec/latest/
 
 use std::time::{Duration, Instant};
 
-use azmusic_core::{App, Command, Event, PlayerSnapshot, PlayerStatus, RepeatMode};
+use azmusic_core::{App, Capability, Command, Event, PlayerSnapshot, PlayerStatus, RepeatMode};
 use mpris_server::zbus::{self, fdo};
 use mpris_server::{
     LoopStatus, Metadata, PlaybackRate, PlaybackStatus, PlayerInterface, Property, RootInterface,
@@ -81,16 +81,19 @@ pub async fn run(app: App, options: MprisOptions) -> Result<(), MprisError> {
     tracing::debug!(name = %server.bus_name(), "offering MPRIS");
 
     let first = app.snapshot();
-    let mut shown = View::of(&first);
+    let mut shown = View::of(&first, more_follows(&app, &first));
     let mut clock = PositionClock::new(&first, Instant::now());
 
     loop {
         // What the core now says, or `None` when only the position moved.
         let snapshot = match events.recv().await {
             Ok(Event::Player(snapshot)) => Some(*snapshot),
-            // The queue's length and cursor decide what Next can do. After
-            // missed events, start again from the truth.
-            Ok(Event::QueueChanged) | Err(RecvError::Lagged(_)) => Some(app.snapshot()),
+            // The queue's length and cursor decide what Next can do, and
+            // on the last track the autoplay setting does. After missed
+            // events, start again from the truth.
+            Ok(Event::QueueChanged | Event::SettingsChanged) | Err(RecvError::Lagged(_)) => {
+                Some(app.snapshot())
+            }
             Ok(Event::Position(position)) => {
                 if clock.observe(position, Instant::now()) {
                     seeked(&server, position).await;
@@ -105,7 +108,7 @@ pub async fn run(app: App, options: MprisOptions) -> Result<(), MprisError> {
             continue;
         };
 
-        let view = View::of(&snapshot);
+        let view = View::of(&snapshot, more_follows(&app, &snapshot));
         let changes = view.changes_since(&shown);
         let new_track = view.metadata.trackid() != shown.metadata.trackid();
         shown = view;
@@ -136,6 +139,22 @@ async fn seeked(server: &Server<Service>, position: Duration) {
     }
 }
 
+/// Whether Next on the queue's last track goes on to another, because the
+/// core then fetches tracks like it: autoplay is on, the queue does not
+/// repeat, and the track's service says what goes with it.
+fn more_follows(app: &App, snapshot: &PlayerSnapshot) -> bool {
+    let on_last = snapshot
+        .queue_index
+        .is_some_and(|index| index + 1 == snapshot.queue_len);
+    if !on_last || snapshot.repeat != RepeatMode::Off || !app.settings().playback.autoplay {
+        return false;
+    }
+    // Stopped, the queue has a current track all the same, which the
+    // snapshot does not name.
+    let last = snapshot.track.clone().or_else(|| app.queue().pop());
+    last.is_some_and(|track| app.can(track.id.provider(), Capability::Radio))
+}
+
 /// Everything MPRIS shows that can change, worked out from one snapshot.
 #[derive(Debug, Clone, PartialEq)]
 struct View {
@@ -153,7 +172,9 @@ struct View {
 }
 
 impl View {
-    fn of(snapshot: &PlayerSnapshot) -> Self {
+    /// `more_follows` is whether there is something after the last track:
+    /// [`more_follows`].
+    fn of(snapshot: &PlayerSnapshot, more_follows: bool) -> Self {
         let has_track = snapshot.track.is_some();
         let has_queue = snapshot.queue_len > 0;
         let at_end = snapshot
@@ -171,7 +192,8 @@ impl View {
             rate: f64::from(snapshot.speed),
             metadata: metadata(snapshot),
             volume: f64::from(snapshot.volume),
-            can_go_next: has_queue && (!at_end || snapshot.repeat != RepeatMode::Off),
+            can_go_next: has_queue
+                && (!at_end || snapshot.repeat != RepeatMode::Off || more_follows),
             // Previous restarts the track when there is nothing before it.
             can_go_previous: has_queue,
             can_play: has_queue,
@@ -372,7 +394,8 @@ impl Service {
     }
 
     fn view(&self) -> View {
-        View::of(&self.app.snapshot())
+        let snapshot = self.app.snapshot();
+        View::of(&snapshot, more_follows(&self.app, &snapshot))
     }
 }
 
@@ -608,7 +631,12 @@ impl PlayerInterface for Service {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
+    use azmusic_audio::NullEngine;
     use azmusic_model::{AlbumRef, ArtistRef, Artwork, LikeStatus, Thumbnail, Track};
+    use azmusic_provider::Provider;
+    use azmusic_provider::testkit::FakeProvider;
 
     use super::*;
 
@@ -667,7 +695,7 @@ mod tests {
 
     #[test]
     fn nothing_loaded_offers_nothing() {
-        let view = View::of(&PlayerSnapshot::default());
+        let view = View::of(&PlayerSnapshot::default(), false);
         assert_eq!(view.playback_status, PlaybackStatus::Stopped);
         assert_eq!(view.metadata, Metadata::new());
         assert!(!view.can_play && !view.can_pause && !view.can_seek);
@@ -676,7 +704,7 @@ mod tests {
 
     #[test]
     fn a_playing_track_is_described() {
-        let view = View::of(&playing());
+        let view = View::of(&playing(), false);
         assert_eq!(view.playback_status, PlaybackStatus::Playing);
         assert_eq!(view.loop_status, LoopStatus::None);
         assert!(view.can_play && view.can_pause && view.can_seek);
@@ -705,7 +733,7 @@ mod tests {
         let mut snapshot = playing();
         snapshot.status = PlayerStatus::Loading;
         snapshot.duration = Some(Duration::from_millis(201_500));
-        let view = View::of(&snapshot);
+        let view = View::of(&snapshot, false);
         assert_eq!(view.playback_status, PlaybackStatus::Playing);
         assert_eq!(view.metadata.length(), Some(Time::from_millis(201_500)));
     }
@@ -714,25 +742,69 @@ mod tests {
     fn next_is_offered_only_when_there_is_somewhere_to_go() {
         let mut last = playing();
         last.queue_index = Some(2);
-        assert!(!View::of(&last).can_go_next);
+        assert!(!View::of(&last, false).can_go_next);
         // Previous still restarts the track.
-        assert!(View::of(&last).can_go_previous);
+        assert!(View::of(&last, false).can_go_previous);
 
         last.repeat = RepeatMode::All;
-        assert!(View::of(&last).can_go_next);
+        assert!(View::of(&last, false).can_go_next);
         last.repeat = RepeatMode::One;
-        assert!(View::of(&last).can_go_next);
+        assert!(View::of(&last, false).can_go_next);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn next_is_offered_on_the_last_track_while_autoplay_would_go_on() {
+        // An application of its own, and no bus.
+        let provider = FakeProvider::new();
+        let mut tracks = provider.tracks()[..2].to_vec();
+        let app = App::new(
+            [Arc::new(provider) as Arc<dyn Provider>],
+            Arc::new(NullEngine::new()),
+        );
+        let offered = || {
+            let snapshot = app.snapshot();
+            View::of(&snapshot, more_follows(&app, &snapshot)).can_go_next
+        };
+        assert!(!offered(), "there is no queue");
+        let send = async |command| app.dispatch(command).await.expect("works");
+        send(Command::SetAutoplay(false)).await;
+        send(Command::PlayTracks {
+            tracks: tracks.clone(),
+            start: 0,
+        })
+        .await;
+        assert!(offered(), "another track follows");
+        send(Command::JumpTo(1)).await;
+        assert!(!offered(), "it is the last, and nothing is fetched");
+        send(Command::SetAutoplay(true)).await;
+        assert_eq!(app.snapshot().queue_len, 2, "more is still to come");
+        assert!(offered());
+        // Stopped, Next goes on from there too.
+        send(Command::Stop).await;
+        assert_eq!(app.snapshot().track, None);
+        assert_eq!(app.snapshot().queue_len, 2);
+        assert!(offered());
+
+        // A track of a service that says of nothing what goes with it.
+        send(Command::SetAutoplay(false)).await;
+        tracks[1].id = "elsewhere:x".parse().expect("a track id");
+        send(Command::ClearQueue).await;
+        send(Command::Enqueue(tracks)).await;
+        let mut last = app.snapshot();
+        last.queue_index = Some(1);
+        send(Command::SetAutoplay(true)).await;
+        assert!(!more_follows(&app, &last));
     }
 
     #[test]
     fn only_what_changed_is_announced() {
-        let before = View::of(&playing());
+        let before = View::of(&playing(), false);
         assert!(before.changes_since(&before).is_empty());
 
         let mut snapshot = playing();
         snapshot.status = PlayerStatus::Paused;
         snapshot.volume = 0.5;
-        let after = View::of(&snapshot);
+        let after = View::of(&snapshot, false);
         assert_eq!(
             after.changes_since(&before),
             [
@@ -744,12 +816,12 @@ mod tests {
         // The position moving on is not a property change.
         let mut later = snapshot.clone();
         later.position = Duration::from_secs(60);
-        assert!(View::of(&later).changes_since(&after).is_empty());
+        assert!(View::of(&later, false).changes_since(&after).is_empty());
 
         let mut next = snapshot;
         next.track = Some(track("ytmusic:dQw4w9WgXcQ"));
         next.queue_index = Some(2);
-        let changes = View::of(&next).changes_since(&after);
+        let changes = View::of(&next, false).changes_since(&after);
         assert!(matches!(
             changes.as_slice(),
             [Property::Metadata(_), Property::CanGoNext(false)]
