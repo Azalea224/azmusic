@@ -776,6 +776,15 @@ impl State {
         self.queued_next = None;
         self.taken_back = None;
         self.unloaded = true;
+        self.unheard = false;
+    }
+
+    /// Whether what the engine says of a stream having ended or failed
+    /// is about one the core has let go of since: it has stopped the
+    /// engine, or handed it another stream that the engine has yet to
+    /// say a word of. Its events arrive a moment after the fact.
+    fn engine_is_behind(&self) -> bool {
+        self.unloaded || self.unheard
     }
 
     /// Begins loading the track under the cursor, if there is one: from
@@ -872,6 +881,11 @@ struct State {
     /// is doing was true of a stream that is gone: its events arrive a
     /// moment after the fact.
     unloaded: bool,
+    /// Whether the engine has been handed a stream and has not yet said
+    /// what it is doing with it. An engine says that it is buffering,
+    /// playing or paused before it says that a stream has ended or
+    /// failed, so until then an end or a failure is the stream before's.
+    unheard: bool,
     /// The waits before a stream is asked for: [`LOAD_DELAY`] and
     /// [`AHEAD_DELAY`], apart from in tests.
     load_delay: Duration,
@@ -1015,6 +1029,7 @@ impl App {
             queued_next: None,
             taken_back: None,
             unloaded: true,
+            unheard: false,
             load_delay: LOAD_DELAY,
             ahead_delay: AHEAD_DELAY,
             play_noted: None,
@@ -2530,16 +2545,21 @@ impl App {
             AudioEvent::State(engine_state) => {
                 {
                     let mut state = self.lock();
-                    // While a track is being resolved the engine is idle, but
-                    // the user should keep seeing "loading".
-                    if engine_state == EngineState::Idle && state.status == PlayerStatus::Loading {
+                    if engine_state == EngineState::Idle {
+                        // While a track is being resolved the engine is
+                        // idle, but the user should keep seeing "loading".
+                        // And it was idle before it was handed the stream
+                        // it has yet to say a word of.
+                        if state.status == PlayerStatus::Loading || state.unheard {
+                            return None;
+                        }
+                    } else if state.unloaded {
+                        // Said of a stream the core has stopped since.
+                        // Taking "buffering" from it would show a track
+                        // loading that nothing will ever load.
                         return None;
-                    }
-                    // Said of a stream the core has stopped since. Taking
-                    // "buffering" from it would show a track loading that
-                    // nothing will ever load.
-                    if engine_state != EngineState::Idle && state.unloaded {
-                        return None;
+                    } else {
+                        state.unheard = false;
                     }
                     state.status = match engine_state {
                         EngineState::Idle => PlayerStatus::Stopped,
@@ -2562,7 +2582,7 @@ impl App {
                     let mut state = self.lock();
                     // A position still on its way from the track before
                     // would show under the one being loaded.
-                    if state.status == PlayerStatus::Loading {
+                    if state.status == PlayerStatus::Loading || state.unheard {
                         return None;
                     }
                     state.position = position;
@@ -2575,15 +2595,28 @@ impl App {
                 self.emit_player();
                 None
             }
-            AudioEvent::Finished => self.track_ended(),
+            AudioEvent::Finished => {
+                let generation = {
+                    let state = self.lock();
+                    // The end of a stream the core has stopped or loaded
+                    // another over since: that track was moved on from
+                    // already, by whoever chose something else.
+                    if state.engine_is_behind() {
+                        return None;
+                    }
+                    state.load_generation
+                };
+                self.track_ended(generation)
+            }
             AudioEvent::Advanced(url) => {
                 /// What the engine moving on by itself means.
                 enum Moved {
                     /// It went on to the track the core had queued.
                     AsAsked,
                     /// It went on to something the core has since taken
-                    /// back, or never queued.
-                    Unasked,
+                    /// back, or never queued, while this was the load
+                    /// ([`State::load_generation`]).
+                    Unasked(u64),
                     /// It has been stopped, or handed another stream,
                     /// since.
                     Stale,
@@ -2617,7 +2650,7 @@ impl App {
                         // played: silence it.
                         state.engine_unloaded();
                         let _ = self.engine.stop();
-                        Moved::Unasked
+                        Moved::Unasked(state.load_generation)
                     } else {
                         Moved::Stale
                     }
@@ -2635,9 +2668,9 @@ impl App {
                         self.prepare_next();
                         None
                     }
-                    Moved::Unasked => {
+                    Moved::Unasked(generation) => {
                         tracing::debug!("the engine moved on to a stream that was taken back");
-                        self.track_ended()
+                        self.track_ended(generation)
                     }
                     Moved::Stale => None,
                 }
@@ -2649,6 +2682,14 @@ impl App {
                 let again = {
                     let mut state = self.lock();
                     let state = &mut *state;
+                    // The failure of a stream the core has stopped or
+                    // loaded another over since. It is nothing to stop
+                    // the new track for, and nothing to tell: nobody is
+                    // waiting for the old one.
+                    if state.engine_is_behind() {
+                        tracing::debug!(%error, "a stream that was let go of failed");
+                        return None;
+                    }
                     let stale = state.reused_stream
                         && state.status != PlayerStatus::Stopped
                         && state.position < Duration::from_secs(1);
@@ -2658,9 +2699,7 @@ impl App {
                     // when a stream fails; this makes sure of it. Done
                     // while the state is held, so it cannot stop a stream
                     // loaded since.
-                    if !state.unloaded {
-                        let _ = self.engine.stop();
-                    }
+                    let _ = self.engine.stop();
                     state.engine_unloaded();
                     let current = state.queue.current().map(|track| track.id.clone());
                     match current {
@@ -2695,9 +2734,17 @@ impl App {
     /// The current track played to its end and the engine has nothing
     /// loaded: moves on to the track that follows and begins to load it,
     /// which the caller is to finish, or waits for more.
-    fn track_ended(&self) -> Option<Begun> {
+    ///
+    /// `generation` is the load ([`State::load_generation`]) the track
+    /// that ended was played under. If something else has been loaded or
+    /// stopped since, the queue was moved on by whoever did that, and is
+    /// not moved again.
+    fn track_ended(&self, generation: u64) -> Option<Begun> {
         let begun = {
             let mut state = self.lock();
+            if state.load_generation != generation {
+                return None;
+            }
             state.queued_next = None;
             let moved = state.queue.advance().is_some();
             if !moved && !state.unloaded {
@@ -2921,6 +2968,7 @@ impl App {
         }
         self.engine.load(stream, autoplay)?;
         state.unloaded = false;
+        state.unheard = true;
         state.taken_back = None;
         state.reused_stream = reused;
         Ok(true)
@@ -3081,11 +3129,9 @@ impl App {
             Then::TellPosition(position) => self.emit(Event::Position(position)),
             Then::MoveOn(own_player) => {
                 let_go(own_player).await;
-                // Someone may have chosen something else meanwhile.
-                if self.lock().load_generation != generation {
-                    return;
-                }
-                if let Some(begun) = self.track_ended() {
+                // Someone may have chosen something else meanwhile, which
+                // `track_ended` looks at.
+                if let Some(begun) = self.track_ended(generation) {
                     // A failure has already been reported by `finish_load`.
                     let _ = self.finish_load(begun).await;
                 }

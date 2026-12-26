@@ -23,6 +23,16 @@ fn on(status: PlayerStatus, track: &str) -> (PlayerStatus, Option<String>) {
     (status, Some(track.to_owned()))
 }
 
+/// The failures sent since `events` was last read.
+fn errors(events: &mut broadcast::Receiver<Event>) -> Vec<String> {
+    std::iter::from_fn(|| events.try_recv().ok())
+        .filter_map(|event| match event {
+            Event::Error(message) => Some(message),
+            _ => None,
+        })
+        .collect()
+}
+
 #[tokio::test]
 async fn a_slow_search_does_not_hold_up_what_the_engine_says() {
     // The second track's stream takes its time. The engine is listened
@@ -109,6 +119,116 @@ async fn stop_after_next_at_the_end_holds_too() {
     fx.send(Command::TogglePlayPause).await;
     fx.settle().await;
     assert_eq!(shown(&fx), on(PlayerStatus::Playing, "t1"));
+}
+
+#[tokio::test]
+async fn a_track_that_ends_as_next_is_pressed_is_skipped_once() {
+    let mut fx = Fixture::new();
+    let tracks = fx.tracks[..4].to_vec();
+    fx.send(Command::PlayTracks { tracks, start: 0 }).await;
+
+    // The track ends, and Next is pressed before the core has heard.
+    fx.engine.finish();
+    fx.app
+        .dispatch(Command::Next)
+        .await
+        .expect("command succeeds");
+    assert_eq!(fx.engine.loaded_url().as_deref(), Some("fake://t2"));
+    fx.pump().await;
+    fx.settle().await;
+    assert_eq!(fx.app.snapshot().queue_index, Some(1));
+    assert_eq!(shown(&fx), on(PlayerStatus::Playing, "t2"));
+    assert_eq!(fx.engine.loaded_url().as_deref(), Some("fake://t2"));
+
+    // The track that is playing ends like any other.
+    fx.engine.finish();
+    fx.pump().await;
+    fx.settle().await;
+    assert_eq!(shown(&fx), on(PlayerStatus::Playing, "t3"));
+}
+
+#[tokio::test]
+async fn a_track_that_ends_while_the_next_is_found_is_skipped_once() {
+    let (mut fx, gate) = Fixture::awkward(Some(1), false);
+    let tracks = fx.tracks[..4].to_vec();
+    fx.send(Command::PlayTracks { tracks, start: 0 }).await;
+
+    fx.engine.finish();
+    let app = fx.app.clone();
+    let next = tokio::spawn(async move { app.dispatch(Command::Next).await });
+    tokio::task::yield_now().await;
+    // Heard while the second track's stream is still being found.
+    fx.pump().await;
+    assert_eq!(shown(&fx), on(PlayerStatus::Loading, "t2"));
+
+    gate.notify_one();
+    next.await.expect("task ran").expect("command succeeds");
+    fx.pump().await;
+    fx.settle().await;
+    assert_eq!(fx.app.snapshot().queue_index, Some(1));
+    assert_eq!(shown(&fx), on(PlayerStatus::Playing, "t2"));
+    assert_eq!(fx.engine.loaded_url().as_deref(), Some("fake://t2"));
+}
+
+#[tokio::test]
+async fn a_track_that_ends_as_stop_is_pressed_stays_stopped() {
+    let mut fx = Fixture::new();
+    let tracks = fx.tracks[..4].to_vec();
+    fx.send(Command::PlayTracks { tracks, start: 0 }).await;
+
+    fx.engine.finish();
+    fx.app
+        .dispatch(Command::Stop)
+        .await
+        .expect("command succeeds");
+    fx.pump().await;
+    fx.settle().await;
+    assert_eq!(shown(&fx), (PlayerStatus::Stopped, None));
+    assert_eq!(fx.app.snapshot().queue_index, Some(0));
+    assert_eq!(fx.engine.loaded_url(), None);
+}
+
+#[tokio::test]
+async fn a_failure_of_the_track_before_is_not_the_new_ones() {
+    let mut fx = Fixture::new();
+    let tracks = fx.tracks[..4].to_vec();
+    fx.send(Command::PlayTracks { tracks, start: 0 }).await;
+    let mut events = fx.app.subscribe();
+    let broke = || AudioEvent::Failed(AudioError::Stream("the stream broke off".into()));
+
+    // The first track's stream breaks as the second is chosen, and the
+    // core hears of it only after it has handed the engine the second.
+    fx.app
+        .dispatch(Command::Next)
+        .await
+        .expect("command succeeds");
+    fx.app.on_audio_event(broke()).await;
+    fx.pump().await;
+    fx.settle().await;
+    assert_eq!(shown(&fx), on(PlayerStatus::Playing, "t2"));
+    assert_eq!(fx.engine.loaded_url().as_deref(), Some("fake://t2"));
+    assert_eq!(errors(&mut events), [""; 0]);
+
+    // The same after a stop: there is nothing left to say it of.
+    fx.send(Command::Stop).await;
+    fx.app.on_audio_event(broke()).await;
+    fx.pump().await;
+    assert_eq!(fx.app.snapshot().status, PlayerStatus::Stopped);
+    assert_eq!(errors(&mut events), [""; 0]);
+
+    // One of the track that is playing counts as before: its stream
+    // was found a while ago and is looked for again, and a second
+    // failure stops playback and is told.
+    fx.send(Command::TogglePlayPause).await;
+    assert_eq!(shown(&fx), on(PlayerStatus::Playing, "t2"));
+    fx.app.on_audio_event(broke()).await;
+    fx.pump().await;
+    assert_eq!(shown(&fx), on(PlayerStatus::Playing, "t2"));
+    assert_eq!(errors(&mut events), [""; 0]);
+    fx.app.on_audio_event(broke()).await;
+    fx.pump().await;
+    assert_eq!(fx.app.snapshot().status, PlayerStatus::Stopped);
+    assert_eq!(errors(&mut events).len(), 1);
 }
 
 #[tokio::test]
