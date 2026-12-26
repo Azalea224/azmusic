@@ -6,10 +6,19 @@
 //!
 //! Finding one reads its `source.toml` and nothing more. Its program is
 //! started by the provider that stands for it, the first time the core
-//! asks it something, which the core does only of a source that is
-//! switched on and whose notice the user has agreed to. This task ends
-//! the program again when its source is switched off, so that a source
-//! that is off is not only asked nothing but runs nothing.
+//! asks it something. The core asks nothing of a source whose notice
+//! the user has not agreed to, and of one that is switched off only
+//! what a song needs that was queued from it before: such a song still
+//! plays, and that starts the program of a source that is off.
+//!
+//! So this task does not end programs. It tells each provider whether
+//! its source is on, as azmusic starts and whenever the settings
+//! change, and the provider does the rest
+//! (`RemoteProvider::set_switched_on`): switched off with nothing
+//! waiting for it, the program is ended at once; started or still
+//! answering while off, it is ended once nothing has been asked of it
+//! for three minutes. A source that is off runs nothing for longer
+//! than that.
 
 use std::sync::Arc;
 
@@ -42,17 +51,19 @@ pub(crate) fn installed(
         .collect()
 }
 
-/// Ends the program of every add-on whose source is switched off, now
-/// and whenever the settings change.
+/// Tells every add-on whether its source is switched on, now and
+/// whenever the settings change.
 pub(crate) async fn run(app: App, add_ons: Vec<Arc<RemoteProvider>>) {
     if add_ons.is_empty() {
         return;
     }
+    // Listening first, so that no change falls between the two.
     let mut events = app.subscribe();
+    tell_how_they_stand(&app, &add_ons).await;
     loop {
         match events.recv().await {
             Ok(Event::SettingsChanged) | Err(RecvError::Lagged(_)) => {
-                end_those_off(&app, &add_ons).await;
+                tell_how_they_stand(&app, &add_ons).await;
             }
             Ok(_) => {}
             Err(RecvError::Closed) => return,
@@ -60,16 +71,15 @@ pub(crate) async fn run(app: App, add_ons: Vec<Arc<RemoteProvider>>) {
     }
 }
 
-async fn end_those_off(app: &App, add_ons: &[Arc<RemoteProvider>]) {
+/// Telling a provider what it knows already changes nothing, so this
+/// may run at every change of any setting.
+async fn tell_how_they_stand(app: &App, add_ons: &[Arc<RemoteProvider>]) {
     let sources = app.sources();
     for add_on in add_ons {
         let on = sources
             .iter()
             .any(|source| source.on && source.id == *add_on.id());
-        if !on && add_on.process_id().is_some() {
-            tracing::info!(id = %add_on.id(), "ending the program of an add-on that is switched off");
-            add_on.shut_down().await;
-        }
+        add_on.set_switched_on(on).await;
     }
 }
 

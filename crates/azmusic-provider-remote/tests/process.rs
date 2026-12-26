@@ -341,3 +341,38 @@ async fn a_program_that_ends_under_a_call_fails_it_soon_though_its_output_stays_
     until_gone(program).await;
     assert_eq!(remote.process_id(), None);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn switched_off_the_program_is_ended_with_what_it_started() {
+    let scratch = Scratch::new();
+    let sources = scratch.0.join("sources");
+    install(&sources);
+    let manifest = find(std::slice::from_ref(&sources), &[]).remove(0);
+    let remote = RemoteProvider::new(manifest, Arc::new(MemorySecrets::new()));
+    let track = FakeProvider::new().tracks()[0].id.clone();
+
+    remote.track(&track).await.expect("the track is known");
+    let first = remote.process_id().expect("the program runs");
+    assert_eq!(in_group(first).len(), 2, "the program and its helper");
+
+    // Nothing waits for it: it is gone when this comes back, and its
+    // helper with it.
+    remote.set_switched_on(false).await;
+    assert_eq!(remote.process_id(), None);
+    until_gone(first).await;
+
+    // A song queued before still plays, which starts the program of a
+    // source that is off; and it is there for the next one.
+    remote.track(&track).await.expect("it was started again");
+    let second = remote.process_id().expect("the program runs");
+    assert_ne!(second, first);
+    remote.track(&track).await.expect("it answers");
+    assert_eq!(remote.process_id(), Some(second));
+
+    // Switched on and off again with nothing waiting, it is ended.
+    remote.set_switched_on(true).await;
+    assert_eq!(remote.process_id(), Some(second));
+    remote.set_switched_on(false).await;
+    assert_eq!(remote.process_id(), None);
+    until_gone(second).await;
+}

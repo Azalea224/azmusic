@@ -11,6 +11,13 @@
 //! is asked, at most once every ten seconds. One that does not answer a
 //! call in time is taken for stuck and ended the same way.
 //!
+//! A source that is switched off is still asked what the core asks of
+//! it, which is how a song of it that was queued before plays: so its
+//! program may be started while it is off. Told that its source is off
+//! ([`RemoteProvider::set_switched_on`]), the provider ends the program
+//! again by itself, at once when nothing waits for it and otherwise
+//! when nothing has for three minutes.
+//!
 //! Nothing a message carries is ever logged or put in an error of this
 //! module's own: a call's number and its method's name, and no more. A
 //! sign-in carries a password or a pasted address, and an answer may
@@ -68,6 +75,12 @@ const LONGEST_SIGN_IN: Duration = Duration::from_secs(30 * 60);
 
 /// The least time between two starts of the program.
 const RESTART_GAP: Duration = Duration::from_secs(10);
+
+/// How long the program of a source that is switched off is left
+/// running with nothing asked of it. Long enough that the songs of one
+/// album queued from it do not each start it anew, since the next
+/// one's stream is asked for while the one before it plays.
+const IDLE_WHEN_OFF: Duration = Duration::from_secs(3 * 60);
 
 /// How much of a line of the program's log is passed on, in bytes.
 const LOG_LINE: usize = 2000;
@@ -144,7 +157,9 @@ pub struct RemoteProvider {
     /// The number of the next call. Never begun afresh, so that an answer
     /// to a call of an earlier program is no answer to a later one's.
     next: AtomicU64,
-    link: Mutex<LinkState>,
+    /// Shared with the task that ends the program of a source that is
+    /// off, which outlives no link.
+    link: Arc<Mutex<LinkState>>,
     start: Start,
     /// How long the add-on said its last sign-in link lasts.
     sign_in_lasts: Mutex<Option<Duration>>,
@@ -157,6 +172,13 @@ pub struct RemoteProvider {
 
 #[derive(Default)]
 struct LinkState {
+    /// Whether the source is switched off, as far as the provider was
+    /// told. It is taken for on until it hears otherwise.
+    off: bool,
+    /// The task that ends the program once nothing has been asked of it
+    /// for a while. There is one only while the source is off and a
+    /// program runs.
+    idler: Option<AbortHandle>,
     link: Option<Arc<Open>>,
     /// When the program was last started, or tried to be.
     begun: Option<Instant>,
@@ -225,7 +247,7 @@ impl RemoteProvider {
             manifest,
             secrets,
             next: AtomicU64::new(1),
-            link: Mutex::new(LinkState::default()),
+            link: Arc::new(Mutex::new(LinkState::default())),
             start,
             sign_in_lasts: Mutex::new(None),
             account: Mutex::new(None),
@@ -244,10 +266,10 @@ impl RemoteProvider {
         link.link.as_ref().and_then(|open| open.leader())
     }
 
-    /// Ends the add-on's program and everything it started: for when the
-    /// source is switched off, and before azmusic quits. The program is
-    /// first told that the link has closed and given a moment to end by
-    /// itself. Whatever still waits for it fails.
+    /// Ends the add-on's program and everything it started, whatever
+    /// waits for it: before azmusic quits. The program is first told
+    /// that the link has closed and given a moment to end by itself.
+    /// Whatever still waits for it fails.
     ///
     /// The source is not spoilt by this: the next call starts the
     /// program again, at once.
@@ -255,25 +277,83 @@ impl RemoteProvider {
         let open = {
             let mut link = lock(&self.link);
             link.begun = None;
+            if let Some(idler) = link.idler.take() {
+                idler.abort();
+            }
             link.link.take()
         };
         let Some(open) = open else { return };
-        if open.is_open() {
-            let mut ended = open.ended.subscribe();
-            let _ = open.out.send(Out::End);
-            let _ = tokio::time::timeout(GRACE, ended.wait_for(|ended| *ended)).await;
-        }
-        open.close();
+        end(&open).await;
         tracing::debug!(source = %self.manifest.id, "the add-on was shut down");
     }
 
-    /// The link, started if there is none.
-    fn open_link(&self) -> Result<Arc<Open>, Trouble> {
+    /// Tells the provider whether its source is switched on. It is
+    /// taken for on until it is told otherwise.
+    ///
+    /// Nothing is refused of a source that is off: the core still asks
+    /// it for the stream of a song that was queued before, and that
+    /// starts its program. But the program of a source that is off is
+    /// not left running:
+    ///
+    /// - switched off with nothing waiting for an answer, it is ended
+    ///   before this comes back, as [`shut_down`](Self::shut_down) ends
+    ///   it;
+    /// - otherwise, and whenever it is started while off, it is ended
+    ///   once nothing has waited for it for three minutes.
+    ///
+    /// Telling it the same again changes nothing. While the source is
+    /// on, and while no program runs, nothing keeps time.
+    pub async fn set_switched_on(&self, on: bool) {
+        let idle = {
+            let mut link = lock(&self.link);
+            if link.off != on {
+                return;
+            }
+            link.off = !on;
+            if let Some(idler) = link.idler.take() {
+                idler.abort();
+            }
+            if on {
+                return;
+            }
+            match link.link.take() {
+                // Taken here, where no call can have begun since it was
+                // found idle.
+                Some(open) if open.idle_for().is_some() => {
+                    link.begun = None;
+                    Some(open)
+                }
+                Some(open) => {
+                    link.idler = Some(self.end_when_idle(&open));
+                    link.link = Some(open);
+                    None
+                }
+                None => None,
+            }
+        };
+        if let Some(open) = idle {
+            tracing::info!(
+                source = %self.manifest.id,
+                "ending the program of an add-on that was switched off"
+            );
+            end(&open).await;
+        }
+    }
+
+    /// Starts the task that ends `open`'s program once the source is
+    /// off and nothing has waited for it for a while.
+    fn end_when_idle(&self, open: &Arc<Open>) -> AbortHandle {
+        tokio::spawn(end_when_idle(self.link.clone(), open.clone())).abort_handle()
+    }
+
+    /// The link, started if there is none, and counted as in use until
+    /// what comes back is dropped.
+    fn open_link(&self) -> Result<Using, Trouble> {
         let mut link = lock(&self.link);
         if let Some(open) = link.link.take() {
             if open.is_open() && !open.program_has_ended() {
                 link.link = Some(open.clone());
-                return Ok(open);
+                return Ok(Using::begin(open));
             }
             open.close();
         }
@@ -297,7 +377,13 @@ impl RemoteProvider {
             self.secrets.clone(),
         );
         link.link = Some(open.clone());
-        Ok(open)
+        if link.off {
+            // Asked of a source that is off, for a song queued before.
+            if let Some(idler) = link.idler.replace(self.end_when_idle(&open)) {
+                idler.abort();
+            }
+        }
+        Ok(Using::begin(open))
     }
 
     /// Asks the add-on one thing and waits for what it answers: the
@@ -310,7 +396,7 @@ impl RemoteProvider {
         let answer = open.expect(id).ok_or(Trouble::Stopped)?;
         // From here on, giving up the wait tells the add-on so.
         let mut waiting = Waiting {
-            open: &open,
+            open: &open.0,
             id,
             heard: false,
         };
@@ -331,7 +417,7 @@ impl RemoteProvider {
                     // Nothing is left to tell that the answer is no
                     // longer wanted.
                     waiting.heard = true;
-                    self.give_up_on(&open);
+                    self.give_up_on(&open.0);
                     return Err(Trouble::Slow);
                 }
             },
@@ -480,10 +566,82 @@ impl RemoteProvider {
 
 impl Drop for RemoteProvider {
     fn drop(&mut self) {
-        if let Some(open) = lock(&self.link).link.take() {
+        let mut link = lock(&self.link);
+        if let Some(idler) = link.idler.take() {
+            idler.abort();
+        }
+        if let Some(open) = link.link.take() {
             open.close();
         }
     }
+}
+
+/// Ends a link that has been taken off its provider: the program is
+/// told that the link has closed and given a moment to end by itself,
+/// and then it is ended with everything it started.
+async fn end(open: &Open) {
+    if open.is_open() {
+        let mut ended = open.ended.subscribe();
+        let _ = open.out.send(Out::End);
+        let _ = tokio::time::timeout(GRACE, ended.wait_for(|ended| *ended)).await;
+    }
+    open.close();
+}
+
+/// Ends the program behind `open` once its source is off and nothing
+/// has waited for it for [`IDLE_WHEN_OFF`]. Started only for a source
+/// that is off and a program that runs; over when the link is, when it
+/// is no longer the provider's, or when the source is on again.
+///
+/// It keeps time only while nothing waits for the program, and wakes
+/// otherwise only when a call begins or ends.
+async fn end_when_idle(state: Arc<Mutex<LinkState>>, open: Arc<Open>) {
+    let mut ended = open.ended.subscribe();
+    let mut in_use = open.in_use.subscribe();
+    loop {
+        let wake = {
+            let mut link = lock(&state);
+            let still_this = link.off
+                && link
+                    .link
+                    .as_ref()
+                    .is_some_and(|current| Arc::ptr_eq(current, &open));
+            if !still_this {
+                return;
+            }
+            match open.idle_for() {
+                // Taken here, under the lock a call begins under: none
+                // can have begun since it was found idle.
+                Some(idle) if idle >= IDLE_WHEN_OFF => {
+                    link.link = None;
+                    link.begun = None;
+                    break;
+                }
+                Some(idle) => Some(Instant::now() + (IDLE_WHEN_OFF - idle)),
+                None => None,
+            }
+        };
+        let idle_long_enough = async {
+            match wake {
+                Some(at) => tokio::time::sleep_until(at).await,
+                None => std::future::pending().await,
+            }
+        };
+        tokio::select! {
+            () = idle_long_enough => {}
+            changed = in_use.changed() => {
+                if changed.is_err() {
+                    return;
+                }
+            }
+            _ = ended.wait_for(|ended| *ended) => return,
+        }
+    }
+    tracing::info!(
+        source = %open.source,
+        "ending the program of an add-on that is switched off: nothing was asked of it for a while"
+    );
+    end(&open).await;
 }
 
 /// How an add-on's program is started: no arguments, a process group of
@@ -585,6 +743,44 @@ type Answer = Result<Box<RawValue>, ProviderError>;
 
 type Heard = oneshot::Sender<Answer>;
 
+/// How much a link is in use.
+#[derive(Debug, Clone, Copy)]
+struct InUse {
+    /// The calls that wait for an answer.
+    calls: usize,
+    /// When the last of them ended, or the link was made.
+    since: Instant,
+}
+
+/// A link while one call uses it. Made under the provider's lock, so
+/// that whoever looks under that lock and finds the link idle knows no
+/// call is about to begin on it.
+struct Using(Arc<Open>);
+
+impl Using {
+    fn begin(open: Arc<Open>) -> Self {
+        open.in_use.send_modify(|in_use| in_use.calls += 1);
+        Self(open)
+    }
+}
+
+impl std::ops::Deref for Using {
+    type Target = Open;
+
+    fn deref(&self) -> &Open {
+        &self.0
+    }
+}
+
+impl Drop for Using {
+    fn drop(&mut self) {
+        self.0.in_use.send_modify(|in_use| {
+            in_use.calls = in_use.calls.saturating_sub(1);
+            in_use.since = Instant::now();
+        });
+    }
+}
+
 /// One link to an add-on, from when it was made until it ended.
 struct Open {
     source: ProviderId,
@@ -593,6 +789,8 @@ struct Open {
     out: mpsc::UnboundedSender<Out>,
     /// How many lines wait to be sent.
     unsent: AtomicUsize,
+    /// How many calls wait for the program, and since when none does.
+    in_use: watch::Sender<InUse>,
     /// The calls that wait for an answer. `None` once the link has
     /// ended.
     waiting: Mutex<Option<HashMap<u64, Heard>>>,
@@ -618,6 +816,10 @@ impl Open {
             source: source.clone(),
             out,
             unsent: AtomicUsize::new(0),
+            in_use: watch::Sender::new(InUse {
+                calls: 0,
+                since: Instant::now(),
+            }),
             waiting: Mutex::new(Some(HashMap::new())),
             child: Mutex::new(started.child),
             tasks: Mutex::new(Vec::new()),
@@ -643,6 +845,13 @@ impl Open {
 
     fn is_open(&self) -> bool {
         lock(&self.waiting).is_some()
+    }
+
+    /// For how long no call has waited for the program. `None` while
+    /// one does.
+    fn idle_for(&self) -> Option<Duration> {
+        let in_use = *self.in_use.borrow();
+        (in_use.calls == 0).then(|| in_use.since.elapsed())
     }
 
     /// The program's id while it has not been waited for.

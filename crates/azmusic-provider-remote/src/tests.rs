@@ -31,6 +31,7 @@ use crate::{About, Link, Manifest, RemoteProvider};
 mod account;
 mod believed;
 mod flood;
+mod off;
 mod waits;
 
 /// What an add-on's file says of the made-up service: less than the
