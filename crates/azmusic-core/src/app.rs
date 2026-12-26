@@ -3,6 +3,7 @@
 
 //! The App API: queries, commands and events.
 
+mod listener;
 mod saving;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -37,6 +38,9 @@ use crate::offline::store::{OpenError, Store};
 use crate::settings::{Appearance, Discord, General, is_application_id};
 use crate::streams::{Kept, Streams};
 use crate::{Queue, RepeatMode, Settings};
+
+use listener::Events;
+pub use listener::{Heard, Listener};
 
 /// How long to wait for a service to say what to play after a track.
 const RADIO_TIMEOUT: Duration = Duration::from_secs(30);
@@ -594,12 +598,13 @@ pub enum Event {
     },
     /// A playlist was deleted.
     PlaylistDeleted(PlaylistId),
-    /// How a track stands with being saved for offline changed. Carries
-    /// how it stands now.
+    /// How tracks stand with being saved for offline changed. Carries how
+    /// they stand now. What changes for many at once, as when a playlist
+    /// is saved, is one event.
     SaveChanged {
-        /// The track.
-        track: TrackId,
-        /// Its state now.
+        /// The tracks.
+        tracks: Arc<[TrackId]>,
+        /// Their state now.
         state: SaveState,
     },
     /// The queue of saves changed: what waits, what is being saved, how
@@ -863,7 +868,7 @@ pub struct App {
     listed: Arc<Vec<ProviderId>>,
     engine: Arc<dyn AudioEngine>,
     state: Arc<Mutex<State>>,
-    events: broadcast::Sender<Event>,
+    events: Events,
     /// What was reported before anyone was there to show it: see
     /// [`App::subscribe_from_the_start`]. `None` once that was called.
     early_errors: Arc<Mutex<Option<Vec<String>>>>,
@@ -945,7 +950,6 @@ impl App {
                 (p.id().clone(), p)
             })
             .collect();
-        let (events, _) = broadcast::channel(256);
         let state = State {
             queue: Queue::new(),
             status: PlayerStatus::Stopped,
@@ -987,7 +991,7 @@ impl App {
             listed: Arc::new(listed),
             engine,
             state: Arc::new(Mutex::new(state)),
-            events,
+            events: Events::new(256),
             early_errors: Arc::new(Mutex::new(Some(Vec::new()))),
             offline: None,
             notices: Arc::default(),
@@ -1487,12 +1491,12 @@ impl App {
     /// start-up cannot be loaded. An event is only heard by who is
     /// listening when it is sent, so those would be told to nobody. No
     /// failure is both in the list and still to come on the receiver.
-    pub fn subscribe_from_the_start(&self) -> (broadcast::Receiver<Event>, Vec<String>) {
+    pub fn subscribe_from_the_start(&self) -> (Listener, Vec<String>) {
         let mut early = self
             .early_errors
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let events = self.events.subscribe();
+        let events = self.listen();
         (events, early.take().unwrap_or_default())
     }
 
@@ -3477,8 +3481,7 @@ impl App {
     }
 
     fn emit(&self, event: Event) {
-        // No listeners is fine.
-        let _ = self.events.send(event);
+        self.events.send(event);
     }
 
     /// Tells listeners of a failure, and keeps it for the window while

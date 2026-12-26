@@ -246,14 +246,13 @@ fn size_words(bytes: u64) -> String {
 /// The line that says how far the saving is, or nothing when no song is
 /// being saved or waits to be.
 ///
-/// `failed` is how many of this batch could not be saved, which the core
-/// counts no more than it counts batches; `held` is how many of the
-/// waiting ones are held back until the user answers their source.
-fn progress_words(saves: &Saves, failed: usize, held: usize) -> String {
+/// `held` is how many of the waiting ones are held back until the user
+/// answers their source.
+fn progress_words(saves: &Saves, held: usize) -> String {
     if !saves.busy() {
         return String::new();
     }
-    let dealt_with = saves.done + failed;
+    let dealt_with = saves.done + saves.not_saved;
     match &saves.current {
         Some(track) => format!(
             "Saving {} of {}: {}",
@@ -289,45 +288,25 @@ fn summary_words(saved: usize, failed: usize) -> Option<String> {
     }
 }
 
-/// How one batch of saves goes, kept by the task that follows the core.
+/// Whether songs were being saved or waiting when last looked, kept by the
+/// task that follows the core to tell the end of a batch. How the batch
+/// went is the core's to count, so nothing is lost with a missed event.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 struct Batch {
-    /// Whether songs were being saved or waiting when last looked.
     busy: bool,
-    /// How many were saved, as last heard while busy.
-    done: usize,
-    /// How many could not be saved since the batch began.
-    failed: usize,
 }
 
 impl Batch {
-    /// Takes note of a song that could not be saved.
-    fn failure(&mut self) {
-        if self.busy {
-            self.failed += 1;
-        }
-    }
-
     /// Follows the queue of saves as it now stands, and gives the words
     /// to say when that was the end of a batch.
     fn follow(&mut self, saves: &Saves) -> Option<String> {
-        let busy = saves.busy();
-        let ended = self.busy && !busy;
-        if busy && !self.busy {
-            // Another batch: nothing of it has failed yet.
-            self.failed = 0;
-        }
-        self.busy = busy;
+        let ended = self.busy && !saves.busy();
+        self.busy = saves.busy();
         // The core counts from when the queue was last empty, and goes
-        // on saying that number once it is empty again.
-        self.done = saves.done;
-        if ended {
-            let summary = summary_words(self.done, self.failed);
-            self.failed = 0;
-            summary
-        } else {
-            None
-        }
+        // on saying those numbers once it is empty again.
+        ended
+            .then(|| summary_words(saves.done, saves.not_saved))
+            .flatten()
     }
 }
 
@@ -527,12 +506,7 @@ impl cxx_qt::Initialize for qobject::Offline {
                 let everything = event.is_none();
                 let mut bump = everything;
                 match &event {
-                    Some(Event::SaveChanged { state, .. }) => {
-                        if matches!(state, SaveState::Failed(_)) {
-                            shown.batch.failure();
-                        }
-                        bump = true;
-                    }
+                    Some(Event::SaveChanged { .. }) => bump = true,
                     Some(
                         Event::SavesChanged
                         | Event::SaveNoticeChanged
@@ -545,9 +519,7 @@ impl cxx_qt::Initialize for qobject::Offline {
                 }
 
                 // The queue of saves. The core says `SavesChanged` after
-                // it has said how each song of a change stands, so a
-                // batch is only taken to have ended then, with every
-                // failure of it counted.
+                // it has said how the songs of a change stand.
                 let queue_changed = everything
                     || matches!(event, Some(Event::SavesChanged | Event::SaveNoticeChanged));
                 let mut summary = None;
@@ -558,7 +530,7 @@ impl cxx_qt::Initialize for qobject::Offline {
                     summary = shown.batch.follow(&saves);
                     let now = app.save_notice();
                     let held = now.as_ref().map_or(0, |notice| notice.waiting);
-                    let words = progress_words(&saves, shown.batch.failed, held);
+                    let words = progress_words(&saves, held);
                     if everything || words != shown.progress {
                         shown.progress.clone_from(&words);
                         progress = Some((saves.busy(), words));
@@ -666,11 +638,13 @@ mod tests {
         }
     }
 
-    fn saves(done: usize, current: Option<&str>, waiting: usize) -> Saves {
+    /// How the saving stands, `done` being the saved and the not saved.
+    fn saves(done: (usize, usize), current: Option<&str>, waiting: usize) -> Saves {
         Saves {
             waiting,
             current: current.map(|title| track("t", title)),
-            done,
+            done: done.0,
+            not_saved: done.1,
             failed: Vec::new(),
         }
     }
@@ -678,40 +652,40 @@ mod tests {
     #[test]
     fn the_line_says_which_song_of_how_many_is_being_saved() {
         // Idle: nothing to say.
-        assert_eq!(progress_words(&saves(0, None, 0), 0, 0), "");
-        assert_eq!(progress_words(&saves(4, None, 0), 1, 0), "");
+        assert_eq!(progress_words(&saves((0, 0), None, 0), 0), "");
+        assert_eq!(progress_words(&saves((4, 1), None, 0), 0), "");
         // The first of five, then the second.
         assert_eq!(
-            progress_words(&saves(0, Some("Low Tide"), 4), 0, 0),
+            progress_words(&saves((0, 0), Some("Low Tide"), 4), 0),
             "Saving 1 of 5: Low Tide"
         );
         assert_eq!(
-            progress_words(&saves(1, Some("High Tide"), 3), 0, 0),
+            progress_words(&saves((1, 0), Some("High Tide"), 3), 0),
             "Saving 2 of 5: High Tide"
         );
         // One that failed was dealt with too, and still counts.
         assert_eq!(
-            progress_words(&saves(1, Some("Ebb"), 2), 1, 0),
+            progress_words(&saves((1, 1), Some("Ebb"), 2), 0),
             "Saving 3 of 5: Ebb"
         );
         // The only one.
         assert_eq!(
-            progress_words(&saves(0, Some("Alone"), 0), 0, 0),
+            progress_words(&saves((0, 0), Some("Alone"), 0), 0),
             "Saving 1 of 1: Alone"
         );
         // In the pause between two songs the count stays put.
-        assert_eq!(progress_words(&saves(2, None, 3), 0, 0), "Saving 3 of 5");
+        assert_eq!(progress_words(&saves((2, 0), None, 3), 0), "Saving 3 of 5");
         // Held back until the user answers: nothing is being saved.
         assert_eq!(
-            progress_words(&saves(0, None, 3), 0, 3),
+            progress_words(&saves((0, 0), None, 3), 3),
             "Waiting for your answer to save 3 songs"
         );
         assert_eq!(
-            progress_words(&saves(0, None, 1), 0, 1),
+            progress_words(&saves((0, 0), None, 1), 1),
             "Waiting for your answer to save 1 song"
         );
         // Some held back and some not: the others go on.
-        assert_eq!(progress_words(&saves(1, None, 3), 0, 2), "Saving 2 of 4");
+        assert_eq!(progress_words(&saves((1, 0), None, 3), 2), "Saving 2 of 4");
     }
 
     #[test]
@@ -760,39 +734,34 @@ mod tests {
     #[test]
     fn a_batch_is_followed_from_its_first_song_to_its_last() {
         let mut batch = Batch::default();
-        // Nothing going on: nothing to say, and a failure heard out of
-        // turn is no part of any batch.
-        assert_eq!(batch.follow(&saves(0, None, 0)), None);
-        batch.failure();
-        assert_eq!(batch.failed, 0);
+        // Nothing going on: nothing to say.
+        assert_eq!(batch.follow(&saves((0, 0), None, 0)), None);
 
         // Three songs: one saved, one failed, one saved.
-        assert_eq!(batch.follow(&saves(0, None, 3)), None);
-        assert_eq!(batch.follow(&saves(0, Some("a"), 2)), None);
-        assert_eq!(batch.follow(&saves(1, None, 2)), None);
-        assert_eq!(batch.follow(&saves(1, Some("b"), 1)), None);
-        batch.failure();
-        assert_eq!(batch.follow(&saves(1, None, 1)), None);
-        assert_eq!(batch.failed, 1);
-        assert_eq!(batch.follow(&saves(1, Some("c"), 0)), None);
+        assert_eq!(batch.follow(&saves((0, 0), None, 3)), None);
+        assert_eq!(batch.follow(&saves((0, 0), Some("a"), 2)), None);
+        assert_eq!(batch.follow(&saves((1, 0), None, 2)), None);
+        assert_eq!(batch.follow(&saves((1, 0), Some("b"), 1)), None);
+        assert_eq!(batch.follow(&saves((1, 1), None, 1)), None);
+        assert_eq!(batch.follow(&saves((1, 1), Some("c"), 0)), None);
         assert_eq!(
-            batch.follow(&saves(2, None, 0)).as_deref(),
+            batch.follow(&saves((2, 1), None, 0)).as_deref(),
             Some("Saved 2 songs to play offline; 1 could not be saved.")
         );
         // Said once.
-        assert_eq!(batch.follow(&saves(2, None, 0)), None);
-
-        // The next batch starts its own count of failures.
-        assert_eq!(batch.follow(&saves(0, Some("d"), 0)), None);
-        assert_eq!(batch.failed, 0);
-        assert_eq!(
-            batch.follow(&saves(1, None, 0)).as_deref(),
-            Some("Saved 1 song to play offline.")
-        );
+        assert_eq!(batch.follow(&saves((2, 1), None, 0)), None);
 
         // Given up before anything came of it: nothing to say.
-        assert_eq!(batch.follow(&saves(0, Some("e"), 4)), None);
-        assert_eq!(batch.follow(&saves(0, None, 0)), None);
+        assert_eq!(batch.follow(&saves((0, 0), Some("e"), 4)), None);
+        assert_eq!(batch.follow(&saves((0, 0), None, 0)), None);
+
+        // What happened between two looks is in the numbers, however much
+        // of it was missed.
+        assert_eq!(batch.follow(&saves((0, 0), Some("f"), 3_004)), None);
+        assert_eq!(
+            batch.follow(&saves((1, 3_004), None, 0)).as_deref(),
+            Some("Saved 1 song to play offline; 3004 could not be saved.")
+        );
     }
 
     #[test]

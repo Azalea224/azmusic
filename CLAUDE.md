@@ -385,7 +385,11 @@ choice was made. The shape to keep in mind:
   `SAVE_LIMIT` for one, and after `FAILURES_IN_A_ROW` failures in a row
   from one source the rest of that source's songs is marked not tried
   and it is asked nothing more. Only a save the source was asked for
-  counts. Only the first failure of a batch goes through `emit_error`;
+  counts; a failure nobody was asked about (the source is off, the
+  folder cannot be used) is told to all that wait of that source at
+  once, since nothing slows such failures down. **What changes for many
+  tracks is one `Event::SaveChanged` that names them all**, never one
+  event each: the channel holds 256. Only the first failure of a batch goes through `emit_error`;
   the rest are read from `App::saves`. `SaveTracks` on a page of mixed
   sources passes over the songs whose source cannot save, unless none
   can. `queue_saves` asks which sources can save before it takes the
@@ -469,7 +473,16 @@ choice was made. The shape to keep in mind:
   before there is a window: the core sends every failure through
   `emit_error`, which keeps the first few until the player bar takes
   them with `App::subscribe_from_the_start`. Send a new failure that
-  way, never as a bare `Event::Error`. The WIT file in `azmusic-plugin-api/wit/` is a draft.
+  way, never as a bare `Event::Error`. **A listener that falls behind
+  misses events.** `App::listen` (`app/listener.rs`) gives it
+  `Heard::Missed`, on which it reads what it shows from the `App` again,
+  and then the missed events that are said only once (a failure, a quit,
+  a rating, a change to a playlist or an account), of which the last 64
+  are kept. `said_once` names every event: a new one has to be sorted
+  there, and one that is said often must not be among the kept.
+  Whatever shows failures, obeys requests or follows ratings and
+  playlists uses `listen`; plain `subscribe` is for a client that can
+  read everything again. The WIT file in `azmusic-plugin-api/wit/` is a draft.
   `Command::ShowWindow` and `Event::ShowWindowRequested` carry an
   `Option<ActivationToken>`: a second launch passes on the one its
   launcher gave it, MPRIS and the tray pass `None`. The interface puts it
