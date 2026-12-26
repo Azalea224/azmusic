@@ -140,9 +140,24 @@ pub struct Source {
     /// The application it asks its service in the name of; `None` for a
     /// source that wants none registered.
     pub application: Option<SourceApplication>,
+    /// What the user is to agree to before it is switched on, and whether
+    /// they have; `None` for a source with nothing to agree to.
+    pub notice: Option<SourceNotice>,
     /// A sentence about how it stands, from whoever looks after it: how
     /// far a look through folders has got, for one. Empty as a rule.
     pub note: String,
+}
+
+/// What a source wants the user to agree to before it is switched on at
+/// all ([`Provider::notice`](azmusic_provider::Provider::notice)).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SourceNotice {
+    /// Its words, to be shown as they are and given back unchanged in
+    /// [`Command::AgreeToSource`](crate::Command::AgreeToSource).
+    pub words: String,
+    /// Whether the user has agreed to these very words. Until then the
+    /// source is off and is asked nothing.
+    pub agreed: bool,
 }
 
 /// The application a source asks its service in the name of, and how that

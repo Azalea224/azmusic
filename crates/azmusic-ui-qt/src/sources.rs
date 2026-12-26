@@ -15,7 +15,7 @@
 
 use std::pin::Pin;
 
-use azmusic_core::{App, AuthState, Capability, Command, Event, Source};
+use azmusic_core::{AddOn, App, AuthState, Capability, Command, Event, Source};
 use azmusic_integrations::file_chooser;
 use azmusic_model::ProviderId;
 use cxx_qt::Threading;
@@ -43,8 +43,8 @@ pub mod qobject {
         /// `rows` is JSON text: an array with, for each source there is,
         /// its `id`, its `name`, whether it is switched `on`, whether it
         /// is the one on show (`current`), the ways it is signed in to
-        /// (`signIn`: `browser`, `cookies`, `server`, `link`; none for a
-        /// source without accounts), how its account stands (`state`:
+        /// (`signIn`: `browser`, `cookies`, `server`, `link`,
+        /// `pasted-link`; none for a source without accounts), how its account stands (`state`:
         /// `out`, `in` or `expired`), the `account`'s name when `in`, a
         /// `note` about it, which is empty as a rule, and the `folders`
         /// it plays from, which is `null` for a source that does not
@@ -52,7 +52,15 @@ pub mod qobject {
         /// answers any program, and otherwise says which application it
         /// is asked in the name of: the `id` the user named, whether one
         /// came with azmusic (`builtIn`), and the `page` to register one
-        /// on with `advice` on how.
+        /// on with `advice` on how. `notice` is `null` for a source with
+        /// nothing to agree to, and otherwise the `words` the user is to
+        /// agree to before it is switched on and whether they have
+        /// (`agreed`).
+        ///
+        /// `addOns` is JSON text too: an array with, for each music
+        /// source that can be installed beside azmusic and is not, its
+        /// `id`, its `name`, what it is (`about`), what the user risks
+        /// with it (`risk`) and the `page` to get it from.
         ///
         /// `current` and `currentName` are the id and the name of the
         /// source on show, and `count` is how many are switched on.
@@ -79,6 +87,7 @@ pub mod qobject {
         #[qml_element = "Sources"]
         #[qml_singleton]
         #[qproperty(QString, rows)]
+        #[qproperty(QString, add_ons, cxx_name = "addOns")]
         #[qproperty(QString, current)]
         #[qproperty(QString, current_name, cxx_name = "currentName")]
         #[qproperty(f64, count)]
@@ -97,6 +106,12 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "setEnabled"]
         fn set_enabled(self: Pin<&mut Sources>, id: &QString, enabled: bool);
+
+        /// The user has read what the source with this id is to be agreed
+        /// to for, and agrees: switches it on. `notice` is what they were
+        /// shown, unchanged from `rows`.
+        #[qinvokable]
+        fn agree(self: Pin<&mut Sources>, id: &QString, notice: &QString);
 
         /// Puts the source with this id on show. It has to be on.
         #[qinvokable]
@@ -164,6 +179,7 @@ pub mod qobject {
 #[derive(Debug)]
 pub struct SourcesRust {
     rows: QString,
+    add_ons: QString,
     current: QString,
     current_name: QString,
     count: f64,
@@ -182,6 +198,7 @@ impl Default for SourcesRust {
     fn default() -> Self {
         Self {
             rows: QString::from("[]"),
+            add_ons: QString::from("[]"),
             current: QString::default(),
             current_name: QString::default(),
             count: 0.0,
@@ -262,6 +279,10 @@ fn rows_json(sources: &[Source]) -> String {
                 "advice": application.about.advice,
             })
         });
+        let notice = source
+            .notice
+            .as_ref()
+            .map(|notice| json!({ "words": notice.words, "agreed": notice.agreed }));
         json!({
             "id": source.id.as_str(),
             "name": source.name,
@@ -273,6 +294,21 @@ fn rows_json(sources: &[Source]) -> String {
             "note": source.note,
             "folders": source.folders,
             "application": application,
+            "notice": notice,
+        })
+    });
+    Value::Array(rows.collect()).to_string()
+}
+
+/// The add-ons that are not installed as the JSON text QML draws from.
+fn add_ons_json(add_ons: &[AddOn]) -> String {
+    let rows = add_ons.iter().map(|add_on| {
+        json!({
+            "id": add_on.id,
+            "name": add_on.name,
+            "about": add_on.about,
+            "risk": add_on.risk,
+            "page": add_on.page,
         })
     });
     Value::Array(rows.collect()).to_string()
@@ -392,6 +428,16 @@ impl qobject::Sources {
         }
     }
 
+    /// Agrees to a source's notice. See the bridge declaration.
+    pub fn agree(self: Pin<&mut Self>, id: &QString, notice: &QString) {
+        if let Ok(provider) = ProviderId::new(id.to_string()) {
+            crate::items::send(vec![Command::AgreeToSource {
+                provider,
+                notice: notice.to_string(),
+            }]);
+        }
+    }
+
     /// Puts a source on show. See the bridge declaration.
     pub fn show(self: Pin<&mut Self>, id: &QString) {
         if let Ok(provider) = ProviderId::new(id.to_string()) {
@@ -503,6 +549,9 @@ impl cxx_qt::Initialize for qobject::Sources {
         let Some(context) = context::get() else {
             return;
         };
+        // Which sources there are is settled as azmusic starts.
+        self.as_mut()
+            .set_add_ons(QString::from(add_ons_json(&context.app.add_ons())));
         let mut shown = read(&context.app);
         self.as_mut().put(shown.clone());
 
@@ -561,6 +610,10 @@ mod tests {
                     advice: "Register one there.".into(),
                 },
             }),
+            notice: (id == "two").then(|| azmusic_core::SourceNotice {
+                words: "It is \"risky\".\nReally.\n".into(),
+                agreed: false,
+            }),
             note: String::new(),
         }
     }
@@ -598,6 +651,29 @@ mod tests {
             rows[1]["application"]["page"],
             "https://two.invalid/register"
         );
+        // What there is to agree to arrives letter for letter: it is
+        // given back to the core as it came.
+        assert!(rows[0]["notice"].is_null());
+        assert_eq!(rows[1]["notice"]["words"], "It is \"risky\".\nReally.\n");
+        assert_eq!(rows[1]["notice"]["agreed"], false);
+    }
+
+    #[test]
+    fn an_add_on_is_listed_with_its_risk_and_where_to_get_it() {
+        let add_on = AddOn {
+            id: "three",
+            name: "Three",
+            about: "A third source.",
+            risk: "None to speak of.",
+            page: "https://three.invalid/",
+        };
+        let rows: Value = serde_json::from_str(&add_ons_json(&[add_on])).expect("JSON");
+        assert_eq!(rows[0]["id"], "three");
+        assert_eq!(rows[0]["name"], "Three");
+        assert_eq!(rows[0]["about"], "A third source.");
+        assert_eq!(rows[0]["risk"], "None to speak of.");
+        assert_eq!(rows[0]["page"], "https://three.invalid/");
+        assert_eq!(add_ons_json(&[]), "[]");
     }
 
     #[test]

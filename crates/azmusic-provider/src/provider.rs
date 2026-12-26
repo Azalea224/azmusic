@@ -80,7 +80,7 @@ pub enum Credentials {
     /// waits until they have, or until the link runs out.
     Link,
     /// The address the user's browser ended at after the page from
-    /// [`Provider::sign_in_link`], copied back by hand: for a service
+    /// [`Provider::sign_in_page`], copied back by hand: for a service
     /// whose sign-in ends at an address of its own that no program here
     /// can listen at. It carries the code the sign-in is finished with,
     /// so it is as secret as a password until then.
@@ -106,7 +106,7 @@ pub enum SignInMethod {
     /// [`Provider::sign_in_link`], then [`Credentials::Link`].
     Link,
     /// A page to open, and the address it ends at to copy back:
-    /// [`Provider::sign_in_link`], then [`Credentials::Address`].
+    /// [`Provider::sign_in_page`], then [`Credentials::Address`].
     PastedLink,
 }
 
@@ -374,8 +374,17 @@ pub trait Provider: Send + Sync {
     /// Begins a sign-in that the user finishes in a web browser
     /// ([`SignInMethod::Link`]) and says where. Signing in with
     /// [`Credentials::Link`] then waits for them. Beginning another
-    /// gives up on the one before.
+    /// sign-in, of either kind, gives up on the one before.
     async fn sign_in_link(&self) -> Result<LinkSignIn> {
+        Err(ProviderError::Unsupported(Capability::Auth))
+    }
+
+    /// Begins a sign-in whose page ends at an address the user copies
+    /// back ([`SignInMethod::PastedLink`]) and says the page to open,
+    /// always `https`. Signing in with [`Credentials::Address`] then
+    /// finishes it. Apart from [`Provider::sign_in_link`], because a
+    /// provider may offer both and the two begin differently.
+    async fn sign_in_page(&self) -> Result<String> {
         Err(ProviderError::Unsupported(Capability::Auth))
     }
 

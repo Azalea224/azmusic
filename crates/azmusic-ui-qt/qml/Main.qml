@@ -243,7 +243,7 @@ ApplicationWindow {
 
     // The settings, the diagnostics and the comments are built the first
     // time they are asked for and kept from then on: together with the
-    // two dialogs below they are a third of the interface, and most
+    // dialogs below they are a third of the interface, and most
     // sessions open none of them. This gives the page such a loader
     // holds, building it if need be.
     function built(loader) {
@@ -483,7 +483,7 @@ ApplicationWindow {
         }
     }
 
-    // The two dialogs are made the first time one is opened, as children
+    // The three dialogs are made the first time one is opened, as children
     // of what a dialog written out here would be a child of.
     Component {
         id: signInComponent
@@ -497,8 +497,15 @@ ApplicationWindow {
         PlaylistDialog {}
     }
 
+    Component {
+        id: sourceNoticeComponent
+
+        SourceNoticeDialog {}
+    }
+
     property SignInDialog signInMade: null
     property PlaylistDialog playlistMade: null
+    property SourceNoticeDialog sourceNoticeMade: null
 
     function signInDialog() {
         if (!window.signInMade)
@@ -510,6 +517,12 @@ ApplicationWindow {
         if (!window.playlistMade)
             window.playlistMade = playlistComponent.createObject(window.contentItem);
         return window.playlistMade;
+    }
+
+    function sourceNoticeDialog() {
+        if (!window.sourceNoticeMade)
+            window.sourceNoticeMade = sourceNoticeComponent.createObject(window.contentItem);
+        return window.sourceNoticeMade;
     }
 
     // What a source says before it saves a song for the first time. It
@@ -620,6 +633,7 @@ ApplicationWindow {
                     sourceComponent: SettingsPage {
                         onDiagnosticsRequested: window.showDiagnostics()
                         onSignInRequested: id => window.signInDialog().openFor(id)
+                        onNoticeRequested: (id, name, words) => window.sourceNoticeDialog().openFor(id, name, words)
                     }
                 }
 

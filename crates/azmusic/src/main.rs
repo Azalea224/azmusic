@@ -7,7 +7,6 @@
 mod diagnostics;
 mod local;
 mod signals;
-mod tidal;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -28,7 +27,6 @@ use azmusic_provider::{Provider, SecretError, SecretStore};
 use azmusic_provider_jellyfin::JellyfinProvider;
 use azmusic_provider_local::LocalFiles;
 use azmusic_provider_subsonic::SubsonicProvider;
-use azmusic_provider_tidal::TidalProvider;
 use azmusic_provider_ytmusic::{YtDlpResolver, YtMusicProvider};
 
 const HELP: &str = "\
@@ -57,6 +55,10 @@ Environment:
                             `alsa`, or `null` for no sound
   AZMUSIC_DEMO_AUDIO        With --demo: an audio file or address that every
                             track plays
+  AZMUSIC_DEMO_ADD_ON       With --demo, set to 1: the made-up service is as
+                            an add-on source may be. There is something to
+                            agree to before it is switched on, and it is
+                            signed in to by an address to copy back
   AZMUSIC_DEMO_REQUIREMENTS With --demo, set to 1: look for yt-dlp and its
                             JavaScript runtime as without --demo, though
                             the made-up catalogue needs neither
@@ -68,11 +70,6 @@ Environment:
                             fetching newer versions of itself
   AZMUSIC_DISCORD_APP_ID    The id of a Discord application to show what
                             plays under, in place of azmusic's own
-  AZMUSIC_TIDAL_CLIENT_ID   The client ID of an application registered with
-                            Tidal, in place of the one in the settings
-  AZMUSIC_TIDAL_HIFI        Where TIDAL Hi-Fi, which plays Tidal's music,
-                            answers when it has another port than its usual
-                            one, for example http://127.0.0.1:47900
 
 Settings are kept in $XDG_CONFIG_HOME/azmusic/settings.toml (usually
 ~/.config/azmusic/settings.toml). Plugins go in
@@ -153,7 +150,6 @@ fn main() -> ExitCode {
         providers,
         engine,
         local,
-        tidal,
     } = if demo { demo_backends() } else { backends() };
     // The source the window shows where the settings name none that is
     // there: the first one.
@@ -170,13 +166,15 @@ fn main() -> ExitCode {
         Some(file) => app.restore(file.load()),
         None => tracing::warn!("no home directory is set, so settings will not be kept"),
     }
-    if let Some(tidal) = &tidal {
-        runtime.block_on(tidal::tell(&app, tidal));
-    }
-    if demo && !app.sources().first().is_some_and(|source| source.on) {
+    if demo
+        && app.sources().first().is_some_and(|source| {
+            !source.on && source.notice.as_ref().is_none_or(|notice| notice.agreed)
+        })
+    {
         // The settings are those of an ordinary run, and may switch on
         // only sources the demo does not have all of. Its made-up
-        // service is what it is for, so that one is on whatever they say.
+        // service is what it is for, so that one is on whatever they say,
+        // unless there is something of it to agree to first.
         let made_up = Command::SetSourceEnabled {
             provider: provider_id.clone(),
             on: true,
@@ -209,10 +207,6 @@ fn main() -> ExitCode {
     // The folders of local music are the settings' to name and the
     // provider's to read: this joins the two.
     runtime.spawn(local::run(app.clone(), local));
-    // And so is the application Tidal is asked in the name of.
-    if let Some(tidal) = tidal {
-        runtime.spawn(tidal::run(app.clone(), tidal));
-    }
     if let Some(file) = settings_file.clone() {
         runtime.spawn(azmusic_core::keep_settings_saved(
             app.clone(),
@@ -467,13 +461,10 @@ fn backends() -> Backends {
         Ok(subsonic) => providers.push(Arc::new(subsonic)),
         Err(error) => tracing::warn!(%error, "the Subsonic source could not be set up"),
     }
-    let tidal = tidal::source(secrets);
-    providers.push(tidal.clone());
     Backends {
         providers,
         engine: mpv_engine(),
         local,
-        tidal: Some(tidal),
     }
 }
 
@@ -487,9 +478,6 @@ struct Backends {
     /// The local files source again, for the task that tells it its
     /// folders.
     local: Arc<LocalFiles>,
-    /// The Tidal source again, for the task that tells it which
-    /// application to use. `--demo`, which reaches no service, has none.
-    tidal: Option<Arc<TidalProvider>>,
 }
 
 /// The source that plays the music in folders on this computer. It reads
@@ -547,6 +535,11 @@ impl SecretStore for SignInStore {
 /// does, so that the notice about a missing yt-dlp can be seen and tested
 /// without the real provider; nothing is played through yt-dlp.
 ///
+/// With `AZMUSIC_DEMO_ADD_ON=1` it is as an add-on source may be: it is
+/// off until the user has agreed to its notice in the settings, and is
+/// signed in to by a page to open and the address it ends at to copy
+/// back, which is [`FakeProvider::SIGNED_IN_ADDRESS`].
+///
 /// The local files source is there too, since it needs no network: it
 /// is off unless the settings switch it on, and then a second source is
 /// there to try the switcher with.
@@ -560,6 +553,14 @@ fn demo_backends() -> Backends {
     if std::env::var_os("AZMUSIC_DEMO_REQUIREMENTS").is_some_and(|value| value == "1") {
         provider = provider.with_requirements_of(Arc::new(YtDlpResolver::new()));
     }
+    if std::env::var_os("AZMUSIC_DEMO_ADD_ON").is_some_and(|value| value == "1") {
+        provider = provider.with_pasted_link().with_notice(
+            "Fake Music is made up, and so is the risk in this notice: a real add-on says here \
+             what using it could mean for your account with its service.\n\n\
+             It says it before it is switched on at all, and asks again if it ever has \
+             something else to say.",
+        );
+    }
     let local = local_files();
     let (provider, engine): (Arc<dyn Provider>, Arc<dyn AudioEngine>) =
         match std::env::var("AZMUSIC_DEMO_AUDIO") {
@@ -570,7 +571,6 @@ fn demo_backends() -> Backends {
         providers: vec![provider, local.clone()],
         engine,
         local,
-        tidal: None,
     }
 }
 

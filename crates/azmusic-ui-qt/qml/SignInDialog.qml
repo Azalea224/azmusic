@@ -9,12 +9,15 @@
 // - `server`: the user names a server and gives a user name and a
 //   password there;
 // - `link`: the user finishes on a page of the source's, in their own
-//   web browser.
+//   web browser;
+// - `pasted-link`: they sign in on such a page and copy back the address
+//   it ends at.
 //
-// Nothing here keeps what is typed. Cookies go to `Account.signIn` and a
-// password to `Account.signInToServer`, which hand them to the core; a
-// browser is only named (`Account.signInFromBrowser`): the source's
-// provider reads it.
+// Nothing here keeps what is typed. Cookies go to `Account.signIn`, a
+// password to `Account.signInToServer` and an address copied back, which
+// is as secret, to `Account.signInWithAddress`: they hand them to the
+// core. A browser is only named (`Account.signInFromBrowser`): the
+// source's provider reads it.
 import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Dialogs
@@ -39,11 +42,16 @@ Popup {
     // one waits for the user, and can be given up.
     property bool byLink: false
 
+    // Whether the page to sign in on is being asked for, which can be
+    // given up too.
+    property bool askingForPage: false
+
     // The ways this source is signed in to.
     readonly property bool takesBrowser: Account.signInMethods.indexOf("browser") >= 0
     readonly property bool takesCookies: Account.signInMethods.indexOf("cookies") >= 0
     readonly property bool takesServer: Account.signInMethods.indexOf("server") >= 0
     readonly property bool takesLink: Account.signInMethods.indexOf("link") >= 0
+    readonly property bool takesPastedLink: Account.signInMethods.indexOf("pasted-link") >= 0
 
     // Opens the window for the source with this id, or for the one on
     // show when the id is empty.
@@ -55,6 +63,32 @@ Popup {
     function forget() {
         given.clear();
         password.clear();
+        endedAt.clear();
+    }
+
+    // Opens the page to sign in on and copy an address back from: the
+    // one there is, or a new one.
+    function openPage() {
+        if (Account.signInPage.length > 0) {
+            Qt.openUrlExternally(Account.signInPage);
+            return;
+        }
+        dialog.readingFrom = "";
+        dialog.byLink = false;
+        dialog.askingForPage = true;
+        Account.askForSignInPage();
+    }
+
+    // Hands over the address copied back. It is good for one try, so it
+    // does not stay in the field either way.
+    function signInWithAddress() {
+        if (Account.busy || endedAt.text.trim().length === 0)
+            return;
+        dialog.readingFrom = "";
+        dialog.byLink = false;
+        dialog.askingForPage = false;
+        Account.signInWithAddress(endedAt.text);
+        endedAt.clear();
     }
 
     function signInToServer() {
@@ -67,15 +101,17 @@ Popup {
 
     // Closes the window, giving up a sign-in that waits for the user.
     function giveUp() {
-        if (dialog.byLink)
+        if (dialog.byLink || dialog.askingForPage)
             Account.cancelLink();
         dialog.byLink = false;
+        dialog.askingForPage = false;
         dialog.close();
     }
 
     onAboutToShow: {
         dialog.readingFrom = "";
         dialog.byLink = false;
+        dialog.askingForPage = false;
         // Which browsers there are can have changed since last time.
         if (dialog.takesBrowser)
             Account.lookForBrowsers();
@@ -85,6 +121,8 @@ Popup {
             address.forceActiveFocus();
         else if (dialog.takesCookies)
             given.forceActiveFocus();
+        else if (dialog.takesPastedLink)
+            pageButton.forceActiveFocus();
         else
             linkButton.forceActiveFocus();
     }
@@ -99,9 +137,10 @@ Popup {
             dialog.close();
         }
 
-        // The page a sign-in by link is finished on. `Account` only
-        // passes on an ordinary web page.
+        // The page to sign in on. `Account` only passes on an ordinary
+        // web page.
         function onLinkReady(url) {
+            dialog.askingForPage = false;
             if (dialog.opened)
                 Qt.openUrlExternally(url);
         }
@@ -334,6 +373,58 @@ Popup {
             }
         }
 
+        // A page of the source's own, in the user's web browser, and the
+        // address it ends at to copy back.
+        ColumnLayout {
+            Layout.fillWidth: true
+            visible: dialog.takesPastedLink
+            spacing: Theme.spacing
+
+            Label {
+                textFormat: Text.PlainText
+                Layout.fillWidth: true
+                text: qsTr("You sign in to %1 on its own page, in your web browser: %2 never sees your password. What is kept afterwards, in your desktop keyring or in a file only you can read where there is no keyring, is the key %1 gives back, until you sign out.").arg(Account.signInService).arg(App.name)
+                color: Theme.textMuted
+                wrapMode: Text.WordWrap
+            }
+
+            Label {
+                textFormat: Text.PlainText
+                Layout.fillWidth: true
+                text: qsTr("Open the page and sign in there. Then copy the whole address your browser ends at, even if it shows an error or an empty page, and paste it here. Show that address to nobody: it can sign in as you.")
+                color: Theme.text
+                wrapMode: Text.WordWrap
+            }
+
+            PageButton {
+                id: pageButton
+
+                text: Account.signInPage.length > 0 ? qsTr("Open the page again") : qsTr("Open the sign-in page")
+                primary: Account.signInPage.length === 0
+                enabled: !Account.busy
+                onClicked: dialog.openPage()
+            }
+
+            // The page's address, to copy where no browser opened.
+            Field {
+                visible: Account.signInPage.length > 0
+                enabled: true
+                readOnly: true
+                text: Account.signInPage
+                Accessible.name: qsTr("Address of the sign-in page")
+                onAccepted: {}
+            }
+
+            Field {
+                id: endedAt
+
+                placeholderText: qsTr("The address your browser ended at")
+                inputMethodHints: Qt.ImhSensitiveData | Qt.ImhNoPredictiveText | Qt.ImhNoAutoUppercase
+                Accessible.name: qsTr("The address your browser ended at")
+                onAccepted: dialog.signInWithAddress()
+            }
+        }
+
         // A page of the source's own, in the user's web browser.
         ColumnLayout {
             Layout.fillWidth: true
@@ -343,6 +434,8 @@ Popup {
             Label {
                 textFormat: Text.PlainText
                 Layout.fillWidth: true
+                // The other way by a page has said so already.
+                visible: !dialog.takesPastedLink
                 text: qsTr("You sign in to %1 on its own page, in your web browser: %2 never sees your password. What is kept afterwards, in your desktop keyring or in a file only you can read where there is no keyring, is the key %1 gives back, until you sign out.").arg(Account.signInService).arg(App.name)
                 color: Theme.textMuted
                 wrapMode: Text.WordWrap
@@ -372,7 +465,7 @@ Popup {
             textFormat: Text.PlainText
             Layout.fillWidth: true
             visible: text.length > 0
-            text: !Account.busy ? Account.error : dialog.byLink ? qsTr("Waiting for you to sign in on that page...") : dialog.readingFrom.length > 0 ? qsTr("Reading the sign-in from %1...").arg(dialog.readingFrom) : qsTr("Signing in...")
+            text: !Account.busy ? Account.error : dialog.byLink ? qsTr("Waiting for you to sign in on that page...") : dialog.askingForPage ? qsTr("Asking for the sign-in page...") : dialog.readingFrom.length > 0 ? qsTr("Reading the sign-in from %1...").arg(dialog.readingFrom) : qsTr("Signing in...")
             color: Account.busy ? Theme.textMuted : Theme.danger
             wrapMode: Text.WordWrap
         }
@@ -398,7 +491,7 @@ Popup {
                 text: qsTr("Cancel")
                 // A sign-in that waits for the user can be given up; one
                 // that is being tried is over in a moment.
-                enabled: !Account.busy || dialog.byLink
+                enabled: !Account.busy || dialog.byLink || dialog.askingForPage
                 onClicked: dialog.giveUp()
             }
 
@@ -423,11 +516,19 @@ Popup {
             }
 
             PageButton {
+                visible: dialog.takesPastedLink
+                text: qsTr("Sign in")
+                primary: true
+                enabled: !Account.busy && endedAt.text.trim().length > 0
+                onClicked: dialog.signInWithAddress()
+            }
+
+            PageButton {
                 id: linkButton
 
                 visible: dialog.takesLink
-                text: Account.linkUrl.length > 0 ? qsTr("Open the page again") : qsTr("Open the sign-in page")
-                primary: true
+                text: Account.linkUrl.length > 0 ? qsTr("Open the page again") : dialog.takesPastedLink ? qsTr("Sign in with a code instead") : qsTr("Open the sign-in page")
+                primary: !dialog.takesPastedLink
                 enabled: !Account.busy || Account.linkUrl.length > 0
                 onClicked: {
                     if (Account.linkUrl.length > 0) {
