@@ -371,9 +371,10 @@ pub trait Provider: Send + Sync {
     }
 
     /// Begins a sign-in that the user finishes in a web browser
-    /// ([`SignInMethod::Link`]) and says where. Signing in with
-    /// [`Credentials::Link`] then waits for them. Beginning another
-    /// gives up on the one before.
+    /// ([`SignInMethod::Link`] or [`SignInMethod::PastedLink`]) and says
+    /// where. Signing in with [`Credentials::Link`] then waits for them;
+    /// with [`Credentials::Address`] they bring back where it ended.
+    /// Beginning another gives up on the one before.
     async fn sign_in_link(&self) -> Result<LinkSignIn> {
         Err(ProviderError::Unsupported(Capability::Auth))
     }
