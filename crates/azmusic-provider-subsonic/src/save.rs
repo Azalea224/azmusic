@@ -185,6 +185,39 @@ fn not_written(error: &io::Error) -> ProviderError {
     ProviderError::Other(format!("The song could not be written: {error}."))
 }
 
+/// What the user is told of a song the server converted.
+pub(crate) const CONVERTED: &str = "The Subsonic server converted this song as it sent it, so what was saved \
+                         is not the file the server has. Whoever runs it can switch that off.";
+
+/// What a file is by how it begins, for the kinds that can be told for
+/// certain.
+fn known_by(begins: &[u8]) -> Option<&'static str> {
+    match begins {
+        [b'f', b'L', b'a', b'C', ..] => Some("flac"),
+        [b'O', b'g', b'g', b'S', ..] => Some("ogg"),
+        [b'I', b'D', b'3', ..] => Some("mp3"),
+        // The second byte's middle bits are the layer: the third.
+        [0xff, second, ..] if second & 0xe6 == 0xe2 => Some("mp3"),
+        _ => None,
+    }
+}
+
+/// What a server converted a song to, when what it sends is plainly not
+/// what it says its file is. An Ampache that is set to convert does so
+/// for `download` too, whatever it is asked. The kind the reply came as
+/// has to say the same as its first bytes: a FLAC may begin with an ID3
+/// tag, and servers get kinds wrong.
+pub(crate) fn converted_to(said: Option<&str>, kind: &str, begins: &[u8]) -> Option<&'static str> {
+    let sent = known_by(begins)?;
+    let same = |ending: &str| match ending {
+        "oga" | "opus" | "spx" => sent == "ogg",
+        "mpga" | "mpeg" => sent == "mp3",
+        ending => ending == sent,
+    };
+    let said = said?.trim().to_ascii_lowercase();
+    (!same(&said) && ending_of_kind(kind).is_some_and(same)).then_some(sent)
+}
+
 /// Where a song goes: named after what the server says its file is, or
 /// else after the kind the reply came as.
 pub(crate) fn place(target: &SaveTarget, said: Option<&str>, kind: &str) -> Result<PathBuf> {
@@ -248,6 +281,26 @@ mod tests {
             let place = place(&target, said, kind).expect("a place");
             assert_eq!(place, Path::new("/music").join(name), "{said:?} {kind}");
             assert!(target.holds(&place));
+        }
+    }
+
+    #[test]
+    fn a_song_that_was_converted_is_told_from_one_that_was_not() {
+        let (id3, mpeg) = (&b"ID3\x04"[..], &b"\xff\xfb\x90"[..]);
+        // The first is what an Ampache 8.5.0 set to convert sends for a FLAC.
+        for (said, kind, begins, sent) in [
+            (Some("flac"), "audio/mpeg", id3, Some("mp3")),
+            (Some("flac"), "audio/mpeg", mpeg, Some("mp3")),
+            (Some("mp3"), "audio/ogg", b"OggS", Some("ogg")),
+            (Some("mp3"), "audio/mpeg", id3, None),
+            (Some("OPUS"), "audio/ogg", b"OggS", None),
+            // One of the two is not enough.
+            (Some("flac"), "audio/flac", id3, None),
+            (Some("flac"), "audio/mpeg", b"fLaC", None),
+            (Some("m4a"), "audio/mp4", b"\0\0\0\x20ftyp", None),
+            (None, "audio/mpeg", id3, None),
+        ] {
+            assert_eq!(converted_to(said, kind, begins), sent, "{said:?} {kind}");
         }
     }
 
