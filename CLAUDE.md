@@ -658,6 +658,17 @@ choice was made. The shape to keep in mind:
   keeps the engine from playing the wrong one. It asks the provider
   nothing. Engine state events are ignored while the core holds the
   engine unloaded (`State::unloaded`).
+- **A stream in pieces is played as an EDL the engine writes**
+  (`StreamDescriptor::pieces`, `pieces.rs` in `azmusic-audio`, mpv's
+  `!mp4_dash` header); a provider never writes one, `url` is then only
+  for information, and only `https` addresses, or this computer's, are
+  let through. mpv opens each part as it gets to it with the headers set
+  at that moment, a stream it reads ahead and that was taken back
+  included. So `queue_next` refuses a stream whose headers differ from
+  those of a stream in pieces mpv may still hold (the change then has a
+  short gap), and `load` has mpv close everything first (`let_go`): keep
+  both, or one service's key goes to another's server. A part that cannot
+  be fetched ends the song early, and mpv reports that as its end.
 - **A change of audio quality is a change of what follows.**
   `Command::SetAudioQuality` clears the kept streams and calls
   `prepare_next`, exactly as `SetSignedInStreams` does: the track playing
