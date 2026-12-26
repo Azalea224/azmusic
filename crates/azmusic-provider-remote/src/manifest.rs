@@ -37,7 +37,10 @@ const LONGEST_WORD: usize = 64;
 /// handed, and the core's is never in it; an id is also the key a
 /// source's sign-in is kept under, so an add-on of one of these ids
 /// would be handed another source's.
-const RESERVED: [&str; 5] = ["ytmusic", "local", "jellyfin", "subsonic", "offline"];
+const RESERVED: [&str; 11] = [
+    "ytmusic", "local", "jellyfin", "emby", "subsonic", "lyrion", "radio", "podcasts", "archive",
+    "upnp", "offline",
+];
 
 /// The folders add-on sources are looked for in from an environment
 /// variable, for development: as `PATH` is written.
@@ -437,7 +440,10 @@ mod tests {
     #[test]
     fn an_id_of_azmusics_own_is_refused_whatever_is_registered() {
         let scratch = add_on();
-        for id in ["ytmusic", "local", "jellyfin", "subsonic", "offline"] {
+        for id in [
+            "ytmusic", "local", "jellyfin", "emby", "subsonic", "lyrion", "radio", "podcasts",
+            "archive", "upnp", "offline",
+        ] {
             assert_eq!(
                 with(&scratch, r#"id = "tidal""#, &format!("id = {id:?}")),
                 Err(ManifestError::Reserved(id.into())),

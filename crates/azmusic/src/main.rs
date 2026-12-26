@@ -25,8 +25,12 @@ use azmusic_integrations::updater;
 use azmusic_plugin_host::{PluginDirs, PluginHost};
 use azmusic_provider::testkit::FakeProvider;
 use azmusic_provider::{Provider, SecretError, SecretStore};
+use azmusic_provider_archive::ArchiveProvider;
 use azmusic_provider_jellyfin::JellyfinProvider;
 use azmusic_provider_local::LocalFiles;
+use azmusic_provider_lyrion::LyrionProvider;
+use azmusic_provider_podcasts::PodcastsProvider;
+use azmusic_provider_radio::RadioProvider;
 use azmusic_provider_subsonic::SubsonicProvider;
 use azmusic_provider_ytmusic::{YtDlpResolver, YtMusicProvider};
 
@@ -374,6 +378,13 @@ fn restart_was_asked(events: &mut tokio::sync::broadcast::Receiver<Event>) -> bo
 /// service's made-up songs, which must not turn up among the real ones,
 /// and an ordinary run may have the real folder open at the same moment.
 fn offline_dir(demo: bool) -> Option<PathBuf> {
+    data_dir(if demo { "demo-offline" } else { "offline" })
+}
+
+/// A folder of azmusic's own under `XDG_DATA_HOME`, for what is the
+/// user's and is to be kept: `azmusic/<name>` there. `None` when the user
+/// has no home directory to hold it. Nothing is made here.
+fn data_dir(name: &str) -> Option<PathBuf> {
     let data = std::env::var_os("XDG_DATA_HOME")
         .map(PathBuf::from)
         .filter(|dir| dir.is_absolute())
@@ -381,7 +392,6 @@ fn offline_dir(demo: bool) -> Option<PathBuf> {
             let home = std::env::var_os("HOME").filter(|home| !home.is_empty())?;
             Some(PathBuf::from(home).join(".local/share")).filter(|dir| dir.is_absolute())
         })?;
-    let name = if demo { "demo-offline" } else { "offline" };
     Some(data.join("azmusic").join(name))
 }
 
@@ -465,12 +475,38 @@ fn backends() -> Backends {
         Ok(jellyfin) => providers.push(Arc::new(jellyfin)),
         Err(error) => tracing::warn!(%error, "the Jellyfin source could not be set up"),
     }
+    // The same crate speaks to an Emby server, under an id of its own.
+    match JellyfinProvider::emby(secrets.clone()) {
+        Ok(emby) => providers.push(Arc::new(emby)),
+        Err(error) => tracing::warn!(%error, "the Emby source could not be set up"),
+    }
     // Its covers are fetched by the provider and kept as files, since a
     // cover's address on such a server has the sign-in in it.
     let covers = local::cache_of(azmusic_provider_subsonic::PROVIDER_ID);
     match SubsonicProvider::new(secrets.clone(), covers) {
         Ok(subsonic) => providers.push(Arc::new(subsonic)),
         Err(error) => tracing::warn!(%error, "the Subsonic source could not be set up"),
+    }
+    // Lyrion's covers are kept as files for the same reason: a server
+    // with a password wants it for a cover too.
+    let covers = local::cache_of(azmusic_provider_lyrion::PROVIDER_ID);
+    match LyrionProvider::new(secrets.clone(), covers) {
+        Ok(lyrion) => providers.push(Arc::new(lyrion)),
+        Err(error) => tracing::warn!(%error, "the Lyrion source could not be set up"),
+    }
+    // The sources nobody signs in to. The two that keep something (the
+    // stations kept, the shows followed) get a folder each; without a
+    // home directory to hold one they are left out. None asks anything,
+    // or makes its folder, before its source is on and asked something.
+    if let Some(folder) = data_dir("radio") {
+        providers.push(Arc::new(RadioProvider::new(folder)));
+    }
+    if let Some(folder) = data_dir("podcasts") {
+        providers.push(Arc::new(PodcastsProvider::new(folder)));
+    }
+    match ArchiveProvider::new() {
+        Ok(archive) => providers.push(Arc::new(archive)),
+        Err(error) => tracing::warn!(%error, "the Internet Archive source could not be set up"),
     }
     // The sources installed apart from azmusic come last. Each is read
     // from a file here; none of their programs is started yet.

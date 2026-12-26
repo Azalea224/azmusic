@@ -17,8 +17,12 @@ publish = false
 # Internal crates
 azmusic-model = { path = "crates/azmusic-model" }
 azmusic-provider = { path = "crates/azmusic-provider" }
+azmusic-provider-archive = { path = "crates/azmusic-provider-archive" }
 azmusic-provider-jellyfin = { path = "crates/azmusic-provider-jellyfin" }
 azmusic-provider-local = { path = "crates/azmusic-provider-local" }
+azmusic-provider-lyrion = { path = "crates/azmusic-provider-lyrion" }
+azmusic-provider-podcasts = { path = "crates/azmusic-provider-podcasts" }
+azmusic-provider-radio = { path = "crates/azmusic-provider-radio" }
 azmusic-provider-remote = { path = "crates/azmusic-provider-remote" }
 azmusic-provider-subsonic = { path = "crates/azmusic-provider-subsonic" }
 azmusic-provider-ytmusic = { path = "crates/azmusic-provider-ytmusic" }

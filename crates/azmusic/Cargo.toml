@@ -19,8 +19,12 @@ azmusic-integrations.workspace = true
 azmusic-plugin-host.workspace = true
 # `testkit` provides the made-up catalogue behind `--demo`.
 azmusic-provider = { workspace = true, features = ["testkit"] }
+azmusic-provider-archive.workspace = true
 azmusic-provider-jellyfin.workspace = true
 azmusic-provider-local.workspace = true
+azmusic-provider-lyrion.workspace = true
+azmusic-provider-podcasts.workspace = true
+azmusic-provider-radio.workspace = true
 azmusic-provider-remote.workspace = true
 azmusic-provider-subsonic.workspace = true
 azmusic-provider-ytmusic.workspace = true
