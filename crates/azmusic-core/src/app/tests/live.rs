@@ -303,7 +303,7 @@ async fn a_station_that_stops_sending_stops_playback_and_says_so_once() {
     assert_eq!(radio.fx.engine.loaded_url(), None);
     assert_eq!(
         errors(&mut events),
-        ["Radio one stopped sending. Press play to try it again."]
+        ["Radio one stopped sending. Start it again to go on listening."]
     );
 
     // Play asks for the station again.

@@ -728,8 +728,9 @@ choice was made. The shape to keep in mind:
   to follow it, and one that follows a song is found ahead but never
   given to `queue_next`: what comes after a broadcast is the user's to
   ask for. Its end is a failure (`broadcast_ended`): playback stops,
-  the queue stays where it is and the user is told once; play loads the
-  station again. The window shows "Live" where the length would be and
+  the queue stays where it is and the user is told once; a play (Space,
+  MPRIS) loads the station again, the bar's button being off while
+  nothing is loaded. The window shows "Live" where the length would be and
   MPRIS says `CanSeek` false and no `mpris:length`.
 - **A stream in pieces is played as an EDL the engine writes**
   (`StreamDescriptor::pieces`, `pieces.rs` in `azmusic-audio`, mpv's

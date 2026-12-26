@@ -2902,8 +2902,8 @@ impl App {
         };
         self.emit_player();
         self.emit_error(match title {
-            Some(title) => format!("{title} stopped sending. Press play to try it again."),
-            None => "The station stopped sending. Press play to try it again.".to_owned(),
+            Some(title) => format!("{title} stopped sending. Start it again to go on listening."),
+            None => "The station stopped sending. Start it again to go on listening.".to_owned(),
         });
     }
 
