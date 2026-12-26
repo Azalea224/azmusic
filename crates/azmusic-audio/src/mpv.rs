@@ -706,6 +706,10 @@ fn event_loop(
             // failed to open or broke while playing.
             Err(error) => {
                 tracker.started = false;
+                // A stream mpv went on to by itself and could not open
+                // will never say its length: the load after it is one to
+                // announce like any other.
+                tracker.length_owed = false;
                 loaded.store(false, Ordering::Release);
                 // After a file that failed mpv goes on to the next in its
                 // playlist. A stream that broke must stop playback, not
