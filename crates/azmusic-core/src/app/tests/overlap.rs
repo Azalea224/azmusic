@@ -510,6 +510,112 @@ async fn previous_after_a_stop_goes_back_wherever_the_track_had_got_to() {
     assert_eq!(fx.engine.loaded_url().as_deref(), Some("fake://t1"));
 }
 
+/// Three tracks, the first playing, with the wait before the track that
+/// follows is looked for still to run.
+async fn playing_with_the_look_ahead_to_come() -> Fixture {
+    let (mut fx, _gate) = Fixture::awkward(None, false);
+    fx.app.set_delays(Duration::ZERO, AHEAD_DELAY);
+    let tracks = fx.tracks[..3].to_vec();
+    fx.send(Command::PlayTracks { tracks, start: 0 }).await;
+    assert_eq!(shown(&fx), on(PlayerStatus::Playing, "t1"));
+    assert_eq!(fx.asked(), ["t1"]);
+    fx
+}
+
+#[tokio::test(start_paused = true)]
+async fn nothing_is_looked_for_ahead_once_azmusic_is_closing() {
+    let mut fx = playing_with_the_look_ahead_to_come().await;
+    fx.app.shut_down().await;
+    // The wait that was running when it closed runs out.
+    tokio::time::sleep(AHEAD_DELAY * 2).await;
+    fx.settle().await;
+    assert_eq!(fx.asked(), ["t1"]);
+    assert_eq!(fx.engine.queued_url(), None);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_track_that_ends_as_azmusic_closes_is_followed_by_nothing() {
+    let mut fx = playing_with_the_look_ahead_to_come().await;
+    fx.app.shut_down().await;
+    fx.engine.finish();
+    fx.pump().await;
+    fx.settle().await;
+    tokio::time::sleep(AHEAD_DELAY * 2).await;
+    fx.settle().await;
+    assert_eq!(fx.asked(), ["t1"], "the next track's source is not asked");
+    assert_eq!(fx.engine.loaded_url(), None);
+    assert_eq!(fx.app.snapshot().queue_index, Some(0));
+}
+
+#[tokio::test]
+async fn a_command_after_azmusic_closed_plays_nothing() {
+    let (mut fx, _gate) = Fixture::awkward(None, false);
+    fx.send(Command::SetAutoplay(true)).await;
+    let tracks = fx.tracks[..3].to_vec();
+    fx.send(Command::PlayTracks { tracks, start: 0 }).await;
+    fx.settle().await;
+    assert_eq!(fx.asked(), ["t1", "t2"]);
+    fx.send(Command::Pause).await;
+    assert_eq!(fx.engine.state(), EngineState::Paused);
+
+    fx.app.shut_down().await;
+    let last = fx.tracks[4].clone();
+    for command in [
+        Command::Play,
+        Command::TogglePlayPause,
+        Command::Next,
+        Command::Previous,
+        Command::JumpTo(2),
+        Command::RemoveFromQueue(0),
+        Command::PlayTracks {
+            tracks: fx.tracks[2..4].to_vec(),
+            start: 1,
+        },
+        // The last track, which more would be fetched to follow.
+        Command::Next,
+        Command::Stop,
+        Command::TogglePlayPause,
+        Command::StartRadio(last),
+    ] {
+        fx.send(command).await;
+        fx.settle().await;
+    }
+    assert_eq!(fx.asked(), ["t1", "t2"], "no source is asked for a stream");
+    assert_eq!(fx.queue_ids(), ["t5"], "nor for what to play after it");
+    assert_eq!(fx.engine.loaded_url(), None);
+    assert_eq!(fx.engine.state(), EngineState::Idle);
+}
+
+#[tokio::test]
+async fn a_link_opened_after_azmusic_closed_asks_nothing() {
+    let mut fx = Fixture::new();
+    let tracks = fx.tracks[..2].to_vec();
+    fx.send(Command::PlayTracks { tracks, start: 0 }).await;
+    fx.app.shut_down().await;
+    fx.send(Command::OpenLink("https://fake.example/track/t4".into()))
+        .await;
+    fx.settle().await;
+    assert_eq!(fx.queue_ids(), ["t1", "t2"]);
+    assert_eq!(fx.engine.loaded_url().as_deref(), Some("fake://t1"));
+}
+
+#[tokio::test]
+async fn the_service_is_told_of_no_play_once_azmusic_is_closing() {
+    let (mut fx, service) = Fixture::signed_in().await;
+    let tracks = fx.tracks[..2].to_vec();
+    fx.send(Command::PlayTracks { tracks, start: 0 }).await;
+    fx.settle().await;
+    assert_eq!(told(&service), ["t1"]);
+
+    fx.app.shut_down().await;
+    // The engine plays on for the moment azmusic takes to close.
+    for state in [EngineState::Buffering, EngineState::Playing] {
+        fx.app.on_audio_event(AudioEvent::State(state)).await;
+    }
+    fx.settle().await;
+    assert_eq!(told(&service), ["t1"]);
+}
+
 /// An engine whose `load` waits until it is let through, as mpv's does
 /// while it closes a stream that came in pieces.
 struct Held {

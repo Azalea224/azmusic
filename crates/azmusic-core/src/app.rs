@@ -807,7 +807,12 @@ impl State {
     /// With `play` the track plays once it is there, and without it
     /// waits paused; a Play or a Pause made while it is found changes
     /// which ([`State::to_play`]).
+    ///
+    /// Nothing is begun once azmusic is closing ([`State::closing`]).
     fn begin_load(&mut self, play: bool) -> Option<Begun> {
+        if self.closing {
+            return None;
+        }
         let track = self.queue.current().cloned()?;
         self.load_generation += 1;
         self.to_play = play;
@@ -954,6 +959,13 @@ struct State {
     /// The tracks that wait to be saved for offline, and how the saving
     /// goes.
     saves: saving::SaveQueue,
+    /// Whether azmusic is closing: [`App::shut_down`] was called. From
+    /// then on nothing is begun that asks a source for a stream or for
+    /// what to play, starts its player or tells it of a play, whatever
+    /// the engine says and whatever command comes: the sources' programs
+    /// are ended next, and one asked after that would start again with
+    /// nobody left to end it.
+    closing: bool,
 }
 
 /// The application core. Cheap to clone; all clones share one state.
@@ -1090,6 +1102,7 @@ impl App {
             to_play: false,
             finding: None,
             saves: saving::SaveQueue::default(),
+            closing: false,
         };
         Self {
             providers: Arc::new(providers),
@@ -2549,6 +2562,11 @@ impl App {
     fn track_started(&self) {
         let track = {
             let mut state = self.lock();
+            // The number of the load was raised as azmusic began to
+            // close, and the track that plays on is no new play.
+            if state.closing {
+                return;
+            }
             let Some(track) = state.play_started() else {
                 return;
             };
@@ -2761,7 +2779,7 @@ impl App {
                     let _ = self.engine.stop();
                     state.engine_unloaded();
                     let current = state.queue.current().map(|track| track.id.clone());
-                    match current {
+                    let again = match current {
                         Some(id) if stale => {
                             // The same play, begun again with another
                             // stream: if it was noted as started, the
@@ -2772,11 +2790,12 @@ impl App {
                             state.streams.forget(&id);
                             state.begin_load(state.status != PlayerStatus::Paused)
                         }
-                        _ => {
-                            state.status = PlayerStatus::Stopped;
-                            None
-                        }
+                        _ => None,
+                    };
+                    if again.is_none() {
+                        state.status = PlayerStatus::Stopped;
                     }
+                    again
                 };
                 if let Some(begun) = &again {
                     tracing::info!(%error, "a stream found earlier no longer works; looking again");
@@ -2801,7 +2820,8 @@ impl App {
     fn track_ended(&self, generation: u64) -> Option<Begun> {
         let begun = {
             let mut state = self.lock();
-            if state.load_generation != generation {
+            // Nor is it moved once azmusic is closing: nothing follows.
+            if state.load_generation != generation || state.closing {
                 return None;
             }
             state.queued_next = None;
@@ -2840,6 +2860,7 @@ impl App {
         if generation.is_some_and(|generation| generation != state.ahead_generation)
             || state.ahead_settled != state.ahead_generation
             || state.queued_next.is_some()
+            || state.closing
             // The engine has nothing loaded for the next track to follow,
             // or has yet to start on what it was handed.
             || state.own_player.is_some()
@@ -3337,6 +3358,11 @@ impl App {
                 SessionCommand::Pause => Some(false),
                 _ => None,
             };
+            // Nothing is set playing once azmusic is closing. A pause is
+            // still taken: the engine plays on until it goes.
+            if state.closing && wish == Some(true) {
+                return Ok(());
+            }
             if let Some(play) = wish {
                 state.to_play = play;
             }
@@ -3375,9 +3401,18 @@ impl App {
     /// up a song that is being saved. The engine goes with the
     /// application; a player outside it would play on, and so would a
     /// program a provider runs to fetch a song.
+    ///
+    /// From here on the core begins nothing that plays
+    /// ([`State::closing`]): the task that listens to the engine runs on
+    /// while the rest of azmusic closes, and a track that ended in that
+    /// time would otherwise start the player just silenced, or ask a
+    /// source whose program has been ended, which starts it again. What
+    /// was asked of a source before this is dropped when it answers, as
+    /// for any load that is no longer the last.
     pub async fn shut_down(&self) {
         let own_player = {
             let mut state = self.lock();
+            state.closing = true;
             state.load_generation += 1;
             state.own_player_over()
         };
@@ -3411,6 +3446,11 @@ impl App {
         let (generation, wait) = {
             let mut state = self.lock();
             state.ahead_generation += 1;
+            // Nothing follows once azmusic is closing, and no task is
+            // started to find it.
+            if state.closing {
+                return;
+            }
             // The track that follows may be another now: what the engine
             // was told to play next is taken back at once, not after the
             // wait, and handed over again when the queue has settled.
@@ -3431,7 +3471,8 @@ impl App {
             }
             let next = {
                 let mut state = app.lock();
-                if state.ahead_generation != generation {
+                // The wait may have begun before azmusic did to close.
+                if state.ahead_generation != generation || state.closing {
                     return;
                 }
                 state.ahead_settled = generation;
@@ -3568,6 +3609,11 @@ impl App {
             .ok_or(CoreError::UnknownLink)?;
         match target {
             LinkTarget::Track(id) => {
+                // To be played, which nothing is once azmusic is closing:
+                // its source is not asked about it either.
+                if self.lock().closing {
+                    return Ok(());
+                }
                 let track = self.provider(id.provider())?.track(&id).await?;
                 // `start_radio` reports its own failures.
                 let _ = self.start_radio(track).await;
@@ -3593,6 +3639,10 @@ impl App {
         let (seed, epoch) = {
             let mut state = self.lock();
             let state = &mut *state;
+            // No source is asked what to play next once azmusic closes.
+            if state.closing {
+                return false;
+            }
             let Some(cursor) = state.queue.current_index() else {
                 return false;
             };
