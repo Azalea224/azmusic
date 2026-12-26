@@ -6,6 +6,8 @@
 //! and an engine that takes its time.
 
 use std::sync::mpsc;
+use std::task::{Context, Poll, Wake, Waker};
+use std::time::Instant;
 
 use super::*;
 
@@ -75,6 +77,31 @@ async fn a_slow_search_does_not_hold_up_what_the_engine_says() {
     assert_eq!(shown(&fx), on(PlayerStatus::Playing, "t4"));
     assert_eq!(fx.engine.loaded_url().as_deref(), Some("fake://t4"));
     assert_eq!(fx.asked(), ["t1", "t2", "t3", "t4"]);
+}
+
+#[tokio::test]
+async fn a_listener_that_missed_the_first_word_of_a_stream_still_hears_it_end() {
+    let fx = Fixture::new();
+    fx.app.spawn_engine_listener();
+    let tracks = fx.tracks[..2].to_vec();
+    fx.app
+        .dispatch(Command::PlayTracks { tracks, start: 0 })
+        .await
+        .expect("command succeeds");
+    // The engine says more than is kept for a listener before the task
+    // that listens gets a turn: what it said first of the stream, that
+    // it plays, is gone when it does.
+    for second in 0..100 {
+        fx.engine
+            .seek(Duration::from_secs(second))
+            .expect("a stream is loaded");
+    }
+    quiet().await;
+
+    fx.engine.finish();
+    quiet().await;
+    assert_eq!(shown(&fx), on(PlayerStatus::Playing, "t2"));
+    assert_eq!(fx.engine.loaded_url().as_deref(), Some("fake://t2"));
 }
 
 /// Begins playing the first two tracks, the first of which is slow to
@@ -271,6 +298,144 @@ async fn a_track_that_ends_as_next_is_pressed_is_skipped_once() {
     assert_eq!(shown(&fx), on(PlayerStatus::Playing, "t3"));
 }
 
+/// What the engine says at the moment the core first tells its listeners
+/// anything, as the waker of one of them: it is woken by the thread that
+/// tells, before that thread does anything more.
+struct Ending {
+    app: App,
+    /// What the engine says, until it has said it.
+    said: Mutex<Option<AudioEvent>>,
+    /// Told when the core has done all that follows from it.
+    done: Mutex<Option<mpsc::Receiver<()>>>,
+}
+
+impl Wake for Ending {
+    fn wake(self: Arc<Self>) {
+        let Some(said) = self.said.lock().expect("not poisoned").take() else {
+            return;
+        };
+        let before = self.app.lock().load_generation;
+        let (done, is_done) = mpsc::channel();
+        let app = self.app.clone();
+        // Heard on a thread of its own, as the engine is in the
+        // application: this one is in the middle of telling its
+        // listeners, and whoever else has something to tell waits for it.
+        std::thread::spawn(move || {
+            run(app.on_audio_event(said));
+            let _ = done.send(());
+        });
+        // Until the core has taken it in: it is through with it, or has
+        // made of it what it will and waits to say so.
+        let patience = Instant::now() + PATIENCE;
+        while is_done.try_recv().is_err() && self.app.lock().load_generation == before {
+            assert!(Instant::now() < patience, "the core takes in what it hears");
+            std::thread::yield_now();
+        }
+        *self.done.lock().expect("not poisoned") = Some(is_done);
+    }
+}
+
+/// Carries out a command while the engine says `said` in the middle of
+/// it: at the moment the core first tells its listeners of what the
+/// command did, which is as early as anyone can know of it.
+async fn told_in_the_middle(fx: &mut Fixture, command: Command, said: AudioEvent) {
+    let ending = Arc::new(Ending {
+        app: fx.app.clone(),
+        said: Mutex::new(Some(said)),
+        done: Mutex::default(),
+    });
+    let mut events = fx.app.subscribe();
+    let mut waiting = std::pin::pin!(events.recv());
+    let waker = Waker::from(ending.clone());
+    assert!(
+        waiting
+            .as_mut()
+            .poll(&mut Context::from_waker(&waker))
+            .is_pending()
+    );
+    fx.app.dispatch(command).await.expect("command succeeds");
+    let done = ending.done.lock().expect("not poisoned").take();
+    let done = done.expect("the command told its listeners something");
+    // Already told, or told before long.
+    let _ = done.recv_timeout(PATIENCE);
+    assert!(ending.said.lock().expect("not poisoned").is_none());
+    fx.pump().await;
+    fx.settle().await;
+}
+
+/// The first four tracks, playing from the one at `start`.
+async fn four_playing_from(start: usize) -> Fixture {
+    let mut fx = Fixture::new();
+    let tracks = fx.tracks[..4].to_vec();
+    fx.send(Command::PlayTracks { tracks, start }).await;
+    assert_eq!(fx.app.snapshot().status, PlayerStatus::Playing);
+    fx
+}
+
+/// Where the queue is and what plays there.
+fn at(fx: &Fixture) -> (Option<usize>, PlayerStatus, Option<String>) {
+    let snapshot = fx.app.snapshot();
+    (
+        snapshot.queue_index,
+        snapshot.status,
+        fx.engine.loaded_url(),
+    )
+}
+
+fn playing_at(index: usize, url: &str) -> (Option<usize>, PlayerStatus, Option<String>) {
+    (Some(index), PlayerStatus::Playing, Some(url.to_owned()))
+}
+
+#[tokio::test]
+async fn a_track_that_ends_in_the_middle_of_next_is_skipped_once() {
+    let mut fx = four_playing_from(0).await;
+    told_in_the_middle(&mut fx, Command::Next, AudioEvent::Finished).await;
+    assert_eq!(at(&fx), playing_at(1, "fake://t2"));
+}
+
+#[tokio::test]
+async fn a_track_that_ends_in_the_middle_of_previous_is_gone_back_from_once() {
+    let mut fx = four_playing_from(2).await;
+    told_in_the_middle(&mut fx, Command::Previous, AudioEvent::Finished).await;
+    assert_eq!(at(&fx), playing_at(1, "fake://t2"));
+}
+
+#[tokio::test]
+async fn a_track_that_ends_in_the_middle_of_a_jump_leaves_the_track_chosen() {
+    let mut fx = four_playing_from(0).await;
+    told_in_the_middle(&mut fx, Command::JumpTo(2), AudioEvent::Finished).await;
+    assert_eq!(at(&fx), playing_at(2, "fake://t3"));
+}
+
+#[tokio::test]
+async fn a_track_that_ends_as_a_list_is_played_leaves_it_at_its_first_track() {
+    let mut fx = four_playing_from(0).await;
+    let tracks = fx.tracks[2..5].to_vec();
+    let play = Command::PlayTracks { tracks, start: 0 };
+    told_in_the_middle(&mut fx, play, AudioEvent::Finished).await;
+    assert_eq!(fx.queue_ids(), ["t3", "t4", "t5"]);
+    assert_eq!(at(&fx), playing_at(0, "fake://t3"));
+}
+
+#[tokio::test]
+async fn a_track_that_ends_as_it_is_removed_is_followed_by_the_next_one() {
+    let mut fx = four_playing_from(0).await;
+    told_in_the_middle(&mut fx, Command::RemoveFromQueue(0), AudioEvent::Finished).await;
+    assert_eq!(fx.queue_ids(), ["t2", "t3", "t4"]);
+    assert_eq!(at(&fx), playing_at(0, "fake://t2"));
+}
+
+#[tokio::test]
+async fn an_engine_that_goes_on_in_the_middle_of_a_jump_leaves_the_track_chosen() {
+    let mut fx = playing_ahead(5).await;
+    assert_eq!(fx.engine.queued_url().as_deref(), Some("fake://t2"));
+    // The engine went on to the second track just as the fourth was
+    // chosen, and the core hears of it with the queue already moved.
+    let went_on = AudioEvent::Advanced("fake://t2".into());
+    told_in_the_middle(&mut fx, Command::JumpTo(3), went_on).await;
+    assert_eq!(at(&fx), playing_at(3, "fake://t4"));
+}
+
 #[tokio::test]
 async fn a_track_that_ends_while_the_next_is_found_is_skipped_once() {
     let (mut fx, gate) = Fixture::awkward(Some(1), false);
@@ -368,6 +533,112 @@ async fn previous_after_a_stop_goes_back_wherever_the_track_had_got_to() {
     assert_eq!(fx.app.snapshot().queue_index, Some(0));
     assert_eq!(shown(&fx), on(PlayerStatus::Playing, "t1"));
     assert_eq!(fx.engine.loaded_url().as_deref(), Some("fake://t1"));
+}
+
+/// Three tracks, the first playing, with the wait before the track that
+/// follows is looked for still to run.
+async fn playing_with_the_look_ahead_to_come() -> Fixture {
+    let (mut fx, _gate) = Fixture::awkward(None, false);
+    fx.app.set_delays(Duration::ZERO, AHEAD_DELAY);
+    let tracks = fx.tracks[..3].to_vec();
+    fx.send(Command::PlayTracks { tracks, start: 0 }).await;
+    assert_eq!(shown(&fx), on(PlayerStatus::Playing, "t1"));
+    assert_eq!(fx.asked(), ["t1"]);
+    fx
+}
+
+#[tokio::test(start_paused = true)]
+async fn nothing_is_looked_for_ahead_once_azmusic_is_closing() {
+    let mut fx = playing_with_the_look_ahead_to_come().await;
+    fx.app.shut_down().await;
+    // The wait that was running when it closed runs out.
+    tokio::time::sleep(AHEAD_DELAY * 2).await;
+    fx.settle().await;
+    assert_eq!(fx.asked(), ["t1"]);
+    assert_eq!(fx.engine.queued_url(), None);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_track_that_ends_as_azmusic_closes_is_followed_by_nothing() {
+    let mut fx = playing_with_the_look_ahead_to_come().await;
+    fx.app.shut_down().await;
+    fx.engine.finish();
+    fx.pump().await;
+    fx.settle().await;
+    tokio::time::sleep(AHEAD_DELAY * 2).await;
+    fx.settle().await;
+    assert_eq!(fx.asked(), ["t1"], "the next track's source is not asked");
+    assert_eq!(fx.engine.loaded_url(), None);
+    assert_eq!(fx.app.snapshot().queue_index, Some(0));
+}
+
+#[tokio::test]
+async fn a_command_after_azmusic_closed_plays_nothing() {
+    let (mut fx, _gate) = Fixture::awkward(None, false);
+    fx.send(Command::SetAutoplay(true)).await;
+    let tracks = fx.tracks[..3].to_vec();
+    fx.send(Command::PlayTracks { tracks, start: 0 }).await;
+    fx.settle().await;
+    assert_eq!(fx.asked(), ["t1", "t2"]);
+    fx.send(Command::Pause).await;
+    assert_eq!(fx.engine.state(), EngineState::Paused);
+
+    fx.app.shut_down().await;
+    let last = fx.tracks[4].clone();
+    for command in [
+        Command::Play,
+        Command::TogglePlayPause,
+        Command::Next,
+        Command::Previous,
+        Command::JumpTo(2),
+        Command::RemoveFromQueue(0),
+        Command::PlayTracks {
+            tracks: fx.tracks[2..4].to_vec(),
+            start: 1,
+        },
+        // The last track, which more would be fetched to follow.
+        Command::Next,
+        Command::Stop,
+        Command::TogglePlayPause,
+        Command::StartRadio(last),
+    ] {
+        fx.send(command).await;
+        fx.settle().await;
+    }
+    assert_eq!(fx.asked(), ["t1", "t2"], "no source is asked for a stream");
+    assert_eq!(fx.queue_ids(), ["t5"], "nor for what to play after it");
+    assert_eq!(fx.engine.loaded_url(), None);
+    assert_eq!(fx.engine.state(), EngineState::Idle);
+}
+
+#[tokio::test]
+async fn a_link_opened_after_azmusic_closed_asks_nothing() {
+    let mut fx = Fixture::new();
+    let tracks = fx.tracks[..2].to_vec();
+    fx.send(Command::PlayTracks { tracks, start: 0 }).await;
+    fx.app.shut_down().await;
+    fx.send(Command::OpenLink("https://fake.example/track/t4".into()))
+        .await;
+    fx.settle().await;
+    assert_eq!(fx.queue_ids(), ["t1", "t2"]);
+    assert_eq!(fx.engine.loaded_url().as_deref(), Some("fake://t1"));
+}
+
+#[tokio::test]
+async fn the_service_is_told_of_no_play_once_azmusic_is_closing() {
+    let (mut fx, service) = Fixture::signed_in().await;
+    let tracks = fx.tracks[..2].to_vec();
+    fx.send(Command::PlayTracks { tracks, start: 0 }).await;
+    fx.settle().await;
+    assert_eq!(told(&service), ["t1"]);
+
+    fx.app.shut_down().await;
+    // The engine plays on for the moment azmusic takes to close.
+    for state in [EngineState::Buffering, EngineState::Playing] {
+        fx.app.on_audio_event(AudioEvent::State(state)).await;
+    }
+    fx.settle().await;
+    assert_eq!(told(&service), ["t1"]);
 }
 
 /// An engine whose `load` waits until it is let through, as mpv's does
@@ -643,4 +914,104 @@ fn a_pause_while_the_engine_loads_holds_once_it_has() {
     );
     assert_eq!(slowly.engine.inner.state(), EngineState::Paused);
     assert_eq!(slowly.app.snapshot().status, PlayerStatus::Paused);
+}
+
+/// An engine under which someone is quick with the keys: one command
+/// comes while it loads a stream, and another just as it is told to
+/// pause.
+struct Pressed {
+    inner: NullEngine,
+    /// The core the commands go to. `None` until there is one.
+    app: Mutex<Option<App>>,
+    while_it_loads: Mutex<Option<Command>>,
+    as_it_is_paused: Mutex<Option<Command>>,
+}
+
+impl Pressed {
+    /// Carries out the command kept in `key`, the first time it is asked
+    /// to. The engine is in the middle of being told something, so the
+    /// command is one that waits for nothing.
+    fn press(&self, key: &Mutex<Option<Command>>) {
+        let Some(command) = key.lock().expect("not poisoned").take() else {
+            return;
+        };
+        let app = self.app.lock().expect("not poisoned").clone();
+        let app = app.expect("the core is there");
+        let mut work = std::pin::pin!(app.dispatch(command));
+        let done = work.as_mut().poll(&mut Context::from_waker(Waker::noop()));
+        assert!(matches!(done, Poll::Ready(Ok(()))), "{done:?}");
+    }
+}
+
+impl AudioEngine for Pressed {
+    fn load(&self, stream: &StreamDescriptor, autoplay: bool) -> Result<(), AudioError> {
+        self.press(&self.while_it_loads);
+        self.inner.load(stream, autoplay)
+    }
+
+    fn play(&self) -> Result<(), AudioError> {
+        self.inner.play()
+    }
+
+    fn pause(&self) -> Result<(), AudioError> {
+        self.press(&self.as_it_is_paused);
+        self.inner.pause()
+    }
+
+    fn stop(&self) -> Result<(), AudioError> {
+        self.inner.stop()
+    }
+
+    fn seek(&self, position: Duration) -> Result<(), AudioError> {
+        self.inner.seek(position)
+    }
+
+    fn set_volume(&self, volume: f32) -> Result<(), AudioError> {
+        self.inner.set_volume(volume)
+    }
+
+    fn set_speed(&self, speed: f32) -> Result<(), AudioError> {
+        self.inner.set_speed(speed)
+    }
+
+    fn queue_next(&self, stream: Option<&StreamDescriptor>) -> Result<(), AudioError> {
+        self.inner.queue_next(stream)
+    }
+
+    fn subscribe(&self) -> broadcast::Receiver<AudioEvent> {
+        self.inner.subscribe()
+    }
+}
+
+#[tokio::test]
+async fn a_play_as_the_engine_is_told_of_a_pause_made_while_it_loaded_holds() {
+    let provider = FakeProvider::new();
+    let tracks = provider.tracks()[..2].to_vec();
+    let engine = Arc::new(Pressed {
+        inner: NullEngine::new(),
+        app: Mutex::default(),
+        // Kept, since nothing is loaded yet for it to reach.
+        while_it_loads: Mutex::new(Some(Command::Pause)),
+        // Goes straight to the engine: by now the stream is loaded.
+        as_it_is_paused: Mutex::new(Some(Command::Play)),
+    });
+    let mut audio = engine.subscribe();
+    let app = App::new([Arc::new(provider) as Arc<dyn Provider>], engine.clone());
+    app.set_delays(Duration::ZERO, Duration::ZERO);
+    *engine.app.lock().expect("not poisoned") = Some(app.clone());
+
+    app.dispatch(Command::PlayTracks { tracks, start: 0 })
+        .await
+        .expect("command succeeds");
+    for key in [&engine.while_it_loads, &engine.as_it_is_paused] {
+        assert_eq!(*key.lock().expect("not poisoned"), None, "it was pressed");
+    }
+    while let Ok(event) = audio.try_recv() {
+        app.on_audio_event(event).await;
+    }
+    // Pause, then Play: it plays.
+    assert_eq!(engine.inner.state(), EngineState::Playing);
+    assert_eq!(app.snapshot().status, PlayerStatus::Playing);
+    // The engine and the core hold one another.
+    engine.app.lock().expect("not poisoned").take();
 }

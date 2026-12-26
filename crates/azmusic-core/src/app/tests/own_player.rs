@@ -506,6 +506,21 @@ async fn shutting_down_silences_the_providers_player() {
     assert_eq!(two.told(), [""; 0]);
 }
 
+#[tokio::test]
+async fn a_track_that_ends_as_azmusic_closes_does_not_start_the_providers_player() {
+    let mut two = Two::new();
+    two.play(vec![two.here(0), two.elsewhere(1)]).await;
+    assert_eq!(two.fx.engine.loaded_url().as_deref(), Some("fake://t1"));
+    two.fx.app.shut_down().await;
+
+    two.fx.engine.finish();
+    two.fx.pump().await;
+    two.fx.settle().await;
+    assert_eq!(two.asked(), [""; 0], "its service is asked nothing");
+    assert_eq!(two.told(), [""; 0]);
+    assert_eq!(two.fx.app.snapshot().queue_index, Some(0));
+}
+
 /// The program a provider plays in was started after azmusic looked for
 /// it, and nobody asked for another look.
 #[tokio::test]

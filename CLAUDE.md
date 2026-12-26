@@ -683,8 +683,15 @@ choice was made. The shape to keep in mind:
   end of a track, or a wish to move on when more tracks arrive, counts
   only while the load it was of is still the last. A load has two halves:
   `State::begin_load` is done in the same breath as the queue is moved,
-  and `finish_load` asks the service; the task that listens to the engine
-  runs the second on a task of its own and never waits for a service.
+  with the state held from the one to the other (`App::move_and_begin`
+  for a command; let go of in between, the end of the track before moves
+  the cursor a second time), and `finish_load` asks the service; the task
+  that listens to the engine runs the second on a task of its own and
+  never waits for a service. Once `App::shut_down` was called nothing is
+  begun (`State::closing`): no load, no look ahead, no radio, no play
+  report, whatever the engine says or a command asks, since the sources'
+  programs are ended next. Anything new that asks a source to play, or
+  for what to play, looks at it too.
 - **Streams are found once and ahead of time.** `streams.rs` keeps the last
   few stream addresses while they are valid; `stream_for` is the only way
   the core asks a provider for one, and `prepare_next` finds the next
