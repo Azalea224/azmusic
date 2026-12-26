@@ -288,7 +288,12 @@ choice was made. The shape to keep in mind:
   keyring waits for the user. Nothing keeps time for any of it: it is
   looked at when a call's own wait runs out, so do not add a watchdog.
   `auth_state` never answers "nobody" while a sign-in is kept for the
-  source: last heard, else asked twice, else `Expired`. A new method of `Provider` needs a `Call` in `wire.rs`
+  source: last heard, else asked twice, else `Expired`. **A link taken
+  out of the provider's state is always ended**: it is taken only as a
+  `Taken`, which closes it when let go of, wherever the future that
+  took it was dropped, and which keeps it listed (`LinkState::ending`)
+  so that `shut_down`, `end_now` and a dropped provider still find the
+  program. Take a link no other way before an `await`. A new method of `Provider` needs a `Call` in `wire.rs`
   and both ends, or an add-on never hears of it. It has met the Tidal
   add-on's program and the made-up one, never an AppImage.
 - **To try an add-on headless**: an ordinary run with

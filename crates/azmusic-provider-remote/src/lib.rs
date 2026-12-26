@@ -55,6 +55,10 @@
 //! - when azmusic is told to end at once, by a second Ctrl+C or because
 //!   it did not close in time ([`RemoteProvider::end_now`]).
 //!
+//! A program that is being ended is given a moment to end by itself.
+//! If whoever was ending it gives up half way through that moment, or
+//! azmusic quits in it, the program is ended on the spot.
+//!
 //! **What remains:** azmusic ended from outside with no warning
 //! (`SIGKILL`, a crash, the memory running out) ends nothing itself. The
 //! program then finds its standard input closed: one built on

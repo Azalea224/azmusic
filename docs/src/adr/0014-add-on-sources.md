@@ -98,6 +98,12 @@ everything it started:
 - when it is stuck (below), does not read what it is sent, or sends a
   line longer than a line may be.
 
+A program that is being ended is first told that the link has closed
+and given two seconds to end by itself. If whatever was ending it stops
+half way through those, or azmusic quits in them, the program is ended
+on the spot: from the moment it is started until it has ended, it is
+never nobody's.
+
 azmusic ended from outside with no warning ends nothing. The program
 then finds its input closed, which is when one built on `serve` ends;
 another kind of program may stay.

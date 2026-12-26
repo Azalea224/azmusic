@@ -206,11 +206,68 @@ struct LinkState {
     off: bool,
     /// The task that ends the program once nothing has been asked of it
     /// for a while. There is one only while the source is off and a
-    /// program runs.
+    /// program runs, and it is listed only until it takes the link to
+    /// end it: whoever finds it here may stop it.
     idler: Option<AbortHandle>,
     link: Option<Arc<Open>>,
+    /// The links that were taken from `link` to be ended and have not
+    /// ended yet: each is some [`Taken`]'s. Nothing is asked through
+    /// them any more, but their programs are still this provider's to
+    /// end when azmusic quits before they have.
+    ending: Vec<Arc<Open>>,
     /// When the program was last started, or tried to be.
     begun: Option<Instant>,
+}
+
+/// A link that was taken off its provider to be ended, and that nobody
+/// else will end.
+///
+/// **A link taken out of the state is always ended**: let go of however
+/// that comes about, this closes it, which ends the program and all it
+/// started on the spot. That holds when the future that took it is
+/// dropped half way through the moment the program is given to end by
+/// itself, and when its task is stopped. Until then the link is listed
+/// as one that is being ended, so that [`RemoteProvider::shut_down`],
+/// [`RemoteProvider::end_now`] and a dropped provider find its program
+/// too.
+struct Taken {
+    state: Arc<Mutex<LinkState>>,
+    open: Arc<Open>,
+}
+
+impl Taken {
+    /// Takes the link there is off `link`, which is what `state` holds
+    /// and the caller has locked.
+    fn off(state: &Arc<Mutex<LinkState>>, link: &mut LinkState) -> Option<Self> {
+        let open = link.link.take()?;
+        link.ending.push(open.clone());
+        Some(Self {
+            state: state.clone(),
+            open,
+        })
+    }
+
+    /// Ends the link gently: the program is told that the link has
+    /// closed and given a moment to end by itself, and then it is ended
+    /// with everything it started.
+    async fn end(self) {
+        if self.open.is_open() {
+            let mut ended = self.open.ended.subscribe();
+            let _ = self.open.out.send(Out::End);
+            let _ = tokio::time::timeout(GRACE, ended.wait_for(|ended| *ended)).await;
+        }
+        // Closed as this is let go of, here or wherever the wait was
+        // given up.
+    }
+}
+
+impl Drop for Taken {
+    fn drop(&mut self) {
+        self.open.close();
+        lock(&self.state)
+            .ending
+            .retain(|open| !Arc::ptr_eq(open, &self.open));
+    }
 }
 
 impl std::fmt::Debug for RemoteProvider {
@@ -237,7 +294,11 @@ impl RemoteProvider {
     /// the source's id.
     pub fn new(manifest: Manifest, secrets: Arc<dyn SecretStore>) -> Self {
         let program = manifest.program.clone();
-        Self::with_start(manifest, secrets, Box::new(move || start(&program)))
+        Self::with_start(
+            manifest,
+            secrets,
+            Box::new(move || start(command(&program))),
+        )
     }
 
     /// A source at the other end of a link that is already there, with
@@ -298,21 +359,32 @@ impl RemoteProvider {
     /// Ends the add-on's program and everything it started, whatever
     /// waits for it: before azmusic quits. The program is first told
     /// that the link has closed and given a moment to end by itself.
-    /// Whatever still waits for it fails.
+    /// Whatever still waits for it fails. A program that was being
+    /// ended already, by the source having been switched off, is ended
+    /// without its moment; and if this is given up half way, the
+    /// program is ended on the spot.
     ///
     /// The source is not spoilt by this: the next call starts the
     /// program again, at once.
     pub async fn shut_down(&self) {
-        let open = {
+        let (taken, ending) = {
             let mut link = lock(&self.link);
             link.begun = None;
+            // While the task is listed it has taken nothing: stopping
+            // it leaves no link without an owner.
             if let Some(idler) = link.idler.take() {
                 idler.abort();
             }
-            link.link.take()
+            let ending = link.ending.clone();
+            (Taken::off(&self.link, &mut link), ending)
         };
-        let Some(open) = open else { return };
-        end(&open).await;
+        // One that is being ended more gently elsewhere has had its
+        // moment: azmusic quits.
+        for open in ending {
+            open.close();
+        }
+        let Some(taken) = taken else { return };
+        taken.end().await;
         tracing::debug!(source = %self.manifest.id, "the add-on was shut down");
     }
 
@@ -325,7 +397,10 @@ impl RemoteProvider {
     ///
     /// Anywhere else, [`shut_down`](Self::shut_down) is the way.
     pub fn end_now(&self) {
-        if let Some(open) = &lock(&self.link).link {
+        let link = lock(&self.link);
+        // One that is being ended gently is in its moment's grace, and
+        // azmusic will not be there when that is over.
+        for open in link.link.iter().chain(&link.ending) {
             open.end_group_now();
         }
     }
@@ -359,27 +434,26 @@ impl RemoteProvider {
             if on {
                 return;
             }
-            match link.link.take() {
+            match link.link.clone() {
                 // Taken here, where no call can have begun since it was
                 // found idle.
                 Some(open) if open.idle_for().is_some() => {
                     link.begun = None;
-                    Some(open)
+                    Taken::off(&self.link, &mut link)
                 }
                 Some(open) => {
                     link.idler = Some(self.end_when_idle(&open));
-                    link.link = Some(open);
                     None
                 }
                 None => None,
             }
         };
-        if let Some(open) = idle {
+        if let Some(idle) = idle {
             tracing::info!(
                 source = %self.manifest.id,
                 "ending the program of an add-on that was switched off"
             );
-            end(&open).await;
+            idle.end().await;
         }
     }
 
@@ -650,19 +724,12 @@ impl Drop for RemoteProvider {
         if let Some(open) = link.link.take() {
             open.close();
         }
+        // Whoever took these lets go of them in time and finds them
+        // closed.
+        for open in &link.ending {
+            open.close();
+        }
     }
-}
-
-/// Ends a link that has been taken off its provider: the program is
-/// told that the link has closed and given a moment to end by itself,
-/// and then it is ended with everything it started.
-async fn end(open: &Open) {
-    if open.is_open() {
-        let mut ended = open.ended.subscribe();
-        let _ = open.out.send(Out::End);
-        let _ = tokio::time::timeout(GRACE, ended.wait_for(|ended| *ended)).await;
-    }
-    open.close();
 }
 
 /// Ends the program behind `open` once its source is off and nothing
@@ -675,7 +742,7 @@ async fn end(open: &Open) {
 async fn end_when_idle(state: Arc<Mutex<LinkState>>, open: Arc<Open>) {
     let mut ended = open.ended.subscribe();
     let mut in_use = open.in_use.subscribe();
-    loop {
+    let idle = loop {
         let wake = {
             let mut link = lock(&state);
             let still_this = link.off
@@ -690,9 +757,15 @@ async fn end_when_idle(state: Arc<Mutex<LinkState>>, open: Arc<Open>) {
                 // Taken here, under the lock a call begins under: none
                 // can have begun since it was found idle.
                 Some(idle) if idle >= IDLE_WHEN_OFF => {
-                    link.link = None;
                     link.begun = None;
-                    break;
+                    // From here on the link is this task's to end, so
+                    // nobody may stop the task: it is no longer listed.
+                    // Letting go of the handle stops nothing.
+                    link.idler = None;
+                    match Taken::off(&state, &mut link) {
+                        Some(idle) => break idle,
+                        None => return,
+                    }
                 }
                 Some(idle) => Some(Instant::now() + (IDLE_WHEN_OFF - idle)),
                 None => None,
@@ -713,12 +786,12 @@ async fn end_when_idle(state: Arc<Mutex<LinkState>>, open: Arc<Open>) {
             }
             _ = ended.wait_for(|ended| *ended) => return,
         }
-    }
+    };
     tracing::info!(
         source = %open.source,
         "ending the program of an add-on that is switched off: nothing was asked of it for a while"
     );
-    end(&open).await;
+    idle.end().await;
 }
 
 /// How an add-on's program is started: no arguments, a process group of
@@ -741,8 +814,8 @@ fn command(program: &Path) -> tokio::process::Command {
 }
 
 /// Starts an add-on's program.
-fn start(program: &Path) -> std::io::Result<Started> {
-    let mut child = command(program).spawn()?;
+fn start(mut command: tokio::process::Command) -> std::io::Result<Started> {
+    let mut child = command.spawn()?;
     match (child.stdin.take(), child.stdout.take()) {
         (Some(stdin), Some(stdout)) => Ok(Started {
             reader: Box::new(stdout),
@@ -1629,6 +1702,20 @@ impl RemoteProvider {
                 log: None,
                 child: None,
             })
+        };
+        Self::with_start(manifest, secrets, Box::new(start))
+    }
+
+    /// A source whose program is started as an add-on's is, says
+    /// nothing, starts a program of its own and does not end when its
+    /// input closes: nothing gentle ends it, and ending it alone leaves
+    /// what it started. No file is written for it, so starting it
+    /// beside other tests is no trouble.
+    pub(crate) fn that_stays(manifest: Manifest, secrets: Arc<dyn SecretStore>) -> Self {
+        let start = || {
+            let mut command = command(Path::new("/bin/sh"));
+            command.arg("-c").arg("sleep 600 & exec sleep 600");
+            start(command)
         };
         Self::with_start(manifest, secrets, Box::new(start))
     }
