@@ -1,25 +1,26 @@
 // SPDX-FileCopyrightText: 2026 Azalea224 and azmusic contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Requests to a Jellyfin server.
+//! Requests to a Jellyfin or an Emby server.
 //!
-//! The access token goes in the `Authorization` header and nowhere else.
-//! Jellyfin also takes one in the address, but addresses end up in the
-//! logs of whatever a request passes through. No error made here holds the
-//! address a request went to, and none repeats the HTTP library's words,
-//! which would.
+//! The access token goes in a header and nowhere else: `Authorization` for
+//! Jellyfin, `X-Emby-Token` for Emby. Both also take one in the address,
+//! but addresses end up in the logs of whatever a request passes through.
+//! No error made here holds the address a request went to, and none
+//! repeats the HTTP library's words, which would.
 
 use std::fmt;
 use std::time::Duration;
 
 use azmusic_provider::{ProviderError, Result};
-use reqwest::header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE, HeaderValue, LOCATION};
+use reqwest::header::{ACCEPT, CONTENT_TYPE, HeaderMap, HeaderName, HeaderValue, LOCATION};
 use reqwest::{Method, StatusCode};
 use serde::Deserialize;
 use serde_json::Value;
 use tokio::time::timeout;
 use url::Url;
 
+use crate::flavour::Flavour;
 use crate::{address, save};
 
 /// How long a server gets to take a connection, and to answer in full.
@@ -44,9 +45,9 @@ const MOST_OF_PICTURE: usize = 8 * 1024 * 1024;
 /// How often looking for the server follows it to another address.
 const MOST_MOVES: usize = 5;
 
-/// The oldest Jellyfin that answers what is asked here: 10.9 brought
-/// lyrics, renaming a playlist, and most of the paths used.
-const OLDEST: (u32, u32) = (10, 9);
+/// The header, and what is in it, in which Emby says why it refused.
+const WHY: &str = "x-application-error-code";
+const OUT_OF_HOURS: &str = "ParentalControl";
 
 /// What the server knows this program by. The device is not the
 /// computer's own name, which is nobody's business but the user's.
@@ -54,9 +55,13 @@ const CLIENT: &str = "azmusic";
 const DEVICE: &str = "Linux";
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
+/// Headers that say who is asking.
+pub(crate) type Headers = Vec<(&'static str, String)>;
+
 /// Who is signed in, and where.
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct Session {
+    pub(crate) flavour: Flavour,
     pub(crate) base: Url,
     pub(crate) token: String,
     pub(crate) user_id: String,
@@ -73,9 +78,15 @@ impl fmt::Debug for Session {
 }
 
 impl Session {
-    /// The `Authorization` header of a request made as this session.
-    pub(crate) fn authorization(&self) -> String {
-        authorization(&self.device_id, Some(&self.token))
+    /// The headers of a request made as this session, the key among them.
+    pub(crate) fn headers(&self) -> Headers {
+        self.flavour
+            .headers(&self.device_id, Some((&self.user_id, &self.token)))
+    }
+
+    /// The address of something on this session's server.
+    pub(crate) fn endpoint(&self, path: &[&str], query: &[(&str, &str)]) -> Url {
+        self.flavour.endpoint(&self.base, path, query)
     }
 }
 
@@ -83,17 +94,30 @@ impl Session {
 /// there is one, the token. Values are percent-encoded, as it expects, so
 /// none can end its quotes early.
 pub(crate) fn authorization(device_id: &str, token: Option<&str>) -> String {
-    let mut header = format!(
-        "MediaBrowser Client=\"{}\", Device=\"{}\", DeviceId=\"{}\", Version=\"{}\"",
-        encoded(CLIENT),
-        encoded(DEVICE),
-        encoded(device_id),
-        encoded(VERSION),
-    );
+    let mut header = format!("MediaBrowser {}", client(device_id));
     if let Some(token) = token {
         header.push_str(&format!(", Token=\"{}\"", encoded(token)));
     }
     header
+}
+
+/// The `X-Emby-Authorization` header, which says who is asking and never
+/// holds the token. Emby's documentation gives the values in quotes and
+/// says nothing of encoding; none of these needs any.
+pub(crate) fn emby_authorization(device_id: &str, user_id: Option<&str>) -> String {
+    let user = user_id.map(|id| format!("UserId=\"{}\", ", encoded(id)));
+    format!("Emby {}{}", user.unwrap_or_default(), client(device_id))
+}
+
+/// This program, this installation of it, and its version.
+fn client(device_id: &str) -> String {
+    format!(
+        "Client=\"{}\", Device=\"{}\", DeviceId=\"{}\", Version=\"{}\"",
+        encoded(CLIENT),
+        encoded(DEVICE),
+        encoded(device_id),
+        encoded(VERSION),
+    )
 }
 
 fn encoded(value: &str) -> String {
@@ -127,6 +151,9 @@ pub(crate) struct Reply {
     pub(crate) body: Vec<u8>,
     /// Where a redirect points.
     location: Option<String>,
+    /// Whether Emby refused because the user is not let in at this time
+    /// of day. It says so with the status of a token that has run out.
+    pub(crate) out_of_hours: bool,
 }
 
 impl Reply {
@@ -140,6 +167,7 @@ impl Reply {
 
 /// A reply that is read as it comes in, for what is too large to hold.
 pub(crate) struct Incoming {
+    flavour: Flavour,
     response: reqwest::Response,
     stall: Duration,
 }
@@ -171,8 +199,8 @@ impl Incoming {
     pub(crate) async fn read_into(&mut self, buffer: &mut Vec<u8>) -> Result<bool> {
         let chunk = timeout(self.stall, self.response.chunk())
             .await
-            .map_err(|_| stopped())?
-            .map_err(|error| unreachable(&error))?;
+            .map_err(|_| stopped(self.flavour))?
+            .map_err(|error| unreachable(self.flavour, &error))?;
         if let Some(chunk) = &chunk {
             buffer.extend_from_slice(chunk);
         }
@@ -243,13 +271,16 @@ struct PublicInfo {
 
 /// The HTTP client.
 #[derive(Debug, Clone)]
-pub(crate) struct Http(reqwest::Client);
+pub(crate) struct Http {
+    client: reqwest::Client,
+    flavour: Flavour,
+}
 
 impl Http {
     /// Redirects are never followed by the client: one would carry a
     /// password or a token to wherever the server, or someone in between,
     /// points. [`Http::find_server`] follows them with nothing in hand.
-    pub(crate) fn new() -> Result<Self> {
+    pub(crate) fn new(flavour: Flavour) -> Result<Self> {
         let builder = reqwest::Client::builder()
             .user_agent(concat!("azmusic/", env!("CARGO_PKG_VERSION")))
             .redirect(reqwest::redirect::Policy::none())
@@ -257,22 +288,18 @@ impl Http {
             .timeout(WAIT);
         #[cfg(test)]
         let builder = builder.no_proxy();
-        builder.build().map(Self).map_err(|_| {
+        let client = builder.build().map_err(|_| {
             ProviderError::Other("the encryption library for the network did not start".into())
-        })
+        })?;
+        Ok(Self { client, flavour })
     }
 
     /// Sends a request and reads the reply.
-    pub(crate) async fn send(
-        &self,
-        base: &Url,
-        authorization: Option<&str>,
-        ask: Ask<'_>,
-    ) -> Result<Reply> {
+    pub(crate) async fn send(&self, base: &Url, headers: &Headers, ask: Ask<'_>) -> Result<Reply> {
         self.fetch(
             ask.method,
-            endpoint(base, ask.path, ask.query),
-            authorization,
+            self.flavour.endpoint(base, ask.path, ask.query),
+            headers,
             ask.body,
         )
         .await
@@ -282,34 +309,35 @@ impl Http {
         &self,
         method: Method,
         url: Url,
-        authorization: Option<&str>,
+        headers: &Headers,
         body: Option<Value>,
     ) -> Result<Reply> {
         let mut request = self
-            .0
+            .client
             .request(method, url)
+            .headers(sensitive(headers)?)
             .header(ACCEPT, "application/json");
-        if let Some(authorization) = authorization {
-            request = request.header(AUTHORIZATION, sensitive(authorization)?);
-        }
         if let Some(body) = body {
             request = request
                 .header(CONTENT_TYPE, "application/json")
                 .body(body.to_string());
         }
-        let mut response = request.send().await.map_err(|error| unreachable(&error))?;
+        let lost = |error| unreachable(self.flavour, &error);
+        let mut response = request.send().await.map_err(lost)?;
         let status = response.status();
         let location = response
             .headers()
             .get(LOCATION)
             .and_then(|value| value.to_str().ok())
             .map(str::to_owned);
+        let out_of_hours = self.flavour == Flavour::Emby
+            && status == StatusCode::UNAUTHORIZED
+            && response
+                .headers()
+                .get(WHY)
+                .is_some_and(|why| why.as_bytes() == OUT_OF_HOURS.as_bytes());
         let mut body = Vec::new();
-        while let Some(chunk) = response
-            .chunk()
-            .await
-            .map_err(|error| unreachable(&error))?
-        {
+        while let Some(chunk) = response.chunk().await.map_err(lost)? {
             if body.len() + chunk.len() > MOST_READ {
                 return Err(ProviderError::Incompatible("the reply is too long".into()));
             }
@@ -319,6 +347,7 @@ impl Http {
             status,
             body,
             location,
+            out_of_hours,
         })
     }
 
@@ -327,16 +356,15 @@ impl Http {
     pub(crate) async fn open(
         &self,
         url: Url,
-        authorization: &str,
+        headers: &Headers,
         stall: Duration,
     ) -> Result<Incoming> {
-        self.incoming(url, authorization, stall, WAIT_FOR_SONG)
-            .await
+        self.incoming(url, headers, stall, WAIT_FOR_SONG).await
     }
 
     /// A picture on the server. `None` for whatever else it answers.
-    pub(crate) async fn picture(&self, url: Url, authorization: &str) -> Result<Option<Vec<u8>>> {
-        let mut incoming = self.incoming(url, authorization, WAIT, WAIT).await?;
+    pub(crate) async fn picture(&self, url: Url, headers: &Headers) -> Result<Option<Vec<u8>>> {
+        let mut incoming = self.incoming(url, headers, WAIT, WAIT).await?;
         if incoming.status() != StatusCode::OK {
             return Ok(None);
         }
@@ -352,35 +380,39 @@ impl Http {
     async fn incoming(
         &self,
         url: Url,
-        authorization: &str,
+        headers: &Headers,
         stall: Duration,
         whole: Duration,
     ) -> Result<Incoming> {
         let request = self
-            .0
+            .client
             .get(url)
+            .headers(sensitive(headers)?)
             .header(ACCEPT, "*/*")
-            .header(AUTHORIZATION, sensitive(authorization)?)
             .timeout(whole);
         let response = timeout(stall, request.send())
             .await
-            .map_err(|_| stopped())?
-            .map_err(|error| unreachable(&error))?;
-        Ok(Incoming { response, stall })
+            .map_err(|_| stopped(self.flavour))?
+            .map_err(|error| unreachable(self.flavour, &error))?;
+        Ok(Incoming {
+            flavour: self.flavour,
+            response,
+            stall,
+        })
     }
 
-    /// Finds the Jellyfin server at what the user typed and gives the
+    /// Finds the server at what the user typed and gives the
     /// address to use from then on, before any password is sent. The rule
     /// for guessing a scheme is in [`address`].
     pub(crate) async fn find_server(&self, typed: &str) -> Result<Url> {
-        let addresses =
-            address::read(typed).map_err(|words| ProviderError::Other(words.to_owned()))?;
-        let error = match self.knock(&addresses.first).await {
+        let name = self.flavour.name();
+        let addresses = address::read(typed, name).map_err(ProviderError::Other)?;
+        let error = match self.look_for(&addresses.first).await {
             Ok(base) => return Ok(base),
             Err(error) => error,
         };
         if let Some(plain) = &addresses.plain {
-            return match self.knock(plain).await {
+            return match self.look_for(plain).await {
                 Ok(base) => Ok(base),
                 // What the encrypted try met says more if it met a server.
                 Err(_) if !matches!(error, ProviderError::Network(_)) => Err(error),
@@ -388,31 +420,44 @@ impl Http {
             };
         }
         if addresses.guessed && matches!(error, ProviderError::Network(_)) {
-            return Err(ProviderError::Other(
-                "No Jellyfin server answered there over https. If yours has no https, type the \
+            return Err(ProviderError::Other(format!(
+                "No {name} server answered there over https. If yours has no https, type the \
                  address with http:// in front; your password is then sent unencrypted."
-                    .into(),
-            ));
+            )));
         }
         Err(error)
     }
 
-    /// Asks an address whether it is a Jellyfin server azmusic can talk
-    /// to. A server that answers from elsewhere is followed there, but
-    /// never from `https` to `http`, and never over `http` to another
-    /// host.
-    async fn knock(&self, base: &Url) -> Result<Url> {
+    /// Looks for the server at an address, and where else its API may be
+    /// under it.
+    async fn look_for(&self, typed: &Url) -> Result<Url> {
+        for base in self.flavour.bases(typed) {
+            if let Some(found) = self.knock(&base).await? {
+                return Ok(found);
+            }
+        }
+        Err(ProviderError::Other(format!(
+            "There is no {} server at that address.",
+            self.flavour.name()
+        )))
+    }
+
+    /// Asks an address whether it is a server azmusic can talk to; `None`
+    /// when something else answers. A server that answers from elsewhere
+    /// is followed there, but never from `https` to `http`, and never over
+    /// `http` to another host.
+    async fn knock(&self, base: &Url) -> Result<Option<Url>> {
         const PATH: [&str; 3] = ["System", "Info", "Public"];
-        let not_one =
-            || ProviderError::Other("There is no Jellyfin server at that address.".into());
+        let name = self.flavour.name();
         let mut at = endpoint(base, &PATH, &[]);
         for _ in 0..=MOST_MOVES {
-            let reply = self.fetch(Method::GET, at.clone(), None, None).await?;
+            let reply = self
+                .fetch(Method::GET, at.clone(), &Headers::new(), None)
+                .await?;
             if reply.status.is_redirection() {
-                let next = reply
-                    .location
-                    .and_then(|to| at.join(&to).ok())
-                    .ok_or_else(not_one)?;
+                let Some(next) = reply.location.and_then(|to| at.join(&to).ok()) else {
+                    return Ok(None);
+                };
                 let safe = next.scheme() == "https"
                     || (next.scheme() == "http"
                         && at.scheme() == "http"
@@ -427,43 +472,47 @@ impl Http {
                 continue;
             }
             if matches!(reply.status.as_u16(), 502..=504) {
-                return Err(not_ready());
+                return Err(not_ready(self.flavour));
             }
             if !reply.status.is_success() {
-                return Err(not_one());
+                return Ok(None);
             }
-            let info: PublicInfo = reply.json().map_err(|_| not_one())?;
-            let other_product = info
-                .product_name
-                .is_some_and(|name| !name.contains("Jellyfin"));
-            if info.id.is_empty() || other_product {
-                return Err(not_one());
+            let Ok(info) = reply.json::<PublicInfo>() else {
+                return Ok(None);
+            };
+            if info.id.is_empty() || !self.flavour.could_be(info.product_name.as_deref()) {
+                return Ok(None);
             }
-            if version(&info.version).is_some_and(|version| version < OLDEST) {
+            let oldest = self.flavour.oldest();
+            if version(&info.version).is_some_and(|version| version < oldest) {
                 return Err(ProviderError::Other(format!(
-                    "This server's Jellyfin is too old: azmusic needs {}.{} or later.",
-                    OLDEST.0, OLDEST.1
+                    "This server's {name} is too old: azmusic needs {}.{} or later.",
+                    oldest.0, oldest.1
                 )));
             }
-            let path = at
-                .path()
-                .strip_suffix("/System/Info/Public")
-                .ok_or_else(not_one)?
-                .to_owned();
+            let Some(path) = at.path().strip_suffix("/System/Info/Public") else {
+                return Ok(None);
+            };
+            let path = path.to_owned();
             at.set_path(&path);
             address::tidy(&mut at);
-            return Ok(at);
+            return Ok(Some(at));
         }
-        Err(not_one())
+        Ok(None)
     }
 }
 
-/// The header's value, marked as one that is not to be shown.
-fn sensitive(authorization: &str) -> Result<HeaderValue> {
-    let mut value = HeaderValue::from_str(authorization)
-        .map_err(|_| ProviderError::Other("the sign-in cannot be sent".into()))?;
-    value.set_sensitive(true);
-    Ok(value)
+/// The headers with their values marked as ones that are not to be shown.
+fn sensitive(headers: &Headers) -> Result<HeaderMap> {
+    headers
+        .iter()
+        .map(|(name, value)| {
+            let mut value = HeaderValue::from_str(value).ok()?;
+            value.set_sensitive(true);
+            Some((HeaderName::from_bytes(name.as_bytes()).ok()?, value))
+        })
+        .collect::<Option<_>>()
+        .ok_or_else(|| ProviderError::Other("the sign-in cannot be sent".into()))
 }
 
 /// The first two numbers of a version such as `10.11.4`.
@@ -473,29 +522,30 @@ fn version(text: &str) -> Option<(u32, u32)> {
 }
 
 /// The server is there and not up to answering yet.
-pub(crate) fn not_ready() -> ProviderError {
-    ProviderError::Network("the Jellyfin server is not ready yet".into())
+pub(crate) fn not_ready(flavour: Flavour) -> ProviderError {
+    ProviderError::Network(format!("the {} server is not ready yet", flavour.name()))
 }
 
 /// The server took the request, or sent a part, and then nothing more.
-fn stopped() -> ProviderError {
-    ProviderError::Network("the Jellyfin server stopped sending".into())
+fn stopped(flavour: Flavour) -> ProviderError {
+    ProviderError::Network(format!("the {} server stopped sending", flavour.name()))
 }
 
 /// Why a server could not be reached, in words of azmusic's own.
-fn unreachable(error: &reqwest::Error) -> ProviderError {
+fn unreachable(flavour: Flavour, error: &reqwest::Error) -> ProviderError {
+    let name = flavour.name();
     let mut causes =
         std::iter::successors(std::error::Error::source(error), |cause| cause.source());
     let words = if error.is_timeout() {
-        "the Jellyfin server took too long to answer"
+        format!("the {name} server took too long to answer")
     } else if causes.any(|cause| cause.to_string().contains("certificate")) {
-        "this computer does not trust the Jellyfin server's certificate"
+        format!("this computer does not trust the {name} server's certificate")
     } else if error.is_connect() {
-        "the Jellyfin server could not be reached"
+        format!("the {name} server could not be reached")
     } else {
-        "the connection to the Jellyfin server broke off"
+        format!("the connection to the {name} server broke off")
     };
-    ProviderError::Network(words.into())
+    ProviderError::Network(words)
 }
 
 #[cfg(test)]
@@ -532,9 +582,10 @@ mod tests {
 
     #[test]
     fn versions_are_compared_by_number() {
-        assert!(version("10.8.13").expect("a version") < OLDEST);
+        let oldest = Flavour::Jellyfin.oldest();
+        assert!(version("10.8.13").expect("a version") < oldest);
         for new in ["10.9.0", "10.11.4", "12.4.0"] {
-            assert!(version(new).expect("a version") >= OLDEST, "{new}");
+            assert!(version(new).expect("a version") >= oldest, "{new}");
         }
         assert_eq!(version("nightly"), None);
     }
@@ -542,6 +593,7 @@ mod tests {
     #[test]
     fn debug_does_not_print_the_token() {
         let session = Session {
+            flavour: Flavour::Jellyfin,
             base: Url::parse("https://music.example").expect("an address"),
             token: "hunter2".into(),
             user_id: "u".into(),

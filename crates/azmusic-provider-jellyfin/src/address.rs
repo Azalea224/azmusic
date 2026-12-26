@@ -28,18 +28,21 @@ pub(crate) struct Addresses {
 }
 
 /// Reads what the user typed. The error is in words for the user and does
-/// not repeat the address, which may hold a password.
-pub(crate) fn read(typed: &str) -> Result<Addresses, &'static str> {
+/// not repeat the address, which may hold a password. `server` is what
+/// people call the server that is looked for.
+pub(crate) fn read(typed: &str, server: &str) -> Result<Addresses, String> {
     const NOT_ONE: &str = "That is not the address of a server. Type one such as \
                            https://music.example.org or 192.168.1.20:8096.";
     let typed = typed.trim();
     if typed.is_empty() {
-        return Err("Type the address of your Jellyfin server.");
+        return Err(format!("Type the address of your {server} server."));
     }
     let guessed = match typed.split_once("://") {
         Some((scheme, _)) => {
             if !scheme.eq_ignore_ascii_case("https") && !scheme.eq_ignore_ascii_case("http") {
-                return Err("The address of a Jellyfin server starts with https:// or http://.");
+                return Err(format!(
+                    "The address of a {server} server starts with https:// or http://."
+                ));
             }
             false
         }
@@ -53,11 +56,12 @@ pub(crate) fn read(typed: &str) -> Result<Addresses, &'static str> {
     let mut first = Url::parse(&whole).map_err(|_| NOT_ONE)?;
     if !first.username().is_empty() || first.password().is_some() {
         return Err(
-            "Leave the user name and password out of the address and type them in their own fields.",
+            "Leave the user name and password out of the address and type them in their own fields."
+                .into(),
         );
     }
     if first.host().is_none() {
-        return Err(NOT_ONE);
+        return Err(NOT_ONE.into());
     }
     tidy(&mut first);
     let plain = (guessed && is_close_by(&first))
@@ -106,6 +110,10 @@ fn is_close_by(url: &Url) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn read(typed: &str) -> Result<Addresses, String> {
+        super::read(typed, "Jellyfin")
+    }
 
     fn first(typed: &str) -> String {
         read(typed).expect("an address").first.to_string()

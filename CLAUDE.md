@@ -340,6 +340,12 @@ choice was made. The shape to keep in mind:
   server says it is one the user may edit. It has never met a real
   server (2026-12-24): its tests and the headless window met stand-ins
   written from the same API description. Say so when changing it.
+  **Emby is a second flavour of the same crate**
+  (`JellyfinProvider::emby`, id `emby`; `flavour.rs` says where the two
+  differ), held to the same rules and never tried on a real server
+  either (2026-12-26). Its key goes in `X-Emby-Token` and nowhere else,
+  though Emby's page on audio asks for `api_key` in the address. It
+  neither saves nor gives lyrics: Emby sells both as Emby Premiere.
 - **A Subsonic address is as good as a password.** The API has no
   header for a sign-in: `u`, a salt and the MD5 of password and salt go
   in the query of every request, the audio's included. So: one salt and

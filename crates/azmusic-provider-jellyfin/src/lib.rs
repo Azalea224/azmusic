@@ -2,7 +2,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! The Jellyfin provider: the music library of a Jellyfin server the user
-//! runs, or has an account on, through the server's own HTTP API.
+//! runs, or has an account on, through the server's own HTTP API. It is
+//! the Emby provider as well ([`JellyfinProvider::emby`]): Jellyfin began
+//! as a copy of Emby, and `flavour` says where the two differ now.
 //!
 //! - Signing in takes the server's address, a user name and a password
 //!   (`address` has the rule for what counts as an address). The password
@@ -10,10 +12,13 @@
 //!   token, the user's id and name, and a random id for this installation
 //!   are kept in the [`SecretStore`] the provider is given.
 //! - Nothing works signed out: without a sign-in there is no server.
-//! - The token goes in the `Authorization` header, never in an address
-//!   (`api`). That holds for the audio too, whose header the audio engine
-//!   sends. Pictures need no token.
+//! - The token goes in a header, never in an address (`api`): Jellyfin's
+//!   in `Authorization`, Emby's in `X-Emby-Token`. That holds for the
+//!   audio too, whose header the audio engine sends. Pictures need no
+//!   token.
 //! - A song is saved as the file the server has, with its cover (`save`).
+//!   Not from Emby, nor does it give lyrics: both are part of what Emby
+//!   sells as Emby Premiere.
 //! - A favourite is a like, and Jellyfin's thumbs-down is a dislike.
 //! - Lists are read a page at a time and up to a limit, since a server
 //!   can hold any amount of music.
@@ -24,10 +29,16 @@
 //! the shapes those give. Jellyfin 10.9 is the oldest it accepts, because
 //! that is where the paths it uses were found to begin.
 //!
-//! azmusic is not affiliated with or endorsed by the Jellyfin project.
+//! The Emby side was written on 2026-12-26 from what Emby publishes for
+//! developers (`flavour` has the pages), and has met no real server
+//! either.
+//!
+//! azmusic is not affiliated with or endorsed by the Jellyfin project or
+//! Emby LLC.
 
 mod address;
 mod api;
+mod flavour;
 mod items;
 mod save;
 #[cfg(test)]
@@ -53,12 +64,16 @@ use tokio::sync::Mutex;
 use url::Url;
 
 use api::{Ask, Http, Reply, Session};
+use flavour::Flavour;
 use items::{Reader, Row, Source, UserData};
 use save::{Limits, Workplace};
 
 /// The provider id that prefixes every Jellyfin item id, and the name the
 /// sign-in is kept under.
 pub const PROVIDER_ID: &str = "jellyfin";
+
+/// The same for an Emby server.
+pub const EMBY_PROVIDER_ID: &str = "emby";
 
 /// How many items are asked for at a time.
 const PAGE: usize = 200;
@@ -72,7 +87,8 @@ const MOST_OF_LIBRARY: usize = 2_000;
 const MOST_OF_LIST: usize = 5_000;
 
 /// How many ids go into one address when a playlist is changed. An id is
-/// 32 characters and servers refuse an address of some eight thousand.
+/// at most 32 characters and servers refuse an address of some eight
+/// thousand.
 const IDS_AT_A_TIME: usize = 100;
 
 /// How long a shelf is on the home page and an artist's page.
@@ -134,8 +150,10 @@ struct State {
     device_id: Option<String>,
 }
 
-/// The Jellyfin provider. See the crate's own words for what it does.
+/// The Jellyfin provider, and the Emby one. See the crate's own words for
+/// what it does.
 pub struct JellyfinProvider {
+    flavour: Flavour,
     id: ProviderId,
     http: Http,
     secrets: Arc<dyn SecretStore>,
@@ -148,7 +166,9 @@ pub struct JellyfinProvider {
 
 impl std::fmt::Debug for JellyfinProvider {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("JellyfinProvider").finish_non_exhaustive()
+        f.debug_struct("JellyfinProvider")
+            .field("flavour", &self.flavour)
+            .finish_non_exhaustive()
     }
 }
 
@@ -170,12 +190,13 @@ struct User {
 }
 
 impl User {
-    fn account(&self, base: &Url) -> Account {
+    fn account(&self, flavour: Flavour, base: &Url) -> Account {
         Account {
             name: self.name.clone(),
-            avatar_url: self.primary_image_tag.as_deref().map(|tag| {
-                api::endpoint(base, &["UserImage"], &[("userId", &self.id), ("tag", tag)]).into()
-            }),
+            avatar_url: self
+                .primary_image_tag
+                .as_deref()
+                .map(|tag| flavour.face(base, &self.id, tag).into()),
             premium: None,
         }
     }
@@ -200,10 +221,21 @@ impl JellyfinProvider {
     /// one from an earlier run the first time it is asked for anything.
     /// Fails only when the system's encryption library cannot be used.
     pub fn new(secrets: Arc<dyn SecretStore>) -> Result<Self> {
+        Self::of(Flavour::Jellyfin, secrets)
+    }
+
+    /// The same for an Emby server: another provider, under
+    /// [`EMBY_PROVIDER_ID`], with a sign-in of its own.
+    pub fn emby(secrets: Arc<dyn SecretStore>) -> Result<Self> {
+        Self::of(Flavour::Emby, secrets)
+    }
+
+    fn of(flavour: Flavour, secrets: Arc<dyn SecretStore>) -> Result<Self> {
         Ok(Self {
-            id: ProviderId::new(PROVIDER_ID)
+            flavour,
+            id: ProviderId::new(flavour.id())
                 .map_err(|error| ProviderError::Other(error.to_string()))?,
-            http: Http::new()?,
+            http: Http::new(flavour)?,
             secrets,
             state: Mutex::default(),
             changing: Mutex::default(),
@@ -211,27 +243,34 @@ impl JellyfinProvider {
         })
     }
 
+    /// What people call the server.
+    fn name(&self) -> &'static str {
+        self.flavour.name()
+    }
+
     /// The state, with what an earlier run kept taken up.
     async fn state(&self) -> tokio::sync::MutexGuard<'_, State> {
         let mut state = self.state.lock().await;
         if matches!(state.standing, Standing::Unread) {
-            let kept = match self.secrets.load(PROVIDER_ID).await {
+            let kept = match self.secrets.load(self.flavour.id()).await {
                 Ok(kept) => kept
                     .and_then(|text| serde_json::from_str::<Kept>(&text).ok())
                     .unwrap_or_default(),
                 Err(error) => {
-                    tracing::warn!(%error, "could not look for a saved Jellyfin sign-in");
+                    tracing::warn!(%error, "could not look for a saved {} sign-in", self.name());
                     Kept::default()
                 }
             };
             state.standing = kept
                 .sign_in
+                .filter(|sign_in| self.flavour.is_key(&sign_in.token))
                 .and_then(|sign_in| {
                     Some(Standing::SignedIn {
                         session: Arc::new(Session {
+                            flavour: self.flavour,
                             base: Url::parse(&sign_in.address).ok()?,
                             token: sign_in.token,
-                            user_id: items::item_id(&sign_in.user_id)?,
+                            user_id: self.flavour.item_id(&sign_in.user_id)?,
                             device_id: kept.device_id.clone()?,
                         }),
                         account: sign_in.account,
@@ -270,8 +309,11 @@ impl JellyfinProvider {
     async fn send(&self, session: &Arc<Session>, ask: Ask<'_>) -> Result<Reply> {
         let reply = self
             .http
-            .send(&session.base, Some(&session.authorization()), ask)
+            .send(&session.base, &session.headers(), ask)
             .await?;
+        if reply.out_of_hours {
+            return Err(self.out_of_hours());
+        }
         self.look_at(session, reply.status).await?;
         Ok(reply)
     }
@@ -281,15 +323,16 @@ impl JellyfinProvider {
         match status.as_u16() {
             401 => Err(self.refused(session).await),
             429 => Err(ProviderError::RateLimited),
-            502..=504 => Err(api::not_ready()),
-            300..=399 => Err(ProviderError::Other(
-                "The Jellyfin server has moved. Sign in again with its new address.".into(),
-            )),
+            502..=504 => Err(api::not_ready(self.flavour)),
+            300..=399 => Err(ProviderError::Other(format!(
+                "The {} server has moved. Sign in again with its new address.",
+                self.name()
+            ))),
             _ => Ok(()),
         }
     }
 
-    /// What a 401 means. Jellyfin gives one for a token that no longer
+    /// What a 401 means. The server gives one for a token that no longer
     /// holds, and also for things this user may not do, so the server is
     /// asked who the token belongs to before anyone is told to sign in
     /// again.
@@ -300,20 +343,22 @@ impl JellyfinProvider {
     /// about the account signed in now.
     async fn refused(&self, session: &Arc<Session>) -> ProviderError {
         match self.whoami(session).await {
-            Ok(Some(_)) => not_allowed(),
+            Ok(Some(_)) => self.not_allowed(),
             Ok(None) => match self.settle(session, Standing::Expired).await {
                 // Also for the second of two requests refused at once.
                 Standing::Expired => {
-                    tracing::warn!("the Jellyfin server no longer accepts the sign-in");
+                    tracing::warn!("the {} server no longer accepts the sign-in", self.name());
                     ProviderError::AuthExpired
                 }
                 _ => {
-                    tracing::debug!("the Jellyfin server refused a sign-in that is no longer used");
-                    ProviderError::Other(
-                        "Your sign-in changed while the Jellyfin server was being asked. Try \
-                         again."
-                            .into(),
-                    )
+                    tracing::debug!(
+                        "the {} server refused a sign-in that is no longer used",
+                        self.name()
+                    );
+                    ProviderError::Other(format!(
+                        "Your sign-in changed while the {} server was being asked. Try again.",
+                        self.name()
+                    ))
                 }
             },
             Err(error) => error,
@@ -327,14 +372,17 @@ impl JellyfinProvider {
             .http
             .send(
                 &session.base,
-                Some(&session.authorization()),
-                Ask::get(&["Users", "Me"]),
+                &session.headers(),
+                Ask::get(&self.flavour.me(&session.user_id)),
             )
             .await?;
+        if reply.out_of_hours {
+            return Err(self.out_of_hours());
+        }
         match reply.status {
             StatusCode::UNAUTHORIZED => Ok(None),
             status if status.is_success() => reply.json().map(Some),
-            status => Err(failure(status, "the signed-in user")),
+            status => Err(self.failure(status, "the signed-in user")),
         }
     }
 
@@ -345,7 +393,7 @@ impl JellyfinProvider {
         if reply.status.is_success() {
             Ok(reply)
         } else {
-            Err(failure(reply.status, what))
+            Err(self.failure(reply.status, what))
         }
     }
 
@@ -380,7 +428,7 @@ impl JellyfinProvider {
         }
         // A shelf is meant to be short; a list that long is worth a line.
         if wanted.most > PAGE {
-            tracing::info!(read = start, "a Jellyfin list was cut short");
+            tracing::info!(read = start, "a {} list was cut short", self.name());
         }
         Ok(rows)
     }
@@ -409,17 +457,25 @@ impl JellyfinProvider {
 
     /// One item, whatever it is.
     async fn row(&self, session: &Arc<Session>, raw: &str, what: &str) -> Result<Row> {
-        self.ask(
-            session,
-            Ask::get(&["Items", raw]).with(&[("userId", &session.user_id)]),
-            what,
-        )
-        .await?
-        .json()
+        self.described(session, raw, what).await?.json()
+    }
+
+    /// What the server says of one item, not read yet.
+    async fn described(&self, session: &Arc<Session>, raw: &str, what: &str) -> Result<Reply> {
+        let path = self.flavour.item(&session.user_id, raw);
+        let user = [("userId", session.user_id.as_str())];
+        let ask = Ask::get(&path);
+        let ask = match self.flavour {
+            Flavour::Jellyfin => ask.with(&user),
+            // The path has said it.
+            Flavour::Emby => ask,
+        };
+        self.ask(session, ask, what).await
     }
 
     fn reader<'a>(&'a self, session: &'a Session) -> Reader<'a> {
         Reader {
+            flavour: self.flavour,
             provider: &self.id,
             base: &session.base,
         }
@@ -431,7 +487,7 @@ impl JellyfinProvider {
     async fn cover(&self, session: &Session, known: &Track) -> Option<save::Cover> {
         let address = &known.artwork.best_for(items::LARGEST_COVER)?.url;
         let url = Url::parse(address).ok()?;
-        match self.http.picture(url, &session.authorization()).await {
+        match self.http.picture(url, &session.headers()).await {
             Ok(picture) => {
                 let bytes = picture?;
                 let ending = items::picture_ending(&bytes)?;
@@ -447,7 +503,7 @@ impl JellyfinProvider {
     /// The server's own id for an item, if it is this provider's and
     /// could be one.
     fn raw<'a>(&self, provider: &ProviderId, raw: &'a str) -> Result<&'a str> {
-        if provider == &self.id && items::is_item_id(raw) {
+        if provider == &self.id && self.flavour.is_item_id(raw) {
             Ok(raw)
         } else {
             Err(ProviderError::NotFound(format!("{provider}:{raw}")))
@@ -481,8 +537,14 @@ impl JellyfinProvider {
     }
 
     /// Whether the signed-in user may change a playlist: their own, or
-    /// one shared with them for editing.
-    async fn may_edit(&self, session: &Arc<Session>, raw: &str) -> Result<bool> {
+    /// one shared with them for editing. `row` is what the server has just
+    /// said of it, which is where Emby has the answer: it has nothing to
+    /// ask, and a playlist counts as the user's to change when they may
+    /// delete it. One that is only shared for editing is then left alone.
+    async fn may_edit(&self, session: &Arc<Session>, raw: &str, row: &Row) -> Result<bool> {
+        if self.flavour == Flavour::Emby {
+            return Ok(row.may_be_changed());
+        }
         #[derive(Deserialize)]
         #[serde(rename_all = "PascalCase")]
         struct Permission {
@@ -509,7 +571,7 @@ impl JellyfinProvider {
             .http
             .send(
                 &session.base,
-                Some(&session.authorization()),
+                &session.headers(),
                 Ask::post(&["Sessions", "Logout"]),
             )
             .await;
@@ -517,10 +579,15 @@ impl JellyfinProvider {
             Ok(reply) if reply.status.is_success() || reply.status == StatusCode::UNAUTHORIZED => {}
             Ok(reply) => tracing::warn!(
                 status = reply.status.as_u16(),
-                "the Jellyfin server did not end the session"
+                "the {} server did not end the session",
+                self.name()
             ),
             Err(error) => {
-                tracing::warn!(%error, "could not tell the Jellyfin server to end the session");
+                tracing::warn!(
+                    %error,
+                    "could not tell the {} server to end the session",
+                    self.name()
+                );
             }
         }
     }
@@ -528,10 +595,179 @@ impl JellyfinProvider {
     async fn keep(&self, kept: &Kept) -> Result<(), String> {
         let text = serde_json::to_string(kept).map_err(|_| "it could not be written".to_owned())?;
         self.secrets
-            .save(PROVIDER_ID, &text)
+            .save(self.flavour.id(), &text)
             .await
             .map_err(|error| error.to_string())
     }
+
+    /// What a status that is not a success comes to.
+    fn failure(&self, status: StatusCode, what: &str) -> ProviderError {
+        match status.as_u16() {
+            401 | 403 => self.not_allowed(),
+            404 => ProviderError::NotFound(what.to_owned()),
+            429 => ProviderError::RateLimited,
+            502..=504 => api::not_ready(self.flavour),
+            code => ProviderError::Incompatible(format!(
+                "the {} server answered with {code}",
+                self.name()
+            )),
+        }
+    }
+
+    fn not_allowed(&self) -> ProviderError {
+        ProviderError::Other(format!(
+            "The {} server does not let this account do that.",
+            self.name()
+        ))
+    }
+
+    /// The sign-in holds, and works again later in the day.
+    fn out_of_hours(&self) -> ProviderError {
+        ProviderError::Other(format!(
+            "The {} server does not let this account in at this time of day.",
+            self.name()
+        ))
+    }
+
+    /// Whether the user has given a track a thumbs-down. `now` is what the
+    /// server has just said of it, which on newer versions of Emby leaves
+    /// that out; there it is asked whether the track is among the disliked.
+    async fn is_disliked(
+        &self,
+        session: &Arc<Session>,
+        raw: &str,
+        now: &UserData,
+        what: &str,
+    ) -> Result<bool> {
+        if now.likes.is_some() || self.flavour == Flavour::Jellyfin {
+            return Ok(now.likes == Some(false));
+        }
+        let query = [
+            ("userId", session.user_id.as_str()),
+            ("ids", raw),
+            ("filters", "Dislikes"),
+            ("recursive", "true"),
+            ("limit", "1"),
+        ];
+        let found: Listed = self
+            .ask(session, Ask::get(&["Items"]).with(&query), what)
+            .await?
+            .json()?;
+        Ok(!found.items.is_empty())
+    }
+
+    /// Makes a playlist and gives its id. Everything goes in the address,
+    /// so only the first of its tracks do.
+    async fn make_on_emby(
+        &self,
+        session: &Arc<Session>,
+        title: &str,
+        tracks: &[&str],
+    ) -> Result<Made> {
+        let ids = tracks.join(",");
+        let mut query = vec![
+            ("userId", session.user_id.as_str()),
+            ("name", title),
+            ("mediaType", "Audio"),
+        ];
+        if !ids.is_empty() {
+            query.push(("ids", &ids));
+        }
+        self.ask(
+            session,
+            Ask::post(&["Playlists"]).with(&query),
+            "the playlists",
+        )
+        .await?
+        .json()
+    }
+
+    /// Says who sees a playlist that was just made. What a new one starts
+    /// as is not documented, so it is always said. A server from before
+    /// playlists could be shared answers 404.
+    async fn say_who_sees(&self, session: &Arc<Session>, raw: &str, public: bool) -> Result<()> {
+        let how = if public { "MakePublic" } else { "MakePrivate" };
+        let reply = self
+            .send(session, Ask::post(&["Items", raw, how]))
+            .await
+            .map(|reply| reply.status);
+        match reply {
+            Ok(status) if status.is_success() => Ok(()),
+            Ok(StatusCode::NOT_FOUND) => {
+                tracing::debug!("the Emby server does not let playlists be shared");
+                Ok(())
+            }
+            _ => Err(ProviderError::Other(
+                "The playlist was made, but the Emby server did not take who may see it.".into(),
+            )),
+        }
+    }
+
+    /// Emby has no request for a new name alone, only one for writing all
+    /// that is known of an item. So what it says of the playlist is handed
+    /// back as it came, with the name changed. That would write over an
+    /// album as readily, so nothing but a playlist this user may change is
+    /// written.
+    async fn rename_on_emby(
+        &self,
+        session: &Arc<Session>,
+        playlist: &PlaylistId,
+        title: &str,
+    ) -> Result<()> {
+        let raw = playlist.raw();
+        let what = playlist.to_string();
+        let reply = self.described(session, raw, &what).await?;
+        let row: Row = reply.json()?;
+        self.is_this_playlist(session, &row, playlist)?;
+        if !row.may_be_changed() {
+            return Err(self.not_allowed());
+        }
+        let mut whole: serde_json::Map<String, Value> = reply.json()?;
+        whole.insert("Name".into(), title.into());
+        self.ask(
+            session,
+            Ask::post(&["Items", raw]).sending(Value::Object(whole)),
+            &what,
+        )
+        .await?;
+        Ok(())
+    }
+
+    /// Puts tracks at the end of a playlist, as many at a time as fit.
+    async fn add_to(
+        &self,
+        session: &Arc<Session>,
+        playlist: &PlaylistId,
+        tracks: &[&str],
+    ) -> Result<()> {
+        for some in tracks.chunks(IDS_AT_A_TIME) {
+            let ids = some.join(",");
+            let query = [("ids", ids.as_str()), ("userId", &session.user_id)];
+            self.ask(
+                session,
+                Ask::post(&["Playlists", playlist.raw(), "Items"]).with(&query),
+                &playlist.to_string(),
+            )
+            .await?;
+        }
+        Ok(())
+    }
+
+    /// Fails unless `row` is the playlist it was asked for as.
+    fn is_this_playlist(&self, session: &Session, row: &Row, playlist: &PlaylistId) -> Result<()> {
+        self.reader(session)
+            .playlist(row)
+            .filter(|found| &found.id == playlist)
+            .map(drop)
+            .ok_or_else(|| ProviderError::NotFound(playlist.to_string()))
+    }
+}
+
+/// What the server says of a playlist it has made.
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct Made {
+    id: String,
 }
 
 /// Where a track's file is, as the server has it.
@@ -541,7 +777,13 @@ fn file_address(session: &Session, raw: &str, source: &Source) -> Url {
         query.push(("mediaSourceId", id));
     }
     query.push(("static", "true"));
-    api::endpoint(&session.base, &["Audio", raw, "stream"], &query)
+    // Emby's description has it as required.
+    if session.flavour == Flavour::Emby
+        && let Some(container) = &source.container
+    {
+        query.push(("container", container));
+    }
+    session.endpoint(&["Audio", raw, "stream"], &query)
 }
 
 /// The file behind a track: the first, where there are several versions.
@@ -550,21 +792,6 @@ fn source_of(row: &Row) -> Result<&Source> {
         .as_ref()
         .and_then(|sources| sources.first())
         .ok_or_else(|| ProviderError::Unplayable("the server has no file for it".into()))
-}
-
-/// What a status that is not a success comes to.
-fn failure(status: StatusCode, what: &str) -> ProviderError {
-    match status.as_u16() {
-        401 | 403 => not_allowed(),
-        404 => ProviderError::NotFound(what.to_owned()),
-        429 => ProviderError::RateLimited,
-        502..=504 => api::not_ready(),
-        code => ProviderError::Incompatible(format!("the Jellyfin server answered with {code}")),
-    }
-}
-
-fn not_allowed() -> ProviderError {
-    ProviderError::Other("The Jellyfin server does not let this account do that.".into())
 }
 
 /// A title as it is sent: trimmed, and not empty.
@@ -578,7 +805,7 @@ fn title_of(title: &str) -> Result<&str> {
 }
 
 /// Sixteen random bytes from the system, in hexadecimal.
-fn new_device_id() -> Result<String> {
+fn random_id() -> Result<String> {
     let mut bytes = [0_u8; 16];
     std::fs::File::open("/dev/urandom")
         .and_then(|mut source| source.read_exact(&mut bytes))
@@ -605,24 +832,11 @@ impl Provider for JellyfinProvider {
     }
 
     fn display_name(&self) -> &str {
-        "Jellyfin"
+        self.name()
     }
 
     fn capabilities(&self) -> Capabilities {
-        Capabilities::none()
-            .with(Capability::Auth)
-            .with(Capability::Home)
-            .with(Capability::Search)
-            .with(Capability::Catalog)
-            .with(Capability::TrackInfo)
-            .with(Capability::Library)
-            .with(Capability::History)
-            .with(Capability::Rating)
-            .with(Capability::PlaylistEditing)
-            .with(Capability::Lyrics)
-            .with(Capability::Radio)
-            .with(Capability::PlayReporting)
-            .with(Capability::Saving)
+        self.flavour.capabilities()
     }
 
     /// Finds the audio.
@@ -636,6 +850,11 @@ impl Provider for JellyfinProvider {
     ///
     /// The address does not run out; it works for as long as the token
     /// in the header does.
+    ///
+    /// Emby's page on audio lists the key among what goes in the address,
+    /// for the second of the two. Its page on keys says that a header does
+    /// as well for any request, and its API description says so of both,
+    /// so the header it is there too.
     async fn playback(&self, track: &TrackId, options: &ResolveOptions) -> Result<Playback> {
         let raw = self.raw(track.provider(), track.raw())?;
         let session = self.session().await?;
@@ -646,6 +865,7 @@ impl Provider for JellyfinProvider {
             .ok_or_else(|| ProviderError::NotFound(track.to_string()))?;
         let source = source_of(&row)?;
         let mut stream = StreamDescriptor::from_url("");
+        let for_this_play;
         let smaller = options.quality == AudioQuality::Low
             && source.bitrate.is_none_or(|bitrate| bitrate > SMALL);
         let url = if smaller {
@@ -656,15 +876,26 @@ impl Provider for JellyfinProvider {
             }
             query.extend([
                 ("userId", session.user_id.as_str()),
-                ("container", "ts|aac"),
                 ("audioCodec", "aac"),
                 ("transcodingContainer", "ts"),
                 ("transcodingProtocol", "hls"),
                 ("maxStreamingBitrate", &limit),
             ]);
+            match self.flavour {
+                Flavour::Jellyfin => query.push(("container", "ts|aac")),
+                Flavour::Emby => {
+                    for_this_play = random_id()?;
+                    query.extend([
+                        ("container", "aac"),
+                        ("playSessionId", for_this_play.as_str()),
+                        // The key would go along to wherever it led.
+                        ("enableRedirection", "false"),
+                    ]);
+                }
+            }
             stream.codec = Some("aac".into());
             stream.bitrate_kbps = Some(SMALL / 1000);
-            api::endpoint(&session.base, &["Audio", raw, "universal"], &query)
+            session.endpoint(&["Audio", raw, "universal"], &query)
         } else {
             stream.codec = source.codec();
             stream.bitrate_kbps = source.bitrate.map(|bitrate| bitrate / 1000);
@@ -672,9 +903,9 @@ impl Provider for JellyfinProvider {
         };
         stream.url = url.into();
         stream.duration = known.duration;
-        stream
-            .headers
-            .insert("Authorization".into(), session.authorization());
+        for (name, value) in session.headers() {
+            stream.headers.insert(name.into(), value);
+        }
         Ok(Playback::Stream(stream))
     }
 
@@ -703,6 +934,9 @@ impl Provider for JellyfinProvider {
         target: &SaveTarget,
         _options: &ResolveOptions,
     ) -> Result<SavedFile> {
+        if !self.capabilities().has(Capability::Saving) {
+            return Err(ProviderError::Unsupported(Capability::Saving));
+        }
         let raw = self.raw(track.id.provider(), track.id.raw())?;
         let session = self.session().await?;
         let what = track.id.to_string();
@@ -716,27 +950,29 @@ impl Provider for JellyfinProvider {
         let mut incoming = self
             .http
             .open(
-                api::endpoint(&session.base, &["Items", raw, "Download"], &[]),
-                &session.authorization(),
+                session.endpoint(&["Items", raw, "Download"], &[]),
+                &session.headers(),
                 self.limits.stall,
             )
             .await?;
         self.look_at(&session, incoming.status()).await?;
         if incoming.status() == StatusCode::FORBIDDEN {
-            return Err(ProviderError::Other(
-                "The Jellyfin server does not let this account save songs.".into(),
-            ));
+            return Err(ProviderError::Other(format!(
+                "The {} server does not let this account save songs.",
+                self.name()
+            )));
         }
         // A part of the file, which nobody asked for, will not do either.
         if incoming.status() != StatusCode::OK {
-            return Err(failure(incoming.status(), &what));
+            return Err(self.failure(incoming.status(), &what));
         }
         let begun = incoming.beginning().await?;
         let kind = incoming.kind();
         if save::is_document(&kind, &begun) {
-            return Err(ProviderError::Incompatible(
-                "the Jellyfin server sent something other than the song".into(),
-            ));
+            return Err(ProviderError::Incompatible(format!(
+                "the {} server sent something other than the song",
+                self.name()
+            )));
         }
         let audio = save::place(target, source.container.as_deref(), &kind)?;
         let workplace = Workplace::new(target)?;
@@ -764,7 +1000,7 @@ impl Provider for JellyfinProvider {
         };
         let now = match self.whoami(&session).await {
             Ok(Some(user)) => {
-                let account = user.account(&session.base);
+                let account = user.account(self.flavour, &session.base);
                 let standing = Standing::SignedIn {
                     session: session.clone(),
                     account,
@@ -773,11 +1009,15 @@ impl Provider for JellyfinProvider {
                 self.settle(&session, standing).await
             }
             Ok(None) => {
-                tracing::warn!("the saved Jellyfin sign-in is no longer accepted");
+                tracing::warn!("the saved {} sign-in is no longer accepted", self.name());
                 self.settle(&session, Standing::Expired).await
             }
             Err(error) => {
-                tracing::warn!(%error, "could not check the saved Jellyfin sign-in yet");
+                tracing::warn!(
+                    %error,
+                    "could not check the saved {} sign-in yet",
+                    self.name()
+                );
                 self.state().await.standing.clone()
             }
         };
@@ -791,58 +1031,66 @@ impl Provider for JellyfinProvider {
             password,
         } = credentials
         else {
-            return Err(ProviderError::Other(
-                "Jellyfin is signed in to with the server's address, a user name and a password."
-                    .into(),
-            ));
+            return Err(ProviderError::Other(format!(
+                "{} is signed in to with the server's address, a user name and a password.",
+                self.name()
+            )));
         };
         let username = username.trim();
         if username.is_empty() {
-            return Err(ProviderError::Other(
-                "Type your user name on the Jellyfin server.".into(),
-            ));
+            return Err(ProviderError::Other(format!(
+                "Type your user name on the {} server.",
+                self.name()
+            )));
         }
         let _changing = self.changing.lock().await;
         let base = self.http.find_server(&address).await?;
         let device_id = match self.state().await.device_id.clone() {
             Some(id) => id,
-            None => new_device_id()?,
+            None => random_id()?,
         };
         let reply = self
             .http
             .send(
                 &base,
-                Some(&api::authorization(&device_id, None)),
+                &self.flavour.headers(&device_id, None),
                 Ask::post(&["Users", "AuthenticateByName"])
                     .sending(json!({ "Username": username, "Pw": password })),
             )
             .await?;
         // It is not needed again, whatever the answer.
         drop(password);
+        if reply.out_of_hours {
+            return Err(self.out_of_hours());
+        }
         match reply.status.as_u16() {
             200..=299 => {}
             401 => {
-                return Err(ProviderError::Other(
-                    "The Jellyfin server does not take this user name and password.".into(),
-                ));
+                return Err(ProviderError::Other(format!(
+                    "The {} server does not take this user name and password.",
+                    self.name()
+                )));
             }
             403 => {
-                return Err(ProviderError::Other(
-                    "The Jellyfin server does not let this user sign in here. The account may be \
-                     switched off, or signed in on too many devices."
-                        .into(),
-                ));
+                return Err(ProviderError::Other(format!(
+                    "The {} server does not let this user sign in here. The account may be \
+                     switched off, or signed in on too many devices.",
+                    self.name()
+                )));
             }
-            _ => return Err(failure(reply.status, "the server's sign-in")),
+            _ => return Err(self.failure(reply.status, "the server's sign-in")),
         }
         let signed_in: SignedIn = reply.json()?;
-        let user_id = items::item_id(&signed_in.user.id)
-            .filter(|_| !signed_in.access_token.is_empty())
+        let user_id = self
+            .flavour
+            .item_id(&signed_in.user.id)
+            .filter(|_| self.flavour.is_key(&signed_in.access_token))
             .ok_or_else(|| {
                 ProviderError::Incompatible("the server's sign-in said nothing useful".into())
             })?;
-        let account = signed_in.user.account(&base);
+        let account = signed_in.user.account(self.flavour, &base);
         let session = Arc::new(Session {
+            flavour: self.flavour,
             base,
             token: signed_in.access_token,
             user_id,
@@ -871,7 +1119,11 @@ impl Provider for JellyfinProvider {
         };
         if let Err(error) = self.keep(&kept).await {
             // Signed in all the same, until azmusic closes.
-            tracing::warn!(%error, "the Jellyfin sign-in could not be kept for next time");
+            tracing::warn!(
+                %error,
+                "the {} sign-in could not be kept for next time",
+                self.name()
+            );
         }
         // The server replaces its own token when the same user signs in
         // again; any other would be left valid with nobody holding it.
@@ -902,7 +1154,7 @@ impl Provider for JellyfinProvider {
             }
             None => self
                 .secrets
-                .clear(PROVIDER_ID)
+                .clear(self.flavour.id())
                 .await
                 .map_err(|error| error.to_string()),
         };
@@ -1041,20 +1293,35 @@ impl Provider for JellyfinProvider {
             ("sortBy", "ProductionYear,SortName"),
             ("sortOrder", "Descending,Ascending"),
         ];
-        let own = [("albumArtistIds", raw), newest[0], newest[1]];
-        let others = [("contributingArtistIds", raw), newest[0], newest[1]];
+        let (own, others): (&[_], &[_]) = match self.flavour {
+            Flavour::Jellyfin => (
+                &[("albumArtistIds", raw)],
+                &[("contributingArtistIds", raw)],
+            ),
+            Flavour::Emby => (
+                &[("artistIds", raw), ("artistType", "AlbumArtist")],
+                &[("artistIds", raw), ("artistType", "Artist")],
+            ),
+        };
+        let (own, others) = ([own, &newest].concat(), [others, &newest].concat());
         let (songs, own, others) = tokio::try_join!(
             self.all(&session, items::TRACK, &songs, SHELF),
             self.all(&session, items::ALBUM, &own, PAGE),
             self.all(&session, items::ALBUM, &others, PAGE),
         )?;
         let reader = self.reader(&session);
+        let own = reader.items(&own);
+        let mut others = reader.items(&others);
+        if self.flavour == Flavour::Emby {
+            // An album artist is as a rule an artist on the album too.
+            others.retain(|album| !own.contains(album));
+        }
         let page = Page {
             title: artist.name.clone(),
             shelves: shelves(vec![
                 ("Songs", reader.items(&songs)),
-                ("Albums", reader.items(&own)),
-                ("Appears on", reader.items(&others)),
+                ("Albums", own),
+                ("Appears on", others),
             ]),
         };
         Ok((artist, page))
@@ -1071,7 +1338,7 @@ impl Provider for JellyfinProvider {
             .ok_or_else(|| ProviderError::NotFound(what.clone()))?;
         let (rows, editable) = tokio::try_join!(
             self.playlist_rows(&session, raw, &what),
-            self.may_edit(&session, raw),
+            self.may_edit(&session, raw, &row),
         )?;
         playlist.editable = editable;
         Ok((playlist, self.reader(&session).tracks(&rows)))
@@ -1108,7 +1375,7 @@ impl Provider for JellyfinProvider {
         Ok(self.reader(&session).items(&rows))
     }
 
-    /// Favourites and Jellyfin's thumbs-down are two marks that know
+    /// Favourites and the server's thumbs-down are two marks that know
     /// nothing of each other, so setting one takes the other back. The
     /// thumbs-down shares its place with a personal rating out of ten,
     /// which another client may have set: it is only cleared when it is a
@@ -1118,19 +1385,19 @@ impl Provider for JellyfinProvider {
         let session = self.session().await?;
         let what = track.to_string();
         let user = [("userId", session.user_id.as_str())];
-        let favourite = ["UserFavoriteItems", raw];
+        let favourite = self.flavour.favourite(&session.user_id, raw);
         let ask = if status == LikeStatus::Liked {
             Ask::post(&favourite)
         } else {
             Ask::delete(&favourite)
         };
         let now: UserData = self.ask(&session, ask.with(&user), &what).await?.json()?;
-        let rating = ["UserItems", raw, "Rating"];
+        let rating = self.flavour.rating(&session.user_id, raw);
         if status == LikeStatus::Disliked {
             let down = [user[0], ("likes", "false")];
             self.ask(&session, Ask::post(&rating).with(&down), &what)
                 .await?;
-        } else if now.likes == Some(false) {
+        } else if self.is_disliked(&session, raw, &now, &what).await? {
             self.ask(&session, Ask::delete(&rating).with(&user), &what)
                 .await?;
         }
@@ -1141,20 +1408,8 @@ impl Provider for JellyfinProvider {
         // Who is asking matters before what for: an id nobody signed in
         // could have been given is not worth a different answer.
         let session = self.session().await?;
-        let raw = self.raw(playlist.provider(), playlist.raw())?;
-        for some in self.raws(tracks)?.chunks(IDS_AT_A_TIME) {
-            let query = [("ids", some.join(",")), ("userId", session.user_id.clone())];
-            let query = query
-                .each_ref()
-                .map(|(name, value)| (*name, value.as_str()));
-            self.ask(
-                &session,
-                Ask::post(&["Playlists", raw, "Items"]).with(&query),
-                &playlist.to_string(),
-            )
-            .await?;
-        }
-        Ok(())
+        self.raw(playlist.provider(), playlist.raw())?;
+        self.add_to(&session, playlist, &self.raws(tracks)?).await
     }
 
     /// The server removes places on a playlist, not tracks, so the
@@ -1190,6 +1445,9 @@ impl Provider for JellyfinProvider {
         Ok(())
     }
 
+    /// Emby is given the first tracks with the name and then the rest,
+    /// since all of it goes in addresses.
+    ///
     /// Jellyfin lets only administrators write what a playlist says about
     /// itself, so a description is left out. It also has nothing between
     /// a playlist for its owner and one every user of the server sees; an
@@ -1198,31 +1456,42 @@ impl Provider for JellyfinProvider {
         let session = self.session().await?;
         let title = title_of(&new.title)?;
         let tracks = self.raws(&new.tracks)?;
-        #[derive(Deserialize)]
-        #[serde(rename_all = "PascalCase")]
-        struct Made {
-            id: String,
-        }
-        let made: Made = self
-            .ask(
-                &session,
-                // Whether it is public is always said: some versions of
-                // the server take silence for yes.
-                Ask::post(&["Playlists"]).sending(json!({
-                    "Name": title,
-                    "Ids": tracks,
-                    "UserId": session.user_id,
-                    "MediaType": "Audio",
-                    "Users": [],
-                    "IsPublic": new.privacy == PlaylistPrivacy::Public,
-                })),
-                "the playlists",
-            )
-            .await?
-            .json()?;
-        let id = items::item_id(&made.id)
+        let public = new.privacy == PlaylistPrivacy::Public;
+        let (first, rest) = tracks.split_at(tracks.len().min(IDS_AT_A_TIME));
+        let made: Made = match self.flavour {
+            Flavour::Jellyfin => self
+                .ask(
+                    &session,
+                    // Whether it is public is always said: some versions of
+                    // the server take silence for yes.
+                    Ask::post(&["Playlists"]).sending(json!({
+                        "Name": title,
+                        "Ids": tracks,
+                        "UserId": session.user_id,
+                        "MediaType": "Audio",
+                        "Users": [],
+                        "IsPublic": public,
+                    })),
+                    "the playlists",
+                )
+                .await?
+                .json()?,
+            Flavour::Emby => self.make_on_emby(&session, title, first).await?,
+        };
+        let id = self
+            .flavour
+            .item_id(&made.id)
             .and_then(|id| PlaylistId::new(self.id.clone(), id).ok())
             .ok_or_else(|| ProviderError::Incompatible("the new playlist has no id".into()))?;
+        if self.flavour == Flavour::Emby {
+            self.say_who_sees(&session, id.raw(), public).await?;
+            self.add_to(&session, &id, rest).await.map_err(|_| {
+                ProviderError::Other(
+                    "The playlist was made, but the Emby server did not take all of its songs."
+                        .into(),
+                )
+            })?;
+        }
         Ok(Playlist {
             id,
             title: title.to_owned(),
@@ -1243,13 +1512,17 @@ impl Provider for JellyfinProvider {
         let raw = self.raw(playlist.provider(), playlist.raw())?;
         // Refused before anything is sent, so that half of it is not done.
         if description.is_some() {
-            return Err(ProviderError::Other(
-                "Jellyfin does not let a playlist's description be changed from here.".into(),
-            ));
+            return Err(ProviderError::Other(format!(
+                "{} does not let a playlist's description be changed from here.",
+                self.name()
+            )));
         }
         let Some(title) = title.map(title_of).transpose()? else {
             return Ok(());
         };
+        if self.flavour == Flavour::Emby {
+            return self.rename_on_emby(&session, playlist, title).await;
+        }
         self.ask(
             &session,
             Ask::post(&["Playlists", raw]).sending(json!({ "Name": title })),
@@ -1259,7 +1532,7 @@ impl Provider for JellyfinProvider {
         Ok(())
     }
 
-    /// Jellyfin has no request for deleting a playlist, only one for
+    /// The server has no request for deleting a playlist, only one for
     /// deleting an item **and its files from the server's disk**. Given
     /// the id of an album it would delete the album's music. So the server
     /// is first asked what the id is, and nothing but a playlist this user
@@ -1269,15 +1542,9 @@ impl Provider for JellyfinProvider {
         let raw = self.raw(playlist.provider(), playlist.raw())?;
         let what = playlist.to_string();
         let row = self.row(&session, raw, &what).await?;
-        let same = self
-            .reader(&session)
-            .playlist(&row)
-            .is_some_and(|found| &found.id == playlist);
-        if !same {
-            return Err(ProviderError::NotFound(what));
-        }
-        if !self.may_edit(&session, raw).await? {
-            return Err(not_allowed());
+        self.is_this_playlist(&session, &row, playlist)?;
+        if !self.may_edit(&session, raw, &row).await? {
+            return Err(self.not_allowed());
         }
         self.ask(&session, Ask::delete(&["Items", raw]), &what)
             .await?;
@@ -1306,6 +1573,9 @@ impl Provider for JellyfinProvider {
     }
 
     async fn lyrics(&self, track: &TrackId) -> Result<Option<Lyrics>> {
+        if !self.capabilities().has(Capability::Lyrics) {
+            return Err(ProviderError::Unsupported(Capability::Lyrics));
+        }
         let raw = self.raw(track.provider(), track.raw())?;
         let session = self.session().await?;
         let reply = self
@@ -1316,7 +1586,7 @@ impl Provider for JellyfinProvider {
             return Ok(None);
         }
         if !reply.status.is_success() {
-            return Err(failure(reply.status, "the lyrics"));
+            return Err(self.failure(reply.status, "the lyrics"));
         }
         Ok(reply.json::<items::LyricSheet>()?.read())
     }
