@@ -1,0 +1,233 @@
+{
+ "created": 1798313934,
+ "dir": "/9/items/AC2018-05-12",
+ "files": [
+  {
+   "name": "01 Detroit City.afpk",
+   "source": "derivative",
+   "format": "Columbia Peaks",
+   "original": "01 Detroit City.wav",
+   "size": "53336"
+  },
+  {
+   "name": "01 Detroit City.flac",
+   "source": "derivative",
+   "format": "Flac",
+   "original": "01 Detroit City.wav",
+   "length": "303.48",
+   "size": "25860407"
+  },
+  {
+   "name": "01 Detroit City.mp3",
+   "source": "derivative",
+   "format": "VBR MP3",
+   "original": "01 Detroit City.wav",
+   "title": "Detroit City",
+   "creator": "Act Casual",
+   "album": "5.12.18 White Birch Music Festival",
+   "track": "1",
+   "length": "05:03",
+   "bitrate": "159",
+   "size": "6037883"
+  },
+  {
+   "name": "01 Detroit City.ogg",
+   "source": "derivative",
+   "format": "Ogg Vorbis",
+   "original": "01 Detroit City.wav",
+   "length": "303.48",
+   "size": "2979716"
+  },
+  {
+   "name": "01 Detroit City.png",
+   "source": "derivative",
+   "format": "PNG",
+   "original": "01 Detroit City.wav",
+   "size": "10556"
+  },
+  {
+   "name": "01 Detroit City.wav",
+   "source": "original",
+   "format": "WAVE",
+   "title": "Detroit City",
+   "artist": "Act Casual",
+   "album": "5.12.18 White Birch Music Festival",
+   "track": "1",
+   "length": "303.48",
+   "size": "58268272"
+  },
+  {
+   "name": "01 Detroit City_spectrogram.png",
+   "source": "derivative",
+   "format": "Spectrogram",
+   "original": "01 Detroit City.wav",
+   "size": "328773"
+  },
+  {
+   "name": "02 Goin' Down.afpk",
+   "source": "derivative",
+   "format": "Columbia Peaks",
+   "original": "02 Goin' Down.wav",
+   "size": "112008"
+  },
+  {
+   "name": "02 Goin' Down.flac",
+   "source": "derivative",
+   "format": "Flac",
+   "original": "02 Goin' Down.wav",
+   "length": "556.7",
+   "size": "48553770"
+  },
+  {
+   "name": "02 Goin' Down.mp3",
+   "source": "derivative",
+   "format": "VBR MP3",
+   "original": "02 Goin' Down.wav",
+   "title": "Goin' Down",
+   "creator": "Act Casual",
+   "album": "5.12.18 White Birch Music Festival",
+   "track": "2",
+   "length": "09:16",
+   "bitrate": "159",
+   "size": "11080950"
+  },
+  {
+   "name": "02 Goin' Down.ogg",
+   "source": "derivative",
+   "format": "Ogg Vorbis",
+   "original": "02 Goin' Down.wav",
+   "length": "556.7",
+   "size": "5362724"
+  },
+  {
+   "name": "02 Goin' Down.png",
+   "source": "derivative",
+   "format": "PNG",
+   "original": "02 Goin' Down.wav",
+   "size": "9249"
+  },
+  {
+   "name": "02 Goin' Down.wav",
+   "source": "original",
+   "format": "WAVE",
+   "title": "Goin' Down",
+   "artist": "Act Casual",
+   "album": "5.12.18 White Birch Music Festival",
+   "track": "2",
+   "length": "556.7",
+   "size": "106886768"
+  },
+  {
+   "name": "02 Goin' Down_spectrogram.png",
+   "source": "derivative",
+   "format": "Spectrogram",
+   "original": "02 Goin' Down.wav",
+   "size": "314240"
+  },
+  {
+   "name": "03 Shakedown Street.afpk",
+   "source": "derivative",
+   "format": "Columbia Peaks",
+   "original": "03 Shakedown Street.wav",
+   "size": "81568"
+  },
+  {
+   "name": "03 Shakedown Street.flac",
+   "source": "derivative",
+   "format": "Flac",
+   "original": "03 Shakedown Street.wav",
+   "length": "431.06",
+   "size": "40654066"
+  },
+  {
+   "name": "03 Shakedown Street.mp3",
+   "source": "derivative",
+   "format": "VBR MP3",
+   "original": "03 Shakedown Street.wav",
+   "title": "Shakedown Street",
+   "creator": "Act Casual",
+   "album": "5.12.18 White Birch Music Festival",
+   "track": "3",
+   "length": "07:11",
+   "bitrate": "162",
+   "size": "8750965"
+  },
+  {
+   "name": "03 Shakedown Street.ogg",
+   "source": "derivative",
+   "format": "Ogg Vorbis",
+   "original": "03 Shakedown Street.wav",
+   "length": "431.06",
+   "size": "4338912"
+  },
+  {
+   "name": "03 Shakedown Street.png",
+   "source": "derivative",
+   "format": "PNG",
+   "original": "03 Shakedown Street.wav",
+   "size": "11443"
+  },
+  {
+   "name": "03 Shakedown Street.wav",
+   "source": "original",
+   "format": "WAVE",
+   "title": "Shakedown Street",
+   "artist": "Act Casual",
+   "album": "5.12.18 White Birch Music Festival",
+   "track": "3",
+   "length": "431.06",
+   "size": "82763092"
+  },
+  {
+   "name": "03 Shakedown Street_spectrogram.png",
+   "source": "derivative",
+   "format": "Spectrogram",
+   "original": "03 Shakedown Street.wav",
+   "size": "303097"
+  },
+  {
+   "name": "AC2018-05-12_archive.torrent",
+   "source": "metadata",
+   "format": "Archive BitTorrent",
+   "size": "45593"
+  },
+  {
+   "name": "AC2018-05-12_files.xml",
+   "source": "original",
+   "format": "Metadata"
+  },
+  {
+   "name": "AC2018-05-12_meta.sqlite",
+   "source": "original",
+   "format": "Metadata",
+   "size": "38912"
+  },
+  {
+   "name": "AC2018-05-12_meta.xml",
+   "source": "original",
+   "format": "Metadata",
+   "size": "1695"
+  },
+  {
+   "name": "__ia_thumb.jpg",
+   "source": "original",
+   "format": "Item Tile",
+   "size": "2617"
+  }
+ ],
+ "files_count": 26,
+ "metadata": {
+  "identifier": "AC2018-05-12",
+  "title": "Act Casual  Live at White Birch Music Festival on 2018-05-12",
+  "creator": "Act Casual",
+  "mediatype": "etree",
+  "collection": [
+   "ActCasual",
+   "etree"
+  ],
+  "date": "2018-05-12",
+  "year": "2018",
+  "venue": "White Birch Music Festival",
+  "uploader": "robin@example.org"
+ }
+}

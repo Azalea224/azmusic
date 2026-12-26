@@ -273,6 +273,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "azmusic-provider-archive"
+version = "0.2.0-rc.1"
+dependencies = [
+ "async-trait",
+ "azmusic-model",
+ "azmusic-provider",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tokio",
+ "tracing",
+ "url",
+]
+
+[[package]]
 name = "azmusic-provider-jellyfin"
 version = "0.5.0"
 dependencies = [
