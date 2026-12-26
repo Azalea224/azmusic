@@ -8,16 +8,25 @@
 //! # use azmusic_provider::{Provider, SecretStore};
 //! # use azmusic_provider_remote::{About, Link};
 //! # fn my_provider(_: Arc<dyn SecretStore>) -> Arc<dyn Provider> { unimplemented!() }
-//! # async fn run() -> std::io::Result<()> {
-//! let link = Link::stdio();
-//! let provider = my_provider(link.secrets());
-//! link.serve(provider, About::default()).await
-//! # }
+//! #[tokio::main(flavor = "current_thread")]
+//! async fn main() -> std::io::Result<()> {
+//!     let link = Link::stdio();
+//!     let provider = my_provider(link.secrets());
+//!     link.serve(provider, About::default()).await
+//! }
 //! ```
+//!
+//! **One thread is enough**, which is what `current_thread` asks for.
+//! Tokio's default runtime starts a thread for every processor, and
+//! every thread that stays costs the user a heap of its own for as long
+//! as the source is on. Take the default only for a reason.
 //!
 //! The program's standard output is the link from then on: nothing else
 //! may be printed there. Its log goes to standard error, which azmusic
 //! passes on to its own at debug level.
+//!
+//! When `serve` comes back, azmusic has closed the link or is gone:
+//! end the program then, and whatever it started.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
