@@ -1,6 +1,7 @@
 # 13. Songs are saved by programs the user installs, and kept by azmusic
 
-**Status:** Accepted, 25 December 2026. Asked for by the project owner
+**Status:** [Record 14](0014-add-on-sources.md) replaced the part on streamrip on 26 December 2026.
+Accepted, 25 December 2026. Asked for by the project owner
 ([issue 1](https://github.com/Azalea224/azmusic/issues/1), then the
 roadmap, then in so many words on this day), who named yt-dlp and
 streamrip as the programs to save with. It amends

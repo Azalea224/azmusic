@@ -128,10 +128,10 @@ nothing else.
   song is, when it has ended and what went wrong (`next_event`). You are
   asked for one only when it is the song's turn. Nothing may sound before
   it is told to play, nor after it is told to stop or is dropped. The
-  Tidal provider (`hifi.rs`) is the one to look at.
+  made-up service in `azmusic_provider::testkit` has one to look at.
 
-A program your provider leans on, as those two lean on yt-dlp and TIDAL
-Hi-Fi, is one the user installs. Say what it is and how to get it in
+A program your provider leans on, as the YouTube Music provider leans on
+yt-dlp, is one the user installs. Say what it is and how to get it in
 `requirements`; the window shows that when it is missing.
 `azmusic_provider::find_program` looks along the `PATH`.
 

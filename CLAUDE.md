@@ -90,10 +90,7 @@ Environment notes:
   show, and is signed in to by pasting
   `https://fake-music.invalid/signed-in?code=demo`),
   `AZMUSIC_DISCORD_APP_ID` (a Discord application to publish under in
-  place of the built-in one; set and empty, no application at all),
-  `AZMUSIC_TIDAL_CLIENT_ID` (an application registered with Tidal, in
-  place of the one in the settings), `AZMUSIC_TIDAL_HIFI` (where TIDAL
-  Hi-Fi answers, when not on its usual port).
+  place of the built-in one; set and empty, no application at all).
 - **A test of the real provider must set `AZMUSIC_SECRETS=memory`.**
   Without it azmusic asks the Secret Service for a kept sign-in at
   start-up, and a private bus starts a keyring daemon on demand, which
@@ -215,8 +212,8 @@ choice was made. The shape to keep in mind:
   assumes one service.
 - **There are several sources, and the window shows one.** The binary
   registers YouTube Music, Local files (`azmusic-provider-local`),
-  Jellyfin (`azmusic-provider-jellyfin`), Subsonic
-  (`azmusic-provider-subsonic`) and Tidal (`azmusic-provider-tidal`);
+  Jellyfin (`azmusic-provider-jellyfin`) and Subsonic
+  (`azmusic-provider-subsonic`);
   `--demo` has the made-up service and Local files.
   `settings.sources.enabled` says which are on; where it names no provider
   there is, the first registered one is on, and the last one on cannot be
@@ -299,39 +296,18 @@ choice was made. The shape to keep in mind:
 - **Discord is sent a cover only for a track with a public link**
   (`Provider::track_url`), or a local or Jellyfin song would publish the
   user's own server's address.
-- **Tidal's songs play in TIDAL Hi-Fi, never in azmusic's engine**
-  (decision record 12, 2026-12-24). Tidal's developer terms forbid its
-  catalogue beside another service's without written approval; the owner
-  was shown that and decided to build it in.
-  `azmusic-provider-tidal` speaks Tidal's published API in the name of an
-  application **the user** registers (`Provider::application`, kept in
-  `settings.sources.applications`, handed over by `tidal.rs` in the
-  binary). Never use an application id taken from Tidal's own programs or
-  found anywhere else, and never get around copy protection. The redirect
-  address (`http://127.0.0.1:28417/callback`) is registered with each
-  user's application, so changing it breaks every sign-in.
-- **TIDAL Hi-Fi is dealt with as yt-dlp is**: an optional dependency of
-  the packages, never downloaded or bundled, looked for only while Tidal
-  is on (`hifi/installed.rs`: its menu entry, else `PATH`), reported by
-  `requirements()`. That it is not running is no fault; it is started
-  when a song is to play and nothing answers, and left open, paused, when
-  azmusic quits. Its port (47836) is open to every program on the
-  computer: no token and nothing about the account goes there. It says
-  yes to everything and tries afterwards, so a track has begun only when
-  a look says so, and it never says that one has ended: `Clock` works
-  that out, too soon rather than too late, because Tidal's page goes on
-  to another song by itself. Keep that order of preference. Tests run
-  against stand-ins at a faster pace: run them several times side by side
-  after a change. Neither Tidal nor the real TIDAL Hi-Fi has been met
-  (2026-12-24). Say so when changing it.
+- **Tidal is an add-on source in its own repository** since 2026-12-26
+  (decision record 14). Nothing in this repository may use an
+  application id taken from Tidal's own programs, and nothing anywhere
+  gets around copy protection.
 - **A saved song stays the song it was** (decision record 13,
   2026-12-25). The core keeps an offline library (`offline/store.rs`:
   `library.json` and `files/` under the folder `App::with_offline` is
   given; `App::new` has none). A track that is saved keeps its id and
   its provider, so likes, radio and pages go on as before; only
   `resolve` changes, which asks `saved_stream` first and plays the
-  file, the provider asked nothing. That holds for a Tidal song too: a
-  saved one plays in the engine, not in TIDAL Hi-Fi
+  file, the provider asked nothing. That holds for a song of a source
+  with its own player too: a saved one plays in the engine
   (`plays_by_itself` is false for it). A file that has gone is noticed
   there, the save forgotten, and the song comes from its source again. The saved songs and the offline playlists are listed by a
   provider of the core's own, id `offline` (`offline/source.rs`,
@@ -352,7 +328,9 @@ choice was made. The shape to keep in mind:
   the track's id, never the id itself or a title: nothing from outside
   is ever a path. A new saver keeps to the limits the others have: a
   time limit, a size limit, its program ended as a group, its scratch
-  folder removed whatever happens, and no secret in an error.
+  folder removed whatever happens, and no secret in an error. A
+  `SavedFile::note` is the provider's own sentences, never a program's
+  or a server's words: it is shown and logged.
 - **Saves go one at a time, slowly, and give up early**
   (`app/saving.rs`): one song at a time, `SAVE_GAP` between two,
   `SAVE_LIMIT` for one, and after `FAILURES_IN_A_ROW` failures in a row
@@ -383,38 +361,6 @@ choice was made. The shape to keep in mind:
   `url` is a `file://` address, in place of the song's address, with
   `HOME` and `XDG_CONFIG_HOME` at scratch. That was done on 2026-12-25
   with yt-dlp 2026.12.12; a save from YouTube itself was not.
-- **Tidal is saved by streamrip, which the user installs and signs in
-  to** (`streamrip.rs`). It is an optional dependency like yt-dlp:
-  never downloaded or bundled, and `Capability::Saving` is there only
-  while `rip` is found (looked for at most every five seconds). azmusic
-  hands it a track number, a folder and a quality, and never a token,
-  the user's application or anything about the account. streamrip
-  carries a Tidal application id of its own and decrypts what Tidal
-  sends encrypted; the owner was shown that and decided to keep it
-  (2026-12-25, decision record 13). azmusic itself still does neither: do not move any of that
-  into the crate, and do not read streamrip's token. Its command line
-  was read from streamrip 2.2.0's source and met streamrip 2.2.0 itself
-  on 2026-12-26 with no network and no account (`unshare -n`, `HOME`
-  and the `XDG_*_HOME` folders at scratch, `BROWSER=/bin/true` and no
-  display, since it opens a browser to sign in): every option was
-  taken and it went on to ask `auth.tidal.com`. A whole save has only
-  been made by someone else. Say so when changing it.
-- **streamrip 2.2 brings AAC where FLAC was asked for, and ends well**
-  (its issue 974: Tidal lists a lossless song's pieces in XML, it reads
-  JSON only, prints "Retrying with lower quality" and asks one step
-  down). `shortfall` in `streamrip.rs` notices, by that line or by a
-  file that is no FLAC, only at High, and the song is kept with a note
-  (`SavedFile::note`), which the core passes on once a batch through
-  `emit_error`. A note is the provider's own sentences, never a
-  program's or a server's words: it is shown and logged. Asking for
-  level 3 would step down the same way, and fetching the pieces in
-  azmusic would take the sign-in it never reads: do neither. SONE
-  (`lullabyX/sone`) plays Tidal without loss by signing in as one of
-  Tidal's own applications, whose id it carries, and asking Tidal's
-  private API; that is what "never use an application id taken from
-  Tidal's own programs" rules out here, and its README says a sign-in
-  by code, which is streamrip's, is held to AAC. Read on 2026-12-26,
-  not tried.
 - **Jellyfin saves through `Items/<id>/Download`**, which the server
   refuses for an account that may not download, and Subsonic through
   `download`: the file the server has, untouched. Both keep their

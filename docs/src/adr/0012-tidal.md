@@ -1,6 +1,7 @@
 # 12. Tidal plays in TIDAL Hi-Fi, a separate program
 
-**Status:** Accepted, 24 December 2026. Decided by the project owner, who
+**Status:** Replaced by [record 14](0014-add-on-sources.md) on 26 December 2026.
+Accepted, 24 December 2026. Decided by the project owner, who
 asked for Tidal to be made to work and set two conditions for this way
 of playing it: the program is an optional dependency, and it is dealt
 with as yt-dlp and Deno are. It takes the place of what

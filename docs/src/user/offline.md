@@ -32,12 +32,10 @@ wherever it was listed.
 | YouTube Music | yt-dlp, which playback needs anyway | To be [signed in](signing-in.md) |
 | Jellyfin | The server's own download | To be signed in, and an account the server lets download |
 | Subsonic | The server's own download | To be signed in, and an account the server lets download |
-| Tidal | [streamrip](https://github.com/nathom/streamrip), a separate program | streamrip 2.2 or newer, signed in to Tidal by you |
 | Local files | Nothing: they are files already | |
 
 Saving is only offered for a song whose source can save right now. A
-YouTube Music song has no **Save for offline** while nobody is signed in,
-and a Tidal song has none until streamrip is installed.
+YouTube Music song has no **Save for offline** while nobody is signed in.
 
 ### YouTube Music
 
@@ -59,51 +57,6 @@ azmusic starts with, asks for the best stream there is. Without a
 Premium membership that is Opus at about 130 kbit/s, which yt-dlp's own
 lists call "medium": nothing better is given out, whatever is asked for.
 With one it is 256 kbit/s.
-
-### Tidal and streamrip
-
-azmusic does not save from Tidal itself. It starts
-[streamrip](https://github.com/nathom/streamrip), which you install,
-update and sign in to Tidal yourself:
-
-1. Install streamrip 2.2 or newer, from your distribution or with
-   `pipx install streamrip`.
-2. Run `rip search tidal track hello` once in a terminal and open the
-   address it gives. That signs streamrip in; it keeps the sign-in in its
-   own settings.
-
-azmusic hands streamrip the song's number, a folder and a quality, and
-nothing about your account. It never downloads streamrip and looks for it
-only to know whether to offer saving. The Tidal application you
-registered for azmusic plays no part in it, and TIDAL Hi-Fi is not
-needed.
-
-A Tidal song that is saved plays in azmusic itself, from the file, and
-not in TIDAL Hi-Fi: it is gapless and can be played at any speed.
-
-At *High* azmusic asks streamrip for FLAC as on a CD, at *Normal* for
-AAC at 320 kbit/s and at *Low* for the smallest there is. **streamrip
-2.2 often brings AAC where FLAC was asked for**, also for a subscriber
-whom Tidal gives lossless: Tidal has changed the form it hands lossless
-songs out in, streamrip cannot read the new one, and it then fetches the
-next lower quality as if nothing were wrong (its
-[issue 974](https://github.com/nathom/streamrip/issues/974), open in
-December 2026). azmusic cannot get around that. It keeps the song, which
-is an `.m4a` file then, and tells you so once for each lot of songs you
-save. A newer streamrip that reads the new form will bring FLAC with no
-change to azmusic, unless Tidal also holds the way streamrip signs in (a
-code typed at Tidal's page) to AAC, as the makers of another client say
-it does; that could not be tried here.
-
-streamrip is not Tidal's program and Tidal has not approved it. It
-contains an application id of its own and can decrypt files Tidal sends
-encrypted; azmusic does neither. Tidal's terms do not allow keeping
-copies of its catalogue. Whether to use it is yours to decide. What
-azmusic tells streamrip has met streamrip 2.2.0 itself, with no network
-and no account. A whole save from Tidal has only been made by someone
-else, whose song came as an `.m4a` file, most likely for the reason
-above; that run was not seen from here. If a save fails,
-running `rip url` with the song's Tidal address in a terminal shows why.
 
 ### Jellyfin and Subsonic
 

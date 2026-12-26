@@ -28,8 +28,6 @@ makedepends=('cargo' 'git' 'rust-wasm')
 optdepends=(
   'deno: the JavaScript runtime yt-dlp needs for YouTube'
   'qt6-wayland: run natively on Wayland'
-  'streamrip: saves songs from Tidal for offline playback (2.2 or newer)'
-  'tidal-hifi: plays songs from Tidal (9.0 or newer)'
 )
 provides=('azmusic')
 conflicts=('azmusic')
