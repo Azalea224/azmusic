@@ -1863,7 +1863,12 @@ impl App {
             Command::Previous => {
                 // Like most players: go back to the start of the track first,
                 // and to the previous track only when already near the start.
-                let restart = self.lock().position > Duration::from_secs(3);
+                // With nothing loaded there is no start to go back to,
+                // wherever the track had got to before it was stopped.
+                let restart = {
+                    let state = self.lock();
+                    state.status != PlayerStatus::Stopped && state.position > Duration::from_secs(3)
+                };
                 if restart {
                     return self.steer(SessionCommand::Seek(Duration::ZERO)).await;
                 }
