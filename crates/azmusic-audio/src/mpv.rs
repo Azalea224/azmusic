@@ -626,6 +626,16 @@ fn event_loop(
                 tracker.idle = false;
                 tracker.started = false;
                 tracker.position_bucket = None;
+                // Every stream that is loaded is said to be buffering
+                // before anything else is said of it, also when that was
+                // the last thing said of the stream before: mpv may leave
+                // out the idle moment between two loads, and the core
+                // takes an end or a failure for the earlier stream's
+                // until it has heard a state of the new one. A stream
+                // mpv went on to by itself has been announced already.
+                if !tracker.length_owed {
+                    tracker.reported = None;
+                }
             }
             // Sent when audio starts after loading, and again after a seek.
             Ok(Event::PlaybackRestart) => {
@@ -911,6 +921,26 @@ mod tests {
             seen.last(),
             Some(AudioEvent::Failed(AudioError::Stream(_)))
         ));
+    }
+
+    /// The core takes an end or a failure for the stream before's until
+    /// it has heard a state of the new one, so each load must be
+    /// announced, one straight after a failure included.
+    #[test]
+    fn every_load_is_announced_before_its_failure() {
+        let engine = silent_engine();
+        let mut events = engine.subscribe();
+        let missing = Path::new("/nonexistent/azmusic-test.wav");
+        let stream = StreamDescriptor::from_url(missing.to_string_lossy());
+
+        for round in 0..8 {
+            engine.load(&stream, true).unwrap();
+            let seen = collect_until(&mut events, |e| matches!(e, AudioEvent::Failed(_)));
+            assert!(
+                seen.contains(&AudioEvent::State(EngineState::Buffering)),
+                "round {round}: {seen:?}"
+            );
+        }
     }
 
     /// What signed addresses are full of: valid percent-escapes, and the
