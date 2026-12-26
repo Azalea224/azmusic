@@ -1110,6 +1110,107 @@ async fn positions_and_played_marks_are_kept() {
     assert_eq!(titles(&songs), ["Night 4", "Night 3", "Night 2", "Night 1"]);
 }
 
+#[tokio::test]
+async fn the_core_follows_and_keeps_places_through_the_trait() {
+    let (server, folder) = (Server::start().await, Scratch::new());
+    server.put("/feed", Has::body(show("The Lamp", 1..=3)));
+    server.put("/other", Has::body(show("The Oil", 1..=2)));
+    let first = provider(&folder);
+    let source: &dyn Provider = &first;
+    let can = source.capabilities();
+    for capability in [
+        Capability::Subscriptions,
+        Capability::Positions,
+        Capability::SubscriptionImport,
+    ] {
+        assert!(can.has(capability), "{capability:?}");
+    }
+    let hint = source.search_hint().expect("it takes an address");
+    assert!(hint.contains("address"), "{hint}");
+
+    // A show that was only looked at says so, and is followed and let
+    // go of without a request to its server.
+    let podcast = first.found(&server.at("/feed")).await.expect("a show");
+    assert!(!podcast.subscribed);
+    let id = podcast.id;
+    server.take();
+    source.set_subscribed(&id, true).await.expect("followed");
+    assert!(source.podcast(&id).await.expect("it opens").0.subscribed);
+    let listed = source.library(LibrarySection::Podcasts).await;
+    let listed = listed.expect("a list");
+    assert!(matches!(&listed[..], [Item::Podcast(one)] if one.subscribed));
+    let found = source.search(&SearchQuery::new("lamp")).await;
+    assert!(podcasts_in(&found.expect("an answer"))[0].subscribed);
+    source.set_subscribed(&id, false).await.expect("let go of");
+    assert!(!source.podcast(&id).await.expect("it opens").0.subscribed);
+    source.set_subscribed(&id, true).await.expect("followed");
+    assert_eq!(server.take(), [""; 0]);
+    let nobodys: PodcastId = "elsewhere:show".parse().expect("an id");
+    assert!(source.set_subscribed(&nobodys, true).await.is_err());
+
+    // How far an episode got: lazily while it plays, at once when it
+    // is left, and no place at all once it was heard to its end.
+    let ids: Vec<TrackId> = first
+        .episodes(&id)
+        .await
+        .into_iter()
+        .map(|it| it.track.id)
+        .collect();
+    let at = Duration::from_secs;
+    assert_eq!(source.resume_at(&ids[0]).await.expect("an answer"), None);
+    let heard = |heard| source.note_position(&ids[0], heard);
+    heard(Listened::SoFar(at(60))).await.expect("noted");
+    heard(Listened::SoFar(at(75))).await.expect("noted");
+    let written = std::fs::read_to_string(folder.file("marks.json")).expect("it is there");
+    assert!(
+        written.contains("60") && !written.contains("75"),
+        "{written}"
+    );
+    heard(Listened::LeftAt(at(90))).await.expect("noted");
+    let written = std::fs::read_to_string(folder.file("marks.json")).expect("it is there");
+    assert!(written.contains("90"), "{written}");
+    let place = source.resume_at(&ids[0]).await.expect("an answer");
+    assert_eq!(place, Some(at(90)));
+    let left = Listened::LeftAt(at(30));
+    source.note_position(&ids[1], left).await.expect("noted");
+    let ended = Listened::ToTheEnd;
+    source.note_position(&ids[1], ended).await.expect("noted");
+    assert_eq!(source.resume_at(&ids[1]).await.expect("an answer"), None);
+    assert!(first.is_played(&ids[1]).await);
+    // A track that is none of its own has no place, and asks nothing.
+    let foreign: TrackId = "elsewhere:track".parse().expect("an id");
+    assert_eq!(source.resume_at(&foreign).await.expect("an answer"), None);
+    drop(first);
+
+    let second = provider(&folder);
+    let source: &dyn Provider = &second;
+    let place = source.resume_at(&ids[0]).await.expect("an answer");
+    assert_eq!(place, Some(at(90)));
+
+    // A list of shows is followed without a request to any of them.
+    server.take();
+    let list = format!(
+        "<opml><body><outline text='Known' xmlUrl='{}'/>\
+         <outline text='New' xmlUrl='{}'/></body></opml>",
+        server.at("/feed"),
+        server.at("/other")
+    );
+    let imported = source.import_subscriptions(list.as_bytes()).await;
+    let imported = imported.expect("a list");
+    assert_eq!(
+        (imported.added, imported.already, imported.left_out),
+        (1, 1, 0)
+    );
+    assert_eq!(second.subscriptions().await.len(), 2);
+    assert_eq!(server.take(), [""; 0]);
+    let error = source.import_subscriptions(b"<html></html>").await;
+    let error = error.expect_err("no list");
+    assert!(
+        error.to_string().contains("not a list of podcasts"),
+        "{error}"
+    );
+}
+
 #[test]
 fn only_so_many_marks_are_kept() {
     let mut state = State::default();

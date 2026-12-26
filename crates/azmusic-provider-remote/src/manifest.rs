@@ -384,6 +384,7 @@ mod tests {
                         path: "/browse/track/".into(),
                         kind: LinkKind::Track,
                     }],
+                    search_hint: None,
                 },
                 folder: scratch.path().to_owned(),
             }

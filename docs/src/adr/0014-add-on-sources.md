@@ -155,6 +155,17 @@ A call is named after the method (`playback`, `save`, `auth_state`,
 `radio`), and its arguments and its answer are the method's own, written
 as serde writes them.
 
+Since 2026-12-27 there are four more calls, for a source that keeps a
+list of the podcasts the user follows and how far they got in an
+episode: `set_subscribed`, `resume_at`, `note_position` (whose `heard`
+is `{"so_far": …}`, `{"left_at": …}` or `"to_the_end"`) and
+`import_subscriptions` (the bytes of an OPML file the user picked,
+which azmusic read as far as two mebibytes). `hello` and `changed`
+also carry `search_hint`: a line the search field shows while it is
+empty, or none. A place azmusic is told to go on from is believed up
+to seven days into a track, and the hint as any name of the add-on's
+is: one line of plain words.
+
 - **`playback` answers a stream, never a player of the add-on's own.**
   A stream may come in pieces (`StreamDescriptor::pieces`): a beginning
   and numbered parts, which is how a service that hands a song out as a

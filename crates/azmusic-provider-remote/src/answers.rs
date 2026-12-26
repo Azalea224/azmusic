@@ -39,8 +39,8 @@ use azmusic_model::{
     SearchResults, SearchSuggestion, Shelf, Thumbnail, Track, TrackId,
 };
 use azmusic_provider::{
-    Account, AuthState, LinkSignIn, ProviderError, Requirement, SavedFile, StreamDescriptor,
-    StreamPiece, StreamPieces,
+    Account, AuthState, Imported, LinkSignIn, ProviderError, Requirement, SavedFile,
+    StreamDescriptor, StreamPiece, StreamPieces,
 };
 use serde::Deserialize;
 
@@ -334,6 +334,8 @@ impl<'a> Check<'a> {
             author: _,
             description: _,
             artwork,
+            // Whether the user follows it is the add-on's to say.
+            subscribed: _,
         } = podcast;
         pictures(artwork);
         self.id(id)
@@ -456,6 +458,32 @@ as_it_is!(
     /// Lines of text and where they are from, in words.
     Option<Lyrics>,
 );
+
+/// The furthest into a track an add-on may say the listener got. What
+/// plays here is hours long at most.
+const FURTHEST_PLACE: std::time::Duration = std::time::Duration::from_secs(7 * 24 * 60 * 60);
+
+impl Answered for Option<std::time::Duration> {
+    /// Where to go on from in a track. The core seeks there: a place
+    /// further in than anything lasts is no place, and the track then
+    /// plays from its beginning.
+    fn checked(self, _: &mut Check<'_>) -> Result<Self, Refused> {
+        Ok(self.filter(|place| *place <= FURTHEST_PLACE))
+    }
+}
+
+impl Answered for Imported {
+    /// Three counts, which are shown as numbers in a sentence of
+    /// azmusic's own.
+    fn checked(self, _: &mut Check<'_>) -> Result<Self, Refused> {
+        let Self {
+            added: _,
+            already: _,
+            left_out: _,
+        } = &self;
+        Ok(self)
+    }
+}
 
 impl Answered for Track {
     fn checked(mut self, check: &mut Check<'_>) -> Result<Self, Refused> {
@@ -786,6 +814,7 @@ mod tests {
             author: None,
             description: None,
             artwork: Artwork::default(),
+            subscribed: false,
         }
     }
 

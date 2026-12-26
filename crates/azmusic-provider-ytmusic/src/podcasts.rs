@@ -388,6 +388,9 @@ pub(crate) fn parse_podcast(
             header.pointer("/description/musicDescriptionShelfRenderer/description"),
         )),
         artwork: artwork(header.pointer(THUMBNAILS)),
+        // The service's own list of saved shows is not one azmusic
+        // changes, so nothing here says which are on it.
+        subscribed: false,
     };
 
     let mut episodes = Vec::new();

@@ -49,9 +49,9 @@ use azmusic_model::{
     SearchSuggestion, Track, TrackId,
 };
 use azmusic_provider::{
-    Account, AuthState, Capabilities, Credentials, LibrarySection, LinkSignIn, LinkTarget,
-    NewPlaylist, Playback, Provider, ProviderError, Requirement, RequirementState, ResolveOptions,
-    Result, SaveTarget, SavedFile, SecretStore, SignInMethod,
+    Account, AuthState, Capabilities, Credentials, Imported, LibrarySection, LinkSignIn,
+    LinkTarget, Listened, NewPlaylist, Playback, Provider, ProviderError, Requirement,
+    RequirementState, ResolveOptions, Result, SaveTarget, SavedFile, SecretStore, SignInMethod,
 };
 use serde::de::DeserializeOwned;
 use serde_json::value::RawValue;
@@ -1825,6 +1825,40 @@ impl Provider for RemoteProvider {
 
     async fn radio(&self, seed: &TrackId) -> Result<Vec<Track>> {
         self.call(Call::Radio { seed: seed.clone() }).await
+    }
+
+    async fn set_subscribed(&self, podcast: &PodcastId, on: bool) -> Result<()> {
+        self.call(Call::SetSubscribed {
+            podcast: podcast.clone(),
+            on,
+        })
+        .await
+    }
+
+    async fn resume_at(&self, track: &TrackId) -> Result<Option<Duration>> {
+        self.call(Call::ResumeAt {
+            track: track.clone(),
+        })
+        .await
+    }
+
+    async fn note_position(&self, track: &TrackId, heard: Listened) -> Result<()> {
+        self.call(Call::NotePosition {
+            track: track.clone(),
+            heard,
+        })
+        .await
+    }
+
+    async fn import_subscriptions(&self, list: &[u8]) -> Result<Imported> {
+        self.call(Call::ImportSubscriptions {
+            list: list.to_vec(),
+        })
+        .await
+    }
+
+    fn search_hint(&self) -> Option<String> {
+        lock(&self.said).search_hint.clone()
     }
 }
 

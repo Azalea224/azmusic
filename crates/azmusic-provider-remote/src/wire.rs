@@ -23,7 +23,7 @@ use azmusic_model::{
     AlbumId, ArtistId, CategoryId, LikeStatus, PlaylistId, PodcastId, SearchQuery, Track, TrackId,
 };
 use azmusic_provider::{
-    Capabilities, Capability, Credentials, LibrarySection, NewPlaylist, ProviderError,
+    Capabilities, Capability, Credentials, LibrarySection, Listened, NewPlaylist, ProviderError,
     ResolveOptions, SaveTarget, SignInMethod,
 };
 use serde::de::IntoDeserializer;
@@ -144,6 +144,22 @@ pub enum Call {
     Radio {
         seed: TrackId,
     },
+    SetSubscribed {
+        podcast: PodcastId,
+        on: bool,
+    },
+    /// Answered with how far in to go on from, or `null`.
+    ResumeAt {
+        track: TrackId,
+    },
+    NotePosition {
+        track: TrackId,
+        heard: Listened,
+    },
+    /// The bytes of the list, as they are in its file.
+    ImportSubscriptions {
+        list: Vec<u8>,
+    },
 }
 
 impl Call {
@@ -181,6 +197,10 @@ impl Call {
             Self::Comments { .. } => "comments",
             Self::Podcast { .. } => "podcast",
             Self::Radio { .. } => "radio",
+            Self::SetSubscribed { .. } => "set_subscribed",
+            Self::ResumeAt { .. } => "resume_at",
+            Self::NotePosition { .. } => "note_position",
+            Self::ImportSubscriptions { .. } => "import_subscriptions",
         }
     }
 }
@@ -213,6 +233,9 @@ pub struct Description {
     pub track_url: Option<String>,
     /// The addresses of the service's own pages.
     pub links: Vec<LinkPattern>,
+    /// What the search field says while it is empty, if the source has
+    /// something to say there.
+    pub search_hint: Option<String>,
 }
 
 /// One kind of address of a service's own pages: on this host, with a
@@ -254,6 +277,8 @@ struct RawDescription {
     track_url: Option<String>,
     #[serde(default)]
     links: Vec<RawLink>,
+    #[serde(default)]
+    search_hint: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -296,6 +321,7 @@ impl From<RawDescription> for Description {
                     })
                 })
                 .collect(),
+            search_hint: raw.search_hint,
         }
     }
 }
@@ -736,6 +762,32 @@ mod tests {
     }
 
     #[test]
+    fn what_is_told_of_a_place_is_written_in_plain_words() {
+        let call = ToAddOn::Call {
+            id: 9,
+            call: Call::NotePosition {
+                track: track(),
+                heard: Listened::SoFar(std::time::Duration::from_secs(90)),
+            },
+        };
+        assert_eq!(
+            serde_json::to_value(&call).unwrap(),
+            json!({"id": 9, "call": "note_position", "args": {
+                "track": "tidal:1",
+                "heard": {"so_far": {"secs": 90, "nanos": 0}},
+            }})
+        );
+        let ended = Call::NotePosition {
+            track: track(),
+            heard: Listened::ToTheEnd,
+        };
+        assert_eq!(
+            serde_json::to_value(&ended).unwrap()["args"]["heard"],
+            json!("to_the_end")
+        );
+    }
+
+    #[test]
     fn every_message_comes_back_as_it_was_sent() {
         let to_add_on = [
             ToAddOn::Call {
@@ -760,6 +812,37 @@ mod tests {
                 id: 3,
                 call: Call::SignIn {
                     credentials: Credentials::Address("https://a.example/?code=1".into()),
+                },
+            },
+            ToAddOn::Call {
+                id: 4,
+                call: Call::SetSubscribed {
+                    podcast: "tidal:show".parse().unwrap(),
+                    on: true,
+                },
+            },
+            ToAddOn::Call {
+                id: 5,
+                call: Call::ResumeAt { track: track() },
+            },
+            ToAddOn::Call {
+                id: 6,
+                call: Call::NotePosition {
+                    track: track(),
+                    heard: Listened::LeftAt(std::time::Duration::from_secs(754)),
+                },
+            },
+            ToAddOn::Call {
+                id: 7,
+                call: Call::NotePosition {
+                    track: track(),
+                    heard: Listened::ToTheEnd,
+                },
+            },
+            ToAddOn::Call {
+                id: 8,
+                call: Call::ImportSubscriptions {
+                    list: b"<opml/>".to_vec(),
                 },
             },
             ToAddOn::Cancel { cancel: 7 },
@@ -794,6 +877,7 @@ mod tests {
                 path: "/browse/track/".into(),
                 kind: LinkKind::Track,
             }],
+            search_hint: Some("Paste an address".into()),
         };
         let to_azmusic = [
             ToAzmusic::Hello(description.clone()),
@@ -892,6 +976,7 @@ mod tests {
                 path: "/browse/album/".into(),
                 kind: LinkKind::Album,
             }],
+            search_hint: None,
         };
         assert_eq!(
             serde_json::to_value(&description).unwrap(),
@@ -901,6 +986,7 @@ mod tests {
                 "save_notice": null,
                 "track_url": null,
                 "links": [{"host": "tidal.com", "path": "/browse/album/", "kind": "album"}],
+                "search_hint": null,
             })
         );
     }
@@ -929,6 +1015,7 @@ mod tests {
                     path: "/t/".into(),
                     kind: LinkKind::Track,
                 }],
+                search_hint: None,
             }
         );
         assert_eq!(

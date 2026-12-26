@@ -213,6 +213,7 @@ impl Serving {
             save_notice: self.provider.save_notice(),
             track_url: self.about.track_url.clone(),
             links: self.about.links.clone(),
+            search_hint: self.provider.search_hint(),
         }
     }
 
@@ -450,6 +451,10 @@ async fn answer(provider: &dyn Provider, call: Call) -> Written {
         Call::Comments { track, more } => sent(provider.comments(&track, more.as_deref()).await),
         Call::Podcast { id } => sent(provider.podcast(&id).await),
         Call::Radio { seed } => sent(provider.radio(&seed).await),
+        Call::SetSubscribed { podcast, on } => sent(provider.set_subscribed(&podcast, on).await),
+        Call::ResumeAt { track } => sent(provider.resume_at(&track).await),
+        Call::NotePosition { track, heard } => sent(provider.note_position(&track, heard).await),
+        Call::ImportSubscriptions { list } => sent(provider.import_subscriptions(&list).await),
     }
 }
 

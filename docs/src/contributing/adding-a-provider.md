@@ -73,6 +73,24 @@ nothing else.
    `LibrarySection::Uploads` part of the library. The suite checks each
    one you advertise, and that the ones you do not answer `Unsupported`.
 
+   Three more are for a source that keeps what a listener of podcasts
+   expects kept. `Subscriptions` (`set_subscribed`) is a list of the
+   shows the user follows: a show says whether it is on it in
+   `Podcast::subscribed`, wherever you hand one out, and the
+   `LibrarySection::Podcasts` part of the library lists them.
+   `Positions` (`resume_at`, `note_position`) is how far the listener
+   got in a track: the core asks where to go on from each time it loads
+   one of yours, and tells you `Listened::SoFar` every quarter of a
+   minute while it plays, `LeftAt` when it is paused or left, and
+   `ToTheEnd` when it was heard out, after which it has no place. Keep
+   `SoFar` cheap and write what `LeftAt` says at once: azmusic may be
+   closing. A track you keep no place for answers `None` and takes a
+   note without complaint. `SubscriptionImport` (`import_subscriptions`)
+   takes the bytes of an OPML file the user picked. `search_hint`, which
+   needs no capability, is one line for the search field to show while
+   it is empty, if you take something there that is not words to look
+   for.
+
    A provider with accounts also runs `check_account`, with credentials
    your test configuration accepts:
 

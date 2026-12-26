@@ -386,3 +386,105 @@ async fn an_id_that_would_spoil_a_line_of_the_log_does_not_cross() {
     answer(&mut add_on, "radio", json!(as_sent(&longest))).await;
     assert_eq!(asking.await.unwrap(), Ok(as_sent(&longest)));
 }
+
+#[tokio::test]
+async fn a_place_in_a_track_is_taken_as_far_as_anything_lasts() {
+    let (remote, mut add_on) = joined();
+    let ask = |remote: &Arc<RemoteProvider>| {
+        let remote = remote.clone();
+        tokio::spawn(async move { remote.resume_at(&known_track()).await })
+    };
+    let at = std::time::Duration::from_secs;
+
+    let asking = ask(&remote);
+    answer(&mut add_on, "resume_at", json!({"secs": 754, "nanos": 0})).await;
+    assert_eq!(asking.await.unwrap(), Ok(Some(at(754))));
+
+    let asking = ask(&remote);
+    answer(&mut add_on, "resume_at", Value::Null).await;
+    assert_eq!(asking.await.unwrap(), Ok(None));
+
+    // Further in than anything lasts: the track plays from its start.
+    let asking = ask(&remote);
+    let years = json!({"secs": 40_000_000_000_u64, "nanos": 0});
+    answer(&mut add_on, "resume_at", years).await;
+    assert_eq!(asking.await.unwrap(), Ok(None));
+
+    // And what is no place at all is no answer.
+    for nonsense in [json!("the middle"), json!({"secs": -4, "nanos": 0})] {
+        let asking = ask(&remote);
+        answer(&mut add_on, "resume_at", nonsense).await;
+        let error = asking.await.unwrap().unwrap_err();
+        assert!(
+            matches!(error, ProviderError::Incompatible(_)),
+            "{}",
+            words(&error)
+        );
+    }
+}
+
+#[tokio::test]
+async fn what_is_told_of_listening_crosses_as_the_methods_have_it() {
+    let (remote, mut add_on) = joined();
+    let show: azmusic_model::PodcastId = "fake:pc1".parse().unwrap();
+
+    let asking = {
+        let (remote, show) = (remote.clone(), show.clone());
+        tokio::spawn(async move { remote.set_subscribed(&show, true).await })
+    };
+    let call = add_on.hear().await;
+    assert_eq!(call["call"], "set_subscribed");
+    assert_eq!(call["args"], json!({"podcast": "fake:pc1", "on": true}));
+    let said = json!({"id": call["id"], "ok": null}).to_string();
+    add_on.say(&said).await;
+    assert_eq!(asking.await.unwrap(), Ok(()));
+
+    let asking = {
+        let remote = remote.clone();
+        let left = azmusic_provider::Listened::LeftAt(std::time::Duration::from_secs(61));
+        tokio::spawn(async move { remote.note_position(&known_track(), left).await })
+    };
+    let call = add_on.hear().await;
+    assert_eq!(call["call"], "note_position");
+    assert_eq!(
+        call["args"]["heard"],
+        json!({"left_at": {"secs": 61, "nanos": 0}})
+    );
+    let said = json!({"id": call["id"], "ok": null}).to_string();
+    add_on.say(&said).await;
+    assert_eq!(asking.await.unwrap(), Ok(()));
+
+    let asking = {
+        let remote = remote.clone();
+        tokio::spawn(async move { remote.import_subscriptions(b"<opml/>").await })
+    };
+    let call = add_on.hear().await;
+    assert_eq!(call["call"], "import_subscriptions");
+    assert_eq!(call["args"]["list"], json!(b"<opml/>"));
+    let counts = json!({"added": 3, "already": 1, "left_out": 0});
+    let said = json!({"id": call["id"], "ok": counts}).to_string();
+    add_on.say(&said).await;
+    let imported = asking.await.unwrap().expect("the counts");
+    assert_eq!((imported.added, imported.already), (3, 1));
+}
+
+#[tokio::test]
+async fn what_the_search_field_says_is_one_line_of_plain_words() {
+    let (remote, mut add_on) = joined();
+    assert_eq!(remote.search_hint(), None, "its file says nothing of it");
+    let hello = json!({"hello": {
+        "capabilities": ["search"],
+        "search_hint": "Paste a feed's\naddress\u{1b}[31m",
+    }});
+    add_on.say(&hello.to_string()).await;
+    let asking = {
+        let remote = remote.clone();
+        tokio::spawn(async move { remote.auth_state().await })
+    };
+    answer(&mut add_on, "auth_state", json!("SignedOut")).await;
+    assert_eq!(asking.await.unwrap(), AuthState::SignedOut);
+    assert_eq!(
+        remote.search_hint().as_deref(),
+        Some("Paste a feed's address [31m")
+    );
+}

@@ -179,6 +179,14 @@ pub(crate) fn notice(words: String) -> Option<String> {
     Some(words).filter(|words| !words.is_empty())
 }
 
+/// What a source has the search field say, as far as it is one line of
+/// plain words, or `None` when nothing is left of it.
+fn hint(words: String) -> Option<String> {
+    let mut words = words.trim().to_owned();
+    plain(&mut words, Words::Name);
+    Some(words.trim().to_owned()).filter(|words| !words.is_empty())
+}
+
 /// A description with everything taken out that an add-on is not
 /// offered or that is not what it should be:
 ///
@@ -190,7 +198,9 @@ pub(crate) fn notice(words: String) -> Option<String> {
 ///   [`MOST_LINKS`];
 /// - anything in the notice about saving that is not plain words in
 ///   paragraphs, and what of it is past the length a notice may have
-///   ([`notice`]).
+///   ([`notice`]);
+/// - anything in what the search field says that is not one line of
+///   plain words.
 pub(crate) fn tidied(said: Description) -> Description {
     let mut sign_in_methods = Vec::new();
     for method in said.sign_in_methods {
@@ -213,6 +223,7 @@ pub(crate) fn tidied(said: Description) -> Description {
             .filter(is_link_pattern)
             .take(MOST_LINKS)
             .collect(),
+        search_hint: said.search_hint.and_then(hint),
     }
 }
 
@@ -412,6 +423,7 @@ mod tests {
                     kind: LinkKind::Track,
                 },
             ],
+            search_hint: Some(" Paste an\naddress\u{202e} ".into()),
         };
         let tidy = tidied(said);
         assert_eq!(
@@ -425,5 +437,11 @@ mod tests {
         assert_eq!(tidy.save_notice, None);
         assert_eq!(tidy.track_url, None);
         assert_eq!(tidy.links.len(), 1);
+        assert_eq!(tidy.search_hint.as_deref(), Some("Paste an address"));
+        let blank = Description {
+            search_hint: Some(" \n".into()),
+            ..Description::default()
+        };
+        assert_eq!(tidied(blank).search_hint, None);
     }
 }

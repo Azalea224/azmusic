@@ -1884,6 +1884,7 @@ mod tests {
             author: Some("Vale & Finch".into()),
             description: description.map(str::to_owned),
             artwork: azmusic_model::Artwork::default(),
+            subscribed: false,
         };
 
         let shown = podcast_page(
