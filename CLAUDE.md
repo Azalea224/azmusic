@@ -690,6 +690,16 @@ choice was made. The shape to keep in mind:
   entry (`is_past`), not until the song ends: what mpv read ahead stays
   open past that. A part that cannot
   be fetched ends the song early, and mpv reports that as its end.
+  The AppImage has Ubuntu 24.04's mpv 0.37, which fetches with FFmpeg;
+  0.42 as Arch builds it fetches with libcurl. Every valid address
+  arrives as written on both, but for an escape in small letters in a
+  path, which libcurl capitalises (`%2f` to `%2F`); a `%` that begins no
+  escape becomes `%25` on the older one, and a test must not use one.
+  Try a change to the engine on both: `cargo test -p azmusic-audio
+  --features mpv` here, and again in an `ubuntu:24.04` container with
+  `libmpv-dev`, `ffmpeg`, `build-essential`, `pkg-config` and rustup, on
+  a target folder of its own. Without ffmpeg the tests of streams in
+  pieces pass over themselves.
 - **A change of audio quality is a change of what follows.**
   `Command::SetAudioQuality` clears the kept streams and calls
   `prepare_next`, exactly as `SetSignedInStreams` does: the track playing
