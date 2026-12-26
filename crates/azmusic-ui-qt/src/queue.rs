@@ -414,8 +414,8 @@ impl cxx_qt::Initialize for qobject::QueueModel {
                         let autoplay = context.app.settings().playback.autoplay;
                         qt_thread.queue(move |model| model.set_autoplay(autoplay))
                     }
-                    Ok(Event::SaveChanged { track, .. }) => {
-                        qt_thread.queue(move |model| model.saved_changed(&track))
+                    Ok(Event::SaveChanged { tracks, .. }) => {
+                        qt_thread.queue(move |model| model.saved_changed(Some(&tracks)))
                     }
                     // Some events were missed, so start again from the truth.
                     Err(RecvError::Lagged(_)) => {
@@ -424,6 +424,7 @@ impl cxx_qt::Initialize for qobject::QueueModel {
                         let autoplay = context.app.settings().playback.autoplay;
                         qt_thread.queue(move |mut model| {
                             model.as_mut().show(tracks, current);
+                            model.as_mut().saved_changed(None);
                             model.set_autoplay(autoplay);
                         })
                     }
@@ -508,22 +509,17 @@ impl qobject::QueueModel {
         self.set_current_row(current.map_or(-1.0, qml_number));
     }
 
-    /// Tells views that a track's saved state changed, on the rows that
-    /// hold the track. The rows keep nothing of it: it is read from the
-    /// core when a view asks.
-    fn saved_changed(mut self: Pin<&mut Self>, track: &TrackId) {
+    /// Tells views that the saved state of these tracks changed, or, with
+    /// none named, that any track's may have: on the rows that hold them.
+    /// The rows keep nothing of it: it is read from the core when a view
+    /// asks.
+    fn saved_changed(mut self: Pin<&mut Self>, tracks: Option<&[TrackId]>) {
         let mut roles = QList::<i32>::default();
         roles.append(role::SAVED);
-        let rows: Vec<i32> = self
-            .tracks
-            .iter()
-            .enumerate()
-            .filter(|(_, queued)| &queued.id == track)
-            .map(|(row, _)| qt_row(row))
-            .collect();
-        for row in rows {
-            let index = self.index(row, 0, &QModelIndex::default());
-            self.as_mut().data_changed(&index, &index, &roles);
+        for (first, last) in items::runs_showing(self.tracks.iter().map(Some), tracks) {
+            let first = self.index(first, 0, &QModelIndex::default());
+            let last = self.index(last, 0, &QModelIndex::default());
+            self.as_mut().data_changed(&first, &last, &roles);
         }
     }
 

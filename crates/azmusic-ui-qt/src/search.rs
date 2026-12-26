@@ -13,11 +13,10 @@
 
 use std::pin::Pin;
 
-use azmusic_core::{Command, Event};
-use azmusic_model::{SearchFilter, SearchQuery, Track};
+use azmusic_core::{Command, Event, Heard};
+use azmusic_model::{SearchFilter, SearchQuery, Track, TrackId};
 use cxx_qt::{CxxQtType, Threading};
 use cxx_qt_lib::{QHash, QHashPair_i32_QByteArray, QList, QModelIndex, QString, QVariant};
-use tokio::sync::broadcast::error::RecvError;
 
 use crate::context;
 use crate::items::{self, Row};
@@ -179,21 +178,24 @@ impl cxx_qt::Initialize for qobject::SearchModel {
             return;
         };
         let qt_thread = self.qt_thread();
-        let mut events = context.app.subscribe();
+        let mut events = context.app.listen();
         context.runtime.spawn(async move {
             loop {
-                let event = match events.recv().await {
-                    Ok(
+                let queued = match events.recv().await {
+                    Some(Heard::Event(
                         event @ (Event::Rated { .. }
                         | Event::SaveChanged { .. }
                         | Event::PlaylistEdited { title: Some(_), .. }
                         | Event::PlaylistDeleted(_)),
-                    ) => event,
-                    Ok(_) | Err(RecvError::Lagged(_)) => continue,
-                    Err(RecvError::Closed) => break,
+                    )) => qt_thread.queue(move |model| model.heard(event)),
+                    Some(Heard::Event(_)) => continue,
+                    // All of the above but how songs stand with being
+                    // saved is still to come, and that can be read again.
+                    Some(Heard::Missed) => qt_thread.queue(|model| model.saved_changed(None)),
+                    None => break,
                 };
                 // Queuing fails once the model is destroyed.
-                if qt_thread.queue(move |model| model.heard(event)).is_err() {
+                if queued.is_err() {
                     break;
                 }
             }
@@ -211,11 +213,9 @@ impl qobject::SearchModel {
                 roles.append(items::DISLIKED_ROLE);
                 items::mark_rated(&mut self.as_mut().rust_mut().rows, &track, status)
             }
-            // The rows hold nothing of it: views read it from the core
-            // again.
-            Event::SaveChanged { track, .. } => {
-                roles.append(items::SAVED_ROLE);
-                items::rows_showing(&self.rows, &track)
+            Event::SaveChanged { tracks, .. } => {
+                self.saved_changed(Some(&tracks));
+                return;
             }
             Event::PlaylistEdited {
                 playlist,
@@ -247,6 +247,19 @@ impl qobject::SearchModel {
         {
             let index = self.index(row, 0, &QModelIndex::default());
             self.as_mut().data_changed(&index, &index, &roles);
+        }
+    }
+
+    /// Tells views that the saved state of these tracks changed, or, with
+    /// none named, that any track's may have. The rows hold nothing of
+    /// it: views read it from the core again.
+    fn saved_changed(mut self: Pin<&mut Self>, tracks: Option<&[TrackId]>) {
+        let mut roles = QList::<i32>::default();
+        roles.append(items::SAVED_ROLE);
+        for (first, last) in items::runs_showing(items::tracks_of(&self.rows), tracks) {
+            let first = self.index(first, 0, &QModelIndex::default());
+            let last = self.index(last, 0, &QModelIndex::default());
+            self.as_mut().data_changed(&first, &last, &roles);
         }
     }
 }

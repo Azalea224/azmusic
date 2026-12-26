@@ -20,6 +20,7 @@ use azmusic_provider::testkit::{check_account, check_members_only};
 use azmusic_provider::{MemorySecrets, SecretError};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::Notify;
 
 use super::*;
 
@@ -133,6 +134,15 @@ struct List {
     entries: Vec<(String, String)>,
 }
 
+/// An answer the server holds back until it is told to give it.
+#[derive(Default)]
+struct Held {
+    /// The request is there.
+    asked: Notify,
+    /// It may be answered now.
+    answer: Notify,
+}
+
 /// The server's side of things.
 struct World {
     /// How many tracks the library holds.
@@ -149,6 +159,8 @@ struct World {
     /// What comes for a track's file, and its album's picture.
     sends: Raw,
     cover: Option<Vec<u8>>,
+    /// The path whose next request waits, and what it waits for.
+    holds: Option<(String, Arc<Held>)>,
     seen: Vec<Seen>,
 }
 
@@ -198,6 +210,7 @@ impl Server {
             version: "12.4.0".into(),
             sends: Raw::song(),
             cover: Some(PICTURE.to_vec()),
+            holds: None,
             seen: Vec::new(),
         }));
         let served = world.clone();
@@ -226,6 +239,13 @@ impl Server {
             username: "robin".into(),
             password: password.into(),
         }
+    }
+
+    /// Holds back the answer to the next request for a path.
+    fn hold(&self, path: &str) -> Arc<Held> {
+        let held = Arc::new(Held::default());
+        self.world().holds = Some((path.to_owned(), held.clone()));
+        held
     }
 
     /// The requests for a path since the last time any were taken.
@@ -284,11 +304,19 @@ async fn serve(mut stream: TcpStream, world: &Mutex<World>) -> std::io::Result<(
         authorization: headers.get("authorization").cloned().unwrap_or_default(),
         body: serde_json::from_slice(&bytes[head_end..]).unwrap_or(Value::Null),
     };
-    let raw = {
+    let held = {
         let mut world = world.lock().expect("no test panicked holding it");
         world.seen.push(seen.clone());
-        world.file(&seen)
+        world.holds.take_if(|(path, _)| *path == seen.path)
     };
+    if let Some((_, held)) = held {
+        held.asked.notify_one();
+        held.answer.notified().await;
+    }
+    let raw = world
+        .lock()
+        .expect("no test panicked holding it")
+        .file(&seen);
     if let Some(raw) = raw {
         return raw.send(&mut stream).await;
     }
@@ -845,6 +873,90 @@ async fn a_token_the_server_drops_is_an_expired_sign_in() {
         .await
         .expect("it signs in again");
     provider.home().await.expect("it works again");
+}
+
+/// Signs in again while the answer to a request for `path` is held back,
+/// and has every earlier key refused by the time it comes.
+async fn sign_in_meanwhile<T>(
+    server: &Server,
+    provider: &JellyfinProvider,
+    path: &str,
+    asking: impl Future<Output = T>,
+) -> T {
+    let held = server.hold(path);
+    let meanwhile = async {
+        held.asked.notified().await;
+        server.world().tokens.clear();
+        let account = provider.sign_in(server.credentials()).await;
+        account.expect("it signs in again");
+        held.answer.notify_one();
+    };
+    tokio::join!(asking, meanwhile).0
+}
+
+#[tokio::test]
+async fn a_late_refusal_says_nothing_about_a_newer_sign_in() {
+    let server = Server::start().await;
+    let provider = signed_in(&server).await;
+    let asking = provider.library(LibrarySection::Tracks);
+    let error = sign_in_meanwhile(&server, &provider, "/Items", asking)
+        .await
+        .expect_err("refused");
+    // Not that the sign-in has run out: that would be taken to be about
+    // the one there is now.
+    assert!(matches!(error, ProviderError::Other(_)), "{error:?}");
+    assert!(error.to_string().contains("Jellyfin server"), "{error}");
+    assert!(matches!(
+        provider.auth_state().await,
+        AuthState::SignedIn(_)
+    ));
+    provider.home().await.expect("it is signed in");
+
+    // Nor when the user has signed out meanwhile.
+    let held = server.hold("/Items");
+    let leaving = async {
+        held.asked.notified().await;
+        provider.sign_out().await.expect("it signs out");
+        held.answer.notify_one();
+    };
+    let (answer, ()) = tokio::join!(provider.library(LibrarySection::Tracks), leaving);
+    let error = answer.expect_err("refused");
+    assert!(matches!(error, ProviderError::Other(_)), "{error:?}");
+    assert_eq!(provider.auth_state().await, AuthState::SignedOut);
+}
+
+#[tokio::test]
+async fn two_requests_refused_at_once_both_find_the_sign_in_run_out() {
+    let server = Server::start().await;
+    let provider = signed_in(&server).await;
+    server.world().tokens.clear();
+    let held = server.hold("/Items");
+    let other = async {
+        held.asked.notified().await;
+        let error = provider.library(LibrarySection::Tracks).await;
+        held.answer.notify_one();
+        error
+    };
+    let (late, first) = tokio::join!(provider.library(LibrarySection::Tracks), other);
+    assert!(matches!(first, Err(ProviderError::AuthExpired)));
+    assert!(matches!(late, Err(ProviderError::AuthExpired)));
+}
+
+#[tokio::test]
+async fn a_kept_sign_in_refused_late_does_not_end_a_newer_one() {
+    let server = Server::start().await;
+    let (first, secrets) = provider();
+    let account = first
+        .sign_in(server.credentials())
+        .await
+        .expect("signed in");
+    let next = JellyfinProvider::new(secrets).expect("a provider");
+    server.take("");
+    let state = sign_in_meanwhile(&server, &next, "/Users/Me", next.auth_state()).await;
+    assert_eq!(state, AuthState::SignedIn(account.clone()));
+    assert_eq!(server.take("/Users/Me").len(), 1, "it is asked once");
+    assert_eq!(next.auth_state().await, AuthState::SignedIn(account));
+    next.home().await.expect("it is signed in");
 }
 
 #[tokio::test]
@@ -1515,6 +1627,11 @@ async fn nothing_a_save_shows_or_logs_holds_the_key() {
     secrets.save(PROVIDER_ID, &text).await.expect("it saves");
     let away = JellyfinProvider::new(secrets).expect("a provider");
     fail(cannot_save(&away).await);
+    // And with an answer that comes when the user has signed in afresh.
+    let provider = signed_in(&server).await;
+    let asking = provider.library(LibrarySection::Tracks);
+    let late = sign_in_meanwhile(&server, &provider, "/Items", asking).await;
+    fail(late.expect_err("refused"));
 
     assert!(
         shown.iter().any(|text| text.contains("save songs")),
@@ -1529,6 +1646,10 @@ async fn nothing_a_save_shows_or_logs_holds_the_key() {
     assert!(
         logged.contains("no longer accepts the sign-in"),
         "something is logged"
+    );
+    assert!(
+        logged.contains("no longer used"),
+        "the late refusal is as well"
     );
     shown.push(logged);
     for text in &shown {

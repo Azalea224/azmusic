@@ -451,6 +451,31 @@ async fn a_player_that_was_slow_to_come_is_let_go_when_nobody_waits_for_it() {
 }
 
 #[tokio::test]
+async fn a_pause_while_the_providers_player_is_found_holds_when_it_comes() {
+    let mut two = Two::with(Some("t1"), true);
+    let app = two.fx.app.clone();
+    let tracks = vec![two.elsewhere(0)];
+    let play =
+        tokio::spawn(async move { app.dispatch(Command::PlayTracks { tracks, start: 0 }).await });
+    two.fx.settle().await;
+    assert_eq!(two.asked(), ["t1"]);
+    assert_eq!(two.status(), PlayerStatus::Loading);
+
+    two.send(Command::Pause).await;
+    assert_eq!(two.status(), PlayerStatus::Paused);
+    two.gate.notify_one();
+    play.await.expect("task ran").expect("nothing went wrong");
+    two.fx.settle().await;
+    assert_eq!(two.told(), ["t1 volume 0.5"], "never told to play");
+    assert_eq!(two.status(), PlayerStatus::Paused);
+    assert_eq!(two.fx.playing().as_deref(), Some("t1"));
+
+    two.send(Command::TogglePlayPause).await;
+    assert_eq!(two.told(), ["t1 play"]);
+    assert_eq!(two.status(), PlayerStatus::Playing);
+}
+
+#[tokio::test]
 async fn a_player_nobody_was_told_of_is_refused() {
     let mut two = Two::with(None, false);
     let mut events = two.fx.app.subscribe();
@@ -479,6 +504,21 @@ async fn shutting_down_silences_the_providers_player() {
     // With nothing playing elsewhere there is nobody to tell.
     two.fx.app.shut_down().await;
     assert_eq!(two.told(), [""; 0]);
+}
+
+#[tokio::test]
+async fn a_track_that_ends_as_azmusic_closes_does_not_start_the_providers_player() {
+    let mut two = Two::new();
+    two.play(vec![two.here(0), two.elsewhere(1)]).await;
+    assert_eq!(two.fx.engine.loaded_url().as_deref(), Some("fake://t1"));
+    two.fx.app.shut_down().await;
+
+    two.fx.engine.finish();
+    two.fx.pump().await;
+    two.fx.settle().await;
+    assert_eq!(two.asked(), [""; 0], "its service is asked nothing");
+    assert_eq!(two.told(), [""; 0]);
+    assert_eq!(two.fx.app.snapshot().queue_index, Some(0));
 }
 
 /// The program a provider plays in was started after azmusic looked for

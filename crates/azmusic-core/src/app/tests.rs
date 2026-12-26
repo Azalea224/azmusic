@@ -6,7 +6,9 @@
 
 mod notice;
 mod offline;
+mod overlap;
 mod own_player;
+mod slow;
 
 use azmusic_audio::NullEngine;
 use azmusic_provider::RequirementState;
@@ -743,13 +745,36 @@ async fn a_failure_from_before_the_window_is_kept_for_it_once() {
 
     let (mut window, early) = fx.app.subscribe_from_the_start();
     assert_eq!(early, ["the login entry is read-only"]);
-    assert!(window.try_recv().is_err(), "and it is not heard twice");
+    assert_eq!(window.try_recv(), None, "and it is not heard twice");
 
     // From then on a failure is an event and nothing is kept.
     fx.send(Command::ReportError("a later one".into())).await;
-    assert_eq!(window.try_recv(), Ok(Event::Error("a later one".into())));
+    assert_eq!(
+        window.try_recv(),
+        Some(Heard::Event(Event::Error("a later one".into())))
+    );
     let (_, early) = fx.app.subscribe_from_the_start();
     assert!(early.is_empty());
+}
+
+#[tokio::test]
+async fn a_window_that_falls_behind_still_hears_of_a_failure_and_a_quit() {
+    let mut fx = Fixture::new();
+    let (mut window, _) = fx.app.subscribe_from_the_start();
+    fx.send(Command::ReportError("something failed".into()))
+        .await;
+    fx.send(Command::Quit).await;
+    for _ in 0..1_000 {
+        fx.send(Command::SetVolume(0.5)).await;
+    }
+    assert_eq!(window.try_recv(), Some(Heard::Missed));
+    assert_eq!(
+        window.try_recv(),
+        Some(Heard::Event(Event::Error("something failed".into())))
+    );
+    assert_eq!(window.try_recv(), Some(Heard::Event(Event::QuitRequested)));
+    // What follows is what the channel still held.
+    assert!(matches!(window.try_recv(), Some(Heard::Event(_))));
 }
 
 #[tokio::test]
@@ -2954,6 +2979,11 @@ async fn a_source_is_switched_on_shown_and_switched_off() {
     let after = heard(&mut events);
     assert!(after.contains(&Event::SettingsChanged));
     assert!(!after.contains(&Event::SourceChanged));
+    // The answer comes a moment after the switch, with its own event.
+    let told = async { while events.recv().await != Ok(Event::RequirementsChanged) {} };
+    tokio::time::timeout(Duration::from_secs(5), told)
+        .await
+        .expect("looked at");
     let needs = app.requirements().expect("looked at");
     assert!(needs.iter().any(|need| need.name == "second-program"));
 
@@ -2987,7 +3017,7 @@ async fn a_source_that_is_off_cannot_be_shown_and_the_last_one_stays_on() {
         .unwrap();
     assert_eq!(app.source(), Some(id("fake")));
 
-    let (mut events, _) = app.subscribe_from_the_start();
+    let mut events = app.subscribe();
     app.dispatch(Command::SetSourceEnabled {
         provider: id("fake"),
         on: false,

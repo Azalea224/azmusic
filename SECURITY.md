@@ -27,4 +27,6 @@ latest pre-release.
 ## Dependencies
 
 `cargo deny` checks every dependency against the RustSec advisory database
-on each pull request and once a day on `main`.
+on each pull request and each push to `main`. Nothing runs it on a
+schedule, so an advisory published while `main` is quiet is seen at the next
+push.

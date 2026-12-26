@@ -14,10 +14,9 @@
 
 use std::pin::Pin;
 
-use azmusic_core::{Event, PageRef};
+use azmusic_core::{Event, Heard, PageRef};
 use cxx_qt::Threading;
 use cxx_qt_lib::QString;
-use tokio::sync::broadcast::error::RecvError;
 
 use crate::context;
 
@@ -147,30 +146,32 @@ impl cxx_qt::Initialize for qobject::AppInfo {
             return;
         };
         let qt_thread = self.qt_thread();
-        let mut events = context.app.subscribe();
+        let mut events = context.app.listen();
         // The tray may have appeared between the object being made and the
         // subscription.
         self.as_mut().set_tray_present(context.app.tray_present());
         context.runtime.spawn(async move {
             loop {
                 let queued = match events.recv().await {
-                    Ok(Event::ShowWindowRequested(token)) => qt_thread.queue(move |app| {
-                        // The signal's handlers run before it returns, and
-                        // they are what shows the window.
-                        crate::activation::with_token(token.as_ref(), || app.show_requested());
-                    }),
-                    Ok(Event::ToggleWindowRequested) => {
+                    Some(Heard::Event(Event::ShowWindowRequested(token))) => {
+                        qt_thread.queue(move |app| {
+                            // The signal's handlers run before it returns, and
+                            // they are what shows the window.
+                            crate::activation::with_token(token.as_ref(), || app.show_requested());
+                        })
+                    }
+                    Some(Heard::Event(Event::ToggleWindowRequested)) => {
                         qt_thread.queue(|app| app.toggle_requested())
                     }
-                    Ok(Event::ShowSettingsRequested) => {
+                    Some(Heard::Event(Event::ShowSettingsRequested)) => {
                         qt_thread.queue(|app| app.settings_requested())
                     }
                     // A restart closes the window as a quit does; the binary
                     // is what starts azmusic again.
-                    Ok(Event::QuitRequested | Event::RestartRequested) => {
+                    Some(Heard::Event(Event::QuitRequested | Event::RestartRequested)) => {
                         qt_thread.queue(|app| app.quit_requested())
                     }
-                    Ok(Event::OpenPageRequested(page)) => {
+                    Some(Heard::Event(Event::OpenPageRequested(page))) => {
                         let (kind, id) = match page {
                             PageRef::Album(id) => ("album", id.to_string()),
                             PageRef::Artist(id) => ("artist", id.to_string()),
@@ -181,21 +182,25 @@ impl cxx_qt::Initialize for qobject::AppInfo {
                             app.page_requested(QString::from(kind), QString::from(id));
                         })
                     }
-                    Ok(Event::TrayChanged(present)) => {
+                    Some(Heard::Event(Event::TrayChanged(present))) => {
                         qt_thread.queue(move |app| app.set_tray_present(present))
                     }
-                    Ok(Event::SettingsChanged) => {
+                    Some(Heard::Event(Event::SettingsChanged)) => {
                         let general = context.app.settings().general;
                         qt_thread.queue(move |app| app.set_close_to_tray(general.minimize_to_tray))
                     }
-                    Ok(_) => Ok(()),
-                    // A missed request cannot be recovered, but the tray's
-                    // state can be read again.
-                    Err(RecvError::Lagged(_)) => {
+                    Some(Heard::Event(_)) => Ok(()),
+                    // What can be read again is; a request among what was
+                    // missed is still to come.
+                    Some(Heard::Missed) => {
                         let present = context.app.tray_present();
-                        qt_thread.queue(move |app| app.set_tray_present(present))
+                        let general = context.app.settings().general;
+                        qt_thread.queue(move |mut app| {
+                            app.as_mut().set_tray_present(present);
+                            app.set_close_to_tray(general.minimize_to_tray);
+                        })
                     }
-                    Err(RecvError::Closed) => break,
+                    None => break,
                 };
                 // Queuing fails once the object is destroyed.
                 if queued.is_err() {

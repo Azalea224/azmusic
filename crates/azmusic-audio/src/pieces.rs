@@ -15,6 +15,11 @@
 //! it, and takes the lengths for the song's length and for seeking.
 //! `%<n>%` says that the next `n` bytes are a value as it stands, so no
 //! character of an address can end it or add anything to the list.
+//!
+//! What the server is asked for is then up to what mpv fetches with, as it
+//! is for a stream at one address. A valid address arrives as it stands. A
+//! `%` that begins no escape arrives as `%25` where that is FFmpeg (mpv
+//! 0.37), and unchanged where it is libcurl (mpv 0.42).
 
 use std::borrow::Cow;
 use std::fmt::Write;

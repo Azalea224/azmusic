@@ -82,6 +82,12 @@ pub enum AudioEvent {
 pub trait AudioEngine: Send + Sync {
     /// Replaces whatever is loaded with `stream`. Playback starts when
     /// `autoplay` is true, otherwise the engine waits in `Paused`.
+    ///
+    /// Of every stream it is handed this way an engine sends a
+    /// [`AudioEvent::State`] other than idle before it sends
+    /// [`AudioEvent::Finished`] or [`AudioEvent::Failed`] about it. The
+    /// core relies on that to tell what is said of a stream from what
+    /// was still on its way about the one before.
     fn load(&self, stream: &StreamDescriptor, autoplay: bool) -> Result<(), AudioError>;
 
     /// Resumes playback.

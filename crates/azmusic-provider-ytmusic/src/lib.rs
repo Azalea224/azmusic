@@ -169,7 +169,8 @@ pub struct YtMusicProvider {
     catalog: Arc<dyn catalog::CatalogSource>,
     secrets: Arc<dyn SecretStore>,
     /// What became of the sign-in kept from an earlier run. Held while it
-    /// is tried, so two callers do not both try.
+    /// is tried, so two callers do not both try, and through a sign-in and
+    /// a sign-out: whichever of these began last is the one that counts.
     kept: tokio::sync::Mutex<Kept>,
     /// The ratings made in this session, which outweigh the service's
     /// lists while those catch up.
@@ -443,6 +444,14 @@ impl Provider for YtMusicProvider {
             return AuthState::Expired;
         }
         let mut kept = self.kept.lock().await;
+        // Someone may have signed in, or the kept sign-in been taken up,
+        // while this waited.
+        if let Some(account) = self.catalog.account() {
+            return AuthState::SignedIn(account);
+        }
+        if self.catalog.expired() {
+            return AuthState::Expired;
+        }
         match *kept {
             Kept::Untried => {}
             Kept::Settled => return AuthState::SignedOut,
@@ -499,6 +508,9 @@ impl Provider for YtMusicProvider {
             .map_or(0, |since| since.as_secs());
         let header = cookies::cookie_header(&given, now)
             .map_err(|error| ProviderError::Other(error.to_string()))?;
+        // Taken before the service is asked: a kept sign-in still being
+        // tried would otherwise come after this one and replace it.
+        let mut kept = self.kept.lock().await;
         let account = self
             .catalog
             .sign_in(&header)
@@ -518,7 +530,7 @@ impl Provider for YtMusicProvider {
                 }
                 other => other,
             })?;
-        *self.kept.lock().await = Kept::Settled;
+        *kept = Kept::Settled;
         // They were another account's, or a session's long past.
         self.recent().clear();
         self.recent_playlists().clear();
@@ -530,7 +542,8 @@ impl Provider for YtMusicProvider {
     }
 
     async fn sign_out(&self) -> Result<()> {
-        *self.kept.lock().await = Kept::Settled;
+        let mut kept = self.kept.lock().await;
+        *kept = Kept::Settled;
         self.catalog.sign_out();
         self.recent().clear();
         self.recent_playlists().clear();
@@ -954,6 +967,11 @@ mod tests {
     #[derive(Debug, Default)]
     struct StubState {
         signed_in: bool,
+        /// The cookie header of whoever is signed in.
+        signed_in_with: String,
+        /// Told when a sign-in with the cookies `good-slow` is tried, and
+        /// what that sign-in then waits for.
+        slow: Arc<(tokio::sync::Notify, tokio::sync::Notify)>,
         expired: bool,
         liked: Vec<String>,
         /// The tracks on the one playlist the account may edit.
@@ -1289,8 +1307,13 @@ mod tests {
         /// Takes any header whose signing cookie is `good`, has no network
         /// for one whose is `offline`, and refuses the rest.
         async fn sign_in(&self, cookie_header: &str) -> Result<Account> {
+            self.state().offered.push(cookie_header.to_owned());
+            if cookie_header.starts_with("SAPISID=good-slow") {
+                let slow = self.state().slow.clone();
+                slow.0.notify_one();
+                slow.1.notified().await;
+            }
             let mut state = self.state();
-            state.offered.push(cookie_header.to_owned());
             if cookie_header.starts_with("SAPISID=offline") {
                 return Err(ProviderError::Network("no network".into()));
             }
@@ -1298,6 +1321,7 @@ mod tests {
                 return Err(ProviderError::AuthExpired);
             }
             state.signed_in = true;
+            state.signed_in_with = cookie_header.to_owned();
             state.expired = false;
             Ok(stub_account())
         }
@@ -1754,6 +1778,77 @@ mod tests {
         next.sign_out().await.unwrap();
         assert_eq!(secrets.load(PROVIDER_ID).await.unwrap(), None);
         assert_eq!(next.auth_state().await, AuthState::SignedOut);
+    }
+
+    /// Lets everything else go as far as it can, and then the slow
+    /// sign-in through.
+    async fn let_the_slow_one_through(catalog: &StubCatalog) {
+        for _ in 0..20 {
+            tokio::task::yield_now().await;
+        }
+        let slow = catalog.state().slow.clone();
+        slow.1.notify_one();
+    }
+
+    #[tokio::test]
+    async fn a_kept_sign_in_restored_late_does_not_replace_a_newer_one() {
+        let secrets = Arc::new(MemorySecrets::new());
+        let kept = "SAPISID=good-slow; SID=old";
+        secrets.save(PROVIDER_ID, kept).await.unwrap();
+        let catalog = Arc::new(StubCatalog::default());
+        let provider = YtMusicProvider::with_catalog(Arc::new(StubResolver), catalog.clone())
+            .with_secrets(secrets.clone());
+        let slow = catalog.state().slow.clone();
+        let meanwhile = async {
+            slow.0.notified().await;
+            tokio::join!(
+                provider.sign_in(good_cookies()),
+                // Someone else asks while the kept one is still tried.
+                provider.auth_state(),
+                let_the_slow_one_through(&catalog),
+            )
+        };
+        let (_, (signed_in, asked, ())) = tokio::join!(provider.auth_state(), meanwhile);
+        signed_in.unwrap();
+        assert_eq!(asked, AuthState::SignedIn(stub_account()));
+
+        // The one the user made is used, and is the one kept.
+        let newer = "SAPISID=good; SID=session";
+        assert_eq!(catalog.state().signed_in_with, newer);
+        let kept = secrets.load(PROVIDER_ID).await.unwrap();
+        assert_eq!(kept.as_deref(), Some(newer));
+    }
+
+    #[tokio::test]
+    async fn signing_out_ends_a_sign_in_that_is_on_its_way() {
+        // Of the two ways one can be, the user's own and the kept one.
+        for restored in [false, true] {
+            let secrets = Arc::new(MemorySecrets::new());
+            let cookies = "SAPISID=good-slow; SID=old";
+            if restored {
+                secrets.save(PROVIDER_ID, cookies).await.unwrap();
+            }
+            let catalog = Arc::new(StubCatalog::default());
+            let provider = YtMusicProvider::with_catalog(Arc::new(StubResolver), catalog.clone())
+                .with_secrets(secrets.clone());
+            let slow = catalog.state().slow.clone();
+            let coming = async {
+                if restored {
+                    provider.auth_state().await;
+                } else {
+                    let given = Credentials::CookieHeader(cookies.into());
+                    provider.sign_in(given).await.unwrap();
+                }
+            };
+            let leaving = async {
+                slow.0.notified().await;
+                tokio::join!(provider.sign_out(), let_the_slow_one_through(&catalog)).0
+            };
+            let ((), left) = tokio::join!(coming, leaving);
+            left.unwrap();
+            assert_eq!(provider.auth_state().await, AuthState::SignedOut);
+            assert_eq!(secrets.load(PROVIDER_ID).await.unwrap(), None);
+        }
     }
 
     #[tokio::test]

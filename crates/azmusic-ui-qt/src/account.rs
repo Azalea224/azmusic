@@ -12,14 +12,13 @@
 use std::pin::Pin;
 
 use azmusic_core::{
-    AuthState, Capability, Command, CoreError, Credentials, Event, LibrarySection, LinkSignIn,
-    PlaylistPrivacy, SignInMethod,
+    AuthState, Capability, Command, CoreError, Credentials, Event, Heard, LibrarySection,
+    LinkSignIn, PlaylistPrivacy, SignInMethod,
 };
 use azmusic_integrations::file_chooser::{self, Filter};
 use azmusic_model::{Item, LikeStatus, PlaylistId, ProviderId, TrackId};
 use cxx_qt::{CxxQtType, Threading};
 use cxx_qt_lib::{QList, QString, QStringList};
-use tokio::sync::broadcast::error::RecvError;
 
 use crate::context::{self, Context};
 
@@ -546,7 +545,7 @@ impl cxx_qt::Initialize for qobject::Account {
         self.as_mut().set_state(QString::from("out"));
 
         let qt_thread = self.qt_thread();
-        let mut events = context.app.subscribe();
+        let mut events = context.app.listen();
         context.runtime.spawn(async move {
             loop {
                 // Read at the top, so the state when the object was made
@@ -574,10 +573,21 @@ impl cxx_qt::Initialize for qobject::Account {
                 }
                 loop {
                     let event = match events.recv().await {
-                        Ok(Event::AccountChanged(_) | Event::SourceChanged)
-                        | Err(RecvError::Lagged(_)) => break,
-                        Ok(event) => event,
-                        Err(RecvError::Closed) => return,
+                        Some(Heard::Event(Event::SourceChanged)) => break,
+                        // Another source's account is not shown here, and
+                        // the playlists of the one on show are the same.
+                        Some(Heard::Event(Event::AccountChanged(changed))) => {
+                            if changed == source {
+                                break;
+                            }
+                            continue;
+                        }
+                        Some(Heard::Event(event)) => event,
+                        // Everything this follows is said once and still
+                        // comes: the service, whose own lists lag behind
+                        // a change, need not be asked.
+                        Some(Heard::Missed) => continue,
+                        None => return,
                     };
                     // The offline playlists are `Offline`'s to list, also
                     // while their source is the one on show.

@@ -26,9 +26,14 @@ azmusic-provider.workspace = true
 async-trait.workspace = true
 rustix.workspace = true
 serde.workspace = true
-serde_json.workspace = true
+# `raw_value`: what an answer carries is kept as the text it came as
+# until it is read as what the method answers.
+serde_json = { workspace = true, features = ["raw_value"] }
 thiserror.workspace = true
-tokio = { workspace = true, features = ["io-std", "io-util", "macros", "process", "rt", "sync", "time"] }
+# `signal`: a child's end is heard of from the system (SIGCHLD), so that
+# an add-on's is noticed without waiting for the program or looking
+# again and again.
+tokio = { workspace = true, features = ["io-std", "io-util", "macros", "process", "rt", "signal", "sync", "time"] }
 toml.workspace = true
 tracing.workspace = true
 

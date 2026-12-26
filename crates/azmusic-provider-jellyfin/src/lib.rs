@@ -118,6 +118,16 @@ enum Standing {
     Expired,
 }
 
+impl Standing {
+    fn auth_state(&self) -> AuthState {
+        match self {
+            Self::Unread | Self::SignedOut => AuthState::SignedOut,
+            Self::SignedIn { account, .. } => AuthState::SignedIn(account.clone()),
+            Self::Expired => AuthState::Expired,
+        }
+    }
+}
+
 #[derive(Default)]
 struct State {
     standing: Standing,
@@ -244,13 +254,15 @@ impl JellyfinProvider {
     }
 
     /// Changes where the provider stands, unless `session` has been
-    /// replaced since the question that led here was asked.
-    async fn settle(&self, session: &Arc<Session>, standing: Standing) {
+    /// replaced since the question that led here was asked. Gives where it
+    /// stands after that.
+    async fn settle(&self, session: &Arc<Session>, standing: Standing) -> Standing {
         let mut state = self.state().await;
         if matches!(&state.standing, Standing::SignedIn { session: now, .. } if Arc::ptr_eq(now, session))
         {
             state.standing = standing;
         }
+        state.standing.clone()
     }
 
     /// Makes a request as `session` and gives the reply whatever its
@@ -281,14 +293,29 @@ impl JellyfinProvider {
     /// holds, and also for things this user may not do, so the server is
     /// asked who the token belongs to before anyone is told to sign in
     /// again.
+    ///
+    /// The answer may come after the user has signed in afresh or out, and
+    /// then says nothing about that: the error is not
+    /// [`ProviderError::AuthExpired`] then, which whoever asked takes to be
+    /// about the account signed in now.
     async fn refused(&self, session: &Arc<Session>) -> ProviderError {
         match self.whoami(session).await {
             Ok(Some(_)) => not_allowed(),
-            Ok(None) => {
-                tracing::warn!("the Jellyfin server no longer accepts the sign-in");
-                self.settle(session, Standing::Expired).await;
-                ProviderError::AuthExpired
-            }
+            Ok(None) => match self.settle(session, Standing::Expired).await {
+                // Also for the second of two requests refused at once.
+                Standing::Expired => {
+                    tracing::warn!("the Jellyfin server no longer accepts the sign-in");
+                    ProviderError::AuthExpired
+                }
+                _ => {
+                    tracing::debug!("the Jellyfin server refused a sign-in that is no longer used");
+                    ProviderError::Other(
+                        "Your sign-in changed while the Jellyfin server was being asked. Try \
+                         again."
+                            .into(),
+                    )
+                }
+            },
             Err(error) => error,
         }
     }
@@ -723,42 +750,38 @@ impl Provider for JellyfinProvider {
     /// Answers from what is kept, and asks the server once in a run
     /// whether that still holds. A server that cannot be reached has not
     /// said otherwise, so the user stays signed in and it is asked again
-    /// the next time.
+    /// the next time. If the user signs in or out while it is asked, the
+    /// answer is about that and not about what was kept.
     async fn auth_state(&self) -> AuthState {
         let standing = self.state().await.standing.clone();
-        let (session, account) = match standing {
-            Standing::Unread | Standing::SignedOut => return AuthState::SignedOut,
-            Standing::Expired => return AuthState::Expired,
-            Standing::SignedIn {
-                account,
-                confirmed: true,
-                ..
-            } => return AuthState::SignedIn(account),
-            Standing::SignedIn {
-                session, account, ..
-            } => (session, account),
+        let Standing::SignedIn {
+            session,
+            confirmed: false,
+            ..
+        } = standing
+        else {
+            return standing.auth_state();
         };
-        match self.whoami(&session).await {
+        let now = match self.whoami(&session).await {
             Ok(Some(user)) => {
                 let account = user.account(&session.base);
                 let standing = Standing::SignedIn {
                     session: session.clone(),
-                    account: account.clone(),
+                    account,
                     confirmed: true,
                 };
-                self.settle(&session, standing).await;
-                AuthState::SignedIn(account)
+                self.settle(&session, standing).await
             }
             Ok(None) => {
                 tracing::warn!("the saved Jellyfin sign-in is no longer accepted");
-                self.settle(&session, Standing::Expired).await;
-                AuthState::Expired
+                self.settle(&session, Standing::Expired).await
             }
             Err(error) => {
                 tracing::warn!(%error, "could not check the saved Jellyfin sign-in yet");
-                AuthState::SignedIn(account)
+                self.state().await.standing.clone()
             }
-        }
+        };
+        now.auth_state()
     }
 
     async fn sign_in(&self, credentials: Credentials) -> Result<Account> {

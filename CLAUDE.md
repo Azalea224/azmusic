@@ -257,17 +257,54 @@ choice was made. The shape to keep in mind:
   prefix, and `Link` is what the add-on's own `main` serves through. The
   link is lines of JSON over the program's standard input and output.
   `add_ons.rs` in the binary finds them in an ordinary run (never under
-  `--demo`), lists them after the built-in sources, and ends a program
-  when its source is switched off and at quit. Finding one reads its
-  file only: the program is started at the first thing the core asks,
-  which it asks only of a source that is on and agreed to. Until then
-  `source.toml` says what the source can do, so it must say what the
-  program then says. An add-on runs with all the user's rights; what the
-  crate guards is azmusic: a line's length, every address an add-on
-  names, and no message's content in a log. A new method of `Provider`
-  needs a `Call` in `wire.rs` and both ends, or an add-on never hears of
-  it. It has met the Tidal add-on's program and the made-up one, never an
-  AppImage.
+  `--demo`), lists them after the built-in sources, tells each
+  provider whether its source is on (`set_switched_on`) and ends the
+  programs at quit; `signals.rs` ends them without waiting
+  (`RemoteProvider::end_now`) when azmusic is ended at once. Finding
+  one reads its file only: the program is started at the first thing
+  the core asks. That is not only of a source that is on: **a song
+  queued from a source still plays after the source is switched off**,
+  so nothing is refused of an off source; its program is ended by the
+  provider instead, at once when nothing waits for it and else after
+  three idle minutes, by a task that exists only while the source is off
+  and a program runs. Until the program has run `source.toml` says what
+  the source can do, so it must say what the program then says. An
+  add-on runs with all the user's rights; what the crate guards is
+  azmusic, and **every answer is walked before it is believed**
+  (`answers.rs`): an id must be the add-on's own or its row is dropped
+  (a row of `ytmusic:` would be rated or deleted there), and its own
+  text plain and at most 256 bytes (`is_id`: the core logs ids as they
+  are, and `azmusic-model` takes any text), a stream must
+  be `https` or `http` on this computer (the engine checks only pieces),
+  a picture `https`, and an add-on's own words (errors, notes,
+  requirements, notices) go through `plain`. The structs are taken apart
+  with no `..` on purpose: a new field of a model type, a new `Item` or
+  a new answer type does not compile there until it is dealt with. Also:
+  what is asked about the secret is answered one at a time with the
+  reader waiting, and `ytmusic`, `local`, `jellyfin`, `subsonic` and
+  `offline` are no add-on's id. **A call that runs out of time fails
+  by itself; the program is ended only when it is stuck**: a call
+  waited its whole two minutes and not a line came from the program in
+  them (`Pace` in `host.rs`), and no sign-in waits for the user on the
+  same program (`ForTheUser`). The time azmusic's own store takes to
+  answer the add-on about its secret counts against no call, since a
+  keyring waits for the user. Nothing keeps time for any of it: it is
+  looked at when a call's own wait runs out, so do not add a watchdog.
+  `auth_state` never answers "nobody" while a sign-in is kept for the
+  source: last heard, else asked twice, else `Expired`. **`sign_out`
+  works without the add-on** (`RemoteProvider::forget`): when the
+  trouble is the link's and not an answer of the add-on's, azmusic ends
+  any program that still runs, clears the store under the source's id
+  and notes nobody. Asking the store for a program and clearing it take
+  turns (`store_turn`), or a sign-in on its way would be kept again:
+  ask the store for an add-on nowhere else. **A link taken
+  out of the provider's state is always ended**: it is taken only as a
+  `Taken`, which closes it when let go of, wherever the future that
+  took it was dropped, and which keeps it listed (`LinkState::ending`)
+  so that `shut_down`, `end_now` and a dropped provider still find the
+  program. Take a link no other way before an `await`. A new method of `Provider` needs a `Call` in `wire.rs`
+  and both ends, or an add-on never hears of it. It has met the Tidal
+  add-on's program and the made-up one, never an AppImage.
 - **To try an add-on headless**: an ordinary run with
   `AZMUSIC_SECRETS=memory`, `[sources] enabled = ["local"]` in the
   scratch settings, `AZMUSIC_SOURCES` at a folder holding one folder an
@@ -369,7 +406,11 @@ choice was made. The shape to keep in mind:
   `SAVE_LIMIT` for one, and after `FAILURES_IN_A_ROW` failures in a row
   from one source the rest of that source's songs is marked not tried
   and it is asked nothing more. Only a save the source was asked for
-  counts. Only the first failure of a batch goes through `emit_error`;
+  counts; a failure nobody was asked about (the source is off, the
+  folder cannot be used) is told to all that wait of that source at
+  once, since nothing slows such failures down. **What changes for many
+  tracks is one `Event::SaveChanged` that names them all**, never one
+  event each: the channel holds 256. Only the first failure of a batch goes through `emit_error`;
   the rest are read from `App::saves`. `SaveTracks` on a page of mixed
   sources passes over the songs whose source cannot save, unless none
   can. `queue_saves` asks which sources can save before it takes the
@@ -428,7 +469,10 @@ choice was made. The shape to keep in mind:
 - **What plays may be a provider's own player** (`Capability::OwnPlayer`,
   `Playback::Session`). `App::steer` is how a transport command reaches
   the engine or that player: never call the engine directly for the
-  current track. Such a provider is asked only when it is the track's
+  current track. While the track is still being found neither has it: a
+  Play or a Pause is kept (`State::to_play`) and shown at once, a track
+  that is to wait being `Paused` and not `Loading`, which MPRIS takes for
+  playing. Such a provider is asked only when it is the track's
   turn (`plays_by_itself` keeps it out of `prepare_next`), since asking is
   playing. The player is told to stop before the next track is asked for
   (`let_go`, three seconds at most), what it says about an earlier load is
@@ -453,7 +497,16 @@ choice was made. The shape to keep in mind:
   before there is a window: the core sends every failure through
   `emit_error`, which keeps the first few until the player bar takes
   them with `App::subscribe_from_the_start`. Send a new failure that
-  way, never as a bare `Event::Error`. The WIT file in `azmusic-plugin-api/wit/` is a draft.
+  way, never as a bare `Event::Error`. **A listener that falls behind
+  misses events.** `App::listen` (`app/listener.rs`) gives it
+  `Heard::Missed`, on which it reads what it shows from the `App` again,
+  and then the missed events that are said only once (a failure, a quit,
+  a rating, a change to a playlist or an account), of which the last 64
+  are kept. `said_once` names every event: a new one has to be sorted
+  there, and one that is said often must not be among the kept.
+  Whatever shows failures, obeys requests or follows ratings and
+  playlists uses `listen`; plain `subscribe` is for a client that can
+  read everything again. The WIT file in `azmusic-plugin-api/wit/` is a draft.
   `Command::ShowWindow` and `Event::ShowWindowRequested` carry an
   `Option<ActivationToken>`: a second launch passes on the one its
   launcher gave it, MPRIS and the tray pass `None`. The interface puts it
@@ -472,7 +525,13 @@ choice was made. The shape to keep in mind:
   time limit on every program and no request to the network. The core
   asks once at start-up (`App::check_requirements`, spawned like
   `refresh_accounts`) and on `Command::CheckRequirements`, and sends
-  `Event::RequirementsChanged` only when the answer differs. The notice
+  `Event::RequirementsChanged` only when the answer differs. **Both ask
+  the sources that are on at the same time and take each answer as it
+  comes**, and switching a source on or off waits for neither, since an
+  add-on's program may be silent for a while. An answer that is late is
+  dropped: `requirements_asked` counts the looks, and `account_turns`
+  the times who is signed in was asked, heard, or ended by a switch.
+  Send a new way of learning either through the same counts. The notice
   (`RequirementsNotice.qml`) is part of the window's layout: it covers
   nothing and takes no focus. Raise `OLDEST_YT_DLP` when a playback break
   needs a newer yt-dlp.
@@ -620,7 +679,19 @@ choice was made. The shape to keep in mind:
   for radio both take seconds, and the user can move on meanwhile. Each
   load bumps `load_generation` and each queue replacement `queue_epoch`;
   an answer for an older number is dropped. Keep that when adding a command
-  that changes what is playing.
+  that changes what is playing. A stop is numbered as a load is, and the
+  end of a track, or a wish to move on when more tracks arrive, counts
+  only while the load it was of is still the last. A load has two halves:
+  `State::begin_load` is done in the same breath as the queue is moved,
+  with the state held from the one to the other (`App::move_and_begin`
+  for a command; let go of in between, the end of the track before moves
+  the cursor a second time), and `finish_load` asks the service; the task
+  that listens to the engine runs the second on a task of its own and
+  never waits for a service. Once `App::shut_down` was called nothing is
+  begun (`State::closing`): no load, no look ahead, no radio, no play
+  report, whatever the engine says or a command asks, since the sources'
+  programs are ended next. Anything new that asks a source to play, or
+  for what to play, looks at it too.
 - **Streams are found once and ahead of time.** `streams.rs` keeps the last
   few stream addresses while they are valid; `stream_for` is the only way
   the core asks a provider for one, and `prepare_next` finds the next
@@ -635,8 +706,14 @@ choice was made. The shape to keep in mind:
   load. Every `prepare_next` call takes the handed-over stream back at
   once, so calling it wherever the following track changes is what
   keeps the engine from playing the wrong one. It asks the provider
-  nothing. Engine state events are ignored while the core holds the
-  engine unloaded (`State::unloaded`).
+  nothing. What the engine says of a state, an end or a failure is
+  dropped while the core holds the engine unloaded (`State::unloaded`),
+  and an end or a failure also until the engine has said a first word of
+  the stream it was handed (`State::unheard`): an engine says that it is
+  buffering, playing or paused before it says either. The engine is
+  handed a stream, or stopped a moment after the state was changed, with
+  its turn held (`engine_turn`, `silence`), never the state: a load may
+  take it a second.
 - **A stream in pieces is played as an EDL the engine writes**
   (`StreamDescriptor::pieces`, `pieces.rs` in `azmusic-audio`, mpv's
   `!mp4_dash` header); a provider never writes one, `url` is then only
@@ -645,9 +722,25 @@ choice was made. The shape to keep in mind:
   at that moment, a stream it reads ahead and that was taken back
   included. So `queue_next` refuses a stream whose headers differ from
   those of a stream in pieces mpv may still hold (the change then has a
-  short gap), and `load` has mpv close everything first (`let_go`): keep
-  both, or one service's key goes to another's server. A part that cannot
+  short gap), and `load` has mpv close everything first (`let_go`, a
+  second at most, since the core waits with its state locked): keep
+  both, or one service's key goes to another's server. The same headers
+  are never set again while they are held (`use_headers`): setting them
+  is several commands, and a part opened in between goes out without
+  some. They are held until mpv is seen to have opened a later playlist
+  entry (`is_past`), not until the song ends: what mpv read ahead stays
+  open past that. A part that cannot
   be fetched ends the song early, and mpv reports that as its end.
+  The AppImage has Ubuntu 24.04's mpv 0.37, which fetches with FFmpeg;
+  0.42 as Arch builds it fetches with libcurl. Every valid address
+  arrives as written on both, but for an escape in small letters in a
+  path, which libcurl capitalises (`%2f` to `%2F`); a `%` that begins no
+  escape becomes `%25` on the older one, and a test must not use one.
+  Try a change to the engine on both: `cargo test -p azmusic-audio
+  --features mpv` here, and again in an `ubuntu:24.04` container with
+  `libmpv-dev`, `ffmpeg`, `build-essential`, `pkg-config` and rustup, on
+  a target folder of its own. Without ffmpeg the tests of streams in
+  pieces pass over themselves.
 - **A change of audio quality is a change of what follows.**
   `Command::SetAudioQuality` clears the kept streams and calls
   `prepare_next`, exactly as `SetSignedInStreams` does: the track playing
@@ -739,7 +832,8 @@ choice was made. The shape to keep in mind:
   some thirty of them for a long playlist. The cache follows what the
   user changes: a rating is marked on the kept rows, a changed playlist
   is dropped, a like drops the lists it adds the song to, and a change of
-  account drops everything. `PageModel.reload` (the Try again button, F5)
+  account drops that source's pages and reads the open page again only if
+  it is one of them (`source_of`). `PageModel.reload` (the Try again button, F5)
   always asks. When adding a command that changes what a page lists,
   drop or mend the kept page too.
 - **Playlists are made, renamed and deleted through the core**
@@ -785,10 +879,19 @@ choice was made. The shape to keep in mind:
   follows the cursor is ever mixed.
 - **Settings** live in `$XDG_CONFIG_HOME/azmusic/settings.toml`. The binary
   loads them into the core (`App::restore`) and `keep_settings_saved`
-  writes them after `Event::SettingsChanged`. Tests and the headless checks
-  must point `XDG_CONFIG_HOME` at a scratch directory. The settings page
-  keeps nothing: `Preferences` and `Theme` send `Command::SetGeneral`,
-  `SetAppearance` and the rest, and show what comes back.
+  writes them after `Event::SettingsChanged`. Where the file is a
+  symbolic link, as into a dotfiles repository, `SettingsFile::save`
+  replaces the file it leads to and the link stays; it makes that file
+  but never its folder. **A file that could not be taken up is never
+  written over without a copy** (`settings.toml.unreadable`), nor is one
+  that turns up after a load that found none, as on a disk connected
+  later; after a save the file is the run's own. What cannot
+  be copied either is left as it is, the save is refused, and
+  `keep_settings_saved` tells the user once of any save that fails. Tests
+  and the headless checks must point `XDG_CONFIG_HOME` at a scratch
+  directory. The settings page keeps nothing: `Preferences` and `Theme`
+  send `Command::SetGeneral`, `SetAppearance` and the rest, and show what
+  comes back.
 - **The theme is worked out in the interface, from a setting the core
   keeps.** `azmusic-theme` turns the choice into tokens with no Qt and no
   D-Bus in it: `library.rs` has the built-in themes (`themes/*.toml`,
@@ -941,6 +1044,12 @@ without notice, and none of it can be exercised from CI.
   limit runs out (`end_group` in `requirements.rs`): yt-dlp starts the
   JavaScript runtimes, and one of those hanging is what keeps it. What
   such a program prints is read up to a limit.
+- **Nothing asks YouTube without a time limit.** Every catalogue request
+  goes through `within` in `catalog.rs` (`WAIT`, thirty seconds for each
+  request, since `ytmapi-rs` sets none), and yt-dlp has `RESOLVE_LIMIT`
+  (a minute) to find a stream, which does not count the wait for
+  `available_at` after it. A new request goes through `Catalog::send` or
+  `Catalog::ask`, never straight to the client.
 - Streams come from the external `yt-dlp` program (`ytdlp.rs`). It is not
   bundled on purpose, so users can update it without an azmusic release. Ids are
   validated (`is_video_id`) before reaching its command line.

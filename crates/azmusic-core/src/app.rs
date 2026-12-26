@@ -3,6 +3,7 @@
 
 //! The App API: queries, commands and events.
 
+mod listener;
 mod saving;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -22,6 +23,7 @@ use azmusic_provider::{
     Requirement, ResolveOptions, SessionCommand, SessionEvent, StreamDescriptor,
 };
 use tokio::sync::{broadcast, watch};
+use tokio::task::JoinSet;
 
 use crate::activation::ActivationToken;
 use crate::add_ons::{AddOn, KNOWN};
@@ -36,6 +38,9 @@ use crate::offline::store::{OpenError, Store};
 use crate::settings::{Appearance, Discord, General, is_application_id};
 use crate::streams::{Kept, Streams};
 use crate::{Queue, RepeatMode, Settings};
+
+use listener::Events;
+pub use listener::{Heard, Listener};
 
 /// How long to wait for a service to say what to play after a track.
 const RADIO_TIMEOUT: Duration = Duration::from_secs(30);
@@ -97,11 +102,12 @@ pub enum PlayerStatus {
     /// Nothing is loaded.
     #[default]
     Stopped,
-    /// Finding or buffering the stream.
+    /// Finding or buffering the stream, to play it.
     Loading,
     /// Playing.
     Playing,
-    /// Paused.
+    /// Paused. Also said of a track that is still being found or
+    /// buffered and will wait, paused, once it is there.
     Paused,
 }
 
@@ -324,6 +330,11 @@ pub enum Command {
     /// window's source was the one switched off. One with a notice the
     /// user has not agreed to is not switched on, which is told in words:
     /// see [`Command::AgreeToSource`].
+    ///
+    /// The command is done when the source is on or off. One switched on
+    /// is then asked who is signed in, and what the sources need is
+    /// looked at again: [`Event::AccountChanged`] and
+    /// [`Event::RequirementsChanged`] tell of the answers.
     SetSourceEnabled {
         /// The provider.
         provider: ProviderId,
@@ -588,12 +599,13 @@ pub enum Event {
     },
     /// A playlist was deleted.
     PlaylistDeleted(PlaylistId),
-    /// How a track stands with being saved for offline changed. Carries
-    /// how it stands now.
+    /// How tracks stand with being saved for offline changed. Carries how
+    /// they stand now. What changes for many at once, as when a playlist
+    /// is saved, is one event.
     SaveChanged {
-        /// The track.
-        track: TrackId,
-        /// Its state now.
+        /// The tracks.
+        tracks: Arc<[TrackId]>,
+        /// Their state now.
         state: SaveState,
     },
     /// The queue of saves changed: what waits, what is being saved, how
@@ -614,8 +626,10 @@ enum Extension {
         /// The queue it is for ([`State::queue_epoch`]).
         epoch: u64,
         /// Move on to the first new track when it arrives, provided the
-        /// cursor is still at this position.
-        advance_from: Option<usize>,
+        /// cursor is still at this position and nothing has been loaded
+        /// or stopped since that was wanted: the load it was wanted
+        /// under ([`State::load_generation`]) is still the last.
+        advance: Option<(usize, u64)>,
         /// Playback ran out while waiting, and "loading" is being shown
         /// under this load generation ([`State::load_generation`]).
         waiting: Option<u64>,
@@ -682,6 +696,18 @@ enum Found {
     Session(Arc<dyn PlayerSession>),
 }
 
+/// A load that has begun: the track is shown as the one loading and the
+/// one before it is let go of. Finding its stream, which may take as long
+/// as a service takes to answer, is still to do ([`App::finish_load`]).
+struct Begun {
+    track: Track,
+    /// Which load it is ([`State::load_generation`]).
+    generation: u64,
+    /// The provider's own player the track before played in, still to be
+    /// told to stop.
+    own_player: Option<Arc<dyn PlayerSession>>,
+}
+
 /// Lets go of a provider's own player: tells it to stop, which is the last
 /// it hears of the track. Waited for, within reason, so that a stop never
 /// overtakes the start of the track that comes after.
@@ -722,12 +748,109 @@ impl State {
         }
     }
 
+    /// Makes `requirements` what the sources have answered, in the order
+    /// they are listed in, and says whether that is news. While a first
+    /// look is not `finished`, that nothing is needed so far is not taken
+    /// for an answer: the sources still to be heard may need something.
+    fn gather_needs(&mut self, listed: &[ProviderId], finished: bool) -> bool {
+        let found: Vec<Requirement> = listed
+            .iter()
+            .filter_map(|id| self.needs.get(id))
+            .flatten()
+            .cloned()
+            .collect();
+        let says_something = finished || self.requirements.is_some() || !found.is_empty();
+        if !says_something || self.requirements.as_ref() == Some(&found) {
+            return false;
+        }
+        self.requirements = Some(found);
+        true
+    }
+
+    /// Notes that who is signed in to a source was asked or told just
+    /// now, which makes every answer still on its way an old one.
+    fn account_turn(&mut self, provider: &ProviderId) -> u64 {
+        let turn = self.account_turns.entry(provider.clone()).or_default();
+        *turn += 1;
+        *turn
+    }
+
     /// Notes that the engine is being stopped, or has stopped by itself:
     /// it has nothing loaded and nothing queued.
     fn engine_unloaded(&mut self) {
         self.queued_next = None;
         self.taken_back = None;
         self.unloaded = true;
+        self.unheard = false;
+    }
+
+    /// Whether what the engine says of a stream having ended or failed
+    /// is about one the core has let go of since: it has stopped the
+    /// engine, or handed it another stream that the engine has yet to
+    /// say a word of. Its events arrive a moment after the fact.
+    fn engine_is_behind(&self) -> bool {
+        self.unloaded || self.unheard
+    }
+
+    /// Begins loading the track under the cursor, if there is one: from
+    /// here on it is the one shown, as loading, and whatever is still on
+    /// its way for the load before is dropped. The engine has yet to be
+    /// stopped and the track's stream to be found: [`App::load_begun`] and
+    /// [`App::finish_load`].
+    ///
+    /// Done in the same breath as whatever moved the cursor, with the
+    /// state held from the one to the other ([`App::move_and_begin`]).
+    /// Let go of in between, the queue has moved while the load is still
+    /// numbered as the track before's: the end of that track, heard of
+    /// just then, counts and moves the cursor a second time.
+    ///
+    /// With `play` the track plays once it is there, and without it
+    /// waits paused; a Play or a Pause made while it is found changes
+    /// which ([`State::to_play`]).
+    ///
+    /// Nothing is begun once azmusic is closing ([`State::closing`]).
+    fn begin_load(&mut self, play: bool) -> Option<Begun> {
+        if self.closing {
+            return None;
+        }
+        let track = self.queue.current().cloned()?;
+        self.load_generation += 1;
+        self.to_play = play;
+        self.status = self.waiting_status();
+        self.position = Duration::ZERO;
+        self.duration = track.duration;
+        // The engine is stopped next, which drops what it had queued.
+        self.engine_unloaded();
+        self.loaded = Some((self.load_generation, track.id.clone()));
+        self.finding = Some(self.load_generation);
+        Some(Begun {
+            track,
+            generation: self.load_generation,
+            own_player: self.own_player_over(),
+        })
+    }
+
+    /// Whether the current track is still to come: its stream or its
+    /// provider's player is being found, or playback ran out and waits
+    /// for more tracks. Nothing is loaded then for a Play or a Pause to
+    /// reach, and what the engine says is of a stream from before.
+    fn awaiting(&self) -> bool {
+        let waits_for_more = matches!(
+            self.extension,
+            Extension::Fetching { waiting: Some(waiting), .. } if waiting == self.load_generation
+        );
+        self.finding == Some(self.load_generation) || waits_for_more
+    }
+
+    /// What is shown while a track is on its way, or buffers: loading if
+    /// it is to play, and paused if it is to wait. A client with no word
+    /// for loading, as MPRIS has none, takes loading for playing.
+    fn waiting_status(&self) -> PlayerStatus {
+        if self.to_play {
+            PlayerStatus::Loading
+        } else {
+            PlayerStatus::Paused
+        }
     }
 }
 
@@ -750,6 +873,10 @@ struct State {
     /// What the providers need from the computer and whether it is
     /// there, as last looked at. `None` until the first look is done.
     requirements: Option<Vec<Requirement>>,
+    /// What each source last answered to that, which `requirements` is
+    /// put together from. A source that is asked again keeps its last
+    /// answer until it has given the new one.
+    needs: HashMap<ProviderId, Vec<Requirement>>,
     /// Counts the looks at what the providers need. A look takes a
     /// moment, and the answer of one begun before another is dropped.
     requirements_asked: u64,
@@ -758,6 +885,10 @@ struct State {
     discord: DiscordState,
     /// Who is signed in to each provider, as last heard.
     accounts: HashMap<ProviderId, AuthState>,
+    /// Counts, for each provider, the times that was asked, heard or made
+    /// moot by switching the source off. An answer takes a moment, and
+    /// one from before the last of those is dropped.
+    account_turns: HashMap<ProviderId, u64>,
     /// What is said about each source: [`Command::SetSourceNote`].
     source_notes: HashMap<ProviderId, String>,
     /// Counts replacements of the whole queue, so tracks fetched for one
@@ -791,6 +922,11 @@ struct State {
     /// is doing was true of a stream that is gone: its events arrive a
     /// moment after the fact.
     unloaded: bool,
+    /// Whether the engine has been handed a stream and has not yet said
+    /// what it is doing with it. An engine says that it is buffering,
+    /// playing or paused before it says that a stream has ended or
+    /// failed, so until then an end or a failure is the stream before's.
+    unheard: bool,
     /// The waits before a stream is asked for: [`LOAD_DELAY`] and
     /// [`AHEAD_DELAY`], apart from in tests.
     load_delay: Duration,
@@ -799,7 +935,7 @@ struct State {
     /// start playing. A track counts as played once for each load that
     /// gets as far as playing, which is what the service is told.
     play_noted: Option<u64>,
-    /// The track [`App::load_current`] last began to load, and the load
+    /// The track [`State::begin_load`] last began to load, and the load
     /// it was. The engine moving on by itself is a load with no entry
     /// here: the queue moves in the same breath, so its current track is
     /// the one.
@@ -808,9 +944,28 @@ struct State {
     /// The engine is unloaded meanwhile, and what it says is not about
     /// this track.
     own_player: Option<OwnPlayer>,
+    /// Whether what is loaded, or on its way, is to play rather than to
+    /// wait paused: what the last load, Play or Pause said. A track that
+    /// is still being found has nothing loaded to tell, so this is what
+    /// it is handed over with when it is there. Only the core's own
+    /// commands change it, never what a player reports: a provider's
+    /// player that said "paused" before it was told to play would
+    /// otherwise never be told.
+    to_play: bool,
+    /// The load ([`State::load_generation`]) whose stream, or whose
+    /// provider's player, is still being found. `None` once it was
+    /// handed over or could not be found.
+    finding: Option<u64>,
     /// The tracks that wait to be saved for offline, and how the saving
     /// goes.
     saves: saving::SaveQueue,
+    /// Whether azmusic is closing: [`App::shut_down`] was called. From
+    /// then on nothing is begun that asks a source for a stream or for
+    /// what to play, starts its player or tells it of a play, whatever
+    /// the engine says and whatever command comes: the sources' programs
+    /// are ended next, and one asked after that would start again with
+    /// nobody left to end it.
+    closing: bool,
 }
 
 /// The application core. Cheap to clone; all clones share one state.
@@ -822,18 +977,60 @@ pub struct App {
     listed: Arc<Vec<ProviderId>>,
     engine: Arc<dyn AudioEngine>,
     state: Arc<Mutex<State>>,
-    events: broadcast::Sender<Event>,
+    /// Held by whoever hands the engine a stream, or stops it for a load
+    /// or a stop: one at a time, since the engine may take a second over
+    /// a load and the state is not held that long. Taken before the
+    /// state, never while the state is held.
+    engine_turn: Arc<Mutex<()>>,
+    events: Events,
     /// What was reported before anyone was there to show it: see
     /// [`App::subscribe_from_the_start`]. `None` once that was called.
     early_errors: Arc<Mutex<Option<Vec<String>>>>,
     /// The saved songs and the offline playlists. `None` in a run that
     /// has no folder for them: [`App::new`].
     offline: Option<Arc<Store>>,
+    /// A lock of its own, taken for a moment and with nothing else locked
+    /// inside it.
+    notices: Arc<Mutex<NoticeDigests>>,
 }
 
-/// What the settings keep of a notice the user agreed to.
-fn notice_digest(words: &str) -> String {
-    digest("source notice", words)
+/// What the settings keep of a notice the user agreed to: a digest of its
+/// words. Which sources are on is asked all the time and depends on it, so
+/// the last one of each source is kept, with the words it is of: a source
+/// may change them while azmusic runs.
+#[derive(Default)]
+struct NoticeDigests {
+    kept: HashMap<ProviderId, (String, String)>,
+    /// How many were worked out.
+    #[cfg(test)]
+    made: usize,
+}
+
+impl NoticeDigests {
+    fn of(&mut self, provider: &ProviderId, words: String) -> &str {
+        let stale = self
+            .kept
+            .get(provider)
+            .is_none_or(|(known, _)| *known != words);
+        if stale {
+            #[cfg(test)]
+            {
+                self.made += 1;
+            }
+            let made = digest("source notice", &words);
+            self.kept.insert(provider.clone(), (words, made));
+        }
+        self.kept.get(provider).map_or("", |(_, digest)| digest)
+    }
+}
+
+/// Waits until every source has been heard. One that fails is passed over.
+async fn all_heard(mut asked: JoinSet<()>) {
+    while let Some(done) = asked.join_next().await {
+        if done.is_err() {
+            tracing::warn!("a music source failed at a question and gave no answer");
+        }
+    }
 }
 
 /// How many failures are kept for the window to show when it opens. The
@@ -867,7 +1064,6 @@ impl App {
                 (p.id().clone(), p)
             })
             .collect();
-        let (events, _) = broadcast::channel(256);
         let state = State {
             queue: Queue::new(),
             status: PlayerStatus::Stopped,
@@ -881,9 +1077,11 @@ impl App {
             plugin_widgets: BTreeMap::new(),
             update: UpdateState::default(),
             requirements: None,
+            needs: HashMap::new(),
             requirements_asked: 0,
             discord: DiscordState::default(),
             accounts: HashMap::new(),
+            account_turns: HashMap::new(),
             source_notes: HashMap::new(),
             queue_epoch: 0,
             load_generation: 0,
@@ -895,21 +1093,27 @@ impl App {
             queued_next: None,
             taken_back: None,
             unloaded: true,
+            unheard: false,
             load_delay: LOAD_DELAY,
             ahead_delay: AHEAD_DELAY,
             play_noted: None,
             loaded: None,
             own_player: None,
+            to_play: false,
+            finding: None,
             saves: saving::SaveQueue::default(),
+            closing: false,
         };
         Self {
             providers: Arc::new(providers),
             listed: Arc::new(listed),
             engine,
             state: Arc::new(Mutex::new(state)),
-            events,
+            engine_turn: Arc::default(),
+            events: Events::new(256),
             early_errors: Arc::new(Mutex::new(Some(Vec::new()))),
             offline: None,
+            notices: Arc::default(),
         }
     }
 
@@ -1050,39 +1254,89 @@ impl App {
 
     /// What the providers need from the computer that azmusic does not
     /// bring along, and whether each is there, as last looked at. `None`
-    /// until [`App::check_requirements`] has finished once.
+    /// until [`App::check_requirements`] has finished once, or a source
+    /// has named something it needs.
     pub fn requirements(&self) -> Option<Vec<Requirement>> {
         self.lock().requirements.clone()
     }
 
-    /// Asks every provider what it needs from the computer and keeps the
-    /// answers; listeners hear [`Event::RequirementsChanged`] when they
-    /// differ from the ones before. A provider answers without asking its
-    /// service anything, but may run programs to find out, which takes a
-    /// moment: call this at start-up from a task, as
+    /// Asks every source that is on what it needs from the computer and
+    /// keeps the answers; listeners hear [`Event::RequirementsChanged`]
+    /// when they differ from the ones before. A provider answers without
+    /// asking its service anything, but may run programs to find out,
+    /// which takes a moment: call this at start-up from a task, as
     /// [`App::refresh_accounts`] is, so the window does not wait for it.
+    ///
+    /// The sources are asked at the same time and each answer counts as
+    /// it comes, so a slow source holds up only its own. This is done
+    /// when all have answered.
     pub async fn check_requirements(&self) {
+        let look = self.begin_look();
+        self.look(look).await;
+    }
+
+    /// Begins a look at what the sources need, which makes any before it
+    /// an old one: its number, and the sources to ask. What a source that
+    /// is off by now had answered is forgotten at once.
+    fn begin_look(&self) -> (u64, Vec<ProviderId>) {
         let asked = {
             let mut state = self.lock();
             state.requirements_asked += 1;
             state.requirements_asked
         };
-        // A source that is switched off needs nothing.
-        let mut found = Vec::new();
-        for id in self.on() {
-            if let Some(provider) = self.providers.get(&id) {
-                found.extend(provider.requirements().await);
-            }
-        }
-        {
+        // Read after the number was given out: the newest look then goes
+        // by the newest settings.
+        let on = self.on();
+        let changed = {
             let mut state = self.lock();
-            // A look begun after this one knows better, or soon will.
-            if state.requirements_asked != asked || state.requirements.as_ref() == Some(&found) {
+            state.requirements_asked == asked && {
+                state.needs.retain(|id, _| on.contains(id));
+                state.gather_needs(&self.listed, false)
+            }
+        };
+        if changed {
+            self.emit(Event::RequirementsChanged);
+        }
+        (asked, on)
+    }
+
+    async fn look(&self, (asked, on): (u64, Vec<ProviderId>)) {
+        let mut answers = JoinSet::new();
+        for id in on {
+            let Some(provider) = self.providers.get(&id).cloned() else {
+                continue;
+            };
+            let app = self.clone();
+            answers.spawn(async move {
+                let needs = provider.requirements().await;
+                app.needs_heard(asked, &id, needs);
+            });
+        }
+        all_heard(answers).await;
+        let changed = {
+            let mut state = self.lock();
+            state.requirements_asked == asked && state.gather_needs(&self.listed, true)
+        };
+        if changed {
+            self.emit(Event::RequirementsChanged);
+        }
+    }
+
+    /// Takes in what one source answered to a look, unless a look begun
+    /// after it knows better, or soon will, or the source is off by now.
+    fn needs_heard(&self, asked: u64, id: &ProviderId, needs: Vec<Requirement>) {
+        if !self.on().contains(id) {
+            return;
+        }
+        let changed = {
+            let mut state = self.lock();
+            if state.requirements_asked != asked || state.needs.get(id) == Some(&needs) {
                 return;
             }
-            state.requirements = Some(found.clone());
-        }
-        for requirement in &found {
+            state.needs.insert(id.clone(), needs.clone());
+            state.gather_needs(&self.listed, false)
+        };
+        for requirement in &needs {
             let version = requirement.version.as_deref().unwrap_or("not known");
             if requirement.is_met() {
                 tracing::info!(name = %requirement.name, version, "found what playback needs");
@@ -1094,7 +1348,9 @@ impl App {
                 );
             }
         }
-        self.emit(Event::RequirementsChanged);
+        if changed {
+            self.emit(Event::RequirementsChanged);
+        }
     }
 
     /// What plays the audio and where the sound goes, in a few words for
@@ -1117,20 +1373,57 @@ impl App {
 
     /// Starts the task that feeds audio engine events into the core. Call
     /// once, from inside a Tokio runtime.
+    ///
+    /// The task takes each event in and waits for nothing: a track that
+    /// an event has begun to load is found on a task of its own, which
+    /// ends when the track is loaded or no longer wanted. Finding it can
+    /// take as long as a service takes to answer, and what the engine
+    /// says meanwhile, of a track chosen since, has to be heard.
     pub fn spawn_engine_listener(&self) -> tokio::task::JoinHandle<()> {
         let app = self.clone();
         let mut audio = self.engine.subscribe();
         tokio::spawn(async move {
             loop {
                 match audio.recv().await {
-                    Ok(event) => app.on_audio_event(event).await,
+                    Ok(event) => {
+                        if let Some(begun) = app.take_in(event) {
+                            let app = app.clone();
+                            tokio::spawn(async move {
+                                // A failure has already been reported.
+                                let _ = app.finish_load(begun).await;
+                            });
+                        }
+                    }
                     Err(broadcast::error::RecvError::Lagged(missed)) => {
                         tracing::warn!(missed, "fell behind on audio events");
+                        app.engine_went_unheard();
                     }
                     Err(broadcast::error::RecvError::Closed) => break,
                 }
             }
         })
+    }
+
+    /// The task that listens to the engine fell behind, and the oldest of
+    /// what the engine said since is gone unheard.
+    ///
+    /// The first word of the stream the engine was handed may be among
+    /// it. Waited for all the same ([`State::unheard`]), it would never
+    /// come: the stream's positions and its end would be dropped, and the
+    /// queue would stop there. So it is taken as said. If it was not
+    /// among what is gone it comes next, and until it has, an end of the
+    /// stream before that is still to be heard counts as this one's and
+    /// a track is passed over. That takes a track that ended just as
+    /// another was chosen, on top of falling this far behind; a queue
+    /// that stops takes only the second.
+    ///
+    /// Nothing else is mended, since an engine cannot be asked where it
+    /// stands. What is shown stays as last heard until the engine next
+    /// says what it is doing: a stream whose first word is gone shows as
+    /// loading, with no position, until then. And an end, a failure or a
+    /// move to the next stream that went unheard is not made up for.
+    fn engine_went_unheard(&self) {
+        self.lock().unheard = false;
     }
 
     /// The ids and display names of the registered providers, in the
@@ -1184,7 +1477,20 @@ impl App {
         self.providers
             .get(id)
             .and_then(|provider| provider.notice())
-            .is_some_and(|words| agreed.get(id.as_str()) != Some(&notice_digest(&words)))
+            .is_some_and(|words| !self.is_agreed(id, words, agreed))
+    }
+
+    /// Whether `agreed` has the digest of these words of a source.
+    fn is_agreed(&self, id: &ProviderId, words: String, agreed: &BTreeMap<String, String>) -> bool {
+        agreed
+            .get(id.as_str())
+            .is_some_and(|kept| kept == self.notices().of(id, words))
+    }
+
+    fn notices(&self) -> MutexGuard<'_, NoticeDigests> {
+        self.notices
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
     /// Writes which of this run's sources are switched on into the
@@ -1218,21 +1524,37 @@ impl App {
     /// Makes these the sources that are on, and does what follows from
     /// it. `before` is the source that was on show, and `new` the one
     /// that was just switched on, if one was.
-    async fn switch_sources(
+    ///
+    /// The switch itself is done when this returns. What has to be asked
+    /// of the sources is asked on tasks of its own, since one may take
+    /// its time: who is signed in to the new one, and what is needed.
+    /// Each answer is told by its own event.
+    fn switch_sources(
         &self,
         now_on: &[ProviderId],
         before: Option<ProviderId>,
         new: Option<&ProviderId>,
     ) {
         self.set_on(now_on);
+        {
+            // Who is signed in to a source that is off is nobody's to
+            // say, an answer asked for while it was on included.
+            let mut state = self.lock();
+            for id in self.listed.iter().filter(|id| !now_on.contains(id)) {
+                state.account_turn(id);
+            }
+        }
         if self.source() != before {
             self.emit(Event::SourceChanged);
         }
         if let Some(new) = new {
             // A sign-in kept from before it was switched off.
-            self.refresh_account(new).await;
+            let (app, new) = (self.clone(), new.clone());
+            tokio::spawn(async move { app.refresh_account(&new).await });
         }
-        self.check_requirements().await;
+        let look = self.begin_look();
+        let app = self.clone();
+        tokio::spawn(async move { app.look(look).await });
     }
 
     /// The music source the window is showing: the one the settings
@@ -1279,7 +1601,7 @@ impl App {
                         about,
                     }),
                     notice: provider.notice().map(|words| SourceNotice {
-                        agreed: agreed.get(id.as_str()) == Some(&notice_digest(&words)),
+                        agreed: self.is_agreed(id, words.clone(), &agreed),
                         words,
                     }),
                     note: notes.get(id).cloned().unwrap_or_default(),
@@ -1325,12 +1647,12 @@ impl App {
     /// start-up cannot be loaded. An event is only heard by who is
     /// listening when it is sent, so those would be told to nobody. No
     /// failure is both in the list and still to come on the receiver.
-    pub fn subscribe_from_the_start(&self) -> (broadcast::Receiver<Event>, Vec<String>) {
+    pub fn subscribe_from_the_start(&self) -> (Listener, Vec<String>) {
         let mut early = self
             .early_errors
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let events = self.events.subscribe();
+        let events = self.listen();
         (events, early.take().unwrap_or_default())
     }
 
@@ -1378,29 +1700,56 @@ impl App {
     /// also when a sign-in kept from an earlier run is taken up. Listeners
     /// hear [`Event::AccountChanged`] for each one that changed. Call at
     /// start-up, from a task: a provider may need the network to answer.
+    /// They are asked at the same time and each answer counts as it
+    /// comes; this is done when all have answered.
     pub async fn refresh_accounts(&self) {
+        let mut answers = JoinSet::new();
         for id in self.on() {
-            self.refresh_account(&id).await;
+            let app = self.clone();
+            answers.spawn(async move { app.refresh_account(&id).await });
         }
+        all_heard(answers).await;
     }
 
     /// Asks one source who is signed in, if it has accounts. For whoever
     /// changed something the answer depends on, such as the application
     /// the source asks in the name of. One that is switched off is asked
-    /// nothing.
+    /// nothing, and its answer is dropped if it was switched off, or who
+    /// is signed in was heard or asked again, while it was on its way.
     pub async fn refresh_account(&self, id: &ProviderId) {
-        let Some(provider) = self.providers.get(id).filter(|_| self.on().contains(id)) else {
+        let Some(provider) = self.providers.get(id) else {
             return;
         };
-        if provider.capabilities().has(Capability::Auth) {
-            let state = provider.auth_state().await;
-            self.set_account(id, state);
+        if !provider.capabilities().has(Capability::Auth) {
+            return;
+        }
+        // The turn is taken before looking whether the source is on: one
+        // switched off after the look has then ended this turn.
+        let turn = self.lock().account_turn(id);
+        if !self.on().contains(id) {
+            return;
+        }
+        let account = provider.auth_state().await;
+        // Its notice may have changed, which switches it off as well.
+        if self.on().contains(id) {
+            self.set_account_if(id, account, Some(turn));
         }
     }
 
     fn set_account(&self, provider: &ProviderId, account: AuthState) {
+        self.set_account_if(provider, account, None);
+    }
+
+    /// Keeps who is signed in to a provider. An answer to a question
+    /// asked at `turn` ([`State::account_turn`]) counts only if nothing
+    /// has been asked or heard since.
+    fn set_account_if(&self, provider: &ProviderId, account: AuthState, turn: Option<u64>) {
         let changed = {
             let mut state = self.lock();
+            if turn.is_some_and(|turn| state.account_turns.get(provider) != Some(&turn)) {
+                return;
+            }
+            state.account_turn(provider);
             let before = state.accounts.insert(provider.clone(), account.clone());
             before.unwrap_or(AuthState::SignedOut) != account
         };
@@ -1564,13 +1913,12 @@ impl App {
     pub async fn dispatch(&self, command: Command) -> Result<(), CoreError> {
         match command {
             Command::PlayTracks { tracks, start } => {
-                {
-                    let mut state = self.lock();
+                let begun = self.move_and_begin(|state| {
                     state.queue.replace(tracks, start);
                     state.queue_epoch += 1;
-                }
-                self.emit(Event::QueueChanged);
-                self.load_current(true).await
+                    Some(true)
+                });
+                self.load(begun).await
             }
             Command::Enqueue(tracks) => {
                 self.lock().queue.append(tracks);
@@ -1585,13 +1933,8 @@ impl App {
                 Ok(())
             }
             Command::JumpTo(index) => {
-                let found = self.lock().queue.jump(index).is_some();
-                if found {
-                    self.emit(Event::QueueChanged);
-                    self.load_current(true).await
-                } else {
-                    Ok(())
-                }
+                let begun = self.move_and_begin(|state| state.queue.jump(index).map(|_| true));
+                self.load(begun).await
             }
             Command::RemoveFromQueue(index) => self.remove_from_queue(index).await,
             Command::MoveInQueue { from, to } => {
@@ -1613,7 +1956,7 @@ impl App {
                 Ok(())
             }
             Command::ClearQueue => {
-                let own_player = {
+                let (own_player, generation) = {
                     let mut state = self.lock();
                     state.queue.clear();
                     state.queue_epoch += 1;
@@ -1621,12 +1964,12 @@ impl App {
                     state.load_generation += 1;
                     state.status = PlayerStatus::Stopped;
                     state.engine_unloaded();
-                    state.own_player_over()
+                    (state.own_player_over(), state.load_generation)
                 };
                 self.emit(Event::QueueChanged);
                 self.emit_player();
                 let_go(own_player).await;
-                Ok(self.engine.stop()?)
+                Ok(self.silence(generation)?)
             }
             Command::StartRadio(track) => self.start_radio(track).await,
             Command::OpenLink(link) => {
@@ -1639,47 +1982,57 @@ impl App {
             Command::Play => self.steer(SessionCommand::Play).await,
             Command::Pause => self.steer(SessionCommand::Pause).await,
             Command::TogglePlayPause => {
-                let status = self.lock().status;
+                let (status, begun) = {
+                    let mut state = self.lock();
+                    let status = state.status;
+                    // Nothing loaded: start the queue if there is one.
+                    let stopped = status == PlayerStatus::Stopped;
+                    (status, stopped.then(|| state.begin_load(true)).flatten())
+                };
                 match status {
                     PlayerStatus::Playing | PlayerStatus::Loading => {
                         self.steer(SessionCommand::Pause).await
                     }
                     PlayerStatus::Paused => self.steer(SessionCommand::Play).await,
-                    // Nothing loaded: start the queue if there is one.
-                    PlayerStatus::Stopped => self.load_current(true).await,
+                    PlayerStatus::Stopped => self.load(begun).await,
                 }
             }
             Command::Stop => {
-                let own_player = {
+                let (own_player, generation) = {
                     let mut state = self.lock();
                     // Drops a track that is still being found, which would
                     // otherwise start playing after the stop.
                     state.load_generation += 1;
                     state.status = PlayerStatus::Stopped;
                     state.engine_unloaded();
-                    state.own_player_over()
+                    (state.own_player_over(), state.load_generation)
                 };
                 self.emit_player();
                 let_go(own_player).await;
-                Ok(self.engine.stop()?)
+                Ok(self.silence(generation)?)
             }
             Command::Next => {
-                let moved = self.lock().queue.skip_next().is_some();
-                if !moved {
+                let begun = self.move_and_begin(|state| state.queue.skip_next().map(|_| true));
+                if begun.is_none() {
                     // At the end: with autoplay, move on once more arrives.
                     self.request_extension(false, Then::Advance);
                 }
-                self.after_cursor_move(moved).await
+                self.load(begun).await
             }
             Command::Previous => {
                 // Like most players: go back to the start of the track first,
                 // and to the previous track only when already near the start.
-                let restart = self.lock().position > Duration::from_secs(3);
+                // With nothing loaded there is no start to go back to,
+                // wherever the track had got to before it was stopped.
+                let restart = {
+                    let state = self.lock();
+                    state.status != PlayerStatus::Stopped && state.position > Duration::from_secs(3)
+                };
                 if restart {
                     return self.steer(SessionCommand::Seek(Duration::ZERO)).await;
                 }
-                let moved = self.lock().queue.skip_previous().is_some();
-                self.after_cursor_move(moved).await
+                let begun = self.move_and_begin(|state| state.queue.skip_previous().map(|_| true));
+                self.load(begun).await
             }
             Command::Seek(position) => self.steer(SessionCommand::Seek(position)).await,
             Command::SetVolume(volume) => {
@@ -1799,8 +2152,7 @@ impl App {
                     self.emit_error("One music source has to stay switched on.".to_owned());
                     return Ok(());
                 }
-                self.switch_sources(&now_on, before, on.then_some(&provider))
-                    .await;
+                self.switch_sources(&now_on, before, on.then_some(&provider));
                 Ok(())
             }
             Command::AgreeToSource { provider, notice } => {
@@ -1817,16 +2169,17 @@ impl App {
                 // settings name already is on from that moment.
                 let before = self.source();
                 let mut now_on = self.on();
+                let digest = self.notices().of(&provider, notice).to_owned();
                 self.change_settings(|settings| {
                     settings
                         .sources
                         .agreed
-                        .insert(provider.as_str().to_owned(), notice_digest(&notice));
+                        .insert(provider.as_str().to_owned(), digest);
                 });
                 if !now_on.contains(&provider) {
                     now_on.push(provider.clone());
                 }
-                self.switch_sources(&now_on, before, Some(&provider)).await;
+                self.switch_sources(&now_on, before, Some(&provider));
                 Ok(())
             }
             Command::SetCurrentSource(provider) => {
@@ -2093,8 +2446,10 @@ impl App {
                 let outcome = self.provider(&provider)?.sign_out().await;
                 // Whatever went wrong, nobody is signed in any more unless
                 // the provider says otherwise.
-                let now = self.provider(&provider)?.auth_state().await;
-                self.set_account(&provider, now);
+                let source = self.provider(&provider)?;
+                let turn = self.lock().account_turn(&provider);
+                let now = source.auth_state().await;
+                self.set_account_if(&provider, now, Some(turn));
                 Ok(outcome?)
             }
             Command::Rate { track, status } => {
@@ -2230,6 +2585,11 @@ impl App {
     fn track_started(&self) {
         let track = {
             let mut state = self.lock();
+            // The number of the load was raised as azmusic began to
+            // close, and the track that plays on is no new play.
+            if state.closing {
+                return;
+            }
             let Some(track) = state.play_started() else {
                 return;
             };
@@ -2256,32 +2616,54 @@ impl App {
         });
     }
 
-    /// Feeds one audio engine event into the core. Called by the listener
-    /// task; public so tests can drive the core deterministically.
+    /// Feeds one audio engine event into the core and waits for all that
+    /// follows from it, a track it begins to load included. Public so
+    /// tests can drive the core deterministically; the listener task does
+    /// not wait ([`App::spawn_engine_listener`]).
     pub async fn on_audio_event(&self, event: AudioEvent) {
+        if let Some(begun) = self.take_in(event) {
+            // A failure has already been reported by `finish_load`.
+            let _ = self.finish_load(begun).await;
+        }
+    }
+
+    /// Takes in one audio engine event, without waiting for anything. If
+    /// it means that another track is to be loaded, the load is begun
+    /// and handed back for the caller to finish.
+    fn take_in(&self, event: AudioEvent) -> Option<Begun> {
         // The current track is not the engine's: whatever this is, it was
         // true of a stream from before.
         if self.lock().own_player.is_some() {
-            return;
+            return None;
         }
         match event {
             AudioEvent::State(engine_state) => {
                 {
                     let mut state = self.lock();
-                    // While a track is being resolved the engine is idle, but
-                    // the user should keep seeing "loading".
-                    if engine_state == EngineState::Idle && state.status == PlayerStatus::Loading {
-                        return;
-                    }
-                    // Said of a stream the core has stopped since. Taking
-                    // "buffering" from it would show a track loading that
-                    // nothing will ever load.
-                    if engine_state != EngineState::Idle && state.unloaded {
-                        return;
+                    if engine_state == EngineState::Idle {
+                        // While a track is being resolved the engine is
+                        // idle, but the user should keep seeing "loading".
+                        // And it was idle before it was handed the stream
+                        // it has yet to say a word of.
+                        if state.status == PlayerStatus::Loading
+                            || state.unheard
+                            || state.awaiting()
+                        {
+                            return None;
+                        }
+                    } else if state.unloaded {
+                        // Said of a stream the core has stopped since.
+                        // Taking "buffering" from it would show a track
+                        // loading that nothing will ever load.
+                        return None;
+                    } else {
+                        state.unheard = false;
                     }
                     state.status = match engine_state {
                         EngineState::Idle => PlayerStatus::Stopped,
-                        EngineState::Buffering => PlayerStatus::Loading,
+                        // A track that was paused, or loaded to wait
+                        // paused, is not about to play.
+                        EngineState::Buffering => state.waiting_status(),
                         EngineState::Playing => PlayerStatus::Playing,
                         EngineState::Paused => PlayerStatus::Paused,
                     };
@@ -2293,32 +2675,48 @@ impl App {
                 // The track has started, so the engine can now be told
                 // what follows it, if that is known and settled.
                 self.queue_ahead(None);
+                None
             }
             AudioEvent::Position(position) => {
                 {
                     let mut state = self.lock();
                     // A position still on its way from the track before
                     // would show under the one being loaded.
-                    if state.status == PlayerStatus::Loading {
-                        return;
+                    if state.status == PlayerStatus::Loading || state.unheard || state.awaiting() {
+                        return None;
                     }
                     state.position = position;
                 }
                 self.emit(Event::Position(position));
+                None
             }
             AudioEvent::Duration(duration) => {
                 self.lock().duration = Some(duration);
                 self.emit_player();
+                None
             }
-            AudioEvent::Finished => self.track_ended().await,
+            AudioEvent::Finished => {
+                let generation = {
+                    let state = self.lock();
+                    // The end of a stream the core has stopped or loaded
+                    // another over since: that track was moved on from
+                    // already, by whoever chose something else.
+                    if state.engine_is_behind() {
+                        return None;
+                    }
+                    state.load_generation
+                };
+                self.track_ended(generation)
+            }
             AudioEvent::Advanced(url) => {
                 /// What the engine moving on by itself means.
                 enum Moved {
                     /// It went on to the track the core had queued.
                     AsAsked,
                     /// It went on to something the core has since taken
-                    /// back, or never queued.
-                    Unasked,
+                    /// back, or never queued, while this was the load
+                    /// ([`State::load_generation`]).
+                    Unasked(u64),
                     /// It has been stopped, or handed another stream,
                     /// since.
                     Stale,
@@ -2352,7 +2750,7 @@ impl App {
                         // played: silence it.
                         state.engine_unloaded();
                         let _ = self.engine.stop();
-                        Moved::Unasked
+                        Moved::Unasked(state.load_generation)
                     } else {
                         Moved::Stale
                     }
@@ -2368,12 +2766,13 @@ impl App {
                         // find what follows, and find the next stream.
                         self.request_extension(false, Then::Nothing);
                         self.prepare_next();
+                        None
                     }
-                    Moved::Unasked => {
+                    Moved::Unasked(generation) => {
                         tracing::debug!("the engine moved on to a stream that was taken back");
-                        self.track_ended().await;
+                        self.track_ended(generation)
                     }
-                    Moved::Stale => {}
+                    Moved::Stale => None,
                 }
             }
             AudioEvent::Failed(error) => {
@@ -2382,6 +2781,15 @@ impl App {
                 // once before giving up.
                 let again = {
                     let mut state = self.lock();
+                    let state = &mut *state;
+                    // The failure of a stream the core has stopped or
+                    // loaded another over since. It is nothing to stop
+                    // the new track for, and nothing to tell: nobody is
+                    // waiting for the old one.
+                    if state.engine_is_behind() {
+                        tracing::debug!(%error, "a stream that was let go of failed");
+                        return None;
+                    }
                     let stale = state.reused_stream
                         && state.status != PlayerStatus::Stopped
                         && state.position < Duration::from_secs(1);
@@ -2391,12 +2799,10 @@ impl App {
                     // when a stream fails; this makes sure of it. Done
                     // while the state is held, so it cannot stop a stream
                     // loaded since.
-                    if !state.unloaded {
-                        let _ = self.engine.stop();
-                    }
+                    let _ = self.engine.stop();
                     state.engine_unloaded();
                     let current = state.queue.current().map(|track| track.id.clone());
-                    match current {
+                    let again = match current {
                         Some(id) if stale => {
                             // The same play, begun again with another
                             // stream: if it was noted as started, the
@@ -2405,29 +2811,42 @@ impl App {
                                 state.play_noted = Some(state.load_generation + 1);
                             }
                             state.streams.forget(&id);
-                            Some(state.status != PlayerStatus::Paused)
+                            state.begin_load(state.status != PlayerStatus::Paused)
                         }
                         _ => None,
+                    };
+                    if again.is_none() {
+                        state.status = PlayerStatus::Stopped;
                     }
+                    again
                 };
-                if let Some(play) = again {
+                if let Some(begun) = &again {
                     tracing::info!(%error, "a stream found earlier no longer works; looking again");
-                    // A failure has already been reported by `load_current`.
-                    let _ = self.load_current(play).await;
-                    return;
+                    self.load_begun(begun);
+                } else {
+                    self.emit_player();
+                    self.emit_error(error.to_string());
                 }
-                self.lock().status = PlayerStatus::Stopped;
-                self.emit_player();
-                self.emit_error(error.to_string());
+                again
             }
         }
     }
 
     /// The current track played to its end and the engine has nothing
-    /// loaded: moves on to the track that follows, or waits for more.
-    async fn track_ended(&self) {
-        let moved = {
+    /// loaded: moves on to the track that follows and begins to load it,
+    /// which the caller is to finish, or waits for more.
+    ///
+    /// `generation` is the load ([`State::load_generation`]) the track
+    /// that ended was played under. If something else has been loaded or
+    /// stopped since, the queue was moved on by whoever did that, and is
+    /// not moved again.
+    fn track_ended(&self, generation: u64) -> Option<Begun> {
+        let begun = {
             let mut state = self.lock();
+            // Nor is it moved once azmusic is closing: nothing follows.
+            if state.load_generation != generation || state.closing {
+                return None;
+            }
             state.queued_next = None;
             let moved = state.queue.advance().is_some();
             if !moved && !state.unloaded {
@@ -2437,18 +2856,17 @@ impl App {
                 state.engine_unloaded();
                 let _ = self.engine.stop();
             }
-            moved
+            if moved { state.begin_load(true) } else { None }
         };
-        if moved {
-            // A failure has already been reported by `load_current`.
-            let _ = self.after_cursor_move(true).await;
-            return;
-        }
-        if self.request_extension(false, Then::AdvanceAndWait) {
+        if let Some(begun) = &begun {
+            self.emit(Event::QueueChanged);
+            self.load_begun(begun);
+        } else if self.request_extension(false, Then::AdvanceAndWait) {
             // More tracks are on their way; "loading" is shown until they
             // arrive.
             self.emit_player();
         }
+        begun
     }
 
     /// Tells the engine which stream plays when the current track ends,
@@ -2465,8 +2883,12 @@ impl App {
         if generation.is_some_and(|generation| generation != state.ahead_generation)
             || state.ahead_settled != state.ahead_generation
             || state.queued_next.is_some()
-            // The engine has nothing loaded for the next track to follow.
+            || state.closing
+            // The engine has nothing loaded for the next track to follow,
+            // or has yet to start on what it was handed.
             || state.own_player.is_some()
+            || state.unloaded
+            || state.unheard
             || !matches!(state.status, PlayerStatus::Playing | PlayerStatus::Paused)
         {
             return;
@@ -2511,16 +2933,30 @@ impl App {
         self.prepare_next();
     }
 
-    async fn after_cursor_move(&self, moved: bool) -> Result<(), CoreError> {
-        if moved {
+    /// Moves the queue and begins to load the track it is then on, with
+    /// the state held from the one to the other: [`State::begin_load`]
+    /// says why. `change` moves the queue and says whether the track is
+    /// to play (`true`) or to wait paused; `None` if it changed nothing,
+    /// and nothing is then begun.
+    ///
+    /// Listeners hear that the queue changed. The load is the caller's
+    /// to carry on with ([`App::load`]).
+    fn move_and_begin(&self, change: impl FnOnce(&mut State) -> Option<bool>) -> Option<Begun> {
+        let (changed, begun) = {
+            let mut state = self.lock();
+            match change(&mut state) {
+                Some(play) => (true, state.begin_load(play)),
+                None => (false, None),
+            }
+        };
+        if changed {
             self.emit(Event::QueueChanged);
-            self.load_current(true).await
-        } else {
-            Ok(())
         }
+        begun
     }
 
-    /// Resolves the track under the cursor and hands it to the engine.
+    /// Carries a load that has begun to its end: resolves the track and
+    /// hands it to the engine. With none begun there is nothing to do.
     ///
     /// A failure is returned to the caller and also sent as an
     /// [`Event::Error`], so the window shows it whichever client asked: a
@@ -2529,27 +2965,52 @@ impl App {
     /// Finding the stream can take seconds. If something else is asked for
     /// meanwhile (another track, a stop, an emptied queue), the answer is
     /// dropped rather than played over what the user chose since.
-    async fn load_current(&self, autoplay: bool) -> Result<(), CoreError> {
-        let (track, generation, own_player) = {
-            let mut state = self.lock();
-            let Some(track) = state.queue.current().cloned() else {
-                return Ok(());
-            };
-            state.load_generation += 1;
-            state.status = PlayerStatus::Loading;
-            state.position = Duration::ZERO;
-            state.duration = track.duration;
-            // The engine is stopped below, which drops what it had queued.
-            state.engine_unloaded();
-            state.loaded = Some((state.load_generation, track.id.clone()));
-            let own_player = state.own_player_over();
-            (track, state.load_generation, own_player)
-        };
+    async fn load(&self, begun: Option<Begun>) -> Result<(), CoreError> {
+        match begun {
+            Some(begun) => {
+                self.load_begun(&begun);
+                self.finish_load(begun).await
+            }
+            None => Ok(()),
+        }
+    }
+
+    /// Tells listeners of a load that has begun, and silences the track
+    /// before.
+    fn load_begun(&self, begun: &Begun) {
         self.emit_player();
         // The track before must not play on under the new one's name while
         // the new one is found. A failure here changes nothing: the new
         // stream replaces whatever is loaded.
-        let _ = self.engine.stop();
+        let _ = self.silence(begun.generation);
+    }
+
+    /// Stops the engine for the load or the stop that made `generation`
+    /// the last ([`State::load_generation`]), which has already noted the
+    /// engine as unloaded.
+    ///
+    /// The engine is told a moment after the state was changed, and
+    /// something else may have been asked for in that moment. Whoever
+    /// asked then sees to the engine, and may have handed it a stream by
+    /// now, which a stop come late would end: so this one is left out.
+    fn silence(&self, generation: u64) -> Result<(), AudioError> {
+        let _turn = self.engine_turn();
+        if self.lock().load_generation != generation {
+            return Ok(());
+        }
+        self.engine.stop()
+    }
+
+    /// Finds the stream of a track whose load has begun and hands it to
+    /// the engine, or the track to its provider's own player. The half of
+    /// a load that waits for a service; whoever must not wait runs it on a
+    /// task of its own.
+    async fn finish_load(&self, begun: Begun) -> Result<(), CoreError> {
+        let Begun {
+            track,
+            generation,
+            own_player,
+        } = begun;
         let_go(own_player).await;
         // If this is the last track, find what follows while it loads.
         self.request_extension(false, Then::Nothing);
@@ -2589,10 +3050,8 @@ impl App {
                 }
                 return Ok(());
             }
-            Ok(Found::Stream(stream, reused)) => {
-                self.load_stream(&stream, reused, generation, autoplay)
-            }
-            Ok(Found::Session(session)) => self.begin_session(session, generation, autoplay).await,
+            Ok(Found::Stream(stream, reused)) => self.load_stream(&stream, reused, generation),
+            Ok(Found::Session(session)) => self.begin_session(session, generation).await,
             Err(error) => Err(error),
         };
         match result {
@@ -2614,6 +3073,7 @@ impl App {
                         return Err(error);
                     }
                     state.status = PlayerStatus::Stopped;
+                    state.finding = None;
                     state.own_player_over()
                 };
                 self.emit_player();
@@ -2624,25 +3084,85 @@ impl App {
         }
     }
 
-    /// Hands the engine the stream of the track being loaded. `false` if
+    /// Hands the engine the stream of the track being loaded, to play or
+    /// to wait paused as was last said ([`State::to_play`]). `false` if
     /// something else was asked for at the last moment.
+    ///
+    /// The engine may take a second over a load: before it opens a
+    /// stream it closes one that came in pieces. The state is not held
+    /// meanwhile, so the player can be asked and steered; the engine's
+    /// turn is, so that another load or a stop of the engine comes
+    /// wholly before or after. Whether this load is still the one wanted
+    /// is looked at before the engine is told and again after.
     fn load_stream(
         &self,
         stream: &StreamDescriptor,
         reused: bool,
         generation: u64,
-        autoplay: bool,
     ) -> Result<bool, CoreError> {
-        // Held while the engine is told, so that a stop or another load
-        // made at the same moment comes wholly before or after.
-        let mut state = self.lock();
-        if state.load_generation != generation {
-            return Ok(false);
+        let _turn = self.engine_turn();
+        let play = {
+            let mut state = self.lock();
+            if state.load_generation != generation {
+                return Ok(false);
+            }
+            // Noted before the engine is told: what it says of this
+            // stream may be heard before it has answered. Until it has
+            // said a first word of it, an end or a failure it tells of
+            // is the stream before's (`unheard`).
+            state.unloaded = false;
+            state.unheard = true;
+            state.taken_back = None;
+            state.reused_stream = reused;
+            state.to_play
+        };
+        let loaded = self.engine.load(stream, play);
+        let mut resume = {
+            let mut state = self.lock();
+            if state.load_generation != generation {
+                // Something else was asked for while the engine was at
+                // it. Whoever asked has noted the engine as unloaded
+                // and waits for this turn to tell it anything, so the
+                // stream in it is this one, which nobody wants.
+                let unwanted = state.unloaded;
+                drop(state);
+                if unwanted {
+                    let _ = self.engine.stop();
+                }
+                loaded?;
+                return Ok(false);
+            }
+            if let Err(error) = loaded {
+                state.engine_unloaded();
+                return Err(error.into());
+            }
+            state.finding = None;
+            // A Play or a Pause made while the engine was at it had
+            // nothing loaded to reach, and was kept.
+            (state.to_play != play).then_some(state.to_play)
+        };
+        // From the moment the state was let go a Play or a Pause goes to
+        // the engine by itself (`steer`), and may get there before what
+        // was kept does, which would then be the engine's last word. So
+        // what was last said is looked at again after each telling, and
+        // told if it is another by then. A press after the last look
+        // reaches the engine after the last telling.
+        while let Some(play) = resume {
+            let told = if play {
+                self.engine.play()
+            } else {
+                self.engine.pause()
+            };
+            if let Err(error) = told {
+                tracing::debug!(%error, "could not tell the engine what was said while it loaded");
+                break;
+            }
+            let state = self.lock();
+            // With something else asked for, whoever asked sees to the
+            // engine, once this turn is over.
+            let still = state.load_generation == generation;
+            resume = (still && state.to_play != play).then_some(state.to_play);
         }
-        self.engine.load(stream, autoplay)?;
-        state.unloaded = false;
-        state.taken_back = None;
-        state.reused_stream = reused;
         Ok(true)
     }
 
@@ -2673,13 +3193,13 @@ impl App {
         })
     }
 
-    /// Plays the track being loaded in its provider's own player. `false`
-    /// if something else was asked for at the last moment.
+    /// Plays the track being loaded in its provider's own player, or
+    /// has it wait there paused, as was last said ([`State::to_play`]).
+    /// `false` if something else was asked for at the last moment.
     async fn begin_session(
         &self,
         session: Arc<dyn PlayerSession>,
         generation: u64,
-        autoplay: bool,
     ) -> Result<bool, CoreError> {
         let (listening, over) = watch::channel(());
         let volume = {
@@ -2690,6 +3210,8 @@ impl App {
                     session: session.clone(),
                     _listening: listening,
                 });
+                // From here on a Play or a Pause reaches the player.
+                state.finding = None;
                 state.reused_stream = false;
                 state.volume
             })
@@ -2700,14 +3222,23 @@ impl App {
         };
         self.listen_to(session.clone(), generation, over);
         session.command(SessionCommand::SetVolume(volume)).await?;
-        if autoplay {
+        // Asked only now: a pause may have come while the player was
+        // found, or while it was told how loud to be.
+        let play = {
+            let state = self.lock();
+            // Unless the player has failed already, or was let go of.
+            if state.own_player.as_ref().map(|own| own.generation) != Some(generation) {
+                return Ok(false);
+            }
+            state.to_play
+        };
+        if play {
             session.command(SessionCommand::Play).await?;
             return Ok(true);
         }
         // Nothing has been started, so nothing will say so.
         {
             let mut state = self.lock();
-            // Unless the player has failed already, or was let go of.
             if state.own_player.as_ref().map(|own| own.generation) != Some(generation) {
                 return Ok(false);
             }
@@ -2801,11 +3332,12 @@ impl App {
             Then::TellPosition(position) => self.emit(Event::Position(position)),
             Then::MoveOn(own_player) => {
                 let_go(own_player).await;
-                // Someone may have chosen something else meanwhile.
-                if self.lock().load_generation != generation {
-                    return;
+                // Someone may have chosen something else meanwhile, which
+                // `track_ended` looks at.
+                if let Some(begun) = self.track_ended(generation) {
+                    // A failure has already been reported by `finish_load`.
+                    let _ = self.finish_load(begun).await;
                 }
-                self.track_ended().await;
                 if self.lock().status == PlayerStatus::Stopped {
                     self.emit_player();
                 }
@@ -2842,13 +3374,55 @@ impl App {
 
     /// Sends a transport command to what the current track plays in: its
     /// provider's own player, or the engine.
+    ///
+    /// While the track is still on its way neither has it, and a Play or
+    /// a Pause is kept for when it is there ([`State::to_play`]) and
+    /// shown at once. A seek has nothing to seek in then, and fails as
+    /// it does with nothing loaded.
     async fn steer(&self, command: SessionCommand) -> Result<(), CoreError> {
-        let session = {
-            let state = self.lock();
-            state.own_player.as_ref().map(|own| own.session.clone())
+        /// Who a command is for.
+        enum For {
+            Session(Arc<dyn PlayerSession>),
+            Engine,
+            /// Whatever the track on its way will play in. Whether that
+            /// changed what is shown.
+            Later(bool),
+        }
+        let whom = {
+            let mut state = self.lock();
+            let wish = match command {
+                SessionCommand::Play => Some(true),
+                SessionCommand::Pause => Some(false),
+                _ => None,
+            };
+            // Nothing is set playing once azmusic is closing. A pause is
+            // still taken: the engine plays on until it goes.
+            if state.closing && wish == Some(true) {
+                return Ok(());
+            }
+            if let Some(play) = wish {
+                state.to_play = play;
+            }
+            if let Some(own) = &state.own_player {
+                For::Session(own.session.clone())
+            } else if wish.is_some() && state.awaiting() {
+                let shown = state.waiting_status();
+                let changed = state.status != shown;
+                state.status = shown;
+                For::Later(changed)
+            } else {
+                For::Engine
+            }
         };
-        if let Some(session) = session {
-            return Ok(session.command(command).await?);
+        match whom {
+            For::Session(session) => return Ok(session.command(command).await?),
+            For::Later(changed) => {
+                if changed {
+                    self.emit_player();
+                }
+                return Ok(());
+            }
+            For::Engine => {}
         }
         match command {
             SessionCommand::Play => self.engine.play()?,
@@ -2864,9 +3438,18 @@ impl App {
     /// up a song that is being saved. The engine goes with the
     /// application; a player outside it would play on, and so would a
     /// program a provider runs to fetch a song.
+    ///
+    /// From here on the core begins nothing that plays
+    /// ([`State::closing`]): the task that listens to the engine runs on
+    /// while the rest of azmusic closes, and a track that ended in that
+    /// time would otherwise start the player just silenced, or ask a
+    /// source whose program has been ended, which starts it again. What
+    /// was asked of a source before this is dropped when it answers, as
+    /// for any load that is no longer the last.
     pub async fn shut_down(&self) {
         let own_player = {
             let mut state = self.lock();
+            state.closing = true;
             state.load_generation += 1;
             state.own_player_over()
         };
@@ -2900,6 +3483,11 @@ impl App {
         let (generation, wait) = {
             let mut state = self.lock();
             state.ahead_generation += 1;
+            // Nothing follows once azmusic is closing, and no task is
+            // started to find it.
+            if state.closing {
+                return;
+            }
             // The track that follows may be another now: what the engine
             // was told to play next is taken back at once, not after the
             // wait, and handed over again when the queue has settled.
@@ -2920,7 +3508,8 @@ impl App {
             }
             let next = {
                 let mut state = app.lock();
-                if state.ahead_generation != generation {
+                // The wait may have begun before azmusic did to close.
+                if state.ahead_generation != generation || state.closing {
                     return;
                 }
                 state.ahead_settled = generation;
@@ -2965,7 +3554,7 @@ impl App {
         let provider = self.provider(track.id.provider())?;
         // Only a track whose saved file has just been found gone gets
         // here with such a provider. Asking it is playing, so that waits
-        // until it is the track's turn (`load_current`).
+        // until it is the track's turn (`finish_load`).
         if provider.capabilities().has(Capability::OwnPlayer) {
             return Err(ProviderError::Other("the saved file of this song has gone".into()).into());
         }
@@ -2987,12 +3576,15 @@ impl App {
         enum After {
             /// Another track, or none, was removed: carry on.
             Nothing,
-            /// The current track went and the next slid into its place.
-            LoadNext { play: bool },
+            /// The current track went and the next slid into its place,
+            /// where its load has begun.
+            LoadNext,
             /// The current track went and it was the last. With the
-            /// provider's own player, if it was playing in one.
-            Stop(Option<Arc<dyn PlayerSession>>),
+            /// provider's own player, if it was playing in one, and the
+            /// number the stop was given ([`State::load_generation`]).
+            Stop(Option<Arc<dyn PlayerSession>>, u64),
         }
+        let mut begun = None;
         let after = {
             let mut state = self.lock();
             let was_current = state.queue.current_index() == Some(index);
@@ -3002,14 +3594,16 @@ impl App {
             if !was_current || state.status == PlayerStatus::Stopped {
                 After::Nothing
             } else if index < state.queue.len() {
-                After::LoadNext {
-                    play: state.status != PlayerStatus::Paused,
-                }
+                // In the same breath as the track went: its end, heard
+                // of now, is not the end of the one in its place.
+                let play = state.status != PlayerStatus::Paused;
+                begun = state.begin_load(play);
+                After::LoadNext
             } else {
                 state.load_generation += 1;
                 state.status = PlayerStatus::Stopped;
                 state.engine_unloaded();
-                After::Stop(state.own_player_over())
+                After::Stop(state.own_player_over(), state.load_generation)
             }
         };
         self.emit(Event::QueueChanged);
@@ -3023,26 +3617,25 @@ impl App {
                 self.prepare_next();
                 Ok(())
             }
-            After::LoadNext { play } => self.load_current(play).await,
-            After::Stop(own_player) => {
+            After::LoadNext => self.load(begun).await,
+            After::Stop(own_player, generation) => {
                 self.emit_player();
                 let_go(own_player).await;
-                Ok(self.engine.stop()?)
+                Ok(self.silence(generation)?)
             }
         }
     }
 
     /// Plays `track` and fills the queue behind it with tracks like it.
     async fn start_radio(&self, track: Track) -> Result<(), CoreError> {
-        {
-            let mut state = self.lock();
+        let begun = self.move_and_begin(|state| {
             state.queue.replace(vec![track], 0);
             state.queue_epoch += 1;
-        }
-        self.emit(Event::QueueChanged);
+            Some(true)
+        });
         // Asked for outright, so it does not depend on autoplay being on.
         self.request_extension(true, Then::Nothing);
-        self.load_current(true).await
+        self.load(begun).await
     }
 
     async fn open_link(&self, link: &str) -> Result<(), CoreError> {
@@ -3053,6 +3646,11 @@ impl App {
             .ok_or(CoreError::UnknownLink)?;
         match target {
             LinkTarget::Track(id) => {
+                // To be played, which nothing is once azmusic is closing:
+                // its source is not asked about it either.
+                if self.lock().closing {
+                    return Ok(());
+                }
                 let track = self.provider(id.provider())?.track(&id).await?;
                 // `start_radio` reports its own failures.
                 let _ = self.start_radio(track).await;
@@ -3078,6 +3676,10 @@ impl App {
         let (seed, epoch) = {
             let mut state = self.lock();
             let state = &mut *state;
+            // No source is asked what to play next once azmusic closes.
+            if state.closing {
+                return false;
+            }
             let Some(cursor) = state.queue.current_index() else {
                 return false;
             };
@@ -3105,23 +3707,26 @@ impl App {
                 }
                 state.extension = Extension::Fetching {
                     epoch: state.queue_epoch,
-                    advance_from: None,
+                    advance: None,
                     waiting: None,
                 };
             }
+            let shown_while_waiting = state.waiting_status();
             if let Extension::Fetching {
-                advance_from,
-                waiting,
-                ..
+                advance, waiting, ..
             } = &mut state.extension
             {
-                if then != Then::Nothing {
-                    advance_from.get_or_insert(cursor);
-                }
-                if then == Then::AdvanceAndWait {
-                    state.load_generation += 1;
-                    state.status = PlayerStatus::Loading;
-                    *waiting = Some(state.load_generation);
+                // The last wish counts: one from before a stop or another
+                // load is as good as none.
+                match then {
+                    Then::Nothing => {}
+                    Then::Advance => *advance = Some((cursor, state.load_generation)),
+                    Then::AdvanceAndWait => {
+                        state.load_generation += 1;
+                        state.status = shown_while_waiting;
+                        *waiting = Some(state.load_generation);
+                        *advance = Some((cursor, state.load_generation));
+                    }
                 }
             }
             if fetching {
@@ -3153,12 +3758,12 @@ impl App {
             Err(error) => Err(error),
         };
 
-        let (added, advance, gave_up) = {
+        let (added, begun, gave_up) = {
             let mut state = self.lock();
             let state = &mut *state;
             let Extension::Fetching {
                 epoch: fetching,
-                advance_from,
+                advance,
                 waiting,
             } = state.extension
             else {
@@ -3187,16 +3792,22 @@ impl App {
             let added = fresh.len();
             state.queue.append(fresh);
 
-            let advance = added > 0
-                && advance_from.is_some()
-                && advance_from == state.queue.current_index()
-                && state.queue.skip_next().is_some();
+            // A stop, or a track loaded since, takes the wish to move on
+            // back: what arrives is then only added.
+            let still_wanted = advance.is_some_and(|(from, wanted_under)| {
+                Some(from) == state.queue.current_index() && wanted_under == state.load_generation
+            });
+            let advance = added > 0 && still_wanted && state.queue.skip_next().is_some();
             // Playback stopped to wait for this, and nothing came.
             let gave_up = !advance && waiting == Some(state.load_generation);
             if gave_up {
                 state.status = PlayerStatus::Stopped;
             }
-            (added, advance, gave_up)
+            // In the same breath as the move, and to wait paused if
+            // that is how things stand: a pause may have come meanwhile.
+            let play = state.status != PlayerStatus::Paused;
+            let begun = advance.then(|| state.begin_load(play)).flatten();
+            (added, begun, gave_up)
         };
 
         if let Err(error) = &fetched {
@@ -3206,9 +3817,10 @@ impl App {
             self.emit(Event::QueueChanged);
             self.emit_player();
         }
-        if advance {
-            // A failure has already been reported by `load_current`.
-            let _ = self.load_current(true).await;
+        if let Some(begun) = begun {
+            self.load_begun(&begun);
+            // A failure has already been reported by `finish_load`.
+            let _ = self.finish_load(begun).await;
         } else if added > 0 {
             self.prepare_next();
         } else if gave_up {
@@ -3237,6 +3849,13 @@ impl App {
         self.providers
             .get(id)
             .ok_or_else(|| CoreError::UnknownProvider(id.clone()))
+    }
+
+    /// The engine's turn: see `engine_turn`. The state must not be held.
+    fn engine_turn(&self) -> MutexGuard<'_, ()> {
+        self.engine_turn
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
     fn lock(&self) -> MutexGuard<'_, State> {
@@ -3286,8 +3905,7 @@ impl App {
     }
 
     fn emit(&self, event: Event) {
-        // No listeners is fine.
-        let _ = self.events.send(event);
+        self.events.send(event);
     }
 
     /// Tells listeners of a failure, and keeps it for the window while

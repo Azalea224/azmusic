@@ -12,6 +12,8 @@
 //! everything a track row can do, an episode's can: it differs in what
 //! its lines say, which [`podcast_data`] holds.
 
+use std::collections::HashSet;
+
 use azmusic_core::{Command, OFFLINE_SOURCE, SaveState};
 use azmusic_model::{
     Artwork, Episode, Item, LikeStatus, Playlist, PlaylistId, SearchResults, Shelf, Track, TrackId,
@@ -479,6 +481,32 @@ pub(crate) fn rows_showing(rows: &[Row], track: &TrackId) -> Vec<usize> {
         .collect()
 }
 
+/// The rows that show any of these tracks, or any track at all where none
+/// are named, as runs of rows that follow one another: the first and the
+/// last of each. That is how a view is told of a change, and a long list
+/// that is saved as a whole is one run.
+///
+/// `rows` gives each row's track, or nothing for a row that is no track.
+pub(crate) fn runs_showing<'a>(
+    rows: impl Iterator<Item = Option<&'a Track>>,
+    tracks: Option<&[TrackId]>,
+) -> Vec<(i32, i32)> {
+    let wanted: Option<HashSet<&TrackId>> = tracks.map(|tracks| tracks.iter().collect());
+    let mut runs: Vec<(i32, i32)> = Vec::new();
+    for (row, track) in (0_i32..).zip(rows) {
+        let shown =
+            track.is_some_and(|track| wanted.as_ref().is_none_or(|ids| ids.contains(&track.id)));
+        if !shown {
+            continue;
+        }
+        match runs.last_mut() {
+            Some((_, last)) if *last + 1 == row => *last = row,
+            _ => runs.push((row, row)),
+        }
+    }
+    runs
+}
+
 /// The track on a row, if the row is a track.
 pub(crate) fn track_at(rows: &[Row], row: i32) -> Option<&Track> {
     rows.get(usize::try_from(row).ok()?)?.item.track()
@@ -789,6 +817,35 @@ mod tests {
         // An episode is a track for this too.
         let rows = rows_of(vec![shelf("Episodes", vec![episode("e1")])]);
         assert_eq!(data(&rows[0], SAVED_ROLE), text("no"));
+    }
+
+    #[test]
+    fn rows_to_mark_afresh_come_in_runs() {
+        let rows = rows_of(vec![shelf(
+            "Songs",
+            vec![
+                track("a"),
+                track("b"),
+                album("x"),
+                track("a"),
+                track("c"),
+                track("d"),
+            ],
+        )]);
+        let runs = |ids: Option<&[&str]>| {
+            let ids: Option<Vec<TrackId>> = ids.map(|ids| {
+                ids.iter()
+                    .map(|id| track(id).track().expect("a track").id.clone())
+                    .collect()
+            });
+            runs_showing(tracks_of(&rows), ids.as_deref())
+        };
+        assert_eq!(runs(Some(&["a"])), [(0, 0), (3, 3)]);
+        assert_eq!(runs(Some(&["a", "b", "d"])), [(0, 1), (3, 3), (5, 5)]);
+        assert!(runs(Some(&["elsewhere"])).is_empty());
+        assert!(runs(Some(&[])).is_empty());
+        // After missed events: every track, and nothing else.
+        assert_eq!(runs(None), [(0, 1), (3, 5)]);
     }
 
     #[test]

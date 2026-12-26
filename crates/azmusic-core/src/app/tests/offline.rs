@@ -106,6 +106,8 @@ struct Setup {
     /// A third, `second`, which does nothing: its songs stand for files
     /// on this computer, which nobody can save.
     second: bool,
+    /// How many songs the made-up service has, if more than the usual.
+    songs: usize,
 }
 
 impl Saving {
@@ -120,7 +122,8 @@ impl Saving {
 
     fn over(scratch: Scratch, setup: Setup, mut settings: Settings) -> Self {
         // Five songs and six more, for the tests that want many.
-        let catalogue = || FakeProvider::new().with_generated(6);
+        let more = setup.songs.saturating_sub(5).max(6);
+        let catalogue = || FakeProvider::new().with_generated(more);
         let fake = match setup.notice {
             Some(words) => catalogue().with_save_notice(words),
             None => catalogue(),
@@ -217,9 +220,12 @@ impl Saving {
     fn said(&mut self) -> Vec<(String, SaveState)> {
         self.heard()
             .into_iter()
-            .filter_map(|event| match event {
-                Event::SaveChanged { track, state } => Some((track.raw().to_owned(), state)),
-                _ => None,
+            .flat_map(|event| match event {
+                Event::SaveChanged { tracks, state } => tracks
+                    .iter()
+                    .map(|track| (track.raw().to_owned(), state.clone()))
+                    .collect(),
+                _ => Vec::new(),
             })
             .collect()
     }
@@ -309,7 +315,7 @@ async fn a_track_is_saved_and_from_then_on_plays_from_its_file() {
     let states: Vec<&SaveState> = heard
         .iter()
         .filter_map(|event| match event {
-            Event::SaveChanged { track: id, state } if id == &track.id => Some(state),
+            Event::SaveChanged { tracks, state } if **tracks == [track.id.clone()] => Some(state),
             _ => None,
         })
         .collect();
@@ -529,13 +535,17 @@ async fn a_saved_track_is_removed_and_plays_from_its_service_again() {
     let heard = s.heard();
     assert!(heard.contains(&Event::SourceRefreshed(s.offline())));
     assert!(heard.contains(&Event::SavesChanged));
-    let said = heard
+    let said: Vec<usize> = heard
         .iter()
-        .filter(
-            |event| matches!(event, Event::SaveChanged { state, .. } if state == &SaveState::No),
-        )
-        .count();
-    assert_eq!(said, 4);
+        .filter_map(|event| match event {
+            Event::SaveChanged {
+                tracks,
+                state: SaveState::No,
+            } => Some(tracks.len()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(said, [4], "said once, of all four");
     assert_eq!(s.app().saves(), Saves::default());
     assert_eq!(s.app().offline_usage(), OfflineUsage::default());
     assert!(s.scratch.names().is_empty());
@@ -800,7 +810,7 @@ async fn a_saved_file_removed_behind_azmusics_back_is_forgotten_and_the_service_
     assert_eq!(s.state(&track), SaveState::No);
     let heard = s.heard();
     assert!(heard.contains(&Event::SaveChanged {
-        track: track.id.clone(),
+        tracks: [track.id.clone()].into(),
         state: SaveState::No,
     }));
     assert!(heard.contains(&Event::SourceRefreshed(s.offline())));
@@ -1324,6 +1334,19 @@ async fn closing_azmusic_gives_up_the_save_under_way() {
 }
 
 #[tokio::test]
+async fn a_save_asked_for_after_azmusic_closed_asks_no_source() {
+    let mut s = Saving::new("after-shut-down");
+    s.app().shut_down().await;
+
+    s.send(Command::SaveTracks(vec![s.track(0), s.track(1)]))
+        .await;
+    tokio::task::yield_now().await;
+    assert!(s.saves_asked().is_empty());
+    assert!(!s.app().saves().busy());
+    assert!(s.scratch.names().is_empty());
+}
+
+#[tokio::test]
 async fn without_a_folder_nothing_is_saved_and_the_commands_say_so() {
     let mut fx = Fixture::new();
     let track = fx.tracks[0].clone();
@@ -1742,4 +1765,174 @@ async fn an_import_from_the_old_app_leaves_the_sources_as_they_are() {
 
     s.send(Command::ImportSettings(Box::default())).await;
     assert_eq!(s.app().settings().sources, before);
+}
+
+/// Many songs of one service, which itself knows none of them.
+fn many(s: &Saving, provider: &str, count: usize) -> Vec<Track> {
+    (0..count)
+        .map(|at| {
+            let mut track = s.track(0);
+            track.id = TrackId::new(id(provider), format!("many{at}")).expect("a valid id");
+            track
+        })
+        .collect()
+}
+
+/// What was heard, which has to be everything: nothing was sent faster
+/// than the channel holds.
+fn heard_all(s: &mut Saving) -> Vec<Event> {
+    let mut heard = Vec::new();
+    loop {
+        match s.events.try_recv() {
+            Ok(event) => heard.push(event),
+            Err(broadcast::error::TryRecvError::Empty) => return heard,
+            Err(error) => panic!("events were lost: {error}"),
+        }
+    }
+}
+
+/// How many tracks were said to be in a state, and in how many events.
+fn told_of(heard: &[Event], wanted: impl Fn(&SaveState) -> bool) -> (usize, usize) {
+    let counts: Vec<usize> = heard
+        .iter()
+        .filter_map(|event| match event {
+            Event::SaveChanged { tracks, state } if wanted(state) => Some(tracks.len()),
+            _ => None,
+        })
+        .collect();
+    (counts.iter().sum(), counts.len())
+}
+
+#[tokio::test]
+async fn thousands_of_songs_are_told_of_in_a_few_events() {
+    let mut s = Saving::with(
+        "thousands",
+        Setup {
+            songs: 3_005,
+            ..Setup::default()
+        },
+    );
+    let tracks = s.fx.tracks.clone();
+    let ids: Vec<TrackId> = tracks.iter().map(|track| track.id.clone()).collect();
+    s.fake.set_saves(FakeSave::Waits);
+    let waiting = |state: &SaveState| state == &SaveState::Waiting;
+    let not = |state: &SaveState| state == &SaveState::No;
+
+    // Asked for: every one is said to wait, at once.
+    s.send(Command::SaveTracks(tracks.clone())).await;
+    until("a save to begin", || s.saves_asked().len() == 1).await;
+    let heard = heard_all(&mut s);
+    assert_eq!(told_of(&heard, waiting), (3_005, 1));
+    assert!(heard.len() < 10, "{} events", heard.len());
+
+    // Given up, and asked for again, and removed.
+    s.send(Command::CancelSaves).await;
+    s.app().saves_settled().await;
+    let heard = heard_all(&mut s);
+    assert_eq!(told_of(&heard, not), (3_005, 1));
+    assert!(heard.len() < 10, "{} events", heard.len());
+    s.send(Command::SaveTracks(tracks.clone())).await;
+    s.send(Command::RemoveSaved(ids)).await;
+    s.app().saves_settled().await;
+    let heard = heard_all(&mut s);
+    assert_eq!(told_of(&heard, not), (3_005, 1));
+    assert!(heard.len() < 15, "{} events", heard.len());
+
+    // Three refused, and the rest not tried.
+    s.fake.set_saves(FakeSave::Fails("no".into()));
+    s.save(tracks.clone()).await;
+    let heard = heard_all(&mut s);
+    let refused = |state: &SaveState| matches!(state, SaveState::Failed(_));
+    assert_eq!(told_of(&heard, refused), (3_005, 4));
+    assert!(heard.len() < 30, "{} events", heard.len());
+    let saves = s.app().saves();
+    assert_eq!((saves.not_saved, saves.failed.len()), (3_005, 3_005));
+
+    // Put into an offline playlist.
+    s.fake.set_saves(FakeSave::Waits);
+    s.send(Command::CreateOfflinePlaylist {
+        title: "Long".into(),
+        tracks: tracks[..2].to_vec(),
+    })
+    .await;
+    heard_all(&mut s);
+    let playlist = s.playlist().id;
+    s.send(Command::AddToOfflinePlaylist { playlist, tracks })
+        .await;
+    let heard = heard_all(&mut s);
+    assert_eq!(told_of(&heard, waiting), (3_003, 1));
+    assert!(heard.len() < 15, "{} events", heard.len());
+    s.send(Command::CancelSaves).await;
+    s.app().saves_settled().await;
+}
+
+#[tokio::test]
+async fn a_long_list_of_a_source_that_cannot_be_asked_fails_at_once() {
+    let mut s = Saving::with(
+        "thousands-off",
+        Setup {
+            other: true,
+            ..Setup::default()
+        },
+    );
+    // `other` is off, and nothing else is asked for, so its songs are
+    // queued to be told why.
+    let tracks = many(&s, "other", 3_005);
+    s.save(tracks.clone()).await;
+    let heard = heard_all(&mut s);
+    assert!(heard.len() < 15, "{} events", heard.len());
+    let off = SaveState::Failed("Other Music is switched off.".into());
+    assert_eq!(told_of(&heard, |state| state == &off).0, 3_005);
+    for track in [&tracks[0], &tracks[1], &tracks[3_004]] {
+        assert_eq!(s.state(track), off);
+    }
+    assert_eq!(errors(&heard).len(), 1);
+}
+
+#[tokio::test]
+async fn saying_no_to_a_source_is_one_event_for_all_its_songs() {
+    let mut s = Saving::with("thousands-notice", notice_setup());
+    let tracks = many(&s, "fake", 3_005);
+    s.send(Command::SaveTracks(tracks)).await;
+    heard_all(&mut s);
+    s.send(Command::AnswerSaveNotice {
+        provider: id("fake"),
+        agreed: false,
+    })
+    .await;
+    let heard = heard_all(&mut s);
+    assert_eq!(told_of(&heard, |state| state == &SaveState::No), (3_005, 1));
+    assert!(heard.len() < 10, "{} events", heard.len());
+}
+
+#[tokio::test]
+async fn how_a_song_stands_is_right_to_read_after_missed_events() {
+    let mut s = Saving::with(
+        "missed",
+        Setup {
+            songs: 1_000,
+            ..Setup::default()
+        },
+    );
+    let tracks = s.fx.tracks.clone();
+    let mut listener = s.app().listen();
+    s.fake.set_saves(FakeSave::Waits);
+    s.send(Command::SaveTracks(tracks.clone())).await;
+    until("a save to begin", || s.saves_asked().len() == 1).await;
+    s.send(Command::NoteSourceRefreshed(id("fake"))).await;
+    for _ in 0..1_000 {
+        s.send(Command::SetVolume(0.5)).await;
+    }
+
+    // The saving was missed, and is there to be read; that a source's
+    // pages are out of date is not, and is said after all.
+    assert_eq!(listener.try_recv(), Some(Heard::Missed));
+    assert_eq!(s.state(&tracks[0]), SaveState::Saving);
+    assert_eq!(s.state(&tracks[999]), SaveState::Waiting);
+    assert_eq!(
+        listener.try_recv(),
+        Some(Heard::Event(Event::SourceRefreshed(id("fake"))))
+    );
+    s.send(Command::CancelSaves).await;
+    s.app().saves_settled().await;
 }
