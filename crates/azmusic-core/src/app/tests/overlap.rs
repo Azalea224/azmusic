@@ -6,7 +6,7 @@
 //! and an engine that takes its time.
 
 use std::sync::mpsc;
-use std::task::{Context, Wake, Waker};
+use std::task::{Context, Poll, Wake, Waker};
 use std::time::Instant;
 
 use super::*;
@@ -914,4 +914,104 @@ fn a_pause_while_the_engine_loads_holds_once_it_has() {
     );
     assert_eq!(slowly.engine.inner.state(), EngineState::Paused);
     assert_eq!(slowly.app.snapshot().status, PlayerStatus::Paused);
+}
+
+/// An engine under which someone is quick with the keys: one command
+/// comes while it loads a stream, and another just as it is told to
+/// pause.
+struct Pressed {
+    inner: NullEngine,
+    /// The core the commands go to. `None` until there is one.
+    app: Mutex<Option<App>>,
+    while_it_loads: Mutex<Option<Command>>,
+    as_it_is_paused: Mutex<Option<Command>>,
+}
+
+impl Pressed {
+    /// Carries out the command kept in `key`, the first time it is asked
+    /// to. The engine is in the middle of being told something, so the
+    /// command is one that waits for nothing.
+    fn press(&self, key: &Mutex<Option<Command>>) {
+        let Some(command) = key.lock().expect("not poisoned").take() else {
+            return;
+        };
+        let app = self.app.lock().expect("not poisoned").clone();
+        let app = app.expect("the core is there");
+        let mut work = std::pin::pin!(app.dispatch(command));
+        let done = work.as_mut().poll(&mut Context::from_waker(Waker::noop()));
+        assert!(matches!(done, Poll::Ready(Ok(()))), "{done:?}");
+    }
+}
+
+impl AudioEngine for Pressed {
+    fn load(&self, stream: &StreamDescriptor, autoplay: bool) -> Result<(), AudioError> {
+        self.press(&self.while_it_loads);
+        self.inner.load(stream, autoplay)
+    }
+
+    fn play(&self) -> Result<(), AudioError> {
+        self.inner.play()
+    }
+
+    fn pause(&self) -> Result<(), AudioError> {
+        self.press(&self.as_it_is_paused);
+        self.inner.pause()
+    }
+
+    fn stop(&self) -> Result<(), AudioError> {
+        self.inner.stop()
+    }
+
+    fn seek(&self, position: Duration) -> Result<(), AudioError> {
+        self.inner.seek(position)
+    }
+
+    fn set_volume(&self, volume: f32) -> Result<(), AudioError> {
+        self.inner.set_volume(volume)
+    }
+
+    fn set_speed(&self, speed: f32) -> Result<(), AudioError> {
+        self.inner.set_speed(speed)
+    }
+
+    fn queue_next(&self, stream: Option<&StreamDescriptor>) -> Result<(), AudioError> {
+        self.inner.queue_next(stream)
+    }
+
+    fn subscribe(&self) -> broadcast::Receiver<AudioEvent> {
+        self.inner.subscribe()
+    }
+}
+
+#[tokio::test]
+async fn a_play_as_the_engine_is_told_of_a_pause_made_while_it_loaded_holds() {
+    let provider = FakeProvider::new();
+    let tracks = provider.tracks()[..2].to_vec();
+    let engine = Arc::new(Pressed {
+        inner: NullEngine::new(),
+        app: Mutex::default(),
+        // Kept, since nothing is loaded yet for it to reach.
+        while_it_loads: Mutex::new(Some(Command::Pause)),
+        // Goes straight to the engine: by now the stream is loaded.
+        as_it_is_paused: Mutex::new(Some(Command::Play)),
+    });
+    let mut audio = engine.subscribe();
+    let app = App::new([Arc::new(provider) as Arc<dyn Provider>], engine.clone());
+    app.set_delays(Duration::ZERO, Duration::ZERO);
+    *engine.app.lock().expect("not poisoned") = Some(app.clone());
+
+    app.dispatch(Command::PlayTracks { tracks, start: 0 })
+        .await
+        .expect("command succeeds");
+    for key in [&engine.while_it_loads, &engine.as_it_is_paused] {
+        assert_eq!(*key.lock().expect("not poisoned"), None, "it was pressed");
+    }
+    while let Ok(event) = audio.try_recv() {
+        app.on_audio_event(event).await;
+    }
+    // Pause, then Play: it plays.
+    assert_eq!(engine.inner.state(), EngineState::Playing);
+    assert_eq!(app.snapshot().status, PlayerStatus::Playing);
+    // The engine and the core hold one another.
+    engine.app.lock().expect("not poisoned").take();
 }

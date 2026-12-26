@@ -3117,7 +3117,7 @@ impl App {
             state.to_play
         };
         let loaded = self.engine.load(stream, play);
-        let resume = {
+        let mut resume = {
             let mut state = self.lock();
             if state.load_generation != generation {
                 // Something else was asked for while the engine was at
@@ -3141,13 +3141,27 @@ impl App {
             // nothing loaded to reach, and was kept.
             (state.to_play != play).then_some(state.to_play)
         };
-        let told = match resume {
-            Some(true) => self.engine.play(),
-            Some(false) => self.engine.pause(),
-            None => Ok(()),
-        };
-        if let Err(error) = told {
-            tracing::debug!(%error, "could not tell the engine what was said while it loaded");
+        // From the moment the state was let go a Play or a Pause goes to
+        // the engine by itself (`steer`), and may get there before what
+        // was kept does, which would then be the engine's last word. So
+        // what was last said is looked at again after each telling, and
+        // told if it is another by then. A press after the last look
+        // reaches the engine after the last telling.
+        while let Some(play) = resume {
+            let told = if play {
+                self.engine.play()
+            } else {
+                self.engine.pause()
+            };
+            if let Err(error) = told {
+                tracing::debug!(%error, "could not tell the engine what was said while it loaded");
+                break;
+            }
+            let state = self.lock();
+            // With something else asked for, whoever asked sees to the
+            // engine, once this turn is over.
+            let still = state.load_generation == generation;
+            resume = (still && state.to_play != play).then_some(state.to_play);
         }
         Ok(true)
     }
