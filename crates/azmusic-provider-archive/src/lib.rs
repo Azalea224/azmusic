@@ -532,6 +532,11 @@ impl Provider for ArchiveProvider {
         ))
     }
 
+    /// None: see [`Self::library`].
+    fn library_sections(&self) -> Vec<LibrarySection> {
+        Vec::new()
+    }
+
     /// There is no account, and so none of the parts of a library. Each is
     /// refused as what it is.
     async fn library(&self, section: LibrarySection) -> Result<Vec<Item>> {

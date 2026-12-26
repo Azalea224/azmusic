@@ -9,14 +9,17 @@
 //! ContentDirectory:1 service template (Browse, Search, and the lists
 //! they answer with).
 //!
-//! - **One server at a time is the chosen one.** It is chosen by signing
-//!   in with its address, which is the nearest the window has to a
-//!   picker today: nothing typed (or `*`) looks for servers and takes the
-//!   only one found, a computer's address searches that computer, and
-//!   the address of a description is asked for as it is. The user name
-//!   and password that come along are not looked at, kept or sent.
-//!   [`UpnpProvider::discover`] and [`UpnpProvider::choose`] are what a
-//!   picker would call.
+//! - **One server at a time is the chosen one**, and choosing it is
+//!   what signing in is here: a media server has no accounts. The window
+//!   lists what a look found ([`Provider::sign_in_choices`], which is
+//!   [`UpnpProvider::discover`]) and hands back the one picked
+//!   ([`Credentials::Choice`], which is [`UpnpProvider::choose`]). A
+//!   server that answers no search is chosen by its address
+//!   ([`Credentials::Server`]): a computer's address searches that
+//!   computer, the address of a description is asked for as it is, and
+//!   `*` looks for servers and takes the only one found. The user name
+//!   and password that type has room for are not asked for
+//!   ([`Provider::server_sign_in`]) and not looked at, kept or sent.
 //! - **The choice is remembered** by the server's own id, its name and
 //!   where its description was, in the [`SecretStore`] the provider is
 //!   given. None of that is a secret; it is kept there because that is
@@ -54,8 +57,11 @@
 //! real server: MiniDLNA 1.3.3 in a container on this computer, on
 //! 2026-12-26, where it was found by a search, chosen, read through and
 //! through, and its five made-up songs fetched. It has met no other
-//! server, no device on a real network, and no window: say so when
-//! changing it. `a_real_server` in the tests is how it was done.
+//! server and no device on a real network: say so when changing it.
+//! `a_real_server` in the tests is how it was done. The window has met
+//! it headless, on 2026-12-27, with two stand-ins and their answers to a
+//! search on the loopback interface of a network of its own: never
+//! with a real server.
 //!
 //! azmusic is not affiliated with or endorsed by the Open Connectivity
 //! Foundation or the Digital Living Network Alliance, whose
@@ -85,8 +91,9 @@ use azmusic_model::{
     Shelf, Thumbnail, Track, TrackId,
 };
 use azmusic_provider::{
-    Account, AuthState, Capabilities, Capability, Credentials, LibrarySection, Playback, Provider,
-    ProviderError, ResolveOptions, Result, SecretStore, SignInMethod, StreamDescriptor,
+    Account, AuthState, Capabilities, Capability, Credentials, LibrarySection, Needed, Playback,
+    Provider, ProviderError, ResolveOptions, Result, SecretStore, ServerSignIn, SignInChoice,
+    SignInMethod, StreamDescriptor,
 };
 use serde::{Deserialize, Serialize};
 use tokio::sync::{Mutex, MutexGuard, OnceCell};
@@ -277,7 +284,10 @@ impl UpnpProvider {
     /// Looks for media servers on the network: one search, a few seconds
     /// long, and then a description asked of each device that answered,
     /// [`MOST_FOUND`] of them at most. Call it when the user asks to
-    /// look, and at no other time.
+    /// look, and at no other time: it is what
+    /// [`Provider::sign_in_choices`] does here, which the core asks only
+    /// as the window to sign in opens and when the user has it look
+    /// again.
     pub async fn discover(&self) -> Result<Vec<Found>> {
         Ok(self.look().await?.iter().map(found).collect())
     }
@@ -890,16 +900,12 @@ fn only(mut devices: Vec<Device>, none: impl FnOnce() -> ProviderError) -> Resul
     match devices.len() {
         0 => Err(none()),
         1 => Ok(devices.remove(0)),
-        _ => {
-            let named: Vec<String> = devices
-                .iter()
-                .map(|device| format!("{} at {}", device.name, device.description))
-                .collect();
-            Err(ProviderError::Other(format!(
-                "More than one media server answered: {}. Type the address of the one you want.",
-                named.join("; ")
-            )))
-        }
+        // Which they are is what the list of servers found is for.
+        _ => Err(ProviderError::Other(
+            "More than one media server answered. Look for servers and pick the one you want \
+             from the list."
+                .into(),
+        )),
     }
 }
 
@@ -915,6 +921,18 @@ fn found(device: &Device) -> Found {
         udn: device.udn.clone(),
         name: device.name.clone(),
         address: device.description.to_string(),
+    }
+}
+
+/// A server that was found, as something to pick in the window. Its id
+/// is held to what an id may be when its description is read
+/// (`ssdp::is_udn`), its name was made fit to show there, and its
+/// address is one this provider took: all three are short and plain.
+fn choice(found: Found) -> SignInChoice {
+    SignInChoice {
+        id: found.udn,
+        name: found.name,
+        detail: xml::clean(&found.address, SignInChoice::LONGEST),
     }
 }
 
@@ -1091,14 +1109,20 @@ impl Provider for UpnpProvider {
         }
     }
 
-    /// Chooses a server by what was typed where its address goes: see
-    /// the crate's own words. The user name and the password are dropped
-    /// unread.
+    /// Chooses a server: one of those the last look found, by its id,
+    /// or by what was typed where its address goes. See the crate's own
+    /// words. A user name and a password are dropped unread.
     async fn sign_in(&self, credentials: Credentials) -> Result<Account> {
-        let Credentials::Server { address, .. } = credentials else {
-            return Err(ProviderError::Other(
-                "A UPnP/DLNA media server is chosen by its address on your network.".into(),
-            ));
+        let address = match credentials {
+            Credentials::Choice(udn) => return self.choose(&udn).await,
+            Credentials::Server { address, .. } => address,
+            _ => {
+                return Err(ProviderError::Other(
+                    "A UPnP/DLNA media server is picked from the ones found on your network, \
+                     or chosen by its address there."
+                        .into(),
+                ));
+            }
         };
         let _changing = self.changing.lock().await;
         let device = self.typed(&address).await?;
@@ -1118,8 +1142,42 @@ impl Provider for UpnpProvider {
             .map_err(|error| ProviderError::Other(format!("forgotten, but {error}")))
     }
 
+    /// Picking from what a look found comes first; the address is for a
+    /// server that answers no search.
     fn sign_in_methods(&self) -> Vec<SignInMethod> {
-        vec![SignInMethod::Server]
+        vec![SignInMethod::Pick, SignInMethod::Server]
+    }
+
+    /// A media server has no accounts: its address is all there is to
+    /// give.
+    fn server_sign_in(&self) -> ServerSignIn {
+        ServerSignIn {
+            user: Needed::Unused,
+            password: Needed::Unused,
+            password_kept: false,
+        }
+    }
+
+    /// One search of the network: [`Self::discover`].
+    async fn sign_in_choices(&self) -> Result<Vec<SignInChoice>> {
+        let found = self.discover().await?;
+        Ok(found.into_iter().map(choice).collect())
+    }
+
+    /// What [`Self::library`] answers, the albums first: a server has
+    /// nothing that is liked or was played before.
+    fn library_sections(&self) -> Vec<LibrarySection> {
+        vec![
+            LibrarySection::Albums,
+            LibrarySection::Artists,
+            LibrarySection::Playlists,
+            LibrarySection::Tracks,
+        ]
+    }
+
+    /// A category here is a folder of the server's.
+    fn categories_name(&self) -> Option<String> {
+        Some("Folders".into())
     }
 
     /// What is at the top of the server: its folders, and any songs that

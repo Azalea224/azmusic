@@ -22,8 +22,8 @@ use std::time::{Duration, Instant};
 use azmusic_model::{Item, Page, SearchFilter, SearchQuery, TrackId};
 use azmusic_provider::testkit::check_members_only;
 use azmusic_provider::{
-    AuthState, Capability, Credentials, LibrarySection, MemorySecrets, Playback, Provider,
-    ProviderError, ResolveOptions, SecretStore,
+    AuthState, Capability, Credentials, LibrarySection, MemorySecrets, Needed, Playback, Provider,
+    ProviderError, ResolveOptions, SecretStore, ServerSignIn, SignInChoice, SignInMethod,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream, UdpSocket};
@@ -848,6 +848,11 @@ async fn nothing_is_sent_until_something_is_asked_of_a_server() {
         fresh.provider.sign_in_methods(),
         fresh.provider.requirements().await,
         fresh.provider.notice(),
+        // What the window draws its sign-in, its library and its rows
+        // from is said without a look.
+        fresh.provider.server_sign_in(),
+        fresh.provider.library_sections(),
+        fresh.provider.categories_name(),
     );
     assert_eq!(fresh.provider.auth_state().await, AuthState::SignedOut);
     for nothing in [
@@ -1081,6 +1086,127 @@ async fn looking_lists_the_servers_and_choosing_takes_one() {
 }
 
 #[tokio::test]
+async fn the_window_picks_among_what_one_look_found() {
+    let attic = Server::start().await;
+    let cellar = Server::start().await;
+    {
+        let mut world = cellar.world();
+        world.udn = OTHER_UDN.into();
+        world.name = "Cellar\u{202E} box\n<b>".into();
+    }
+    let announcer = Announcer::start(vec![attic.description(), cellar.description()]).await;
+    let setup = setup(announcer.at);
+    let provider: &dyn Provider = &setup.provider;
+
+    // Picking is offered first, and the address is all that is typed.
+    assert_eq!(
+        provider.sign_in_methods(),
+        [SignInMethod::Pick, SignInMethod::Server]
+    );
+    assert_eq!(
+        provider.server_sign_in(),
+        ServerSignIn {
+            user: Needed::Unused,
+            password: Needed::Unused,
+            password_kept: false,
+        }
+    );
+    assert_eq!(announcer.heard(), 0, "saying so searches nothing");
+
+    // One look is one search, and what it found is plain and short.
+    let found = provider.sign_in_choices().await.expect("a look");
+    assert_eq!(announcer.heard(), ssdp::SENDS);
+    assert_eq!(
+        found,
+        [
+            SignInChoice {
+                id: UDN.into(),
+                name: "Attic shelf".into(),
+                detail: attic.description(),
+            },
+            SignInChoice {
+                id: OTHER_UDN.into(),
+                name: "Cellar box <b>".into(),
+                detail: cellar.description(),
+            },
+        ]
+    );
+    for choice in &found {
+        for words in [&choice.id, &choice.name, &choice.detail] {
+            assert!(words.chars().count() <= SignInChoice::LONGEST, "{words}");
+            assert!(!words.contains(char::is_control), "{words:?}");
+        }
+    }
+    assert_eq!(provider.auth_state().await, AuthState::SignedOut);
+
+    // One that was not found is refused, and nothing is asked for it.
+    let (seen, heard) = (cellar.seen().len(), announcer.heard());
+    let stranger = provider
+        .sign_in(Credentials::Choice("uuid:nobody".into()))
+        .await;
+    assert!(
+        matches!(stranger, Err(ProviderError::Other(_))),
+        "{stranger:?}"
+    );
+    assert_eq!(provider.auth_state().await, AuthState::SignedOut);
+
+    // The one picked is the chosen one, with no further look.
+    let account = provider
+        .sign_in(Credentials::Choice(OTHER_UDN.into()))
+        .await
+        .expect("it was found");
+    assert_eq!(account.name, "Cellar box <b>");
+    assert_eq!((cellar.seen().len(), announcer.heard()), (seen, heard));
+    assert_eq!(provider.auth_state().await, AuthState::SignedIn(account));
+    provider.home().await.expect("the chosen one answers");
+    assert!(!cellar.actions().is_empty());
+    assert!(attic.actions().is_empty());
+
+    // Another way of signing in is refused in words.
+    let cookies = provider
+        .sign_in(Credentials::CookieHeader("a=b".into()))
+        .await
+        .expect_err("a media server takes no cookies");
+    assert!(words(&cookies).contains("picked from the ones found"));
+}
+
+#[tokio::test]
+async fn it_says_which_parts_its_library_has_and_that_its_categories_are_folders() {
+    let server = Server::start().await;
+    let setup = signed_in(&server).await;
+    let listed = setup.provider.library_sections();
+    assert_eq!(
+        listed,
+        [
+            LibrarySection::Albums,
+            LibrarySection::Artists,
+            LibrarySection::Playlists,
+            LibrarySection::Tracks,
+        ]
+    );
+    // Each part it lists opens, and each it leaves out is one it says
+    // it does not have.
+    for section in LibrarySection::ALL {
+        let opened = setup.provider.library(section).await;
+        assert_eq!(
+            opened.is_ok(),
+            listed.contains(&section),
+            "{section:?}: {opened:?}"
+        );
+    }
+    assert_eq!(setup.provider.categories_name().as_deref(), Some("Folders"));
+    // A folder is what its home lists as a category.
+    let home = setup.provider.home().await.expect("it answers");
+    assert!(
+        home.shelves
+            .iter()
+            .flat_map(|shelf| &shelf.items)
+            .any(|item| matches!(item, Item::Category(_))),
+        "{home:?}"
+    );
+}
+
+#[tokio::test]
 async fn signing_in_with_nothing_typed_takes_the_only_server_found() {
     let attic = Server::start().await;
     let cellar = Server::start().await;
@@ -1103,7 +1229,8 @@ async fn signing_in_with_nothing_typed_takes_the_only_server_found() {
         .await
         .expect("one answers");
 
-    // Several: none is taken, and each is named with what to type.
+    // Several: none is taken, and the list of what was found is where
+    // to pick one. The error names no server and no address.
     let two = Announcer::start(vec![attic.description(), cellar.description()]).await;
     let setup_two = setup(two.at);
     let several = setup_two
@@ -1111,13 +1238,12 @@ async fn signing_in_with_nothing_typed_takes_the_only_server_found() {
         .sign_in(at("*"))
         .await
         .expect_err("two answer");
-    for part in [
-        "Attic shelf",
-        "Cellar box",
-        &attic.description(),
-        &cellar.description(),
-    ] {
-        assert!(words(&several).contains(part), "{several}");
+    assert!(
+        words(&several).starts_with("More than one media server answered. Look for servers"),
+        "{several}"
+    );
+    for part in ["Attic shelf", "Cellar box", "127.0.0.1", "http"] {
+        assert!(!words(&several).contains(part), "{several}");
     }
     assert_eq!(setup_two.provider.auth_state().await, AuthState::SignedOut);
 

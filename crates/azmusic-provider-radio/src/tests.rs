@@ -336,6 +336,13 @@ async fn nobody_signs_in_and_only_what_works_is_said() {
     assert!(provider.sign_in_methods().is_empty());
     assert!(provider.notice().is_none());
     assert!(provider.track_url(&track(SMOOTH)).is_none());
+    // The kept stations are one part of the library, shown once, and a
+    // category is a genre or a country.
+    assert_eq!(provider.library_sections(), [LibrarySection::Liked]);
+    assert_eq!(
+        provider.categories_name().as_deref(),
+        Some("Genres & countries")
+    );
     // Making one asked nothing and wrote nothing.
     assert!(server.take().is_empty());
     assert!(!scratch.folder().exists());

@@ -21,7 +21,7 @@ use std::time::Duration;
 
 use azmusic_model::{Artwork, LyricsBody, SearchFilter};
 use azmusic_provider::testkit::{check_account, check_members_only};
-use azmusic_provider::{MemorySecrets, SecretError};
+use azmusic_provider::{MemorySecrets, SecretError, ServerSignIn};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::Notify;
@@ -914,6 +914,36 @@ async fn follows_the_rules_for_a_service_with_members_only(flavour: Flavour) {
     let (provider, _) = provider(flavour);
     check_members_only(&provider, server.credentials(), &id(flavour, KELP)).await;
     check_account(&provider, server.credentials(), &id(flavour, KELP)).await;
+
+    // A user name, a password that may be empty, and a key kept in the
+    // password's place: what a provider that says nothing is taken for.
+    assert_eq!(provider.server_sign_in(), ServerSignIn::default());
+    // Each part of the library it lists opens, and each it leaves out
+    // is one the server does not have.
+    let listed = provider.library_sections();
+    assert_eq!(
+        listed,
+        [
+            LibrarySection::Playlists,
+            LibrarySection::Tracks,
+            LibrarySection::Albums,
+            LibrarySection::Artists,
+            LibrarySection::Liked,
+            LibrarySection::History,
+        ]
+    );
+    provider
+        .sign_in(server.credentials())
+        .await
+        .expect("it signs in");
+    for section in LibrarySection::ALL {
+        let opened = provider.library(section).await;
+        assert_eq!(
+            opened.is_ok(),
+            listed.contains(&section),
+            "{section:?}: {opened:?}"
+        );
+    }
 }
 
 async fn signing_in_keeps_the_token_and_not_the_password(flavour: Flavour) {
