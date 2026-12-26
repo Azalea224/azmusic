@@ -827,7 +827,10 @@ choice was made. The shape to keep in mind:
   follows the cursor is ever mixed.
 - **Settings** live in `$XDG_CONFIG_HOME/azmusic/settings.toml`. The binary
   loads them into the core (`App::restore`) and `keep_settings_saved`
-  writes them after `Event::SettingsChanged`. Tests and the headless checks
+  writes them after `Event::SettingsChanged`. Where the file is a
+  symbolic link, as into a dotfiles repository, `SettingsFile::save`
+  replaces the file it leads to and the link stays; it makes that file
+  but never its folder. Tests and the headless checks
   must point `XDG_CONFIG_HOME` at a scratch directory. The settings page
   keeps nothing: `Preferences` and `Theme` send `Command::SetGeneral`,
   `SetAppearance` and the rest, and show what comes back.

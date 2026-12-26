@@ -376,6 +376,60 @@ pub struct SettingsFile {
     path: PathBuf,
 }
 
+/// How many symbolic links are followed from one to the next, as many as
+/// Linux follows.
+const MOST_LINKS: usize = 40;
+
+/// The file `path` stands for: itself, or where it leads if it is a
+/// symbolic link, from link to link. The last one need not be there.
+fn followed(path: &Path) -> io::Result<PathBuf> {
+    let mut path = path.to_owned();
+    for _ in 0..=MOST_LINKS {
+        match std::fs::read_link(&path) {
+            // What a link says is meant from the folder the link is in.
+            Ok(to) => path = path.parent().unwrap_or(Path::new("")).join(to),
+            // No link: a file, or nothing at all.
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::InvalidInput | io::ErrorKind::NotFound
+                ) =>
+            {
+                return Ok(path);
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    Err(io::Error::other("the links lead round in a circle"))
+}
+
+/// Puts `contents` in place of the file at `path` in one step, so that a
+/// crash part-way cannot leave half a file. The same people may read it as
+/// may read the file `like`, if that is there.
+fn replace(path: &Path, contents: &[u8], like: &Path) -> io::Result<()> {
+    let mut partial = path.as_os_str().to_owned();
+    partial.push(".partial");
+    let partial = PathBuf::from(partial);
+    // One left by a crash is of no use, and might not let itself be
+    // written to.
+    let _ = std::fs::remove_file(&partial);
+    let written = std::fs::write(&partial, contents)
+        .and_then(|()| match std::fs::metadata(like) {
+            Ok(like) => std::fs::set_permissions(&partial, like.permissions()),
+            Err(_) => Ok(()),
+        })
+        .and_then(|()| std::fs::rename(&partial, path));
+    if written.is_err() {
+        let _ = std::fs::remove_file(&partial);
+    }
+    written
+}
+
+/// An error that says what was being tried, with the reason kept.
+fn explained(error: &io::Error, trying: impl std::fmt::Display) -> io::Error {
+    io::Error::new(error.kind(), format!("{trying} ({error})"))
+}
+
 impl SettingsFile {
     /// A settings file at `path`.
     pub fn at(path: impl Into<PathBuf>) -> Self {
@@ -442,14 +496,34 @@ impl SettingsFile {
 
     /// Writes the settings, creating the directory if needed. The file is
     /// replaced in one step, so a crash part-way cannot leave half a file.
+    ///
+    /// Where `settings.toml` is a symbolic link, as into a folder of
+    /// dotfiles, the file it leads to is replaced and the link stays. That
+    /// file is made if it is not there, but not the folder it would be in:
+    /// it may be on a disk that is not connected. If the file cannot be
+    /// replaced where it is, nothing is written anywhere else.
     pub fn save(&self, settings: &Settings) -> io::Result<()> {
         let text = settings.to_toml().map_err(io::Error::other)?;
-        if let Some(directory) = self.path.parent() {
-            std::fs::create_dir_all(directory)?;
+        let target = followed(&self.path)
+            .map_err(|error| explained(&error, format_args!("{}", self.path.display())))?;
+        if target == self.path {
+            if let Some(directory) = self.path.parent() {
+                std::fs::create_dir_all(directory)?;
+            }
+            replace(&target, text.as_bytes(), &target)?;
+        } else {
+            replace(&target, text.as_bytes(), &target).map_err(|error| {
+                explained(
+                    &error,
+                    format_args!(
+                        "{} is a link to {}, which could not be written",
+                        self.path.display(),
+                        target.display()
+                    ),
+                )
+            })?;
         }
-        let partial = self.path.with_extension("toml.partial");
-        std::fs::write(&partial, text)?;
-        std::fs::rename(&partial, &self.path)
+        Ok(())
     }
 }
 
@@ -890,6 +964,148 @@ mod tests {
         assert_eq!(file.load(), Settings::default());
         let kept = std::fs::read_to_string(scratch.0.join("settings.toml.unreadable"));
         assert_eq!(kept.expect("kept a copy"), "[playback\nvolume = loud");
+    }
+
+    /// The settings file in a scratch folder that is there.
+    fn file_in(scratch: &Scratch) -> SettingsFile {
+        std::fs::create_dir_all(&scratch.0).expect("creates");
+        SettingsFile::at(scratch.0.join("settings.toml"))
+    }
+
+    fn quieter() -> Settings {
+        let mut settings = Settings::default();
+        settings.playback.volume = 0.4;
+        settings
+    }
+
+    fn allow(path: &Path, mode: u32) {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).expect("allows");
+    }
+
+    fn mode(path: &Path) -> u32 {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::metadata(path)
+            .expect("is there")
+            .permissions()
+            .mode()
+            & 0o777
+    }
+
+    fn names(folder: &Path) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(folder)
+            .expect("lists")
+            .map(|entry| {
+                entry
+                    .expect("entry")
+                    .file_name()
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .collect();
+        names.sort();
+        names
+    }
+
+    fn is_link(path: &Path) -> bool {
+        path.symlink_metadata()
+            .is_ok_and(|entry| entry.is_symlink())
+    }
+
+    #[test]
+    fn saving_through_a_link_replaces_the_file_it_leads_to_and_keeps_the_link() {
+        use std::os::unix::fs::symlink;
+        let scratch = Scratch::new("link");
+        let file = file_in(&scratch);
+        let dotfiles = scratch.0.join("dotfiles");
+        std::fs::create_dir_all(&dotfiles).expect("creates");
+        let kept = dotfiles.join("azmusic.toml");
+        std::fs::write(&kept, "[playback]\nvolume = 0.7\n").expect("writes");
+        allow(&kept, 0o600);
+        // A link to a link, the second one written from its own folder.
+        symlink("azmusic.toml", dotfiles.join("current")).expect("links");
+        symlink("dotfiles/current", file.path()).expect("links");
+
+        assert_eq!(file.load().playback.volume, 0.7);
+        for _ in 0..2 {
+            file.save(&quieter()).expect("saves");
+            assert!(is_link(file.path()));
+            assert!(is_link(&dotfiles.join("current")));
+            assert!(!is_link(&kept));
+            assert_eq!(file.load(), quieter());
+        }
+        assert_eq!(mode(&kept), 0o600, "nobody else may read it now either");
+        assert_eq!(names(&dotfiles), ["azmusic.toml", "current"]);
+        assert_eq!(names(&scratch.0), ["dotfiles", "settings.toml"]);
+    }
+
+    #[test]
+    fn a_link_to_a_file_that_is_not_there_makes_the_file_but_not_its_folder() {
+        use std::os::unix::fs::symlink;
+        let scratch = Scratch::new("dangling");
+        let file = file_in(&scratch);
+        symlink("dotfiles/azmusic.toml", file.path()).expect("links");
+        assert_eq!(file.load(), Settings::default());
+
+        // The folder is not there: a disk that is not connected, maybe.
+        let error = file.save(&quieter()).expect_err("nowhere to write");
+        assert!(
+            error.to_string().contains("dotfiles/azmusic.toml"),
+            "{error}"
+        );
+        assert_eq!(names(&scratch.0), ["settings.toml"], "nothing was made");
+        assert!(is_link(file.path()));
+
+        // It is now, and empty.
+        let dotfiles = scratch.0.join("dotfiles");
+        std::fs::create_dir_all(&dotfiles).expect("creates");
+        file.save(&quieter()).expect("saves");
+        assert!(is_link(file.path()));
+        assert_eq!(names(&dotfiles), ["azmusic.toml"]);
+        assert_eq!(file.load(), quieter());
+    }
+
+    #[test]
+    fn a_link_into_a_folder_nobody_may_write_to_is_left_alone() {
+        use std::os::unix::fs::symlink;
+        let scratch = Scratch::new("read-only");
+        let file = file_in(&scratch);
+        let store = scratch.0.join("store");
+        std::fs::create_dir_all(&store).expect("creates");
+        let kept = store.join("azmusic.toml");
+        std::fs::write(&kept, "[playback]\nvolume = 0.7\n").expect("writes");
+        symlink(&kept, file.path()).expect("links");
+        allow(&store, 0o500);
+        if std::fs::write(store.join("probe"), "").is_ok() {
+            // Whoever runs this may write anywhere.
+            return;
+        }
+        assert_eq!(file.load().playback.volume, 0.7);
+        let outcome = file.save(&quieter());
+        allow(&store, 0o700);
+        let error = outcome.expect_err("cannot be written");
+        assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+        assert!(error.to_string().contains("is a link to"), "{error}");
+        assert!(is_link(file.path()));
+        assert_eq!(file.load().playback.volume, 0.7);
+        assert_eq!(names(&store), ["azmusic.toml"]);
+        // Once it may be written to, it is.
+        file.save(&quieter()).expect("saves");
+        assert_eq!(file.load(), quieter());
+    }
+
+    #[test]
+    fn links_in_a_circle_are_an_error_and_stay() {
+        use std::os::unix::fs::symlink;
+        let scratch = Scratch::new("circle");
+        let file = file_in(&scratch);
+        symlink("other", file.path()).expect("links");
+        symlink("settings.toml", scratch.0.join("other")).expect("links");
+        assert!(followed(file.path()).is_err());
+        assert_eq!(file.load(), Settings::default());
+        file.save(&quieter()).expect_err("leads nowhere");
+        assert_eq!(names(&scratch.0), ["other", "settings.toml"]);
+        assert!(is_link(file.path()));
     }
 
     #[test]
