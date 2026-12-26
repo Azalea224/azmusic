@@ -156,6 +156,7 @@ dependencies = [
  "azmusic-provider",
  "azmusic-provider-jellyfin",
  "azmusic-provider-local",
+ "azmusic-provider-remote",
  "azmusic-provider-subsonic",
  "azmusic-provider-ytmusic",
  "azmusic-ui-qt",

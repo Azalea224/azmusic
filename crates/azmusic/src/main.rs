@@ -4,6 +4,7 @@
 //! The azmusic executable: reads the command line, sets up logging, and
 //! starts the interface.
 
+mod add_ons;
 mod diagnostics;
 mod local;
 mod signals;
@@ -66,6 +67,8 @@ Environment:
                             that the interface starts
   AZMUSIC_PLUGINS           More folders of plugins, separated by `:`, read
                             as the ones that ship with azmusic are
+  AZMUSIC_SOURCES           More folders of add-on sources, separated by
+                            `:`, looked in before the usual ones
   AZMUSIC_NO_UPDATE         Set to 1 to stop an AppImage looking for and
                             fetching newer versions of itself
   AZMUSIC_DISCORD_APP_ID    The id of a Discord application to show what
@@ -150,6 +153,7 @@ fn main() -> ExitCode {
         providers,
         engine,
         local,
+        add_ons,
     } = if demo { demo_backends() } else { backends() };
     // The source the window shows where the settings name none that is
     // there: the first one.
@@ -207,6 +211,8 @@ fn main() -> ExitCode {
     // The folders of local music are the settings' to name and the
     // provider's to read: this joins the two.
     runtime.spawn(local::run(app.clone(), local));
+    // An add-on source's program runs only while its source is on.
+    runtime.spawn(add_ons::run(app.clone(), add_ons.clone()));
     if let Some(file) = settings_file.clone() {
         runtime.spawn(azmusic_core::keep_settings_saved(
             app.clone(),
@@ -296,6 +302,7 @@ fn main() -> ExitCode {
 
     // What a source plays in a program of its own would play on.
     runtime.block_on(app.shut_down());
+    runtime.block_on(add_ons::shut_down(&add_ons));
 
     // The song comes off the Discord profile, however the window closed.
     runtime.block_on(presence.shutdown());
@@ -461,10 +468,17 @@ fn backends() -> Backends {
         Ok(subsonic) => providers.push(Arc::new(subsonic)),
         Err(error) => tracing::warn!(%error, "the Subsonic source could not be set up"),
     }
+    // The sources installed apart from azmusic come last. Each is read
+    // from a file here; none of their programs is started yet.
+    let add_ons = add_ons::installed(&providers, &secrets);
+    for add_on in &add_ons {
+        providers.push(add_on.clone());
+    }
     Backends {
         providers,
         engine: mpv_engine(),
         local,
+        add_ons,
     }
 }
 
@@ -478,6 +492,10 @@ struct Backends {
     /// The local files source again, for the task that tells it its
     /// folders.
     local: Arc<LocalFiles>,
+    /// The add-on sources again, for the task that ends their programs.
+    /// None in a demo, which is for trying azmusic with nothing
+    /// installed.
+    add_ons: Vec<Arc<azmusic_provider_remote::RemoteProvider>>,
 }
 
 /// The source that plays the music in folders on this computer. It reads
@@ -571,6 +589,7 @@ fn demo_backends() -> Backends {
         providers: vec![provider, local.clone()],
         engine,
         local,
+        add_ons: Vec::new(),
     }
 }
 

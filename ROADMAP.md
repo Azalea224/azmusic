@@ -589,6 +589,17 @@ part of what 1.0 is measured by.
   2026**. It is now an add-on source with a repository of its own,
   [azmusic-tidal](https://github.com/Azalea224/azmusic-tidal); see
   [decision record 14](docs/src/adr/0014-add-on-sources.md).
+- **Add-on sources** (26 December 2026): a source can be a program
+  installed apart from azmusic, found by its `source.toml`, started when
+  its source is switched on and spoken to over its standard input and
+  output. One with a risk to tell of stays off until the user has read
+  it and agreed; the settings name the add-ons there are and download
+  none. A song handed out in pieces (DASH) plays in the engine. Seen in
+  a headless window with the Tidal add-on's program and no network:
+  found, its notice shown and agreed to, its program started, asked who
+  is signed in and for its sign-in page, and ended when switched off.
+  It has **not run from an AppImage**, and no add-on has played a song
+  from a real service.
 
 ### Sources to come, in waves
 

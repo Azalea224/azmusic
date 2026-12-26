@@ -89,6 +89,8 @@ Environment notes:
   a notice to agree to, so it starts switched off and Local files is on
   show, and is signed in to by pasting
   `https://fake-music.invalid/signed-in?code=demo`),
+  `AZMUSIC_SOURCES` (more folders of add-on sources, as `PATH` is
+  written, looked in first),
   `AZMUSIC_DISCORD_APP_ID` (a Discord application to publish under in
   place of the built-in one; set and empty, no application at all).
 - **A test of the real provider must set `AZMUSIC_SECRETS=memory`.**
@@ -247,6 +249,34 @@ choice was made. The shape to keep in mind:
   `App::add_ons` answers those whose id no registered provider has. The
   settings show them under "More sources" with a button that opens the
   page in the browser. Do not add a download.
+- **An add-on source is a program azmusic starts and speaks to**
+  (decision record 14, 2026-12-26). `azmusic-provider-remote` holds both
+  ends: `RemoteProvider` is a `Provider` like any other to the core, made
+  from a `source.toml` found in `AZMUSIC_SOURCES`,
+  `$XDG_DATA_HOME/azmusic/sources` or `lib/azmusic/sources` beside the
+  prefix, and `Link` is what the add-on's own `main` serves through. The
+  link is lines of JSON over the program's standard input and output.
+  `add_ons.rs` in the binary finds them in an ordinary run (never under
+  `--demo`), lists them after the built-in sources, and ends a program
+  when its source is switched off and at quit. Finding one reads its
+  file only: the program is started at the first thing the core asks,
+  which it asks only of a source that is on and agreed to. Until then
+  `source.toml` says what the source can do, so it must say what the
+  program then says. An add-on runs with all the user's rights; what the
+  crate guards is azmusic: a line's length, every address an add-on
+  names, and no message's content in a log. A new method of `Provider`
+  needs a `Call` in `wire.rs` and both ends, or an add-on never hears of
+  it. It has met the Tidal add-on's program and the made-up one, never an
+  AppImage.
+- **To try an add-on headless**: an ordinary run with
+  `AZMUSIC_SECRETS=memory`, `[sources] enabled = ["local"]` in the
+  scratch settings, `AZMUSIC_SOURCES` at a folder holding one folder an
+  add-on, the whole of it inside `unshare --map-current-user -n` so that
+  neither azmusic nor the add-on reaches a service. The made-up service
+  as an add-on is `cargo build -p azmusic-provider-remote --features
+  fake-source --bin azmusic-fake-source`; give it a `source.toml` beside
+  it. The sign-in dialog grows as it is used, so take a screenshot
+  before each click by coordinate.
 - **An address copied back is a secret** (`SignInMethod::PastedLink`,
   `Credentials::Address`): the code in it signs in. `Account` hands it to
   the core and keeps it nowhere, the field is emptied as it is sent, and
@@ -297,9 +327,12 @@ choice was made. The shape to keep in mind:
   (`Provider::track_url`), or a local or Jellyfin song would publish the
   user's own server's address.
 - **Tidal is an add-on source in its own repository** since 2026-12-26
-  (decision record 14). Nothing in this repository may use an
-  application id taken from Tidal's own programs, and nothing anywhere
-  gets around copy protection.
+  (decision record 14): `Azalea224/azmusic-tidal`, which builds on
+  `azmusic-model`, `azmusic-provider` and `azmusic-provider-remote` from
+  this repository's `main`, so a change to those three is a change to
+  it. Nothing in this repository may use an application id taken from
+  Tidal's own programs, and nothing anywhere gets around copy
+  protection.
 - **A saved song stays the song it was** (decision record 13,
   2026-12-25). The core keeps an offline library (`offline/store.rs`:
   `library.json` and `files/` under the folder `App::with_offline` is
