@@ -4,6 +4,7 @@
 //! Tests of [`App`](super::App): commands, playback, the queue and what
 //! the core keeps for its clients.
 
+mod listening;
 mod live;
 mod notice;
 mod offline;

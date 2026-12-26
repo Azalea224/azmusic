@@ -4,10 +4,11 @@
 //! The App API: queries, commands and events.
 
 mod listener;
+mod listening;
 mod saving;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -18,9 +19,9 @@ use azmusic_model::{
     SearchSuggestion, Track, TrackId,
 };
 use azmusic_provider::{
-    Account, AudioQuality, AuthState, Browser, Capability, Credentials, LibrarySection, LinkSignIn,
-    LinkTarget, NewPlaylist, Playback, PlayerSession, PlaylistPrivacy, Provider, ProviderError,
-    Requirement, ResolveOptions, SessionCommand, SessionEvent, StreamDescriptor,
+    Account, AudioQuality, AuthState, Browser, Capability, Credentials, Imported, LibrarySection,
+    LinkSignIn, LinkTarget, NewPlaylist, Playback, PlayerSession, PlaylistPrivacy, Provider,
+    ProviderError, Requirement, ResolveOptions, SessionCommand, SessionEvent, StreamDescriptor,
 };
 use tokio::sync::{broadcast, watch};
 use tokio::task::JoinSet;
@@ -507,6 +508,28 @@ pub enum Command {
         /// Whether the user agreed.
         agreed: bool,
     },
+    /// Follow a podcast, or stop following it, at a source that keeps
+    /// such a list ([`Capability::Subscriptions`]). Listeners hear
+    /// [`Event::SubscriptionChanged`]; a failure is sent as
+    /// [`Event::Error`].
+    SetSubscribed {
+        /// The podcast.
+        podcast: PodcastId,
+        /// Whether it is to be followed.
+        on: bool,
+    },
+    /// Follow the shows in a list another podcast program wrote (an OPML
+    /// file), at a source that takes one
+    /// ([`Capability::SubscriptionImport`]). The core reads the file, as
+    /// far as a list can be long, and hands the source what is in it.
+    /// Listeners hear [`Event::SubscriptionsImported`]; a file that
+    /// cannot be read or is no such list is sent as [`Event::Error`].
+    ImportSubscriptions {
+        /// The source to follow them at.
+        provider: ProviderId,
+        /// The file the user picked.
+        file: PathBuf,
+    },
 }
 
 /// Something that changed, or that one client asked of another.
@@ -619,6 +642,23 @@ pub enum Event {
     /// What [`App::save_notice`] answers changed: a source has something
     /// to say before its tracks are saved, or no longer has.
     SaveNoticeChanged,
+    /// A podcast is followed now, or no longer is. Sent after its source
+    /// took the change.
+    SubscriptionChanged {
+        /// The podcast.
+        podcast: PodcastId,
+        /// Whether it is followed now.
+        on: bool,
+    },
+    /// The shows of a list were followed at a source: what the source
+    /// lists as followed is out of date. Carries how it went, to tell
+    /// the user.
+    SubscriptionsImported {
+        /// The source.
+        provider: ProviderId,
+        /// How many shows were added, and how many were not.
+        imported: Imported,
+    },
 }
 
 /// Whether more tracks are being fetched for the end of the queue.
@@ -732,6 +772,8 @@ impl State {
     /// it says from here on is not listened to; it still has to be told
     /// to stop ([`let_go`]).
     fn own_player_over(&mut self) -> Option<Arc<dyn PlayerSession>> {
+        // Whatever the track was played in, playback is leaving it.
+        self.leave();
         self.own_player.take().map(|own| own.session)
     }
 
@@ -783,6 +825,9 @@ impl State {
     /// Notes that the engine is being stopped, or has stopped by itself:
     /// it has nothing loaded and nothing queued.
     fn engine_unloaded(&mut self) {
+        // Playback is leaving the track that was loaded, if it has not
+        // been said to have ended.
+        self.leave();
         self.queued_next = None;
         self.taken_back = None;
         self.unloaded = true;
@@ -820,6 +865,8 @@ impl State {
             return None;
         }
         let track = self.queue.current().cloned()?;
+        // While the position is still that of the track before.
+        self.leave();
         self.load_generation += 1;
         self.to_play = play;
         self.status = self.waiting_status();
@@ -981,6 +1028,14 @@ struct State {
     /// are ended next, and one asked after that would start again with
     /// nobody left to end it.
     closing: bool,
+    /// The track that is loaded, while its source keeps how far the
+    /// listener got in it ([`Capability::Positions`]). `None` for every
+    /// other track. Whatever makes another load the last, or lets go of
+    /// what plays, takes it in the same breath ([`State::leave`]).
+    listening: Option<listening::Listening>,
+    /// The line to the task that tells sources of places. `None` until
+    /// a track was loaded whose source keeps them.
+    places: Option<listening::Places>,
 }
 
 /// The application core. Cheap to clone; all clones share one state.
@@ -1120,6 +1175,8 @@ impl App {
             finding: None,
             saves: saving::SaveQueue::default(),
             closing: false,
+            listening: None,
+            places: None,
         };
         Self {
             providers: Arc::new(providers),
@@ -1689,6 +1746,13 @@ impl App {
         self.providers
             .get(provider)
             .is_some_and(|provider| provider.capabilities().has(capability))
+    }
+
+    /// What a source has the search field say while it is empty, if it
+    /// takes something other than words to look for
+    /// ([`Provider::search_hint`]). The source is asked nothing for it.
+    pub fn search_hint(&self, provider: &ProviderId) -> Option<String> {
+        self.providers.get(provider)?.search_hint()
     }
 
     /// Who is signed in to a provider, as last heard. Nobody, until
@@ -2592,6 +2656,10 @@ impl App {
             Command::AnswerSaveNotice { provider, agreed } => {
                 self.answer_save_notice(&provider, agreed)
             }
+            Command::SetSubscribed { podcast, on } => self.set_subscribed(podcast, on).await,
+            Command::ImportSubscriptions { provider, file } => {
+                self.import_subscriptions(provider, &file).await
+            }
         }
     }
 
@@ -2699,6 +2767,19 @@ impl App {
                         EngineState::Playing => PlayerStatus::Playing,
                         EngineState::Paused => PlayerStatus::Paused,
                     };
+                    match engine_state {
+                        // A track that goes on from where it was left is
+                        // sent there as it starts. Told while the state
+                        // is held, so that it cannot reach a stream
+                        // loaded since.
+                        EngineState::Playing => {
+                            if let Some(place) = state.listening_began() {
+                                let _ = self.engine.seek(place);
+                            }
+                        }
+                        EngineState::Paused => state.paused_here(),
+                        EngineState::Idle | EngineState::Buffering => {}
+                    }
                 }
                 self.emit_player();
                 if engine_state == EngineState::Playing {
@@ -2718,6 +2799,7 @@ impl App {
                         return None;
                     }
                     state.position = position;
+                    state.heard_so_far(position);
                 }
                 self.emit(Event::Position(position));
                 None
@@ -2779,6 +2861,8 @@ impl App {
                         .map(|queued| queued.track);
                     let taken_back = state.taken_back.as_deref() == Some(url.as_str());
                     if queued.is_some() && queued == following {
+                        // The track before played to its end.
+                        state.leave_at_the_end();
                         let length = state.queue.advance().and_then(|track| track.duration);
                         // As for any other load: an answer on its way for
                         // the track before is not for this one.
@@ -2793,7 +2877,9 @@ impl App {
                     } else if queued.is_some() || (taken_back && !state.unloaded) {
                         // The engine went on to a stream as it was being
                         // taken back, and is playing what nobody wants
-                        // played: silence it.
+                        // played: silence it. What it went on from
+                        // had ended.
+                        state.leave_at_the_end();
                         state.engine_unloaded();
                         let _ = self.engine.stop();
                         Moved::Unasked(state.load_generation)
@@ -2808,6 +2894,7 @@ impl App {
                         self.emit_player();
                         // It is playing already, and may never say so.
                         self.track_started();
+                        self.listen_to_what_followed();
                         // As after any load: if this is the last track,
                         // find what follows, and find the next stream.
                         self.request_extension(false, Then::Nothing);
@@ -2922,6 +3009,7 @@ impl App {
             if state.load_generation != generation || state.closing {
                 return None;
             }
+            state.leave_at_the_end();
             state.queued_next = None;
             let moved = state.queue.advance().is_some();
             if !moved && !state.unloaded {
@@ -3112,6 +3200,10 @@ impl App {
                 return Ok(());
             }
         }
+
+        // Where it goes on from, for a track whose source keeps that:
+        // asked beside the load, which waits for no answer about it.
+        self.follow_place(&track.id, generation);
 
         let found = if self.plays_by_itself(&track) {
             self.play_with(&track).await
@@ -3385,6 +3477,9 @@ impl App {
             GiveUp(Option<Arc<dyn PlayerSession>>, ProviderError),
         }
         let mut playing = false;
+        // Where the player is to be sent, for a track that goes on from
+        // where it was left.
+        let mut resume = None;
         let then = {
             let mut state = self.lock();
             let state = &mut *state;
@@ -3402,11 +3497,21 @@ impl App {
                 SessionEvent::Buffering => turned(PlayerStatus::Loading),
                 SessionEvent::Playing => {
                     playing = true;
-                    turned(PlayerStatus::Playing)
+                    let then = turned(PlayerStatus::Playing);
+                    resume = state.listening_began().and_then(|place| {
+                        let own = state.own_player.as_ref()?;
+                        Some((own.session.clone(), place))
+                    });
+                    then
                 }
-                SessionEvent::Paused => turned(PlayerStatus::Paused),
+                SessionEvent::Paused => {
+                    let then = turned(PlayerStatus::Paused);
+                    state.paused_here();
+                    then
+                }
                 SessionEvent::Position(position) => {
                     state.position = position;
+                    state.heard_so_far(position);
                     Then::TellPosition(position)
                 }
                 SessionEvent::Duration(duration) => {
@@ -3414,6 +3519,7 @@ impl App {
                     Then::Tell
                 }
                 SessionEvent::Finished => {
+                    state.leave_at_the_end();
                     // Unless something follows, which is seen to below.
                     state.status = PlayerStatus::Stopped;
                     Then::MoveOn(state.own_player_over())
@@ -3447,6 +3553,11 @@ impl App {
                 self.emit_error(error.to_string());
                 let_go(own_player).await;
             }
+        }
+        if let Some((session, place)) = resume
+            && let Err(error) = session.command(SessionCommand::Seek(place)).await
+        {
+            tracing::debug!(%error, "the provider's player did not go on from where the track was left");
         }
         if playing {
             self.track_started();
@@ -3506,6 +3617,11 @@ impl App {
             if state.live && matches!(command, SessionCommand::Seek(_)) {
                 return Ok(());
             }
+            // The place the user picks is the place to be, wherever the
+            // track was going on from.
+            if matches!(command, SessionCommand::Seek(_)) {
+                state.sought();
+            }
             if let Some(own) = &state.own_player {
                 For::Session(own.session.clone())
             } else if wish.is_some() && state.awaiting() {
@@ -3552,11 +3668,14 @@ impl App {
     pub async fn shut_down(&self) {
         let own_player = {
             let mut state = self.lock();
+            // Where the listener got to is told while the sources can
+            // still be: their programs are ended after this.
+            state.leave();
             state.closing = true;
             state.load_generation += 1;
             state.own_player_over()
         };
-        let_go(own_player).await;
+        tokio::join!(self.last_places(), let_go(own_player));
         self.end_saves().await;
     }
 

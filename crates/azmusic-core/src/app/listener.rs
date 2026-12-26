@@ -46,7 +46,9 @@ fn said_once(event: &Event) -> bool {
         | Event::PlaylistDeleted(_)
         | Event::PluginAction { .. }
         | Event::UpdateCheckRequested
-        | Event::UpdateInstallRequested => true,
+        | Event::UpdateInstallRequested
+        | Event::SubscriptionChanged { .. }
+        | Event::SubscriptionsImported { .. } => true,
         Event::Player(_)
         | Event::Position(_)
         | Event::QueueChanged
