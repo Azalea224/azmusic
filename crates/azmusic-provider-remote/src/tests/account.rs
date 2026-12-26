@@ -12,7 +12,7 @@ use azmusic_model::{ProviderId, TrackId};
 use azmusic_provider::testkit::FakeProvider;
 use azmusic_provider::{
     Account, AuthState, Capabilities, Capability, MemorySecrets, Playback, Provider, ProviderError,
-    ResolveOptions, Result,
+    ResolveOptions, Result, SecretStore,
 };
 use serde_json::json;
 use tokio::time::Instant;
@@ -130,6 +130,13 @@ async fn never_heard_and_not_to_be_started_nobody_is_signed_in() {
     assert_eq!(asked.elapsed(), Duration::ZERO);
     assert_eq!(remote.auth_state().await, AuthState::SignedOut);
     assert_eq!(asked.elapsed(), Duration::from_secs(10));
+
+    // With a sign-in kept for the source, "nobody" would be wrong for
+    // the whole session: it is a sign-in that nobody could confirm.
+    let kept = Arc::new(MemorySecrets::new());
+    kept.save("fake", "a token").await.unwrap();
+    let remote = RemoteProvider::started_by(manifest(), kept, start);
+    assert_eq!(remote.auth_state().await, AuthState::Expired);
 }
 
 #[tokio::test]

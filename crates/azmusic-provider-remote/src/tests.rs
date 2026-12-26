@@ -32,6 +32,7 @@ mod account;
 mod believed;
 mod flood;
 mod off;
+mod taken;
 mod waits;
 
 /// What an add-on's file says of the made-up service: less than the
@@ -440,14 +441,21 @@ async fn a_provider_that_gives_way_answers_that_it_did() {
 #[tokio::test(start_paused = true)]
 async fn a_call_is_given_up_on_after_two_minutes_and_a_save_is_not() {
     let stuck = Stuck::default();
-    // Giving up on a call ends the add-on, so there has to be a way to
+    // A program that is stuck is ended, so there has to be a way to
     // start it again.
-    let Restarted { remote, starts, .. } = {
+    let Restarted {
+        remote,
+        starts,
+        serving,
+    } = {
         let stuck = stuck.clone();
         restarted_with(move || Arc::new(stuck.clone()))
     };
     let remote = &remote;
 
+    // The program said what it is after the call was asked, so it is
+    // late with the home page and not stuck: the call is given up, the
+    // add-on is told, and nothing is ended.
     let began = tokio::time::Instant::now();
     let error = remote.home().await.unwrap_err();
     assert_eq!(
@@ -460,6 +468,7 @@ async fn a_call_is_given_up_on_after_two_minutes_and_a_save_is_not() {
     })
     .await;
     assert_eq!(starts.load(Ordering::SeqCst), 1);
+    assert!(!serving.lock().unwrap()[0].is_finished());
 
     // A save is whoever asked's to give up on.
     let track = FakeProvider::new().tracks()[0].clone();
@@ -470,18 +479,24 @@ async fn a_call_is_given_up_on_after_two_minutes_and_a_save_is_not() {
     assert!(tokio::time::timeout(an_hour, save).await.is_err());
 
     // A sign-in the user finishes in a browser is waited for as long as
-    // the add-on said the link lasts.
+    // the add-on said the link lasts. The program says nothing in all
+    // that time, as it should: the user not finishing ends nothing.
     let link = remote.sign_in_link().await.unwrap();
     assert_eq!(link.expires_in, Duration::from_secs(600));
     let began = tokio::time::Instant::now();
     let error = remote.sign_in(Credentials::Link).await.unwrap_err();
     assert!(words(&error).contains("did not answer in time"), "{error}");
     assert_eq!(began.elapsed(), Duration::from_secs(600));
-    // Any other sign-in for two minutes.
+    assert_eq!(starts.load(Ordering::SeqCst), 1);
+    assert!(!serving.lock().unwrap()[0].is_finished());
+    // Any other sign-in for two minutes, and this program says nothing
+    // in them, which is what a stuck one does: it is ended.
     let began = tokio::time::Instant::now();
     let token = Credentials::Token("t".into());
     assert!(remote.sign_in(token).await.is_err());
     assert_eq!(began.elapsed(), Duration::from_secs(120));
+    let first = serving.lock().unwrap().remove(0);
+    assert!(matches!(first.await, Ok(Ok(()))));
 }
 
 /// A source whose add-on is "started" in memory, as often as asked: how

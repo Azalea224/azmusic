@@ -31,7 +31,8 @@
 //!   stream and a page to open, and a picture or it is no picture;
 //! - an id in an answer is the add-on's own, or the row it is in is
 //!   dropped: an add-on cannot have a song of another source rated or
-//!   a playlist of another source deleted;
+//!   a playlist of another source deleted. And its own text is plain
+//!   and at most 256 bytes: ids are written to the log as they are;
 //! - words of its own that are shown as a message or logged are made
 //!   plain and held to a length, and nothing else a message carries
 //!   reaches a log.
@@ -46,10 +47,18 @@
 //!   else once nothing has been asked of it for three minutes, which is
 //!   also what becomes of one started for a song that was queued before
 //!   the source was switched off ([`RemoteProvider::set_switched_on`]);
-//! - when it does not answer a call in time, or leaves what it is sent
-//!   unread, or sends a line longer than a line may be;
+//! - when it is stuck: a call waited the whole of its time and nothing
+//!   at all came from the program in it. A call that is merely late
+//!   fails by itself, and the program is told that its answer is no
+//!   longer wanted;
+//! - when it leaves what it is sent unread, or sends a line longer than
+//!   a line may be;
 //! - when azmusic is told to end at once, by a second Ctrl+C or because
 //!   it did not close in time ([`RemoteProvider::end_now`]).
+//!
+//! A program that is being ended is given a moment to end by itself.
+//! If whoever was ending it gives up half way through that moment, or
+//! azmusic quits in it, the program is ended on the spot.
 //!
 //! **What remains:** azmusic ended from outside with no warning
 //! (`SIGKILL`, a crash, the memory running out) ends nothing itself. The
@@ -72,13 +81,20 @@
 //! - Answer only ids of your own source, pictures at `https` addresses,
 //!   and streams at `https` addresses (or plain `http` on this
 //!   computer). Anything else is dropped or refused, as above.
+//! - Keep what follows `source:` in an id to 256 bytes, with no control
+//!   character, no line or paragraph separator and no mark that says
+//!   which way text runs. A space and any letter may be in it. If the
+//!   service's own ids are not like that, encode them.
 //! - Keep the sign-in in [`Link::secrets`] and nowhere else, at most
 //!   [`SECRET_LIMIT`] bytes of it, and ask when it changes, not at every
 //!   call.
-//! - Answer `auth_state` and `requirements` without asking the
-//!   network where that can be helped: they are waited for fifteen
-//!   seconds, other calls two minutes, and a program that lets a call
-//!   run out of time is ended.
+//! - A call is waited for two minutes, `auth_state` and `requirements`
+//!   like any other, not counting the time azmusic's own store takes
+//!   to answer what the add-on asked about its secret: a keyring may
+//!   wait for the user. A late answer is dropped, and `cancel` says so.
+//! - Never let the whole program wait on one thing. One that sends
+//!   nothing at all, to any call, for as long as a call waits is taken
+//!   for stuck and ended, with whatever else it was doing: a save too.
 
 mod answers;
 mod guest;

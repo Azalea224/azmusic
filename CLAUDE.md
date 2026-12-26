@@ -272,16 +272,30 @@ choice was made. The shape to keep in mind:
   add-on runs with all the user's rights; what the crate guards is
   azmusic, and **every answer is walked before it is believed**
   (`answers.rs`): an id must be the add-on's own or its row is dropped
-  (a row of `ytmusic:` would be rated or deleted there), a stream must
+  (a row of `ytmusic:` would be rated or deleted there), and its own
+  text plain and at most 256 bytes (`is_id`: the core logs ids as they
+  are, and `azmusic-model` takes any text), a stream must
   be `https` or `http` on this computer (the engine checks only pieces),
   a picture `https`, and an add-on's own words (errors, notes,
   requirements, notices) go through `plain`. The structs are taken apart
   with no `..` on purpose: a new field of a model type, a new `Item` or
   a new answer type does not compile there until it is dealt with. Also:
   what is asked about the secret is answered one at a time with the
-  reader waiting, a call that runs out of time ends the program, and
-  `ytmusic`, `local`, `jellyfin`, `subsonic` and `offline` are no
-  add-on's id. A new method of `Provider` needs a `Call` in `wire.rs`
+  reader waiting, and `ytmusic`, `local`, `jellyfin`, `subsonic` and
+  `offline` are no add-on's id. **A call that runs out of time fails
+  by itself; the program is ended only when it is stuck**: a call
+  waited its whole two minutes and not a line came from the program in
+  them (`Pace` in `host.rs`). The time azmusic's own store takes to
+  answer the add-on about its secret counts against no call, since a
+  keyring waits for the user. Nothing keeps time for any of it: it is
+  looked at when a call's own wait runs out, so do not add a watchdog.
+  `auth_state` never answers "nobody" while a sign-in is kept for the
+  source: last heard, else asked twice, else `Expired`. **A link taken
+  out of the provider's state is always ended**: it is taken only as a
+  `Taken`, which closes it when let go of, wherever the future that
+  took it was dropped, and which keeps it listed (`LinkState::ending`)
+  so that `shut_down`, `end_now` and a dropped provider still find the
+  program. Take a link no other way before an `await`. A new method of `Provider` needs a `Call` in `wire.rs`
   and both ends, or an add-on never hears of it. It has met the Tidal
   add-on's program and the made-up one, never an AppImage.
 - **To try an add-on headless**: an ordinary run with

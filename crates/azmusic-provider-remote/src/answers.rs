@@ -12,6 +12,9 @@
 //!   other source. A row that carries such an id is dropped and the list
 //!   keeps its other rows; a single thing that was asked for and comes
 //!   back as another source's is refused.
+//! - **An id's own text is plain and short** ([`is_id`]): the core
+//!   writes ids to its log as they are. A row with an id that is none
+//!   goes the way of another source's.
 //! - **A picture is at an `https` address**, or it is no picture: the
 //!   window would as readily load one from a file.
 //! - **A stream is at an `https` address**, or at plain `http` on this
@@ -31,9 +34,9 @@
 //! model does not compile here until someone has said what it is.
 
 use azmusic_model::{
-    Album, AlbumRef, Artist, ArtistRef, Artwork, Category, Comment, Comments, Episode, Item,
-    Lyrics, Page, Playlist, Podcast, ProviderId, SearchResults, SearchSuggestion, Shelf, Thumbnail,
-    Track,
+    Album, AlbumId, AlbumRef, Artist, ArtistId, ArtistRef, Artwork, Category, CategoryId, Comment,
+    Comments, Episode, Item, Lyrics, Page, Playlist, PlaylistId, Podcast, PodcastId, ProviderId,
+    SearchResults, SearchSuggestion, Shelf, Thumbnail, Track, TrackId,
 };
 use azmusic_provider::{
     Account, AuthState, LinkSignIn, ProviderError, Requirement, SavedFile, StreamDescriptor,
@@ -48,6 +51,9 @@ use crate::links::{is_picture, is_stream_address, is_web_page};
 pub(crate) enum Refused {
     /// The thing that was asked for came back as another source's.
     NotItsOwn,
+    /// The thing that was asked for came back under an id that is none:
+    /// too long, or with something in it that spoils a line.
+    NoId,
     /// A stream at an address the engine is not sent to, or with a
     /// header that is none.
     Stream,
@@ -57,6 +63,66 @@ pub(crate) enum Refused {
 
 /// The most requirements one source may list.
 const MOST_REQUIREMENTS: usize = 16;
+
+/// The most bytes an id's own text may be, which is what follows the
+/// source's name and the colon. The ids of the services azmusic knows
+/// are a few dozen.
+const ID_LIMIT: usize = 256;
+
+/// Whether a character says which way the text around it runs: the
+/// marks, embeddings, overrides and isolates of Unicode's two-way text.
+/// Nothing shows of them but their effect, which in a terminal is a
+/// line turned round: what was written last reads first.
+const fn turns_a_line(c: char) -> bool {
+    matches!(
+        c,
+        '\u{061C}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'
+    )
+}
+
+/// Whether a character has no place in one line of a log or a message:
+/// it steers a terminal, ends the line (U+2028 and U+2029 do as well,
+/// and are no control characters) or turns it round.
+fn spoils_a_line(c: char) -> bool {
+    c.is_control() || c == '\u{2028}' || c == '\u{2029}' || turns_a_line(c)
+}
+
+/// Whether the text of an id is one azmusic takes from an add-on: no
+/// longer than [`ID_LIMIT`], and with nothing in it that
+/// [spoils a line](spoils_a_line). An id is never tidied, since it has
+/// to go back to the add-on as it came: it is taken or it is not.
+///
+/// The core writes ids to its log as they are, and the log is what
+/// people paste into bug reports: a line's end in an id would be a
+/// line there that nobody wrote. A plain space is let through, and so
+/// is every letter of every writing.
+pub(crate) fn is_id(text: &str) -> bool {
+    text.len() <= ID_LIMIT && !text.contains(spoils_a_line)
+}
+
+/// An id of any kind: whose it is, and its own text.
+trait AnId {
+    fn whose(&self) -> &ProviderId;
+    fn text(&self) -> &str;
+}
+
+macro_rules! an_id {
+    ($($id:ty),* $(,)?) => {$(
+        impl AnId for $id {
+            fn whose(&self) -> &ProviderId {
+                self.provider()
+            }
+
+            fn text(&self) -> &str {
+                self.raw()
+            }
+        }
+    )*};
+}
+
+an_id!(
+    TrackId, AlbumId, ArtistId, PlaylistId, CategoryId, PodcastId
+);
 
 /// A kind of words an add-on says that azmusic shows as a message or
 /// writes to its log, and how much of them it takes.
@@ -97,18 +163,15 @@ impl Words {
 
 /// Makes words of an add-on's own fit to show and to log: every control
 /// character becomes a space, a line's end among them unless the kind
-/// keeps its lines, so that nothing steers a terminal the log is read
-/// in or makes one line of it look like two; and no more is kept than
-/// the kind allows, with `…` where words were cut.
+/// keeps its lines, and so does every mark that says which way text
+/// runs, so that nothing steers a terminal the log is read in, makes
+/// one line of it look like two or turns one round; and no more is kept
+/// than the kind allows, with `…` where words were cut.
 ///
 /// The one place such words are tidied: anything an add-on says that is
 /// shown as a message or logged goes through here.
 pub(crate) fn plain(words: &mut String, kind: Words) {
-    // U+2028 and U+2029 end a line as well, and are no control
-    // characters.
-    let spoils = |c: char| {
-        (c.is_control() || c == '\u{2028}' || c == '\u{2029}') && !(c == '\n' && kind.keeps_lines())
-    };
+    let spoils = |c: char| spoils_a_line(c) && !(c == '\n' && kind.keeps_lines());
     let fits = words.chars().nth(kind.limit()).is_none();
     if fits && !words.contains(spoils) {
         return;
@@ -152,7 +215,8 @@ pub(crate) fn said(mut error: ProviderError) -> ProviderError {
 pub(crate) struct Check<'a> {
     /// The add-on's own id: the only one an id in its answers may have.
     provider: &'a ProviderId,
-    /// How many rows were dropped for carrying another source's id.
+    /// How many rows were dropped for carrying another source's id, or
+    /// an id that is none.
     pub(crate) dropped: usize,
 }
 
@@ -164,29 +228,43 @@ impl<'a> Check<'a> {
         }
     }
 
-    fn is_ours(&self, provider: &ProviderId) -> bool {
-        provider == self.provider
+    /// Whether an id is one azmusic takes from this add-on: the
+    /// add-on's own, and fit to be an id. Every id of every kind that
+    /// an answer carries comes through here.
+    fn id(&self, id: &impl AnId) -> Result<(), Refused> {
+        if id.whose() != self.provider {
+            Err(Refused::NotItsOwn)
+        } else if !is_id(id.text()) {
+            Err(Refused::NoId)
+        } else {
+            Ok(())
+        }
+    }
+
+    /// The same for an id that may not be there.
+    fn id_if_any(&self, id: Option<&impl AnId>) -> Result<(), Refused> {
+        id.map_or(Ok(()), |id| self.id(id))
     }
 
     /// Whether every artist that is named with a page to open is one of
     /// this source's.
-    fn artist_refs(&self, artists: &[ArtistRef]) -> bool {
-        artists.iter().all(|artist| {
+    fn artist_refs(&self, artists: &[ArtistRef]) -> Result<(), Refused> {
+        artists.iter().try_for_each(|artist| {
             let ArtistRef { id, name: _ } = artist;
-            id.as_ref().is_none_or(|id| self.is_ours(id.provider()))
+            self.id_if_any(id.as_ref())
         })
     }
 
-    fn album_ref(&self, album: Option<&AlbumRef>) -> bool {
-        album.is_none_or(|album| {
+    fn album_ref(&self, album: Option<&AlbumRef>) -> Result<(), Refused> {
+        album.map_or(Ok(()), |album| {
             let AlbumRef { id, title: _ } = album;
-            id.as_ref().is_none_or(|id| self.is_ours(id.provider()))
+            self.id_if_any(id.as_ref())
         })
     }
 
     /// Whether the track is this source's, with everything it points at.
     /// Its pictures are held to the rule either way.
-    fn track(&self, track: &mut Track) -> bool {
+    fn track(&self, track: &mut Track) -> Result<(), Refused> {
         let Track {
             id,
             title: _,
@@ -198,10 +276,12 @@ impl<'a> Check<'a> {
             like: _,
         } = track;
         pictures(artwork);
-        self.is_ours(id.provider()) && self.artist_refs(artists) && self.album_ref(album.as_ref())
+        self.id(id)?;
+        self.artist_refs(artists)?;
+        self.album_ref(album.as_ref())
     }
 
-    fn album(&self, album: &mut Album) -> bool {
+    fn album(&self, album: &mut Album) -> Result<(), Refused> {
         let Album {
             id,
             title: _,
@@ -210,20 +290,21 @@ impl<'a> Check<'a> {
             artwork,
         } = album;
         pictures(artwork);
-        self.is_ours(id.provider()) && self.artist_refs(artists)
+        self.id(id)?;
+        self.artist_refs(artists)
     }
 
-    fn artist(&self, artist: &mut Artist) -> bool {
+    fn artist(&self, artist: &mut Artist) -> Result<(), Refused> {
         let Artist {
             id,
             name: _,
             artwork,
         } = artist;
         pictures(artwork);
-        self.is_ours(id.provider())
+        self.id(id)
     }
 
-    fn playlist(&self, playlist: &mut Playlist) -> bool {
+    fn playlist(&self, playlist: &mut Playlist) -> Result<(), Refused> {
         let Playlist {
             id,
             title: _,
@@ -233,19 +314,19 @@ impl<'a> Check<'a> {
             editable: _,
         } = playlist;
         pictures(artwork);
-        self.is_ours(id.provider())
+        self.id(id)
     }
 
-    fn category(&self, category: &Category) -> bool {
+    fn category(&self, category: &mut Category) -> Result<(), Refused> {
         let Category {
             id,
             title: _,
             color: _,
         } = category;
-        self.is_ours(id.provider())
+        self.id(&*id)
     }
 
-    fn podcast(&self, podcast: &mut Podcast) -> bool {
+    fn podcast(&self, podcast: &mut Podcast) -> Result<(), Refused> {
         let Podcast {
             id,
             title: _,
@@ -254,10 +335,10 @@ impl<'a> Check<'a> {
             artwork,
         } = podcast;
         pictures(artwork);
-        self.is_ours(id.provider())
+        self.id(id)
     }
 
-    fn episode(&self, episode: &mut Episode) -> bool {
+    fn episode(&self, episode: &mut Episode) -> Result<(), Refused> {
         let Episode {
             track,
             published: _,
@@ -267,7 +348,7 @@ impl<'a> Check<'a> {
     }
 
     /// Whether a row is this source's, whatever kind of row it is.
-    fn item(&self, item: &mut Item) -> bool {
+    fn item(&self, item: &mut Item) -> Result<(), Refused> {
         match item {
             Item::Track(track) => self.track(track),
             Item::Album(album) => self.album(album),
@@ -281,9 +362,13 @@ impl<'a> Check<'a> {
 
     /// Keeps the rows `is_ours` says are this source's, and counts the
     /// others.
-    fn keep<T>(&mut self, rows: &mut Vec<T>, is_ours: impl Fn(&Self, &mut T) -> bool) {
+    fn keep<T>(
+        &mut self,
+        rows: &mut Vec<T>,
+        is_ours: impl Fn(&Self, &mut T) -> Result<(), Refused>,
+    ) {
         let before = rows.len();
-        rows.retain_mut(|row| is_ours(self, row));
+        rows.retain_mut(|row| is_ours(self, row).is_ok());
         self.dropped += before - rows.len();
     }
 
@@ -373,29 +458,21 @@ as_it_is!(
 
 impl Answered for Track {
     fn checked(mut self, check: &mut Check<'_>) -> Result<Self, Refused> {
-        if check.track(&mut self) {
-            Ok(self)
-        } else {
-            Err(Refused::NotItsOwn)
-        }
+        check.track(&mut self)?;
+        Ok(self)
     }
 }
 
 impl Answered for Playlist {
     fn checked(mut self, check: &mut Check<'_>) -> Result<Self, Refused> {
-        if check.playlist(&mut self) {
-            Ok(self)
-        } else {
-            Err(Refused::NotItsOwn)
-        }
+        check.playlist(&mut self)?;
+        Ok(self)
     }
 }
 
 impl Answered for (Album, Vec<Track>) {
     fn checked(mut self, check: &mut Check<'_>) -> Result<Self, Refused> {
-        if !check.album(&mut self.0) {
-            return Err(Refused::NotItsOwn);
-        }
+        check.album(&mut self.0)?;
         check.tracks(&mut self.1);
         Ok(self)
     }
@@ -403,9 +480,7 @@ impl Answered for (Album, Vec<Track>) {
 
 impl Answered for (Artist, Page) {
     fn checked(mut self, check: &mut Check<'_>) -> Result<Self, Refused> {
-        if !check.artist(&mut self.0) {
-            return Err(Refused::NotItsOwn);
-        }
+        check.artist(&mut self.0)?;
         check.page(&mut self.1);
         Ok(self)
     }
@@ -413,9 +488,7 @@ impl Answered for (Artist, Page) {
 
 impl Answered for (Playlist, Vec<Track>) {
     fn checked(mut self, check: &mut Check<'_>) -> Result<Self, Refused> {
-        if !check.playlist(&mut self.0) {
-            return Err(Refused::NotItsOwn);
-        }
+        check.playlist(&mut self.0)?;
         check.tracks(&mut self.1);
         Ok(self)
     }
@@ -423,9 +496,7 @@ impl Answered for (Playlist, Vec<Track>) {
 
 impl Answered for (Podcast, Vec<Episode>) {
     fn checked(mut self, check: &mut Check<'_>) -> Result<Self, Refused> {
-        if !check.podcast(&mut self.0) {
-            return Err(Refused::NotItsOwn);
-        }
+        check.podcast(&mut self.0)?;
         check.keep(&mut self.1, Check::episode);
         Ok(self)
     }
@@ -441,7 +512,7 @@ impl Answered for Page {
 impl Answered for SearchResults {
     fn checked(mut self, check: &mut Check<'_>) -> Result<Self, Refused> {
         let SearchResults { top, shelves } = &mut self;
-        if top.as_mut().is_some_and(|top| !check.item(top)) {
+        if top.as_mut().is_some_and(|top| check.item(top).is_err()) {
             *top = None;
             check.dropped += 1;
         }
@@ -465,17 +536,19 @@ impl Answered for Vec<Track> {
 }
 
 impl Answered for Comments {
-    /// A comment has an id of its own kind, which is no source's; its
-    /// writer's picture is held to the rule.
-    fn checked(mut self, _: &mut Check<'_>) -> Result<Self, Refused> {
+    /// A comment has an id of its own kind, which is no source's and is
+    /// held to what any id's text is; its writer's picture is held to
+    /// the rule.
+    fn checked(mut self, check: &mut Check<'_>) -> Result<Self, Refused> {
         let Comments {
             total: _,
             comments,
             more: _,
         } = &mut self;
-        for comment in comments {
+        let before = comments.len();
+        comments.retain_mut(|comment| {
             let Comment {
-                id: _,
+                id,
                 author: _,
                 author_avatar,
                 by_artist: _,
@@ -485,7 +558,9 @@ impl Answered for Comments {
                 replies: _,
             } = comment;
             picture(author_avatar);
-        }
+            is_id(id)
+        });
+        check.dropped += before - comments.len();
         Ok(self)
     }
 }
@@ -740,6 +815,19 @@ mod tests {
         ]
     }
 
+    /// One row of every kind, each under the id `id`.
+    fn each_kind_under(id: &str) -> Vec<Item> {
+        vec![
+            Item::Track(track(id)),
+            Item::Album(album(id)),
+            Item::Artist(artist(id)),
+            Item::Playlist(playlist(id)),
+            Item::Category(category(id)),
+            Item::Podcast(podcast(id)),
+            Item::Episode(episode(id)),
+        ]
+    }
+
     fn checked<T: Answered>(answer: T) -> (Result<T, Refused>, usize) {
         let provider = fake();
         let mut check = Check::new(&provider);
@@ -892,6 +980,225 @@ mod tests {
             checked((podcast("ytmusic:MPSP1"), episodes())).0,
             Err(Refused::NotItsOwn)
         );
+    }
+
+    /// Texts no id has: with a line's end, a control character, a line
+    /// or paragraph separator or a mark that turns a line round in it,
+    /// or a byte too long.
+    fn no_ids() -> Vec<String> {
+        let mut none: Vec<String> = [
+            "a\nb",
+            "a\r\nb",
+            "a\tb",
+            "a\u{0}b",
+            "a\u{1b}[2Jb",
+            "a\u{7f}b",
+            "a\u{85}b",
+            "a\u{2028}b",
+            "a\u{2029}b",
+            "a\u{202e}b",
+            "a\u{202a}b",
+            "a\u{2066}b",
+            "a\u{2069}b",
+            "a\u{200e}b",
+            "a\u{200f}b",
+            "a\u{61c}b",
+            "\n",
+        ]
+        .map(str::to_owned)
+        .into();
+        none.push("a".repeat(257));
+        // Counted in bytes: 129 letters of two.
+        none.push("é".repeat(129));
+        none
+    }
+
+    /// Texts that are ids, though not every service's look like them.
+    fn ids() -> Vec<String> {
+        let mut ids: Vec<String> = [
+            "dQw4w9WgXcQ",
+            "OLAK5uy_k1234567890abcdefghijklmnopqrstuvw",
+            "pl:42",
+            "with a space",
+            "/music/An album/01 - A song.flac",
+            "夜に駆ける",
+            "a\u{a0}b",
+            "~!@#$%^&*()_+{}|<>?",
+        ]
+        .map(str::to_owned)
+        .into();
+        ids.push("a".repeat(256));
+        ids.push("é".repeat(128));
+        ids
+    }
+
+    #[test]
+    fn an_ids_own_text_is_plain_and_of_a_length() {
+        for id in ids() {
+            assert!(is_id(&id), "{id:?}");
+        }
+        for none in no_ids() {
+            assert!(!is_id(&none), "{none:?}");
+        }
+    }
+
+    #[test]
+    fn a_row_with_an_id_that_is_none_is_dropped_whatever_kind_it_is() {
+        for none in no_ids() {
+            let mut rows = one_of_each("fake");
+            rows.extend(each_kind_under(&format!("fake:{none}")));
+            rows.push(Item::Track(track("fake:last")));
+            let (kept, dropped) = checked(rows);
+            let mut ours = one_of_each("fake");
+            ours.push(Item::Track(track("fake:last")));
+            assert_eq!(kept, Ok(ours), "{none:?}");
+            assert_eq!(dropped, 7, "{none:?}");
+        }
+        // An id that only looks unusual is kept, of every kind.
+        for id in ids() {
+            let rows = each_kind_under(&format!("fake:{id}"));
+            assert_eq!(checked(rows.clone()), (Ok(rows), 0), "{id:?}");
+        }
+    }
+
+    #[test]
+    fn a_row_that_points_at_an_artist_or_album_under_an_id_that_is_none_is_dropped() {
+        for none in no_ids() {
+            let mut by_nobody = track("fake:1");
+            by_nobody.artists.push(ArtistRef {
+                id: Some(format!("fake:{none}").parse().unwrap()),
+                name: "Somebody".into(),
+            });
+            let mut on_nothing = track("fake:2");
+            on_nothing.album = Some(AlbumRef {
+                id: Some(format!("fake:{none}").parse().unwrap()),
+                title: "An album".into(),
+            });
+            let mut album_by_nobody = album("fake:a");
+            album_by_nobody.artists.push(ArtistRef {
+                id: Some(format!("fake:{none}").parse().unwrap()),
+                name: "Somebody".into(),
+            });
+            let mut an_episode = episode("fake:e");
+            an_episode.track.album = on_nothing.album.clone();
+            let rows = vec![
+                Item::Track(by_nobody),
+                Item::Track(track("fake:kept")),
+                Item::Track(on_nothing),
+                Item::Album(album_by_nobody),
+                Item::Episode(an_episode),
+            ];
+            let (kept, dropped) = checked(rows);
+            assert_eq!(kept, Ok(vec![Item::Track(track("fake:kept"))]), "{none:?}");
+            assert_eq!(dropped, 4, "{none:?}");
+        }
+    }
+
+    #[test]
+    fn the_thing_asked_for_under_an_id_that_is_none_is_refused() {
+        for none in no_ids() {
+            let id = format!("fake:{none}");
+            assert_eq!(checked(track(&id)).0, Err(Refused::NoId), "{none:?}");
+            assert_eq!(checked(playlist(&id)).0, Err(Refused::NoId), "{none:?}");
+            assert_eq!(
+                checked((album(&id), vec![track("fake:1")])).0,
+                Err(Refused::NoId)
+            );
+            let page = Page {
+                title: String::new(),
+                shelves: Vec::new(),
+            };
+            assert_eq!(checked((artist(&id), page)).0, Err(Refused::NoId));
+            assert_eq!(
+                checked((playlist(&id), vec![track("fake:1")])).0,
+                Err(Refused::NoId)
+            );
+            assert_eq!(
+                checked((podcast(&id), vec![episode("fake:1")])).0,
+                Err(Refused::NoId)
+            );
+
+            // In what comes with the thing asked for, it is a row like
+            // any other.
+            let tracks = vec![track("fake:1"), track(&id), track("fake:3")];
+            assert_eq!(
+                checked((album("fake:a"), tracks)),
+                (
+                    Ok((album("fake:a"), vec![track("fake:1"), track("fake:3")])),
+                    1
+                )
+            );
+            let found = SearchResults {
+                top: Some(Item::Artist(artist(&id))),
+                shelves: Vec::new(),
+            };
+            let (found, dropped) = checked(found);
+            assert_eq!(found.unwrap().top, None);
+            assert_eq!(dropped, 1);
+        }
+        // Another source's comes first: that is what would do harm.
+        let foreign = format!("ytmusic:{}", "a".repeat(300));
+        assert_eq!(checked(track(&foreign)).0, Err(Refused::NotItsOwn));
+    }
+
+    #[test]
+    fn a_comment_under_an_id_that_is_none_is_dropped() {
+        let comment = |id: &str| Comment {
+            id: id.to_owned(),
+            author: "Somebody".into(),
+            author_avatar: None,
+            by_artist: false,
+            text: "Words.".into(),
+            published: "today".into(),
+            likes: "1".into(),
+            replies: "0".into(),
+        };
+        for none in no_ids() {
+            let comments = Comments {
+                total: Some("3".into()),
+                comments: vec![comment("c1"), comment(&none), comment("c3")],
+                more: Some("a token\nof any shape".into()),
+            };
+            let (kept, dropped) = checked(comments);
+            let kept = kept.unwrap();
+            assert_eq!(kept.comments, [comment("c1"), comment("c3")], "{none:?}");
+            assert_eq!(kept.more.as_deref(), Some("a token\nof any shape"));
+            assert_eq!(dropped, 1);
+        }
+    }
+
+    #[test]
+    fn a_mark_that_turns_a_line_round_is_taken_out_of_words() {
+        // As a terminal would show it: "evil" where "live" was written.
+        let turned = "the file is \u{202e}evil\u{202c} and safe";
+        let mut words = turned.to_owned();
+        plain(&mut words, Words::Message);
+        assert_eq!(words, "the file is  evil  and safe");
+
+        for mark in [
+            '\u{61c}', '\u{200e}', '\u{200f}', '\u{202a}', '\u{202b}', '\u{202c}', '\u{202d}',
+            '\u{202e}', '\u{2066}', '\u{2067}', '\u{2068}', '\u{2069}',
+        ] {
+            for kind in [
+                Words::Message,
+                Words::Notice,
+                Words::Name,
+                Words::Code,
+                Words::Log,
+            ] {
+                let mut words = format!("a{mark}b");
+                plain(&mut words, kind);
+                assert_eq!(words, "a b", "{mark:?} in {kind:?}");
+            }
+        }
+        // Writing that runs the other way by itself is left as it is.
+        let mut name = "مرحبا שלום".to_owned();
+        plain(&mut name, Words::Name);
+        assert_eq!(name, "مرحبا שלום");
+        // And a notice keeps its paragraphs still.
+        let mut notice = "One.\n\nTwo\u{202e}.".to_owned();
+        plain(&mut notice, Words::Notice);
+        assert_eq!(notice, "One.\n\nTwo .");
     }
 
     #[test]

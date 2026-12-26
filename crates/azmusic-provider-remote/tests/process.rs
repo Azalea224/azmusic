@@ -464,3 +464,108 @@ async fn ended_now_the_program_and_what_it_started_are_gone_with_nothing_waited_
     );
     until_gone(program).await;
 }
+
+/// An add-on whose program does not end when its input closes: there
+/// is nothing gentle that ends it.
+fn one_that_stays(scratch: &Scratch) -> RemoteProvider {
+    let sources = scratch.0.join("sources");
+    install(&sources);
+    std::fs::write(sources.join("fake-music/stays"), "").expect("the marker is written");
+    let manifest = find(std::slice::from_ref(&sources), &[]).remove(0);
+    RemoteProvider::new(manifest, Arc::new(MemorySecrets::new()))
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_shut_down_that_is_given_up_half_way_still_ends_the_program() {
+    let scratch = Scratch::new();
+    let remote = one_that_stays(&scratch);
+    let track = FakeProvider::new().tracks()[0].id.clone();
+    remote.track(&track).await.expect("the track is known");
+    let program = remote.process_id().expect("the program runs");
+    assert_eq!(in_group(program).len(), 2, "the program and its helper");
+
+    // Whoever shuts it down stops waiting while the program is given
+    // its moment to end by itself, which this one does not use.
+    let given_up = tokio::time::timeout(Duration::from_millis(300), remote.shut_down()).await;
+    assert!(given_up.is_err(), "it ended by itself");
+    // The link is no longer the provider's, and the program is gone
+    // all the same, with what it started.
+    assert_eq!(remote.process_id(), None);
+    until_gone(program).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_switching_off_that_is_given_up_half_way_still_ends_the_program() {
+    let scratch = Scratch::new();
+    let remote = one_that_stays(&scratch);
+    let track = FakeProvider::new().tracks()[0].id.clone();
+    remote.track(&track).await.expect("the track is known");
+    let program = remote.process_id().expect("the program runs");
+
+    let switching = remote.set_switched_on(false);
+    let given_up = tokio::time::timeout(Duration::from_millis(300), switching).await;
+    assert!(given_up.is_err(), "it ended by itself");
+    assert_eq!(remote.process_id(), None);
+    until_gone(program).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_program_that_is_being_ended_gently_is_ended_at_once_when_azmusic_is() {
+    let scratch = Scratch::new();
+    let remote = Arc::new(one_that_stays(&scratch));
+    let track = FakeProvider::new().tracks()[0].id.clone();
+    remote.track(&track).await.expect("the track is known");
+    let program = remote.process_id().expect("the program runs");
+
+    // Its source is switched off, and it is in the moment it is given
+    // to end by itself: no longer the link the provider asks through.
+    let switching = {
+        let remote = remote.clone();
+        tokio::spawn(async move { remote.set_switched_on(false).await })
+    };
+    until("the link to be taken off", || remote.process_id().is_none()).await;
+    assert!(in_group(program).contains(&program), "it ended by itself");
+
+    // azmusic is told to end at once. Nothing after this is run, so
+    // this has to have ended the program, with nothing waited for.
+    let ending = Instant::now();
+    std::thread::scope(|threads| {
+        threads.spawn(|| remote.end_now());
+    });
+    until("the add-on's process group to end", || {
+        in_group(program).is_empty()
+    })
+    .await;
+    assert!(
+        ending.elapsed() < Duration::from_secs(1),
+        "it was the moment running out that ended it: {:?}",
+        ending.elapsed()
+    );
+    switching.await.unwrap();
+    until_gone(program).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn shut_down_ends_a_program_that_something_else_is_ending_gently() {
+    let scratch = Scratch::new();
+    let remote = Arc::new(one_that_stays(&scratch));
+    let track = FakeProvider::new().tracks()[0].id.clone();
+    remote.track(&track).await.expect("the track is known");
+    let program = remote.process_id().expect("the program runs");
+
+    let switching = {
+        let remote = remote.clone();
+        tokio::spawn(async move { remote.set_switched_on(false).await })
+    };
+    until("the link to be taken off", || remote.process_id().is_none()).await;
+    assert!(in_group(program).contains(&program), "it ended by itself");
+
+    // azmusic quits: when this comes back the program is ended, though
+    // the provider no longer asks through its link.
+    let quitting = Instant::now();
+    remote.shut_down().await;
+    assert!(in_group(program).is_empty(), "{:?}", in_group(program));
+    assert!(quitting.elapsed() < Duration::from_secs(1));
+    switching.await.unwrap();
+    until_gone(program).await;
+}

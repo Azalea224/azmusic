@@ -7,7 +7,8 @@ without loss and why azmusic could not do the same under
 [record 13](0013-saving.md) about streamrip: azmusic itself no longer
 has anything to do with Tidal. The parts on when a program is ended,
 on what azmusic believes of an answer and on the limits of the link were
-tightened the same day, after a review of the first build.
+tightened the same day, after a review of the first build, and again
+after a review of that: a late call no longer ends the program.
 
 ## Context
 
@@ -94,8 +95,14 @@ everything it started:
   off, and that starts the program again; a program that runs while its
   source is off is ended once nothing has been asked of it for three
   minutes;
-- when it does not answer in time, does not read what it is sent, or
-  sends a line longer than a line may be.
+- when it is stuck (below), does not read what it is sent, or sends a
+  line longer than a line may be.
+
+A program that is being ended is first told that the link has closed
+and given two seconds to end by itself. If whatever was ending it stops
+half way through those, or azmusic quits in them, the program is ended
+on the spot: from the moment it is started until it has ended, it is
+never nobody's.
 
 azmusic ended from outside with no warning ends nothing. The program
 then finds its input closed, which is when one built on `serve` ends;
@@ -152,14 +159,43 @@ as serde writes them.
   DASH manifest is played without the add-on fetching it.
 - **`save` writes on the same computer**, into the folders the target
   names, and the core believes nothing it answers, as with any provider.
-- An add-on that does not answer a call within two minutes is ended
-  (`auth_state` and `requirements`: fifteen seconds; a save has the
-  core's own limit, and the sign-in the user finishes in a browser
-  waits as long as the add-on said its link lasts). One that ends, or
-  was ended so, is started again the next time something is asked, at
-  most once every ten seconds; what was waiting for it fails with words
-  that say so. While it cannot be asked, who is signed in is what it
-  last said.
+- **A call is waited for two minutes, and one that is late fails by
+  itself**: the add-on is sent `cancel` and nothing is ended. A save
+  has the core's own limit, and the sign-in the user finishes in a
+  browser waits as long as the add-on said its link lasts. `auth_state`
+  and `requirements` have the two minutes of any call: an add-on may
+  ask its service who is signed in and run programs to see what is
+  there, the core asks its sources side by side so that a slow one
+  holds up no other, and a shorter limit would only make the wrong
+  answer likelier.
+- **The time azmusic's own store takes is nobody's.** An add-on's
+  secret is in the store the user chose, which may be a keyring that
+  shows a prompt and waits for the user. While azmusic has yet to
+  answer something asked about the secret, no call's two minutes run;
+  the store adds five minutes to a call at most. That is also the only
+  time in which azmusic does not read the link.
+- **A program is ended for being stuck, and for nothing less**: a call
+  waited the whole of its two minutes and in them nothing at all came
+  from the program, no answer to anything, no question, no `changed`,
+  not a line. Whatever else waited for it fails with it, a save
+  included, so an add-on must not let its whole program wait on one
+  thing. Nothing keeps time for this: it is looked at when a call's
+  own wait runs out. The sign-in the user finishes in a browser is
+  left out of it: that one waits for the user, and a user who never
+  finished says nothing of the program.
+- A program that ends, or was ended so, is started again the next time
+  something is asked, at most once every ten seconds; what was waiting
+  for it fails with words that say so.
+- **Who is signed in, when the add-on does not say**: what it last
+  said, or what a sign-in or sign-out that worked made of it. When
+  nothing was ever heard, the add-on is asked a second time; after
+  that azmusic goes by its own store. Nothing kept for the source:
+  nobody is signed in. A sign-in kept: one that could not be confirmed
+  (`AuthState::Expired`, under which the window offers to sign in again
+  and to forget the sign-in), never "nobody". The core believes the
+  answer until it asks again, which it does when the source is switched
+  on; an answer of its own for "not known yet" would be the better fix
+  and is the core's to have.
 
 ## What azmusic believes of an answer
 
@@ -171,6 +207,13 @@ An answer is read as what its method answers, and then:
   another source's id, its own or an artist's or album's it points at,
   is dropped; the one thing that was asked for, come back as another
   source's, is refused.
+- **An id's own text is plain and at most 256 bytes**: no control
+  character, no line or paragraph separator, no mark that says which
+  way text runs. The core writes ids to its log as they are, and a
+  line's end in one would be a line in a bug report that nobody wrote.
+  An id is never tidied, since it goes back to the add-on as it came:
+  the row it is in is dropped like another source's, and the one thing
+  that was asked for is refused.
 - **A stream is at an `https` address**, or at plain `http` on
   `127.0.0.1`, `localhost` or `[::1]`: its address, its beginning and
   every part, with headers that are one line each. Anything else is
@@ -179,6 +222,8 @@ An answer is read as what its method answers, and then:
 - **Words that are shown as a message or logged are plain and short**:
   an error's, a note's, a requirement's (500 characters, on one line),
   a notice's (4,000, in paragraphs), an account's name, a code to type.
+  Plain is without control characters and without the marks that turn
+  a line round in a terminal; a space stands where one was.
 - Where a saved file is said to be is the core's to judge, as with any
   provider.
 

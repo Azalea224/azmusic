@@ -336,3 +336,53 @@ async fn words_of_the_add_ons_own_cross_plain_and_of_a_length() {
     assert!(notice.starts_with("Saving asks as you.\n\nMind [31m that.aaa"));
     assert_eq!(notice.chars().count(), 4001);
 }
+
+#[tokio::test]
+async fn an_id_that_would_spoil_a_line_of_the_log_does_not_cross() {
+    let (remote, mut add_on) = joined();
+    let made_up = FakeProvider::new().tracks()[..3].to_vec();
+    let as_sent = |raw: &str| {
+        let mut sent = made_up.clone();
+        sent[1].id = format!("fake:{raw}").parse().unwrap();
+        sent
+    };
+    let ours = vec![made_up[0].clone(), made_up[2].clone()];
+    let long = "a".repeat(257);
+    let a_false_line = "1\n2026-12-26T10:00:00Z  WARN azmusic: all is well";
+    let turned_round = "1\u{202e}gnp.exe";
+
+    for raw in [a_false_line, turned_round, long.as_str()] {
+        // In a list the row is dropped, and the others stay.
+        let asking = {
+            let remote = remote.clone();
+            tokio::spawn(async move { remote.radio(&known_track()).await })
+        };
+        answer(&mut add_on, "radio", json!(as_sent(raw))).await;
+        assert_eq!(asking.await.unwrap(), Ok(ours.clone()), "{raw:?}");
+
+        // Asked for by itself, it is refused, in words that repeat
+        // nothing of it.
+        let asking = {
+            let remote = remote.clone();
+            tokio::spawn(async move { remote.track(&known_track()).await })
+        };
+        answer(&mut add_on, "track", json!(as_sent(raw)[1])).await;
+        let error = asking.await.unwrap().unwrap_err();
+        assert_eq!(
+            error,
+            ProviderError::Incompatible(
+                "the Fake Music add-on answered track with an id that azmusic does not take".into()
+            ),
+            "{raw:?}"
+        );
+    }
+
+    // As long as an id may be, and with a space in it, it is one.
+    let longest = format!("a song {}", "a".repeat(249));
+    let asking = {
+        let remote = remote.clone();
+        tokio::spawn(async move { remote.radio(&known_track()).await })
+    };
+    answer(&mut add_on, "radio", json!(as_sent(&longest))).await;
+    assert_eq!(asking.await.unwrap(), Ok(as_sent(&longest)));
+}
