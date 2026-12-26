@@ -11,6 +11,7 @@
 use azmusic_model::{AlbumId, ArtistId, PlaylistId, ProviderId, TrackId};
 use azmusic_provider::{Capability, LinkTarget, SignInMethod};
 
+use crate::answers::{Words, plain};
 use crate::wire::{Description, LinkKind, LinkPattern};
 
 /// Where a track's id goes in the pattern of its address.
@@ -72,6 +73,52 @@ pub(crate) fn is_web_page(address: &str) -> bool {
         && !address.chars().any(|c| c.is_control() || c.is_whitespace())
 }
 
+/// Whether `address` is one a picture is loaded from: a page's rule.
+/// The window's `Image` would as readily load a file, or anything else
+/// Qt has a name for.
+pub(crate) fn is_picture(address: &str) -> bool {
+    is_web_page(address)
+}
+
+/// Whether the audio engine may be sent to `address`: `https`, or plain
+/// `http` to exactly this computer (`127.0.0.1`, `localhost` or `[::1]`,
+/// with a port or without), and nothing in it that is no part of an
+/// address. mpv would as readily open a file or run another of its
+/// protocols (`edl://`, `lavfi://`, `av://`).
+///
+/// The same rule as the engine's own for the parts of a stream in
+/// pieces (`is_allowed` in `azmusic-audio`), written again here: the
+/// two crates do not depend on each other. Change them together.
+pub(crate) fn is_stream_address(address: &str) -> bool {
+    if address
+        .chars()
+        .any(|c| c.is_control() || c.is_whitespace() || c == '\\')
+    {
+        return false;
+    }
+    let authority = |rest: &str| -> String {
+        rest.split(['/', '?', '#'])
+            .next()
+            .unwrap_or_default()
+            .to_owned()
+    };
+    if let Some(rest) = address.strip_prefix("https://") {
+        return !authority(rest).is_empty();
+    }
+    let Some(rest) = address.strip_prefix("http://") else {
+        return false;
+    };
+    let authority = authority(rest);
+    ["127.0.0.1", "localhost", "[::1]"].iter().any(|host| {
+        authority.strip_prefix(host).is_some_and(|port| {
+            port.is_empty()
+                || port.strip_prefix(':').is_some_and(|digits| {
+                    !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())
+                })
+        })
+    })
+}
+
 /// Whether `id` is one an address may carry: not empty, not long, and
 /// with nothing in it that would end the path or begin another part of
 /// it.
@@ -123,6 +170,15 @@ pub(crate) fn target(
     })
 }
 
+/// A notice as it is shown to the user and kept as what they agreed
+/// to: plain words in paragraphs, of a length, or none when nothing is
+/// left of it.
+pub(crate) fn notice(words: String) -> Option<String> {
+    let mut words = words.trim().to_owned();
+    plain(&mut words, Words::Notice);
+    Some(words).filter(|words| !words.is_empty())
+}
+
 /// A description with everything taken out that an add-on is not
 /// offered or that is not what it should be:
 ///
@@ -131,7 +187,10 @@ pub(crate) fn target(
 /// - signing in out of a browser ([`SignInMethod::Browser`]), since the
 ///   link has no way to ask which browsers there are;
 /// - a pattern that is none, and more kinds of address than
-///   [`MOST_LINKS`].
+///   [`MOST_LINKS`];
+/// - anything in the notice about saving that is not plain words in
+///   paragraphs, and what of it is past the length a notice may have
+///   ([`notice`]).
 pub(crate) fn tidied(said: Description) -> Description {
     let mut sign_in_methods = Vec::new();
     for method in said.sign_in_methods {
@@ -146,10 +205,7 @@ pub(crate) fn tidied(said: Description) -> Description {
             .filter(|capability| *capability != Capability::OwnPlayer)
             .collect(),
         sign_in_methods,
-        save_notice: said
-            .save_notice
-            .map(|words| words.trim().to_owned())
-            .filter(|words| !words.is_empty()),
+        save_notice: said.save_notice.and_then(notice),
         track_url: said.track_url.filter(|pattern| is_track_pattern(pattern)),
         links: said
             .links

@@ -8,16 +8,25 @@
 //! # use azmusic_provider::{Provider, SecretStore};
 //! # use azmusic_provider_remote::{About, Link};
 //! # fn my_provider(_: Arc<dyn SecretStore>) -> Arc<dyn Provider> { unimplemented!() }
-//! # async fn run() -> std::io::Result<()> {
-//! let link = Link::stdio();
-//! let provider = my_provider(link.secrets());
-//! link.serve(provider, About::default()).await
-//! # }
+//! #[tokio::main(flavor = "current_thread")]
+//! async fn main() -> std::io::Result<()> {
+//!     let link = Link::stdio();
+//!     let provider = my_provider(link.secrets());
+//!     link.serve(provider, About::default()).await
+//! }
 //! ```
+//!
+//! **One thread is enough**, which is what `current_thread` asks for.
+//! Tokio's default runtime starts a thread for every processor, and
+//! every thread that stays costs the user a heap of its own for as long
+//! as the source is on. Take the default only for a reason.
 //!
 //! The program's standard output is the link from then on: nothing else
 //! may be printed there. Its log goes to standard error, which azmusic
 //! passes on to its own at debug level.
+//!
+//! When `serve` comes back, azmusic has closed the link or is gone:
+//! end the program then, and whatever it started.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -26,15 +35,15 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use async_trait::async_trait;
 use azmusic_provider::{Playback, Provider, ProviderError, SecretError, SecretStore};
 use serde::Serialize;
-use serde_json::Value;
+use serde_json::value::RawValue;
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::AbortHandle;
 
 use crate::lines::{Line, TooLong, read_line};
 use crate::wire::{
-    Call, Description, LINE_LIMIT, LinkPattern, SecretAsk, ToAddOn, ToAzmusic, Unread, line_of,
-    read_for_add_on,
+    Call, Description, LINE_LIMIT, LinkPattern, SECRET_LIMIT, SecretAsk, ToAddOn, ToAzmusic,
+    Unread, answer_line, line_of, read_for_add_on,
 };
 
 /// What `hello` says of a provider that the [`Provider`] interface only
@@ -101,7 +110,11 @@ where
     /// user chose: where a provider keeps its sign-in. An add-on keeps
     /// none anywhere else.
     ///
-    /// There is one secret, whatever key it is asked for under. What is
+    /// There is one secret, whatever key it is asked for under, and it
+    /// is no longer than [`SECRET_LIMIT`](crate::SECRET_LIMIT). azmusic
+    /// answers one thing at a time and reads nothing else of the link
+    /// while more than a few wait, so a provider asks when a sign-in
+    /// changes and not at every call. What is
     /// asked before [`Link::serve`] runs is answered once it does, so a
     /// provider must not wait for a secret before it is served.
     pub fn secrets(&self) -> Arc<dyn SecretStore> {
@@ -218,15 +231,12 @@ impl Serving {
         }
     }
 
-    fn send(&self, id: u64, result: Result<Value, ProviderError>) {
-        let line = line_of(&ToAzmusic::Answer { id, result }).or_else(|| {
+    fn send(&self, id: u64, result: Written) {
+        let line = answer_line(id, &result).or_else(|| {
             tracing::warn!(id, "an answer was too long for the link");
-            line_of(&ToAzmusic::Answer {
-                id,
-                result: Err(ProviderError::Other(
-                    "the answer was too long to send to azmusic".into(),
-                )),
-            })
+            let too_long =
+                ProviderError::Other("the answer was too long to send to azmusic".into());
+            answer_line(id, &Err(too_long))
         });
         if let Some(line) = line {
             let _ = self.out.send(line);
@@ -367,20 +377,26 @@ impl Drop for Answering<'_> {
     }
 }
 
-/// An answer as it is sent.
-fn written<T: Serialize>(answer: T) -> Result<Value, ProviderError> {
-    serde_json::to_value(answer).map_err(|_| {
+/// What a call is answered with: the text of what the method answered,
+/// or its error.
+type Written = Result<Box<RawValue>, ProviderError>;
+
+/// An answer as it is sent: written once, as text, and not by way of a
+/// tree of JSON values that a long answer would be several times the
+/// size of.
+fn written<T: Serialize>(answer: T) -> Written {
+    serde_json::value::to_raw_value(&answer).map_err(|_| {
         ProviderError::Other("the add-on's answer could not be written for azmusic".into())
     })
 }
 
 /// A method's own answer, written.
-fn sent<T: Serialize>(answer: Result<T, ProviderError>) -> Result<Value, ProviderError> {
+fn sent<T: Serialize>(answer: Result<T, ProviderError>) -> Written {
     answer.and_then(written)
 }
 
 /// Asks the provider what a call asks.
-async fn answer(provider: &dyn Provider, call: Call) -> Result<Value, ProviderError> {
+async fn answer(provider: &dyn Provider, call: Call) -> Written {
     match call {
         Call::Playback { track, options } => match provider.playback(&track, &options).await? {
             Playback::Stream(stream) => written(stream),
@@ -456,6 +472,10 @@ fn gone() -> SecretError {
 
 impl Asks {
     async fn ask(&self, secret: SecretAsk) -> Result<Option<String>, SecretError> {
+        // azmusic would refuse it: said here, with nothing sent.
+        if matches!(&secret, SecretAsk::Set(secret) if secret.len() > SECRET_LIMIT) {
+            return Err(SecretError("the sign-in is too long to keep".into()));
+        }
         let ask = self.next.fetch_add(1, Ordering::Relaxed);
         let (heard, hear) = oneshot::channel();
         lock(&self.waiting)

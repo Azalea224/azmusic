@@ -257,17 +257,33 @@ choice was made. The shape to keep in mind:
   prefix, and `Link` is what the add-on's own `main` serves through. The
   link is lines of JSON over the program's standard input and output.
   `add_ons.rs` in the binary finds them in an ordinary run (never under
-  `--demo`), lists them after the built-in sources, and ends a program
-  when its source is switched off and at quit. Finding one reads its
-  file only: the program is started at the first thing the core asks,
-  which it asks only of a source that is on and agreed to. Until then
-  `source.toml` says what the source can do, so it must say what the
-  program then says. An add-on runs with all the user's rights; what the
-  crate guards is azmusic: a line's length, every address an add-on
-  names, and no message's content in a log. A new method of `Provider`
-  needs a `Call` in `wire.rs` and both ends, or an add-on never hears of
-  it. It has met the Tidal add-on's program and the made-up one, never an
-  AppImage.
+  `--demo`), lists them after the built-in sources, tells each
+  provider whether its source is on (`set_switched_on`) and ends the
+  programs at quit; `signals.rs` ends them without waiting
+  (`RemoteProvider::end_now`) when azmusic is ended at once. Finding
+  one reads its file only: the program is started at the first thing
+  the core asks. That is not only of a source that is on: **a song
+  queued from a source still plays after the source is switched off**,
+  so nothing is refused of an off source; its program is ended by the
+  provider instead, at once when nothing waits for it and else after
+  three idle minutes, by a task that exists only while the source is off
+  and a program runs. Until the program has run `source.toml` says what
+  the source can do, so it must say what the program then says. An
+  add-on runs with all the user's rights; what the crate guards is
+  azmusic, and **every answer is walked before it is believed**
+  (`answers.rs`): an id must be the add-on's own or its row is dropped
+  (a row of `ytmusic:` would be rated or deleted there), a stream must
+  be `https` or `http` on this computer (the engine checks only pieces),
+  a picture `https`, and an add-on's own words (errors, notes,
+  requirements, notices) go through `plain`. The structs are taken apart
+  with no `..` on purpose: a new field of a model type, a new `Item` or
+  a new answer type does not compile there until it is dealt with. Also:
+  what is asked about the secret is answered one at a time with the
+  reader waiting, a call that runs out of time ends the program, and
+  `ytmusic`, `local`, `jellyfin`, `subsonic` and `offline` are no
+  add-on's id. A new method of `Provider` needs a `Call` in `wire.rs`
+  and both ends, or an add-on never hears of it. It has met the Tidal
+  add-on's program and the made-up one, never an AppImage.
 - **To try an add-on headless**: an ordinary run with
   `AZMUSIC_SECRETS=memory`, `[sources] enabled = ["local"]` in the
   scratch settings, `AZMUSIC_SOURCES` at a folder holding one folder an

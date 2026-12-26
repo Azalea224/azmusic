@@ -5,7 +5,9 @@ that day, after being shown how another client (SONE) plays Tidal
 without loss and why azmusic could not do the same under
 [record 12](0012-tidal.md). It replaces record 12 and the part of
 [record 13](0013-saving.md) about streamrip: azmusic itself no longer
-has anything to do with Tidal.
+has anything to do with Tidal. The parts on when a program is ended,
+on what azmusic believes of an answer and on the limits of the link were
+tightened the same day, after a review of the first build.
 
 ## Context
 
@@ -54,7 +56,10 @@ In `<folder>/<name>/source.toml`, where `<folder>` is, in this order:
 each folder in `AZMUSIC_SOURCES` (for development),
 `$XDG_DATA_HOME/azmusic/sources`, and `lib/azmusic/sources` beside the
 program's prefix. The first folder that has a source of an id wins. A
-source whose id is one azmusic has built in is passed over.
+source whose id is one azmusic has built in is passed over, and
+`ytmusic`, `local`, `jellyfin`, `subsonic` and `offline` are never an
+add-on's id, whether or not that source was set up in this run: an id is
+also the key a sign-in is kept under.
 
 ```toml
 id = "tidal"                # the provider id: lowercase letters, digits, '-'
@@ -79,8 +84,22 @@ kind = "track"
 ```
 
 The program is started with no arguments, in a process group of its own,
-with `AZMUSIC_SOURCE_PROTOCOL=1` in its environment. It is ended when
-azmusic quits, and when the source is switched off.
+with `AZMUSIC_SOURCE_PROTOCOL=1` in its environment. It is ended, with
+everything it started:
+
+- when azmusic quits, and when it is told to end at once (a second
+  Ctrl+C, or a window that does not close);
+- when the source is switched off and nothing waits for the program.
+  A song queued from a source still plays after the source is switched
+  off, and that starts the program again; a program that runs while its
+  source is off is ended once nothing has been asked of it for three
+  minutes;
+- when it does not answer in time, does not read what it is sent, or
+  sends a line longer than a line may be.
+
+azmusic ended from outside with no warning ends nothing. The program
+then finds its input closed, which is when one built on `serve` ends;
+another kind of program may stay.
 
 ## The link
 
@@ -105,7 +124,10 @@ The add-on to azmusic:
 - `{"changed": {…}}`: the same, whenever any of it changes.
 - `{"ask": 3, "secret": {"get": null}}`, `{"set": "…"}`, `{"delete":
   null}`: the one secret azmusic keeps for this source, in the store
-  the user chose. An add-on keeps no sign-in anywhere else.
+  the user chose. An add-on keeps no sign-in anywhere else. A secret is
+  at most 64 KiB. azmusic answers one such thing at a time and reads
+  nothing else of the link while four wait; an add-on that leaves more
+  than 256 lines of azmusic's unread is ended.
 
 `hello` and `changed` carry what the provider interface answers without
 waiting: `capabilities`, `sign_in_methods`, `save_notice`,
@@ -130,10 +152,35 @@ as serde writes them.
   DASH manifest is played without the add-on fetching it.
 - **`save` writes on the same computer**, into the folders the target
   names, and the core believes nothing it answers, as with any provider.
-- An add-on that does not answer is given up on after two minutes a
-  call (a save has the core's own limit). One that ends is started
-  again the next time something is asked, at most once every ten
-  seconds; what was waiting for it fails with words that say so.
+- An add-on that does not answer a call within two minutes is ended
+  (`auth_state` and `requirements`: fifteen seconds; a save has the
+  core's own limit, and the sign-in the user finishes in a browser
+  waits as long as the add-on said its link lasts). One that ends, or
+  was ended so, is started again the next time something is asked, at
+  most once every ten seconds; what was waiting for it fails with words
+  that say so. While it cannot be asked, who is signed in is what it
+  last said.
+
+## What azmusic believes of an answer
+
+An answer is read as what its method answers, and then:
+
+- **Every id in it is the add-on's own.** Everything about a track goes
+  by the track's provider, so a row of another source in an add-on's
+  page would be rated or deleted at that source. A row that carries
+  another source's id, its own or an artist's or album's it points at,
+  is dropped; the one thing that was asked for, come back as another
+  source's, is refused.
+- **A stream is at an `https` address**, or at plain `http` on
+  `127.0.0.1`, `localhost` or `[::1]`: its address, its beginning and
+  every part, with headers that are one line each. Anything else is
+  refused; the engine would as readily open a file.
+- **A picture is at an `https` address**, or it is left out.
+- **Words that are shown as a message or logged are plain and short**:
+  an error's, a note's, a requirement's (500 characters, on one line),
+  a notice's (4,000, in paragraphs), an account's name, a code to type.
+- Where a saved file is said to be is the core's to judge, as with any
+  provider.
 
 ## Consequences
 

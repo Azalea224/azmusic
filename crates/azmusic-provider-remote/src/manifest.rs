@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use azmusic_model::ProviderId;
 use serde::Deserialize;
 
-use crate::links::{is_link_pattern, is_track_pattern, tidied};
+use crate::links::{is_link_pattern, is_track_pattern, notice, tidied};
 use crate::wire::{Description, PROTOCOL};
 
 /// What an add-on's description is called, in the folder it is in.
@@ -30,6 +30,14 @@ const LONGEST_NAME: usize = 80;
 
 /// The longest id and the longest version, in bytes.
 const LONGEST_WORD: usize = 64;
+
+/// The ids no add-on may have, whatever this run has registered: the
+/// sources azmusic brings itself and the core's own. A built-in source
+/// that could not be set up leaves its id free in the list [`find`] is
+/// handed, and the core's is never in it; an id is also the key a
+/// source's sign-in is kept under, so an add-on of one of these ids
+/// would be handed another source's.
+const RESERVED: [&str; 5] = ["ytmusic", "local", "jellyfin", "subsonic", "offline"];
 
 /// The folders add-on sources are looked for in from an environment
 /// variable, for development: as `PATH` is written.
@@ -73,6 +81,9 @@ pub enum ManifestError {
     /// The id is not lowercase letters, digits and `-`.
     #[error("the id {0:?} is not one: use lowercase letters, digits and '-'")]
     Id(String),
+    /// The id is one of azmusic's own sources'.
+    #[error("the id {0:?} is taken by a source azmusic brings itself")]
+    Reserved(String),
     /// The name is empty, too long, or has something in it that is not
     /// text.
     #[error("the name is empty, longer than 80 characters or not plain text")]
@@ -159,6 +170,9 @@ impl Manifest {
             .ok()
             .filter(|id| id.as_str().len() <= LONGEST_WORD)
             .ok_or(ManifestError::Id(written.id))?;
+        if RESERVED.contains(&id.as_str()) {
+            return Err(ManifestError::Reserved(id.as_str().to_owned()));
+        }
         let name = written.name.trim();
         if name.is_empty() || name.chars().count() > LONGEST_NAME || !is_plain(name) {
             return Err(ManifestError::Name);
@@ -211,10 +225,7 @@ impl Manifest {
             version: version.to_owned(),
             protocol: written.protocol,
             program,
-            notice: written
-                .notice
-                .map(|words| words.trim().to_owned())
-                .filter(|words| !words.is_empty()),
+            notice: written.notice.and_then(notice),
             description: tidied(written.description),
             folder: folder.to_owned(),
         })
@@ -225,8 +236,9 @@ impl Manifest {
 /// that can be used. The folders are looked through in the order given,
 /// and the first one that has a source of an id wins; within a folder
 /// the names go in order. A source whose id is one of `built_in` is
-/// passed over, and so is one whose description cannot be used, which is
-/// logged. Nothing is started.
+/// passed over, and so is one whose description cannot be used (an id
+/// azmusic keeps for itself among them, whether or not it is in
+/// `built_in`), which is logged. Nothing is started.
 pub fn find(folders: &[PathBuf], built_in: &[ProviderId]) -> Vec<Manifest> {
     let mut found: Vec<Manifest> = Vec::new();
     for folder in folders {
@@ -385,6 +397,16 @@ mod tests {
         let blank = format!("{LEAST}\nnotice = \"  \\n \"");
         let manifest = Manifest::parse(&blank, scratch.path()).expect("it is read");
         assert_eq!(manifest.notice, None);
+        // One keeps its paragraphs, and nothing that steers a terminal.
+        let spoilt = format!("{LEAST}\nnotice = \"One.\\n\\nTwo\\u001b[2J.\\r\\n\"");
+        let manifest = Manifest::parse(&spoilt, scratch.path()).expect("it is read");
+        assert_eq!(manifest.notice.as_deref(), Some("One.\n\nTwo [2J."));
+        let long = format!("{LEAST}\nnotice = \"{}\"", "a".repeat(5000));
+        let manifest = Manifest::parse(&long, scratch.path()).expect("it is read");
+        assert_eq!(
+            manifest.notice.map(|words| words.chars().count()),
+            Some(4001)
+        );
     }
 
     /// What reading `LEAST` with one line put in place of another says.
@@ -410,6 +432,28 @@ mod tests {
             with(&scratch, r#"id = "tidal""#, &format!("id = {long:?}")),
             Err(ManifestError::Id(long))
         );
+    }
+
+    #[test]
+    fn an_id_of_azmusics_own_is_refused_whatever_is_registered() {
+        let scratch = add_on();
+        for id in ["ytmusic", "local", "jellyfin", "subsonic", "offline"] {
+            assert_eq!(
+                with(&scratch, r#"id = "tidal""#, &format!("id = {id:?}")),
+                Err(ManifestError::Reserved(id.into())),
+                "{id}"
+            );
+            // And so it is not found, though nothing of that id is
+            // registered in this run.
+            let sources = scratch.path().join("sources");
+            put(&sources, id, id, "1");
+            assert_eq!(find(std::slice::from_ref(&sources), &[]), [], "{id}");
+        }
+        // The made-up service and Tidal are add-ons.
+        for id in ["fake", "tidal", "offline-radio", "locals"] {
+            let read = with(&scratch, r#"id = "tidal""#, &format!("id = {id:?}"));
+            assert_eq!(read.map(|manifest| manifest.id.to_string()), Ok(id.into()));
+        }
     }
 
     #[test]
@@ -625,15 +669,16 @@ mod tests {
         put(&second, "other", "other", "second");
         // Within one folder, the names in order.
         put(&second, "z-other", "other", "second, later");
-        // One whose id is built in, one that cannot be read, and things
-        // that are no add-on at all.
+        // One whose id is built in, one whose id is azmusic's own, one
+        // that cannot be read, and things that are no add-on at all.
+        put(&first, "built-in", "built-in", "first");
         put(&first, "ytmusic", "ytmusic", "first");
         std::fs::create_dir_all(first.join("broken")).unwrap();
         std::fs::write(first.join("broken").join(SOURCE_FILE), "id = 3").unwrap();
         std::fs::create_dir_all(first.join("empty")).unwrap();
         std::fs::write(first.join("a-file"), "").unwrap();
 
-        let built_in = [ProviderId::new("ytmusic").unwrap()];
+        let built_in = [ProviderId::new("built-in").unwrap()];
         let missing = scratch.path().join("not-there");
         let found = find(&[missing, first.clone(), second.clone()], &built_in);
         let said: Vec<(&str, &str)> = found

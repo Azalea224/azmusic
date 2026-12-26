@@ -42,7 +42,8 @@ async fn main() -> ExitCode {
     let link = Link::stdio();
     // A provider that kept a sign-in would be handed this.
     let _secrets = link.secrets();
-    let provider = FakeProvider::new();
+    // An add-on's stream is at an https address, or azmusic refuses it.
+    let provider = FakeProvider::new().with_stream_url("https://fake.example/audio.flac");
     let page = |path: &str, kind| LinkPattern {
         host: "fake.example".into(),
         path: path.into(),

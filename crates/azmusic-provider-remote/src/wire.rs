@@ -30,6 +30,7 @@ use serde::de::IntoDeserializer;
 use serde::ser::SerializeMap;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::Value;
+use serde_json::value::RawValue;
 
 /// The version of the link this crate speaks: `protocol` in an add-on's
 /// `source.toml`, and what [`PROTOCOL_VARIABLE`] is set to.
@@ -41,7 +42,17 @@ pub const PROTOCOL_VARIABLE: &str = "AZMUSIC_SOURCE_PROTOCOL";
 
 /// The longest line either end may send, the line's end included, in
 /// bytes. Whoever reads a longer one gives up on the link.
+///
+/// azmusic holds a line it reads about twice over for a moment and no
+/// more: as the bytes that came, and as the text of what an answer
+/// carries, which is read straight into what the method answers and
+/// never by way of a tree of JSON values, several times the size.
 pub const LINE_LIMIT: usize = 16 * 1024 * 1024;
+
+/// The longest secret azmusic keeps for an add-on, in bytes. A sign-in
+/// is a token or a few of them; one longer than this is refused, by the
+/// add-on's end before it is sent and by azmusic's when it arrives.
+pub const SECRET_LIMIT: usize = 64 * 1024;
 
 /// One method of the provider interface, asked for over the link. It is
 /// named after the method and its arguments are the method's own.
@@ -296,7 +307,8 @@ impl From<RawDescription> for Description {
 pub enum SecretAsk {
     /// What is kept. Answered with the secret, or `null` for none.
     Get(()),
-    /// Keep this, in place of what was kept.
+    /// Keep this, in place of what was kept. No longer than
+    /// [`SECRET_LIMIT`].
     Set(String),
     /// Forget what is kept.
     Delete(()),
@@ -364,6 +376,39 @@ pub enum ToAzmusic {
         /// What the method answered, as serde writes it.
         result: Result<Value, ProviderError>,
     },
+}
+
+/// A message from an add-on as azmusic's end reads it: [`ToAzmusic`],
+/// but for an answer, whose payload stays the text it came as until
+/// whoever asked reads it as what the method answers.
+#[derive(Clone)]
+pub(crate) enum FromAddOn {
+    /// `{"hello": {…}}`.
+    Hello(Description),
+    /// `{"changed": {…}}`.
+    Changed(Description),
+    /// `{"ask": 3, "secret": {…}}`.
+    Ask { ask: u64, secret: SecretAsk },
+    /// `{"id": 7, "ok": …}` or `{"id": 7, "err": …}`.
+    Answer {
+        id: u64,
+        result: Result<Box<RawValue>, ProviderError>,
+    },
+}
+
+impl fmt::Debug for FromAddOn {
+    /// Which message, and nothing it carries.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Hello(_) => f.write_str("FromAddOn::Hello"),
+            Self::Changed(_) => f.write_str("FromAddOn::Changed"),
+            Self::Ask { ask, secret } => write!(f, "FromAddOn::Ask({ask}, {secret:?})"),
+            Self::Answer { id, result } => {
+                let how = if result.is_ok() { "ok" } else { "err" };
+                write!(f, "FromAddOn::Answer({id}, {how})")
+            }
+        }
+    }
 }
 
 impl fmt::Debug for ToAddOn {
@@ -458,6 +503,18 @@ fn present<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Value>, 
     Value::deserialize(deserializer).map(Some)
 }
 
+/// The same, for a value that is kept as the text it came as.
+fn present_as_text<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Box<RawValue>>, D::Error> {
+    Box::<RawValue>::deserialize(deserializer).map(Some)
+}
+
+/// What a kept piece of a message says, read as what it should be.
+fn read_text<T: serde::de::DeserializeOwned>(text: &RawValue) -> Option<T> {
+    serde_json::from_str(text.get()).ok()
+}
+
 /// Every key a message to an add-on can have.
 #[derive(Deserialize)]
 struct RawToAddOn {
@@ -471,17 +528,19 @@ struct RawToAddOn {
     err: Option<Value>,
 }
 
-/// Every key a message to azmusic can have.
+/// Every key a message to azmusic can have. What a key carries is kept
+/// as the text it came as: a line may be long, and each part of it is
+/// read once, as what it should be.
 #[derive(Deserialize)]
 struct RawToAzmusic {
-    hello: Option<Value>,
-    changed: Option<Value>,
+    hello: Option<Box<RawValue>>,
+    changed: Option<Box<RawValue>>,
     ask: Option<u64>,
-    secret: Option<Value>,
+    secret: Option<Box<RawValue>>,
     id: Option<u64>,
-    #[serde(default, deserialize_with = "present")]
-    ok: Option<Value>,
-    err: Option<Value>,
+    #[serde(default, deserialize_with = "present_as_text")]
+    ok: Option<Box<RawValue>>,
+    err: Option<Box<RawValue>>,
 }
 
 /// A line that is no message this end understands, and as much of what it
@@ -540,38 +599,51 @@ impl TryFrom<RawToAddOn> for ToAddOn {
     }
 }
 
-impl TryFrom<RawToAzmusic> for ToAzmusic {
+impl TryFrom<RawToAzmusic> for FromAddOn {
     type Error = Unread;
 
     fn try_from(raw: RawToAzmusic) -> Result<Self, Unread> {
         if let Some(hello) = raw.hello {
-            return serde_json::from_value(hello)
-                .map(Self::Hello)
-                .map_err(|_| Unread::Noise);
+            return read_text(&hello).map(Self::Hello).ok_or(Unread::Noise);
         }
         if let Some(changed) = raw.changed {
-            return serde_json::from_value(changed)
-                .map(Self::Changed)
-                .map_err(|_| Unread::Noise);
+            return read_text(&changed).map(Self::Changed).ok_or(Unread::Noise);
         }
         if let Some(ask) = raw.ask {
             return raw
                 .secret
-                .and_then(|secret| serde_json::from_value(secret).ok())
+                .and_then(|secret| read_text(&secret))
                 .map(|secret| Self::Ask { ask, secret })
                 .ok_or(Unread::Ask(ask));
         }
         if let Some(id) = raw.id {
             let result = match (raw.ok, raw.err) {
-                (_, Some(error)) => {
-                    Err(serde_json::from_value(error).map_err(|_| Unread::Answer(id))?)
-                }
+                (_, Some(error)) => Err(read_text(&error).ok_or(Unread::Answer(id))?),
                 (Some(value), None) => Ok(value),
                 (None, None) => return Err(Unread::Answer(id)),
             };
             return Ok(Self::Answer { id, result });
         }
         Err(Unread::Noise)
+    }
+}
+
+impl TryFrom<RawToAzmusic> for ToAzmusic {
+    type Error = Unread;
+
+    fn try_from(raw: RawToAzmusic) -> Result<Self, Unread> {
+        Ok(match FromAddOn::try_from(raw)? {
+            FromAddOn::Hello(description) => Self::Hello(description),
+            FromAddOn::Changed(description) => Self::Changed(description),
+            FromAddOn::Ask { ask, secret } => Self::Ask { ask, secret },
+            FromAddOn::Answer { id, result } => Self::Answer {
+                id,
+                result: match result {
+                    Ok(text) => Ok(read_text(&text).ok_or(Unread::Answer(id))?),
+                    Err(error) => Err(error),
+                },
+            },
+        })
     }
 }
 
@@ -583,10 +655,36 @@ pub(crate) fn read_for_add_on(line: &[u8]) -> Result<ToAddOn, Unread> {
 }
 
 /// Reads one line as a message to azmusic.
-pub(crate) fn read_for_azmusic(line: &[u8]) -> Result<ToAzmusic, Unread> {
+pub(crate) fn read_for_azmusic(line: &[u8]) -> Result<FromAddOn, Unread> {
     serde_json::from_slice::<RawToAzmusic>(line)
         .map_err(|_| Unread::Noise)?
         .try_into()
+}
+
+/// The answer to a call as it is written, for an add-on that has what
+/// the method answered as text already and need not build it twice.
+struct AnswerOut<'a> {
+    id: u64,
+    result: &'a Result<Box<RawValue>, ProviderError>,
+}
+
+impl Serialize for AnswerOut<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self.result {
+            Ok(value) => map_of(serializer, ("id", self.id), ("ok", value)),
+            Err(error) => map_of(serializer, ("id", self.id), ("err", error)),
+        }
+    }
+}
+
+/// The line the answer to call `id` is sent as: what
+/// [`ToAzmusic::Answer`] is written as. `None` for one longer than a
+/// line may be.
+pub(crate) fn answer_line(
+    id: u64,
+    result: &Result<Box<RawValue>, ProviderError>,
+) -> Option<String> {
+    line_of(&AnswerOut { id, result })
 }
 
 /// A message as the line it is sent as, without the line's end. `None`
@@ -606,6 +704,13 @@ mod tests {
 
     fn track() -> TrackId {
         "tidal:1".parse().expect("an id")
+    }
+
+    /// A line read as the message an add-on sent, whole.
+    fn read_whole(line: &[u8]) -> Result<ToAzmusic, Unread> {
+        serde_json::from_slice::<RawToAzmusic>(line)
+            .map_err(|_| Unread::Noise)?
+            .try_into()
     }
 
     #[test]
@@ -725,7 +830,7 @@ mod tests {
         for message in to_azmusic {
             let line = line_of(&message).expect("it fits on a line");
             assert!(!line.contains('\n'), "{line}");
-            assert_eq!(read_for_azmusic(line.as_bytes()), Ok(message), "{line}");
+            assert_eq!(read_whole(line.as_bytes()), Ok(message), "{line}");
         }
     }
 
@@ -743,21 +848,21 @@ mod tests {
             })
         );
         assert_eq!(
-            read_for_azmusic(br#"{"ask": 3, "secret": {"get": null}}"#),
+            read_whole(br#"{"ask": 3, "secret": {"get": null}}"#),
             Ok(ToAzmusic::Ask {
                 ask: 3,
                 secret: SecretAsk::Get(())
             })
         );
         assert_eq!(
-            read_for_azmusic(br#"{"ask": 3, "secret": {"set": "s"}}"#),
+            read_whole(br#"{"ask": 3, "secret": {"set": "s"}}"#),
             Ok(ToAzmusic::Ask {
                 ask: 3,
                 secret: SecretAsk::Set("s".into())
             })
         );
         assert_eq!(
-            read_for_azmusic(br#"{"ask": 3, "secret": {"delete": null}}"#),
+            read_whole(br#"{"ask": 3, "secret": {"delete": null}}"#),
             Ok(ToAzmusic::Ask {
                 ask: 3,
                 secret: SecretAsk::Delete(())
@@ -860,32 +965,89 @@ mod tests {
             Err(Unread::Answered(2))
         );
 
-        assert_eq!(read_for_azmusic(b"\xff\xfe"), Err(Unread::Noise));
+        assert_eq!(read_whole(b"\xff\xfe"), Err(Unread::Noise));
+        assert_eq!(read_whole(br#"{"hello": "there"}"#), Err(Unread::Noise));
+        assert_eq!(read_whole(br#"{"id": 9}"#), Err(Unread::Answer(9)));
         assert_eq!(
-            read_for_azmusic(br#"{"hello": "there"}"#),
-            Err(Unread::Noise)
-        );
-        assert_eq!(read_for_azmusic(br#"{"id": 9}"#), Err(Unread::Answer(9)));
-        assert_eq!(
-            read_for_azmusic(br#"{"id": 9, "err": "words alone"}"#),
+            read_whole(br#"{"id": 9, "err": "words alone"}"#),
             Err(Unread::Answer(9))
         );
         assert_eq!(
-            read_for_azmusic(br#"{"ask": 5, "secret": {"steal": null}}"#),
+            read_whole(br#"{"ask": 5, "secret": {"steal": null}}"#),
             Err(Unread::Ask(5))
         );
-        assert_eq!(read_for_azmusic(br#"{"ask": 5}"#), Err(Unread::Ask(5)));
+        assert_eq!(read_whole(br#"{"ask": 5}"#), Err(Unread::Ask(5)));
     }
 
     #[test]
     fn an_answer_of_nothing_is_an_answer() {
         assert_eq!(
-            read_for_azmusic(br#"{"id": 9, "ok": null}"#),
+            read_whole(br#"{"id": 9, "ok": null}"#),
             Ok(ToAzmusic::Answer {
                 id: 9,
                 result: Ok(Value::Null)
             })
         );
+    }
+
+    #[test]
+    fn an_answer_is_kept_as_the_text_it_came_as() {
+        let line = br#"{"id": 9, "ok": {"a": [1, 2,  "b"]}, "more": 1}"#;
+        let Ok(FromAddOn::Answer { id: 9, result }) = read_for_azmusic(line) else {
+            panic!("an answer");
+        };
+        assert_eq!(result.unwrap().get(), r#"{"a": [1, 2,  "b"]}"#);
+        // Nothing is an answer too, and an error is read at once.
+        let Ok(FromAddOn::Answer { result, .. }) = read_for_azmusic(br#"{"id": 9, "ok": null}"#)
+        else {
+            panic!("an answer");
+        };
+        assert_eq!(result.unwrap().get(), "null");
+        let Ok(FromAddOn::Answer { result, .. }) =
+            read_for_azmusic(br#"{"id": 9, "ok": 1, "err": "RateLimited"}"#)
+        else {
+            panic!("an answer");
+        };
+        assert_eq!(result.unwrap_err(), ProviderError::RateLimited);
+        assert_eq!(
+            read_for_azmusic(br#"{"id": 9, "err": 12}"#).unwrap_err(),
+            Unread::Answer(9)
+        );
+        assert_eq!(
+            read_for_azmusic(br#"{"id": 9}"#).unwrap_err(),
+            Unread::Answer(9)
+        );
+        assert_eq!(
+            read_for_azmusic(br#"{"id": 9, "ok": }"#).unwrap_err(),
+            Unread::Noise
+        );
+    }
+
+    #[test]
+    fn an_answer_written_from_text_is_the_answer_written_from_values() {
+        for (text, value) in [
+            ("null", Value::Null),
+            (r#"[1,{"a":"b"}]"#, json!([1, {"a": "b"}])),
+        ] {
+            let text: Box<RawValue> = serde_json::from_str(text).unwrap();
+            assert_eq!(
+                answer_line(7, &Ok(text)),
+                line_of(&ToAzmusic::Answer {
+                    id: 7,
+                    result: Ok(value)
+                })
+            );
+        }
+        let error = ProviderError::NotFound("tidal:1".into());
+        assert_eq!(
+            answer_line(7, &Err(error.clone())),
+            line_of(&ToAzmusic::Answer {
+                id: 7,
+                result: Err(error)
+            })
+        );
+        let long: Box<RawValue> = serde_json::value::to_raw_value(&"a".repeat(LINE_LIMIT)).unwrap();
+        assert_eq!(answer_line(1, &Ok(long)), None);
     }
 
     #[test]
@@ -911,6 +1073,15 @@ mod tests {
                 result: Ok(json!("hunter2"))
             },
         );
+        let heard = [
+            br#"{"id": 4, "ok": "hunter2"}"#.as_slice(),
+            br#"{"ask": 3, "secret": {"set": "hunter2"}}"#,
+            br#"{"hello": {"save_notice": "hunter2"}}"#,
+        ];
+        for line in heard {
+            let shown = format!("{:?}", read_for_azmusic(line).unwrap());
+            assert!(!shown.contains("hunter2"), "{shown}");
+        }
         assert!(!shown.contains("hunter2"), "{shown}");
         assert!(shown.contains("sign_in"), "{shown}");
     }

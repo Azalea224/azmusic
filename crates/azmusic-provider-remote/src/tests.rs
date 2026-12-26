@@ -28,6 +28,12 @@ use crate::scratch::Scratch;
 use crate::wire::{Description, LINE_LIMIT, LinkKind, LinkPattern};
 use crate::{About, Link, Manifest, RemoteProvider};
 
+mod account;
+mod believed;
+mod flood;
+mod off;
+mod waits;
+
 /// What an add-on's file says of the made-up service: less than the
 /// service is, so that it shows which of the two is being believed.
 fn manifest() -> Manifest {
@@ -92,6 +98,12 @@ fn join(provider: impl Provider + 'static) -> Joined {
     join_made(|_| Arc::new(provider))
 }
 
+/// The made-up service as an add-on has to be: with a stream at an
+/// address azmusic takes from one.
+fn made_up() -> FakeProvider {
+    FakeProvider::new().with_stream_url("https://fake.example/audio.flac")
+}
+
 /// Joins a provider that is made with the link's secret store.
 fn join_made(make: impl FnOnce(Arc<dyn SecretStore>) -> Arc<dyn Provider>) -> Joined {
     let ((our_reader, our_writer), (their_reader, their_writer)) = ends();
@@ -124,7 +136,7 @@ fn words(error: &ProviderError) -> String {
 
 #[tokio::test]
 async fn the_made_up_service_conforms_through_the_link() {
-    let joined = join(FakeProvider::new());
+    let joined = join(made_up());
     // Its file says less than it is, and the rules are for what it is:
     // that is known once its program has said it, which it does before
     // it answers the first thing asked.
@@ -383,7 +395,7 @@ async fn a_call_given_up_is_dropped_at_the_add_ons_end() {
     assert_eq!(joined.remote.sign_out().await, Ok(()));
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn an_add_on_that_ends_in_the_middle_of_a_call_fails_it_in_words() {
     let stuck = Stuck::default();
     let joined = Arc::new(join(stuck.clone()));
@@ -407,9 +419,11 @@ async fn an_add_on_that_ends_in_the_middle_of_a_call_fails_it_in_words() {
             "The Fake Music add-on stopped. azmusic starts it again in a few seconds.".into()
         )
     );
-    // What needs no answer in words has one all the same.
-    assert_eq!(joined.remote.auth_state().await, AuthState::SignedOut);
+    // What needs no answer in words has one all the same. Who is
+    // signed in was never heard, so the add-on is asked once more when
+    // it may be started again; there, it cannot be.
     assert_eq!(joined.remote.requirements().await, []);
+    assert_eq!(joined.remote.auth_state().await, AuthState::SignedOut);
 }
 
 #[tokio::test]
@@ -426,8 +440,13 @@ async fn a_provider_that_gives_way_answers_that_it_did() {
 #[tokio::test(start_paused = true)]
 async fn a_call_is_given_up_on_after_two_minutes_and_a_save_is_not() {
     let stuck = Stuck::default();
-    let joined = join(stuck.clone());
-    let remote = &joined.remote;
+    // Giving up on a call ends the add-on, so there has to be a way to
+    // start it again.
+    let Restarted { remote, starts, .. } = {
+        let stuck = stuck.clone();
+        restarted_with(move || Arc::new(stuck.clone()))
+    };
+    let remote = &remote;
 
     let began = tokio::time::Instant::now();
     let error = remote.home().await.unwrap_err();
@@ -440,6 +459,7 @@ async fn a_call_is_given_up_on_after_two_minutes_and_a_save_is_not() {
         stuck.given_up.load(Ordering::SeqCst)
     })
     .await;
+    assert_eq!(starts.load(Ordering::SeqCst), 1);
 
     // A save is whoever asked's to give up on.
     let track = FakeProvider::new().tracks()[0].clone();
@@ -473,6 +493,11 @@ struct Restarted {
 }
 
 fn restarted() -> Restarted {
+    restarted_with(|| Arc::new(FakeProvider::new()))
+}
+
+/// The same, with the provider each "program" serves made by `make`.
+fn restarted_with(make: impl Fn() -> Arc<dyn Provider> + Send + Sync + 'static) -> Restarted {
     let starts = Arc::new(AtomicUsize::new(0));
     let serving = Arc::new(Mutex::new(Vec::new()));
     let start = {
@@ -481,7 +506,7 @@ fn restarted() -> Restarted {
             starts.fetch_add(1, Ordering::SeqCst);
             let ((our_reader, our_writer), (their_reader, their_writer)) = ends();
             let link = Link::new(their_reader, their_writer);
-            let add_on = tokio::spawn(link.serve(Arc::new(FakeProvider::new()), about()));
+            let add_on = tokio::spawn(link.serve(make(), about()));
             serving.lock().unwrap().push(add_on);
             Ok((
                 Box::new(our_reader) as Reader,
@@ -562,7 +587,7 @@ async fn shutting_down_closes_the_link_and_the_next_call_opens_one() {
     assert!(matches!(second.await, Ok(Ok(()))));
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn an_add_on_that_cannot_be_started_is_what_is_missing() {
     let start = || Err(std::io::ErrorKind::NotFound.into());
     let remote = RemoteProvider::started_by(manifest(), Arc::new(MemorySecrets::new()), start);
@@ -571,12 +596,14 @@ async fn an_add_on_that_cannot_be_started_is_what_is_missing() {
     assert_eq!(requirements.len(), 1);
     assert_eq!(requirements[0].state, RequirementState::Broken);
     assert_eq!(requirements[0].name, "Fake Music add-on");
-    assert_eq!(remote.auth_state().await, AuthState::SignedOut);
 
     // Asked again within the ten seconds it is not tried again, and
     // the error says as much as is known.
     let error = remote.home().await.unwrap_err();
     assert!(words(&error).contains("Fake Music add-on"), "{error}");
+    // Who is signed in was never heard: nobody, once the add-on could
+    // be tried again and could not be started then either.
+    assert_eq!(remote.auth_state().await, AuthState::SignedOut);
 }
 
 /// A provider that keeps its sign-in where it is told to, as a real one
@@ -854,8 +881,12 @@ impl ByHand {
 
 /// azmusic's end of a link whose other end is spoken by hand.
 fn by_hand() -> (RemoteProvider, ByHand) {
+    by_hand_with(Arc::new(MemorySecrets::new()))
+}
+
+/// The same, keeping the add-on's secret in `secrets`.
+fn by_hand_with(secrets: Arc<dyn SecretStore>) -> (RemoteProvider, ByHand) {
     let (ours, theirs) = ends();
-    let secrets = Arc::new(MemorySecrets::new());
     let remote = RemoteProvider::over(manifest(), secrets, ours.0, ours.1);
     (remote, ByHand::new(theirs))
 }

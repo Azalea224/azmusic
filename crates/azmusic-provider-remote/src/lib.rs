@@ -22,10 +22,65 @@
 //! does not offer an add-on at all (`plays_folders`, `application`).
 //!
 //! An add-on runs with all the user's rights. Nothing here confines it;
-//! what this crate guards is azmusic: a line is read only as far as its
-//! limit, an address an add-on names is checked before it is believed,
-//! and nothing a message carries reaches a log.
+//! what this crate guards is azmusic:
+//!
+//! - a line is read only as far as its limit, what an add-on asks about
+//!   its secret is answered at the pace of the store, and one that does
+//!   not read what it is sent is ended;
+//! - an address an add-on names is checked before it is believed: a
+//!   stream and a page to open, and a picture or it is no picture;
+//! - an id in an answer is the add-on's own, or the row it is in is
+//!   dropped: an add-on cannot have a song of another source rated or
+//!   a playlist of another source deleted;
+//! - words of its own that are shown as a message or logged are made
+//!   plain and held to a length, and nothing else a message carries
+//!   reaches a log.
+//!
+//! # When the program is ended
+//!
+//! With everything it started, as a process group:
+//!
+//! - when azmusic quits ([`RemoteProvider::shut_down`]), and when the
+//!   provider is dropped;
+//! - when its source is switched off: at once if nothing waits for it,
+//!   else once nothing has been asked of it for three minutes, which is
+//!   also what becomes of one started for a song that was queued before
+//!   the source was switched off ([`RemoteProvider::set_switched_on`]);
+//! - when it does not answer a call in time, or leaves what it is sent
+//!   unread, or sends a line longer than a line may be;
+//! - when azmusic is told to end at once, by a second Ctrl+C or because
+//!   it did not close in time ([`RemoteProvider::end_now`]).
+//!
+//! **What remains:** azmusic ended from outside with no warning
+//! (`SIGKILL`, a crash, the memory running out) ends nothing itself. The
+//! program then finds its standard input closed: one built on
+//! [`Link::serve`] comes back from it and ends, and should end what it
+//! started as it does. A program of another making that does not read
+//! its input, or a helper of an add-on's that nothing tells, may stay
+//! until the session ends.
+//!
+//! # For whoever writes an add-on
+//!
+//! - **Use Tokio's `current_thread` runtime** unless there is a reason
+//!   not to (`#[tokio::main(flavor = "current_thread")]`). The default
+//!   starts a thread for every processor, and each thread that stays
+//!   costs the user a heap of its own for as long as the source is on.
+//!   An add-on waits for a service and for azmusic; one thread does
+//!   that.
+//! - Say in `source.toml` what the program then says in `hello`: until
+//!   the program has run, the file is all azmusic knows.
+//! - Answer only ids of your own source, pictures at `https` addresses,
+//!   and streams at `https` addresses (or plain `http` on this
+//!   computer). Anything else is dropped or refused, as above.
+//! - Keep the sign-in in [`Link::secrets`] and nowhere else, at most
+//!   [`SECRET_LIMIT`] bytes of it, and ask when it changes, not at every
+//!   call.
+//! - Answer `auth_state` and `requirements` without asking the
+//!   network where that can be helped: they are waited for fifteen
+//!   seconds, other calls two minutes, and a program that lets a call
+//!   run out of time is ended.
 
+mod answers;
 mod guest;
 mod host;
 mod lines;
@@ -41,4 +96,4 @@ mod tests;
 pub use guest::{About, Link};
 pub use host::RemoteProvider;
 pub use manifest::{Manifest, ManifestError, SOURCE_FILE, find, folders_of_this_desktop};
-pub use wire::{Description, LinkKind, LinkPattern, PROTOCOL};
+pub use wire::{Description, LinkKind, LinkPattern, PROTOCOL, SECRET_LIMIT};

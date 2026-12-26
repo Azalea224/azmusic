@@ -29,9 +29,17 @@ pub(crate) enum TooLong {
     Stop,
 }
 
+/// How much room for a line is kept from one line to the next, in bytes.
+/// A line may be megabytes and most are a few hundred bytes: the room a
+/// long one took is given back before the next is waited for, which may
+/// be for hours.
+pub(crate) const ROOM_KEPT: usize = 256 * 1024;
+
 /// Reads the next line into `into`, which is emptied first, and keeps at
 /// most `limit` bytes of it. Never holds more than that and what the
-/// reader itself holds, however long the line is.
+/// reader itself holds, however long the line is; and what `into` held
+/// room for beyond [`ROOM_KEPT`] is let go before anything is waited
+/// for.
 ///
 /// The last line counts whether or not it has an end. Giving up the wait
 /// loses what was read of the line so far.
@@ -42,6 +50,9 @@ pub(crate) async fn read_line<R: AsyncBufRead + Unpin>(
     into: &mut Vec<u8>,
 ) -> std::io::Result<Line> {
     into.clear();
+    if into.capacity() > ROOM_KEPT {
+        *into = Vec::new();
+    }
     let mut cut = false;
     let mut any = false;
     loop {
@@ -131,6 +142,53 @@ mod tests {
             all(b"012345\n", 6).await,
             [(Line::Whole, b"012345".to_vec())]
         );
+    }
+
+    #[tokio::test]
+    async fn the_room_a_long_line_took_is_given_back_before_the_next_is_waited_for() {
+        let mut text = vec![b'a'; 4 * ROOM_KEPT];
+        text.extend_from_slice(b"\nshort\n");
+        // The second line is not there yet, as when a program is quiet.
+        let (mut theirs, ours) = tokio::io::duplex(8 * ROOM_KEPT);
+        tokio::io::AsyncWriteExt::write_all(&mut theirs, &text[..text.len() - 6])
+            .await
+            .unwrap();
+        let mut reader = BufReader::new(ours);
+        let mut line = Vec::new();
+        let how = read_line(&mut reader, usize::MAX, TooLong::Stop, &mut line).await;
+        assert_eq!(how.unwrap(), Line::Whole);
+        assert_eq!(line.len(), 4 * ROOM_KEPT);
+        assert!(line.capacity() >= 4 * ROOM_KEPT);
+
+        // Waiting for the next line, nothing of the long one is held.
+        {
+            let waiting = read_line(&mut reader, usize::MAX, TooLong::Stop, &mut line);
+            let quiet = std::time::Duration::from_millis(50);
+            assert!(tokio::time::timeout(quiet, waiting).await.is_err());
+        }
+        assert_eq!(line.capacity(), 0);
+
+        tokio::io::AsyncWriteExt::write_all(&mut theirs, b"short\n")
+            .await
+            .unwrap();
+        let how = read_line(&mut reader, usize::MAX, TooLong::Stop, &mut line).await;
+        assert_eq!(
+            (how.unwrap(), line.as_slice()),
+            (Line::Whole, &b"short"[..])
+        );
+        assert!(line.capacity() <= ROOM_KEPT);
+
+        // A line of an ordinary length keeps its room for the next.
+        let mut reader = BufReader::new(&b"0123456789\nab\n"[..]);
+        let mut line = Vec::new();
+        read_line(&mut reader, 100, TooLong::Stop, &mut line)
+            .await
+            .unwrap();
+        let room = line.capacity();
+        read_line(&mut reader, 100, TooLong::Stop, &mut line)
+            .await
+            .unwrap();
+        assert_eq!(line.capacity(), room);
     }
 
     #[tokio::test]

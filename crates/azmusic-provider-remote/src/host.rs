@@ -8,7 +8,15 @@
 //! with everything it started when the [`RemoteProvider`] is dropped or
 //! told to shut down. If it ends by itself, whatever waited for it fails
 //! in words that say so and it is started again the next time something
-//! is asked, at most once every ten seconds.
+//! is asked, at most once every ten seconds. One that does not answer a
+//! call in time is taken for stuck and ended the same way.
+//!
+//! A source that is switched off is still asked what the core asks of
+//! it, which is how a song of it that was queued before plays: so its
+//! program may be started while it is off. Told that its source is off
+//! ([`RemoteProvider::set_switched_on`]), the provider ends the program
+//! again by itself, at once when nothing waits for it and otherwise
+//! when nothing has for three minutes.
 //!
 //! Nothing a message carries is ever logged or put in an error of this
 //! module's own: a call's number and its method's name, and no more. A
@@ -18,7 +26,7 @@
 use std::collections::HashMap;
 use std::path::Path;
 use std::process::Stdio;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -34,24 +42,32 @@ use azmusic_provider::{
     Result, SaveTarget, SavedFile, SecretStore, SignInMethod,
 };
 use serde::de::DeserializeOwned;
-use serde_json::Value;
+use serde_json::value::RawValue;
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::process::Child;
+use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::AbortHandle;
 use tokio::time::Instant;
 
+use crate::answers::{Answered, Check, Refused, WebPage, Words, plain, said};
 use crate::lines::{Line, TooLong, read_line};
 use crate::links;
 use crate::manifest::Manifest;
 use crate::wire::{
-    Call, Description, LINE_LIMIT, PROTOCOL, PROTOCOL_VARIABLE, SecretAsk, ToAddOn, ToAzmusic,
-    Unread, line_of, read_for_azmusic,
+    Call, Description, FromAddOn, LINE_LIMIT, PROTOCOL, PROTOCOL_VARIABLE, SECRET_LIMIT, SecretAsk,
+    ToAddOn, Unread, line_of, read_for_azmusic,
 };
 
 /// How long a call is waited for. A save has no limit here: whoever asks
 /// for one has its own.
 const CALL_LIMIT: Duration = Duration::from_secs(120);
+
+/// How long the two things are waited for that azmusic asks as it
+/// starts and that need no service to answer: who is signed in, and
+/// what the source needs. The window waits for neither, but the sources
+/// are asked who is signed in one after another.
+const QUICK_LIMIT: Duration = Duration::from_secs(15);
 
 /// The longest a sign-in that the user finishes in a web browser is
 /// waited for, whatever the add-on says the link lasts.
@@ -60,12 +76,31 @@ const LONGEST_SIGN_IN: Duration = Duration::from_secs(30 * 60);
 /// The least time between two starts of the program.
 const RESTART_GAP: Duration = Duration::from_secs(10);
 
+/// How long the program of a source that is switched off is left
+/// running with nothing asked of it. Long enough that the songs of one
+/// album queued from it do not each start it anew, since the next
+/// one's stream is asked for while the one before it plays.
+const IDLE_WHEN_OFF: Duration = Duration::from_secs(3 * 60);
+
 /// How much of a line of the program's log is passed on, in bytes.
 const LOG_LINE: usize = 2000;
 
 /// How long the program is given to end by itself when it is shut down,
 /// before it is ended.
 const GRACE: Duration = Duration::from_secs(2);
+
+/// How many things asked about the secret may wait to be answered. They
+/// are answered one at a time, each with a call to the store, and while
+/// this many wait nothing more is read from the add-on: a program that
+/// asks without end is held to the pace of the store, and what it sends
+/// stays in its own pipe.
+const ASKS_WAITING: usize = 4;
+
+/// How many lines may wait to be sent to the add-on. One that does not
+/// read what it is sent is ended when more than this wait: every answer
+/// about the secret carries the secret, and they would pile up without
+/// end.
+const MOST_UNSENT: usize = 256;
 
 /// What a program started by an AppImage must not inherit: it would take
 /// itself for a part of that AppImage.
@@ -104,6 +139,8 @@ enum Trouble {
     TooLong,
     /// The answer is not what this method answers.
     Unreadable(&'static str),
+    /// The answer could be read and is not one azmusic passes on.
+    Refused(&'static str, Refused),
 }
 
 /// An add-on source: a [`Provider`] whose every method that can be
@@ -120,14 +157,28 @@ pub struct RemoteProvider {
     /// The number of the next call. Never begun afresh, so that an answer
     /// to a call of an earlier program is no answer to a later one's.
     next: AtomicU64,
-    link: Mutex<LinkState>,
+    /// Shared with the task that ends the program of a source that is
+    /// off, which outlives no link.
+    link: Arc<Mutex<LinkState>>,
     start: Start,
     /// How long the add-on said its last sign-in link lasts.
     sign_in_lasts: Mutex<Option<Duration>>,
+    /// Who is signed in, as last heard: what the add-on answered when it
+    /// was asked, or what a sign-in or a sign-out that worked made of
+    /// it. `None` until the first of those. It is what is answered when
+    /// the add-on cannot be asked.
+    account: Mutex<Option<AuthState>>,
 }
 
 #[derive(Default)]
 struct LinkState {
+    /// Whether the source is switched off, as far as the provider was
+    /// told. It is taken for on until it hears otherwise.
+    off: bool,
+    /// The task that ends the program once nothing has been asked of it
+    /// for a while. There is one only while the source is off and a
+    /// program runs.
+    idler: Option<AbortHandle>,
     link: Option<Arc<Open>>,
     /// When the program was last started, or tried to be.
     begun: Option<Instant>,
@@ -196,9 +247,10 @@ impl RemoteProvider {
             manifest,
             secrets,
             next: AtomicU64::new(1),
-            link: Mutex::new(LinkState::default()),
+            link: Arc::new(Mutex::new(LinkState::default())),
             start,
             sign_in_lasts: Mutex::new(None),
+            account: Mutex::new(None),
         }
     }
 
@@ -214,10 +266,10 @@ impl RemoteProvider {
         link.link.as_ref().and_then(|open| open.leader())
     }
 
-    /// Ends the add-on's program and everything it started: for when the
-    /// source is switched off, and before azmusic quits. The program is
-    /// first told that the link has closed and given a moment to end by
-    /// itself. Whatever still waits for it fails.
+    /// Ends the add-on's program and everything it started, whatever
+    /// waits for it: before azmusic quits. The program is first told
+    /// that the link has closed and given a moment to end by itself.
+    /// Whatever still waits for it fails.
     ///
     /// The source is not spoilt by this: the next call starts the
     /// program again, at once.
@@ -225,25 +277,97 @@ impl RemoteProvider {
         let open = {
             let mut link = lock(&self.link);
             link.begun = None;
+            if let Some(idler) = link.idler.take() {
+                idler.abort();
+            }
             link.link.take()
         };
         let Some(open) = open else { return };
-        if open.is_open() {
-            let mut ended = open.ended.subscribe();
-            let _ = open.out.send(Out::End);
-            let _ = tokio::time::timeout(GRACE, ended.wait_for(|ended| *ended)).await;
-        }
-        open.close();
+        end(&open).await;
         tracing::debug!(source = %self.manifest.id, "the add-on was shut down");
     }
 
-    /// The link, started if there is none.
-    fn open_link(&self) -> Result<Arc<Open>, Trouble> {
+    /// Ends the add-on's program and everything it started, this
+    /// instant: for when azmusic itself is about to be ended at once,
+    /// with no time to shut anything down and nothing run on its way
+    /// out. Nothing is told, waited for or collected, so this needs no
+    /// runtime and does not block; whatever waits for the program
+    /// fails when the link notices, if azmusic lives that long.
+    ///
+    /// Anywhere else, [`shut_down`](Self::shut_down) is the way.
+    pub fn end_now(&self) {
+        if let Some(open) = &lock(&self.link).link {
+            open.end_group_now();
+        }
+    }
+
+    /// Tells the provider whether its source is switched on. It is
+    /// taken for on until it is told otherwise.
+    ///
+    /// Nothing is refused of a source that is off: the core still asks
+    /// it for the stream of a song that was queued before, and that
+    /// starts its program. But the program of a source that is off is
+    /// not left running:
+    ///
+    /// - switched off with nothing waiting for an answer, it is ended
+    ///   before this comes back, as [`shut_down`](Self::shut_down) ends
+    ///   it;
+    /// - otherwise, and whenever it is started while off, it is ended
+    ///   once nothing has waited for it for three minutes.
+    ///
+    /// Telling it the same again changes nothing. While the source is
+    /// on, and while no program runs, nothing keeps time.
+    pub async fn set_switched_on(&self, on: bool) {
+        let idle = {
+            let mut link = lock(&self.link);
+            if link.off != on {
+                return;
+            }
+            link.off = !on;
+            if let Some(idler) = link.idler.take() {
+                idler.abort();
+            }
+            if on {
+                return;
+            }
+            match link.link.take() {
+                // Taken here, where no call can have begun since it was
+                // found idle.
+                Some(open) if open.idle_for().is_some() => {
+                    link.begun = None;
+                    Some(open)
+                }
+                Some(open) => {
+                    link.idler = Some(self.end_when_idle(&open));
+                    link.link = Some(open);
+                    None
+                }
+                None => None,
+            }
+        };
+        if let Some(open) = idle {
+            tracing::info!(
+                source = %self.manifest.id,
+                "ending the program of an add-on that was switched off"
+            );
+            end(&open).await;
+        }
+    }
+
+    /// Starts the task that ends `open`'s program once the source is
+    /// off and nothing has waited for it for a while.
+    fn end_when_idle(&self, open: &Arc<Open>) -> AbortHandle {
+        tokio::spawn(end_when_idle(self.link.clone(), open.clone())).abort_handle()
+    }
+
+    /// The link, started if there is none, and counted as in use until
+    /// what comes back is dropped.
+    fn open_link(&self) -> Result<Using, Trouble> {
         let mut link = lock(&self.link);
         if let Some(open) = link.link.take() {
             if open.is_open() && !open.program_has_ended() {
                 link.link = Some(open.clone());
-                return Ok(open);
+                return Ok(Using::begin(open));
             }
             open.close();
         }
@@ -267,11 +391,18 @@ impl RemoteProvider {
             self.secrets.clone(),
         );
         link.link = Some(open.clone());
-        Ok(open)
+        if link.off {
+            // Asked of a source that is off, for a song queued before.
+            if let Some(idler) = link.idler.replace(self.end_when_idle(&open)) {
+                idler.abort();
+            }
+        }
+        Ok(Using::begin(open))
     }
 
-    /// Asks the add-on one thing and waits for what it answers.
-    async fn ask(&self, call: Call, limit: Option<Duration>) -> Result<Value, Trouble> {
+    /// Asks the add-on one thing and waits for what it answers: the
+    /// text of it, as it came.
+    async fn ask(&self, call: Call, limit: Option<Duration>) -> Result<Box<RawValue>, Trouble> {
         let method = call.name();
         let open = self.open_link()?;
         let id = self.next.fetch_add(1, Ordering::Relaxed);
@@ -279,19 +410,31 @@ impl RemoteProvider {
         let answer = open.expect(id).ok_or(Trouble::Stopped)?;
         // From here on, giving up the wait tells the add-on so.
         let mut waiting = Waiting {
-            open: &open,
+            open: &open.0,
             id,
             heard: false,
         };
         tracing::trace!(source = %self.manifest.id, id, method, "asked");
-        open.out
-            .send(Out::Line(line))
-            .map_err(|_| Trouble::Stopped)?;
+        if !open.send(line) {
+            return Err(Trouble::Stopped);
+        }
         let heard = match limit {
-            Some(limit) => tokio::time::timeout(limit, answer).await.map_err(|_| {
-                tracing::debug!(source = %self.manifest.id, id, method, "no answer in time");
-                Trouble::Slow
-            })?,
+            Some(limit) => match tokio::time::timeout(limit, answer).await {
+                Ok(heard) => heard,
+                Err(_) => {
+                    tracing::warn!(
+                        source = %self.manifest.id,
+                        id,
+                        method,
+                        "the add-on did not answer in time, and is ended"
+                    );
+                    // Nothing is left to tell that the answer is no
+                    // longer wanted.
+                    waiting.heard = true;
+                    self.give_up_on(&open.0);
+                    return Err(Trouble::Slow);
+                }
+            },
             None => answer.await,
         };
         waiting.heard = true;
@@ -305,10 +448,29 @@ impl RemoteProvider {
         }
     }
 
+    /// Gives up on a link whose program does not answer: the program is
+    /// ended with everything it started, and whatever else waited for it
+    /// fails. A program that is stuck stays stuck; the next thing asked
+    /// starts it afresh, by the rule for one that ended by itself.
+    fn give_up_on(&self, open: &Arc<Open>) {
+        {
+            let mut link = lock(&self.link);
+            if link
+                .link
+                .as_ref()
+                .is_some_and(|current| Arc::ptr_eq(current, open))
+            {
+                link.link = None;
+            }
+        }
+        open.close();
+    }
+
     /// How long a call is waited for.
     fn limit_of(&self, call: &Call) -> Option<Duration> {
         match call {
             Call::Save { .. } => None,
+            Call::AuthState {} | Call::Requirements {} => Some(QUICK_LIMIT),
             // This one waits for the user, for as long as the add-on
             // said they have.
             Call::SignIn {
@@ -321,29 +483,70 @@ impl RemoteProvider {
         }
     }
 
-    /// A call's answer as what its method answers.
-    async fn try_call<T: DeserializeOwned>(&self, call: Call) -> Result<T, Trouble> {
+    /// A call's answer as what its method answers, and no more of it
+    /// than azmusic believes: see [`crate::answers`].
+    async fn try_call<T: DeserializeOwned + Answered>(&self, call: Call) -> Result<T, Trouble> {
         let method = call.name();
         let limit = self.limit_of(&call);
-        let value = self.ask(call, limit).await?;
-        serde_json::from_value(value).map_err(|_| {
+        let answer = self.ask(call, limit).await?;
+        // Straight into what the method answers: a tree of JSON values
+        // between the two would be several times the size of a long
+        // answer.
+        let answer: T = serde_json::from_str(answer.get()).map_err(|_| {
             tracing::debug!(source = %self.manifest.id, method, "an answer could not be read");
             Trouble::Unreadable(method)
+        })?;
+        let mut check = Check::new(&self.manifest.id);
+        let answer = answer.checked(&mut check).map_err(|refused| {
+            tracing::debug!(
+                source = %self.manifest.id,
+                method,
+                ?refused,
+                "an answer was refused"
+            );
+            Trouble::Refused(method, refused)
+        })?;
+        if check.dropped > 0 {
+            tracing::debug!(
+                source = %self.manifest.id,
+                method,
+                rows = check.dropped,
+                "rows that were not the add-on's own were dropped from an answer"
+            );
+        }
+        Ok(answer)
+    }
+
+    async fn call<T: DeserializeOwned + Answered>(&self, call: Call) -> Result<T> {
+        self.try_call(call).await.map_err(|trouble| {
+            // The core takes this to mean the same.
+            if matches!(trouble, Trouble::Said(ProviderError::AuthExpired)) {
+                *lock(&self.account) = Some(AuthState::Expired);
+            }
+            self.in_words(trouble)
         })
     }
 
-    async fn call<T: DeserializeOwned>(&self, call: Call) -> Result<T> {
-        self.try_call(call)
-            .await
-            .map_err(|trouble| self.in_words(trouble))
+    /// Notes who is signed in, having heard it.
+    fn note_account(&self, state: AuthState) -> AuthState {
+        *lock(&self.account) = Some(state.clone());
+        state
     }
 
-    /// What the user is told. Fixed words: nothing of what the program
-    /// printed or the system said.
+    /// How long the program still rests before it is started again.
+    fn rest_left(&self) -> Duration {
+        lock(&self.link).begun.map_or(Duration::ZERO, |at| {
+            RESTART_GAP.saturating_sub(at.elapsed())
+        })
+    }
+
+    /// What the user is told. Fixed words, but for an error the add-on
+    /// answered, whose words are its own made plain: nothing of what the
+    /// program printed or the system said.
     fn in_words(&self, trouble: Trouble) -> ProviderError {
         let name = &self.manifest.name;
         match trouble {
-            Trouble::Said(error) => error,
+            Trouble::Said(error) => said(error),
             Trouble::NotStarted => {
                 ProviderError::Other(format!("The {name} add-on could not be started."))
             }
@@ -359,8 +562,17 @@ impl RemoteProvider {
             Trouble::TooLong => ProviderError::Other(format!(
                 "That is more than azmusic can send to the {name} add-on at once."
             )),
-            Trouble::Unreadable(method) => ProviderError::Incompatible(format!(
-                "the {name} add-on's answer to {method} is not one azmusic can read"
+            Trouble::Unreadable(method) | Trouble::Refused(method, Refused::Page) => {
+                ProviderError::Incompatible(format!(
+                    "the {name} add-on's answer to {method} is not one azmusic can read"
+                ))
+            }
+            Trouble::Refused(method, Refused::NotItsOwn) => ProviderError::Incompatible(format!(
+                "the {name} add-on answered {method} with something of another source"
+            )),
+            Trouble::Refused(_, Refused::Stream) => ProviderError::Incompatible(format!(
+                "the {name} add-on answered a stream that azmusic does not open: it is not at \
+                 an https address"
             )),
         }
     }
@@ -368,10 +580,82 @@ impl RemoteProvider {
 
 impl Drop for RemoteProvider {
     fn drop(&mut self) {
-        if let Some(open) = lock(&self.link).link.take() {
+        let mut link = lock(&self.link);
+        if let Some(idler) = link.idler.take() {
+            idler.abort();
+        }
+        if let Some(open) = link.link.take() {
             open.close();
         }
     }
+}
+
+/// Ends a link that has been taken off its provider: the program is
+/// told that the link has closed and given a moment to end by itself,
+/// and then it is ended with everything it started.
+async fn end(open: &Open) {
+    if open.is_open() {
+        let mut ended = open.ended.subscribe();
+        let _ = open.out.send(Out::End);
+        let _ = tokio::time::timeout(GRACE, ended.wait_for(|ended| *ended)).await;
+    }
+    open.close();
+}
+
+/// Ends the program behind `open` once its source is off and nothing
+/// has waited for it for [`IDLE_WHEN_OFF`]. Started only for a source
+/// that is off and a program that runs; over when the link is, when it
+/// is no longer the provider's, or when the source is on again.
+///
+/// It keeps time only while nothing waits for the program, and wakes
+/// otherwise only when a call begins or ends.
+async fn end_when_idle(state: Arc<Mutex<LinkState>>, open: Arc<Open>) {
+    let mut ended = open.ended.subscribe();
+    let mut in_use = open.in_use.subscribe();
+    loop {
+        let wake = {
+            let mut link = lock(&state);
+            let still_this = link.off
+                && link
+                    .link
+                    .as_ref()
+                    .is_some_and(|current| Arc::ptr_eq(current, &open));
+            if !still_this {
+                return;
+            }
+            match open.idle_for() {
+                // Taken here, under the lock a call begins under: none
+                // can have begun since it was found idle.
+                Some(idle) if idle >= IDLE_WHEN_OFF => {
+                    link.link = None;
+                    link.begun = None;
+                    break;
+                }
+                Some(idle) => Some(Instant::now() + (IDLE_WHEN_OFF - idle)),
+                None => None,
+            }
+        };
+        let idle_long_enough = async {
+            match wake {
+                Some(at) => tokio::time::sleep_until(at).await,
+                None => std::future::pending().await,
+            }
+        };
+        tokio::select! {
+            () = idle_long_enough => {}
+            changed = in_use.changed() => {
+                if changed.is_err() {
+                    return;
+                }
+            }
+            _ = ended.wait_for(|ended| *ended) => return,
+        }
+    }
+    tracing::info!(
+        source = %open.source,
+        "ending the program of an add-on that is switched off: nothing was asked of it for a while"
+    );
+    end(&open).await;
 }
 
 /// How an add-on's program is started: no arguments, a process group of
@@ -424,6 +708,41 @@ fn end_group(leader: Option<u32>) {
     }
 }
 
+/// Ends the link when the program has ended and the link has not heard
+/// of it, which happens when something the program started holds its
+/// output open: no end of that output ever comes, and what waits for an
+/// answer would wait its whole time.
+///
+/// No thread and no clock: the system says when a program azmusic
+/// started has ended (SIGCHLD, which Tokio listens for already), and
+/// only then is the add-on's looked at, without waiting for it, so that
+/// its id stays its own and its group's until the link has ended the
+/// group. Another program's end wakes this too, for one look.
+async fn notice_the_end(open: Arc<Open>) {
+    let Ok(mut a_program_ended) = signal(SignalKind::child()) else {
+        // Then it is noticed when the next thing is asked.
+        return;
+    };
+    // It may have ended before anyone listened.
+    while !open.program_has_ended() {
+        if a_program_ended.recv().await.is_none() {
+            return;
+        }
+    }
+    // What the program said last may still be on its way, and the end
+    // of its output behind that: the reader is given a moment to come
+    // to it by itself.
+    let mut ended = open.ended.subscribe();
+    let heard = tokio::time::timeout(GRACE, ended.wait_for(|ended| *ended)).await;
+    if heard.is_err() {
+        tracing::debug!(
+            source = %open.source,
+            "the add-on's program ended and something holds its output open"
+        );
+    }
+    open.close();
+}
+
 /// What the writing task is handed.
 enum Out {
     /// A line to send.
@@ -432,13 +751,60 @@ enum Out {
     End,
 }
 
-type Heard = oneshot::Sender<Result<Value, ProviderError>>;
+/// What a call is answered with: the text of what the method answered,
+/// as it came, or the add-on's error.
+type Answer = Result<Box<RawValue>, ProviderError>;
+
+type Heard = oneshot::Sender<Answer>;
+
+/// How much a link is in use.
+#[derive(Debug, Clone, Copy)]
+struct InUse {
+    /// The calls that wait for an answer.
+    calls: usize,
+    /// When the last of them ended, or the link was made.
+    since: Instant,
+}
+
+/// A link while one call uses it. Made under the provider's lock, so
+/// that whoever looks under that lock and finds the link idle knows no
+/// call is about to begin on it.
+struct Using(Arc<Open>);
+
+impl Using {
+    fn begin(open: Arc<Open>) -> Self {
+        open.in_use.send_modify(|in_use| in_use.calls += 1);
+        Self(open)
+    }
+}
+
+impl std::ops::Deref for Using {
+    type Target = Open;
+
+    fn deref(&self) -> &Open {
+        &self.0
+    }
+}
+
+impl Drop for Using {
+    fn drop(&mut self) {
+        self.0.in_use.send_modify(|in_use| {
+            in_use.calls = in_use.calls.saturating_sub(1);
+            in_use.since = Instant::now();
+        });
+    }
+}
 
 /// One link to an add-on, from when it was made until it ended.
 struct Open {
     source: ProviderId,
-    /// What is to be sent, in order.
+    /// What is to be sent, in order. Lines go through [`Open::send`],
+    /// which counts them.
     out: mpsc::UnboundedSender<Out>,
+    /// How many lines wait to be sent.
+    unsent: AtomicUsize,
+    /// How many calls wait for the program, and since when none does.
+    in_use: watch::Sender<InUse>,
     /// The calls that wait for an answer. `None` once the link has
     /// ended.
     waiting: Mutex<Option<HashMap<u64, Heard>>>,
@@ -459,10 +825,15 @@ impl Open {
         secrets: Arc<dyn SecretStore>,
     ) -> Arc<Self> {
         let (out, lines) = mpsc::unbounded_channel();
-        let (asked, asks) = mpsc::unbounded_channel();
+        let (asked, asks) = mpsc::channel(ASKS_WAITING);
         let open = Arc::new(Self {
             source: source.clone(),
             out,
+            unsent: AtomicUsize::new(0),
+            in_use: watch::Sender::new(InUse {
+                calls: 0,
+                since: Instant::now(),
+            }),
             waiting: Mutex::new(Some(HashMap::new())),
             child: Mutex::new(started.child),
             tasks: Mutex::new(Vec::new()),
@@ -474,6 +845,9 @@ impl Open {
         tasks.push(tokio::spawn(write(open.clone(), started.writer, lines)).abort_handle());
         tasks.push(tokio::spawn(read(open.clone(), started.reader, said, asked)).abort_handle());
         tasks.push(tokio::spawn(keep_secret(open.clone(), secrets, asks)).abort_handle());
+        if open.leader().is_some() {
+            tasks.push(tokio::spawn(notice_the_end(open.clone())).abort_handle());
+        }
         drop(tasks);
         if let Some(log) = started.log {
             // Left to read to the end, whatever becomes of the link:
@@ -485,6 +859,13 @@ impl Open {
 
     fn is_open(&self) -> bool {
         lock(&self.waiting).is_some()
+    }
+
+    /// For how long no call has waited for the program. `None` while
+    /// one does.
+    fn idle_for(&self) -> Option<Duration> {
+        let in_use = *self.in_use.borrow();
+        (in_use.calls == 0).then(|| in_use.since.elapsed())
     }
 
     /// The program's id while it has not been waited for.
@@ -509,8 +890,16 @@ impl Open {
         matches!(waitid(WaitId::Pid(leader), look), Ok(Some(_)))
     }
 
+    /// Ends the program's group and does nothing else about it.
+    fn end_group_now(&self) {
+        // Under the lock the program is collected under: its id is
+        // still its own.
+        let child = lock(&self.child);
+        end_group(child.as_ref().and_then(Child::id));
+    }
+
     /// Lists a call as waiting. `None` when the link has ended.
-    fn expect(&self, id: u64) -> Option<oneshot::Receiver<Result<Value, ProviderError>>> {
+    fn expect(&self, id: u64) -> Option<oneshot::Receiver<Answer>> {
         let (heard, hear) = oneshot::channel();
         lock(&self.waiting).as_mut()?.insert(id, heard);
         Some(hear)
@@ -518,7 +907,7 @@ impl Open {
 
     /// Hands an answer to whoever waits for it. Nobody may: the wait may
     /// have been given up.
-    fn heard(&self, id: u64, result: Result<Value, ProviderError>) {
+    fn heard(&self, id: u64, result: Answer) {
         let heard = lock(&self.waiting)
             .as_mut()
             .and_then(|waiting| waiting.remove(&id));
@@ -530,9 +919,25 @@ impl Open {
         }
     }
 
+    /// Queues a line for the add-on. `false` when the link has ended,
+    /// which it does here when the add-on has left too many unread.
+    fn send(&self, line: String) -> bool {
+        if self.unsent.fetch_add(1, Ordering::Relaxed) >= MOST_UNSENT {
+            if self.is_open() {
+                tracing::warn!(
+                    source = %self.source,
+                    "the add-on does not read what azmusic sends it, and is ended"
+                );
+            }
+            self.close();
+            return false;
+        }
+        self.out.send(Out::Line(line)).is_ok()
+    }
+
     fn say(&self, message: &ToAddOn) {
         if let Some(line) = line_of(message) {
-            let _ = self.out.send(Out::Line(line));
+            self.send(line);
         }
     }
 
@@ -591,6 +996,7 @@ impl Drop for Waiting<'_> {
 /// Sends what there is to send, in order.
 async fn write(open: Arc<Open>, mut writer: Writer, mut lines: mpsc::UnboundedReceiver<Out>) {
     while let Some(Out::Line(mut line)) = lines.recv().await {
+        open.unsent.fetch_sub(1, Ordering::Relaxed);
         line.push('\n');
         let sent = async {
             writer.write_all(line.as_bytes()).await?;
@@ -612,7 +1018,7 @@ async fn read(
     open: Arc<Open>,
     reader: Reader,
     said: Arc<Mutex<Description>>,
-    asked: mpsc::UnboundedSender<(u64, SecretAsk)>,
+    asked: mpsc::Sender<(u64, SecretAsk)>,
 ) {
     let mut reader = BufReader::new(reader);
     let mut line = Vec::new();
@@ -639,13 +1045,25 @@ async fn read(
             continue;
         }
         match read_for_azmusic(&line) {
-            Ok(ToAzmusic::Hello(description) | ToAzmusic::Changed(description)) => {
+            Ok(FromAddOn::Hello(description) | FromAddOn::Changed(description)) => {
                 tracing::trace!(source = %open.source, "the add-on said what it is");
                 *lock(&said) = links::tidied(description);
             }
-            Ok(ToAzmusic::Answer { id, result }) => open.heard(id, result),
-            Ok(ToAzmusic::Ask { ask, secret }) => {
-                let _ = asked.send((ask, secret));
+            Ok(FromAddOn::Answer { id, result }) => open.heard(id, result),
+            Ok(FromAddOn::Ask {
+                ask,
+                secret: SecretAsk::Set(secret),
+            }) if secret.len() > SECRET_LIMIT => {
+                drop(secret);
+                open.say(&ToAddOn::Answer {
+                    answer: ask,
+                    result: Err("That is too long for azmusic to keep as a sign-in.".into()),
+                });
+            }
+            Ok(FromAddOn::Ask { ask, secret }) => {
+                // Waited for: while the store is busy and a few more
+                // wait, nothing is read, and the add-on's pipe fills.
+                let _ = asked.send((ask, secret)).await;
             }
             Err(Unread::Answer(id)) => open.heard(
                 id,
@@ -671,7 +1089,7 @@ async fn read(
 async fn keep_secret(
     open: Arc<Open>,
     secrets: Arc<dyn SecretStore>,
-    mut asks: mpsc::UnboundedReceiver<(u64, SecretAsk)>,
+    mut asks: mpsc::Receiver<(u64, SecretAsk)>,
 ) {
     let key = open.source.to_string();
     while let Some((answer, secret)) = asks.recv().await {
@@ -683,7 +1101,7 @@ async fn keep_secret(
         let result = result.map_err(|error| error.0);
         match line_of(&ToAddOn::Answer { answer, result }) {
             Some(line) => {
-                let _ = open.out.send(Out::Line(line));
+                open.send(line);
             }
             None => open.say(&ToAddOn::Answer {
                 answer,
@@ -703,12 +1121,9 @@ async fn pass_on_log(source: ProviderId, log: Reader) {
             Ok(Line::Whole | Line::Cut) => {}
             Ok(Line::End) | Err(_) => return,
         }
-        let said = String::from_utf8_lossy(&line);
         // Nothing that would steer a terminal the log is read in.
-        let said: String = said
-            .chars()
-            .map(|c| if c.is_control() { ' ' } else { c })
-            .collect();
+        let mut said = String::from_utf8_lossy(&line).into_owned();
+        plain(&mut said, Words::Log);
         let said = said.trim_end();
         if !said.is_empty() {
             tracing::debug!(source = %source, "{said}");
@@ -793,19 +1208,48 @@ impl Provider for RemoteProvider {
         lock(&self.said).save_notice.clone()
     }
 
-    /// Nobody, when the add-on cannot be asked.
+    /// Who is signed in, as the add-on says. This cannot fail, and the
+    /// core asks it once as azmusic starts and believes the answer for
+    /// the whole session, so when the add-on cannot be asked the answer
+    /// is the least wrong one there is:
+    ///
+    /// - what was last heard, if anything was: the add-on's own answer,
+    ///   or what a sign-in or sign-out that worked made of it. A program
+    ///   that ended has not signed anyone out; the sign-in is kept by
+    ///   azmusic.
+    /// - when nothing was ever heard and the program has just ended or
+    ///   rests after ending, the rest is waited out (ten seconds at
+    ///   most) and the add-on asked once more;
+    /// - nobody, when that fails too or the program cannot be started
+    ///   or does not answer. The account then shows as signed out
+    ///   though a sign-in may be kept, until something asks again.
     async fn auth_state(&self) -> AuthState {
-        self.try_call(Call::AuthState {})
-            .await
-            .unwrap_or(AuthState::SignedOut)
+        let trouble = match self.try_call(Call::AuthState {}).await {
+            Ok(state) => return self.note_account(state),
+            Err(trouble) => trouble,
+        };
+        if let Some(last) = lock(&self.account).clone() {
+            return last;
+        }
+        if matches!(trouble, Trouble::Resting | Trouble::Stopped) {
+            tokio::time::sleep(self.rest_left()).await;
+            if let Ok(state) = self.try_call(Call::AuthState {}).await {
+                return self.note_account(state);
+            }
+        }
+        AuthState::SignedOut
     }
 
     async fn sign_in(&self, credentials: Credentials) -> Result<Account> {
-        self.call(Call::SignIn { credentials }).await
+        let account: Account = self.call(Call::SignIn { credentials }).await?;
+        self.note_account(AuthState::SignedIn(account.clone()));
+        Ok(account)
     }
 
     async fn sign_out(&self) -> Result<()> {
-        self.call(Call::SignOut {}).await
+        self.call::<()>(Call::SignOut {}).await?;
+        self.note_account(AuthState::SignedOut);
+        Ok(())
     }
 
     fn sign_in_methods(&self) -> Vec<SignInMethod> {
@@ -814,19 +1258,12 @@ impl Provider for RemoteProvider {
 
     async fn sign_in_link(&self) -> Result<LinkSignIn> {
         let link: LinkSignIn = self.call(Call::SignInLink {}).await?;
-        // The window opens it: a page on the web and nothing else.
-        if !links::is_web_page(&link.url) {
-            return Err(self.in_words(Trouble::Unreadable("sign_in_link")));
-        }
         *lock(&self.sign_in_lasts) = Some(link.expires_in);
         Ok(link)
     }
 
     async fn sign_in_page(&self) -> Result<String> {
-        let page: String = self.call(Call::SignInPage {}).await?;
-        if !links::is_web_page(&page) {
-            return Err(self.in_words(Trouble::Unreadable("sign_in_page")));
-        }
+        let WebPage(page) = self.call(Call::SignInPage {}).await?;
         Ok(page)
     }
 
