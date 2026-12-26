@@ -798,8 +798,11 @@ impl State {
     /// stopped and the track's stream to be found: [`App::load_begun`] and
     /// [`App::finish_load`].
     ///
-    /// Done in the same breath as whatever moved the cursor, so that
-    /// nothing else can move it again in between.
+    /// Done in the same breath as whatever moved the cursor, with the
+    /// state held from the one to the other ([`App::move_and_begin`]).
+    /// Let go of in between, the queue has moved while the load is still
+    /// numbered as the track before's: the end of that track, heard of
+    /// just then, counts and moves the cursor a second time.
     ///
     /// With `play` the track plays once it is there, and without it
     /// waits paused; a Play or a Pause made while it is found changes
@@ -927,7 +930,7 @@ struct State {
     /// start playing. A track counts as played once for each load that
     /// gets as far as playing, which is what the service is told.
     play_noted: Option<u64>,
-    /// The track [`App::load_current`] last began to load, and the load
+    /// The track [`State::begin_load`] last began to load, and the load
     /// it was. The engine moving on by itself is a load with no entry
     /// here: the queue moves in the same breath, so its current track is
     /// the one.
@@ -1874,13 +1877,12 @@ impl App {
     pub async fn dispatch(&self, command: Command) -> Result<(), CoreError> {
         match command {
             Command::PlayTracks { tracks, start } => {
-                {
-                    let mut state = self.lock();
+                let begun = self.move_and_begin(|state| {
                     state.queue.replace(tracks, start);
                     state.queue_epoch += 1;
-                }
-                self.emit(Event::QueueChanged);
-                self.load_current(true).await
+                    Some(true)
+                });
+                self.load(begun).await
             }
             Command::Enqueue(tracks) => {
                 self.lock().queue.append(tracks);
@@ -1895,13 +1897,8 @@ impl App {
                 Ok(())
             }
             Command::JumpTo(index) => {
-                let found = self.lock().queue.jump(index).is_some();
-                if found {
-                    self.emit(Event::QueueChanged);
-                    self.load_current(true).await
-                } else {
-                    Ok(())
-                }
+                let begun = self.move_and_begin(|state| state.queue.jump(index).map(|_| true));
+                self.load(begun).await
             }
             Command::RemoveFromQueue(index) => self.remove_from_queue(index).await,
             Command::MoveInQueue { from, to } => {
@@ -1949,14 +1946,19 @@ impl App {
             Command::Play => self.steer(SessionCommand::Play).await,
             Command::Pause => self.steer(SessionCommand::Pause).await,
             Command::TogglePlayPause => {
-                let status = self.lock().status;
+                let (status, begun) = {
+                    let mut state = self.lock();
+                    let status = state.status;
+                    // Nothing loaded: start the queue if there is one.
+                    let stopped = status == PlayerStatus::Stopped;
+                    (status, stopped.then(|| state.begin_load(true)).flatten())
+                };
                 match status {
                     PlayerStatus::Playing | PlayerStatus::Loading => {
                         self.steer(SessionCommand::Pause).await
                     }
                     PlayerStatus::Paused => self.steer(SessionCommand::Play).await,
-                    // Nothing loaded: start the queue if there is one.
-                    PlayerStatus::Stopped => self.load_current(true).await,
+                    PlayerStatus::Stopped => self.load(begun).await,
                 }
             }
             Command::Stop => {
@@ -1974,12 +1976,12 @@ impl App {
                 Ok(self.silence(generation)?)
             }
             Command::Next => {
-                let moved = self.lock().queue.skip_next().is_some();
-                if !moved {
+                let begun = self.move_and_begin(|state| state.queue.skip_next().map(|_| true));
+                if begun.is_none() {
                     // At the end: with autoplay, move on once more arrives.
                     self.request_extension(false, Then::Advance);
                 }
-                self.after_cursor_move(moved).await
+                self.load(begun).await
             }
             Command::Previous => {
                 // Like most players: go back to the start of the track first,
@@ -1993,8 +1995,8 @@ impl App {
                 if restart {
                     return self.steer(SessionCommand::Seek(Duration::ZERO)).await;
                 }
-                let moved = self.lock().queue.skip_previous().is_some();
-                self.after_cursor_move(moved).await
+                let begun = self.move_and_begin(|state| state.queue.skip_previous().map(|_| true));
+                self.load(begun).await
             }
             Command::Seek(position) => self.steer(SessionCommand::Seek(position)).await,
             Command::SetVolume(volume) => {
@@ -2887,16 +2889,30 @@ impl App {
         self.prepare_next();
     }
 
-    async fn after_cursor_move(&self, moved: bool) -> Result<(), CoreError> {
-        if moved {
+    /// Moves the queue and begins to load the track it is then on, with
+    /// the state held from the one to the other: [`State::begin_load`]
+    /// says why. `change` moves the queue and says whether the track is
+    /// to play (`true`) or to wait paused; `None` if it changed nothing,
+    /// and nothing is then begun.
+    ///
+    /// Listeners hear that the queue changed. The load is the caller's
+    /// to carry on with ([`App::load`]).
+    fn move_and_begin(&self, change: impl FnOnce(&mut State) -> Option<bool>) -> Option<Begun> {
+        let (changed, begun) = {
+            let mut state = self.lock();
+            match change(&mut state) {
+                Some(play) => (true, state.begin_load(play)),
+                None => (false, None),
+            }
+        };
+        if changed {
             self.emit(Event::QueueChanged);
-            self.load_current(true).await
-        } else {
-            Ok(())
         }
+        begun
     }
 
-    /// Resolves the track under the cursor and hands it to the engine.
+    /// Carries a load that has begun to its end: resolves the track and
+    /// hands it to the engine. With none begun there is nothing to do.
     ///
     /// A failure is returned to the caller and also sent as an
     /// [`Event::Error`], so the window shows it whichever client asked: a
@@ -2905,8 +2921,7 @@ impl App {
     /// Finding the stream can take seconds. If something else is asked for
     /// meanwhile (another track, a stop, an emptied queue), the answer is
     /// dropped rather than played over what the user chose since.
-    async fn load_current(&self, autoplay: bool) -> Result<(), CoreError> {
-        let begun = self.lock().begin_load(autoplay);
+    async fn load(&self, begun: Option<Begun>) -> Result<(), CoreError> {
         match begun {
             Some(begun) => {
                 self.load_begun(&begun);
@@ -2944,8 +2959,8 @@ impl App {
 
     /// Finds the stream of a track whose load has begun and hands it to
     /// the engine, or the track to its provider's own player. The half of
-    /// [`App::load_current`] that waits for a service; whoever must not
-    /// wait runs it on a task of its own.
+    /// a load that waits for a service; whoever must not wait runs it on a
+    /// task of its own.
     async fn finish_load(&self, begun: Begun) -> Result<(), CoreError> {
         let Begun {
             track,
@@ -3461,7 +3476,7 @@ impl App {
         let provider = self.provider(track.id.provider())?;
         // Only a track whose saved file has just been found gone gets
         // here with such a provider. Asking it is playing, so that waits
-        // until it is the track's turn (`load_current`).
+        // until it is the track's turn (`finish_load`).
         if provider.capabilities().has(Capability::OwnPlayer) {
             return Err(ProviderError::Other("the saved file of this song has gone".into()).into());
         }
@@ -3483,13 +3498,15 @@ impl App {
         enum After {
             /// Another track, or none, was removed: carry on.
             Nothing,
-            /// The current track went and the next slid into its place.
-            LoadNext { play: bool },
+            /// The current track went and the next slid into its place,
+            /// where its load has begun.
+            LoadNext,
             /// The current track went and it was the last. With the
             /// provider's own player, if it was playing in one, and the
             /// number the stop was given ([`State::load_generation`]).
             Stop(Option<Arc<dyn PlayerSession>>, u64),
         }
+        let mut begun = None;
         let after = {
             let mut state = self.lock();
             let was_current = state.queue.current_index() == Some(index);
@@ -3499,9 +3516,11 @@ impl App {
             if !was_current || state.status == PlayerStatus::Stopped {
                 After::Nothing
             } else if index < state.queue.len() {
-                After::LoadNext {
-                    play: state.status != PlayerStatus::Paused,
-                }
+                // In the same breath as the track went: its end, heard
+                // of now, is not the end of the one in its place.
+                let play = state.status != PlayerStatus::Paused;
+                begun = state.begin_load(play);
+                After::LoadNext
             } else {
                 state.load_generation += 1;
                 state.status = PlayerStatus::Stopped;
@@ -3520,7 +3539,7 @@ impl App {
                 self.prepare_next();
                 Ok(())
             }
-            After::LoadNext { play } => self.load_current(play).await,
+            After::LoadNext => self.load(begun).await,
             After::Stop(own_player, generation) => {
                 self.emit_player();
                 let_go(own_player).await;
@@ -3531,15 +3550,14 @@ impl App {
 
     /// Plays `track` and fills the queue behind it with tracks like it.
     async fn start_radio(&self, track: Track) -> Result<(), CoreError> {
-        {
-            let mut state = self.lock();
+        let begun = self.move_and_begin(|state| {
             state.queue.replace(vec![track], 0);
             state.queue_epoch += 1;
-        }
-        self.emit(Event::QueueChanged);
+            Some(true)
+        });
         // Asked for outright, so it does not depend on autoplay being on.
         self.request_extension(true, Then::Nothing);
-        self.load_current(true).await
+        self.load(begun).await
     }
 
     async fn open_link(&self, link: &str) -> Result<(), CoreError> {

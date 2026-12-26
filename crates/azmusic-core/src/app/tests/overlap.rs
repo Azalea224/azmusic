@@ -6,6 +6,8 @@
 //! and an engine that takes its time.
 
 use std::sync::mpsc;
+use std::task::{Context, Wake, Waker};
+use std::time::Instant;
 
 use super::*;
 
@@ -269,6 +271,144 @@ async fn a_track_that_ends_as_next_is_pressed_is_skipped_once() {
     fx.pump().await;
     fx.settle().await;
     assert_eq!(shown(&fx), on(PlayerStatus::Playing, "t3"));
+}
+
+/// What the engine says at the moment the core first tells its listeners
+/// anything, as the waker of one of them: it is woken by the thread that
+/// tells, before that thread does anything more.
+struct Ending {
+    app: App,
+    /// What the engine says, until it has said it.
+    said: Mutex<Option<AudioEvent>>,
+    /// Told when the core has done all that follows from it.
+    done: Mutex<Option<mpsc::Receiver<()>>>,
+}
+
+impl Wake for Ending {
+    fn wake(self: Arc<Self>) {
+        let Some(said) = self.said.lock().expect("not poisoned").take() else {
+            return;
+        };
+        let before = self.app.lock().load_generation;
+        let (done, is_done) = mpsc::channel();
+        let app = self.app.clone();
+        // Heard on a thread of its own, as the engine is in the
+        // application: this one is in the middle of telling its
+        // listeners, and whoever else has something to tell waits for it.
+        std::thread::spawn(move || {
+            run(app.on_audio_event(said));
+            let _ = done.send(());
+        });
+        // Until the core has taken it in: it is through with it, or has
+        // made of it what it will and waits to say so.
+        let patience = Instant::now() + PATIENCE;
+        while is_done.try_recv().is_err() && self.app.lock().load_generation == before {
+            assert!(Instant::now() < patience, "the core takes in what it hears");
+            std::thread::yield_now();
+        }
+        *self.done.lock().expect("not poisoned") = Some(is_done);
+    }
+}
+
+/// Carries out a command while the engine says `said` in the middle of
+/// it: at the moment the core first tells its listeners of what the
+/// command did, which is as early as anyone can know of it.
+async fn told_in_the_middle(fx: &mut Fixture, command: Command, said: AudioEvent) {
+    let ending = Arc::new(Ending {
+        app: fx.app.clone(),
+        said: Mutex::new(Some(said)),
+        done: Mutex::default(),
+    });
+    let mut events = fx.app.subscribe();
+    let mut waiting = std::pin::pin!(events.recv());
+    let waker = Waker::from(ending.clone());
+    assert!(
+        waiting
+            .as_mut()
+            .poll(&mut Context::from_waker(&waker))
+            .is_pending()
+    );
+    fx.app.dispatch(command).await.expect("command succeeds");
+    let done = ending.done.lock().expect("not poisoned").take();
+    let done = done.expect("the command told its listeners something");
+    // Already told, or told before long.
+    let _ = done.recv_timeout(PATIENCE);
+    assert!(ending.said.lock().expect("not poisoned").is_none());
+    fx.pump().await;
+    fx.settle().await;
+}
+
+/// The first four tracks, playing from the one at `start`.
+async fn four_playing_from(start: usize) -> Fixture {
+    let mut fx = Fixture::new();
+    let tracks = fx.tracks[..4].to_vec();
+    fx.send(Command::PlayTracks { tracks, start }).await;
+    assert_eq!(fx.app.snapshot().status, PlayerStatus::Playing);
+    fx
+}
+
+/// Where the queue is and what plays there.
+fn at(fx: &Fixture) -> (Option<usize>, PlayerStatus, Option<String>) {
+    let snapshot = fx.app.snapshot();
+    (
+        snapshot.queue_index,
+        snapshot.status,
+        fx.engine.loaded_url(),
+    )
+}
+
+fn playing_at(index: usize, url: &str) -> (Option<usize>, PlayerStatus, Option<String>) {
+    (Some(index), PlayerStatus::Playing, Some(url.to_owned()))
+}
+
+#[tokio::test]
+async fn a_track_that_ends_in_the_middle_of_next_is_skipped_once() {
+    let mut fx = four_playing_from(0).await;
+    told_in_the_middle(&mut fx, Command::Next, AudioEvent::Finished).await;
+    assert_eq!(at(&fx), playing_at(1, "fake://t2"));
+}
+
+#[tokio::test]
+async fn a_track_that_ends_in_the_middle_of_previous_is_gone_back_from_once() {
+    let mut fx = four_playing_from(2).await;
+    told_in_the_middle(&mut fx, Command::Previous, AudioEvent::Finished).await;
+    assert_eq!(at(&fx), playing_at(1, "fake://t2"));
+}
+
+#[tokio::test]
+async fn a_track_that_ends_in_the_middle_of_a_jump_leaves_the_track_chosen() {
+    let mut fx = four_playing_from(0).await;
+    told_in_the_middle(&mut fx, Command::JumpTo(2), AudioEvent::Finished).await;
+    assert_eq!(at(&fx), playing_at(2, "fake://t3"));
+}
+
+#[tokio::test]
+async fn a_track_that_ends_as_a_list_is_played_leaves_it_at_its_first_track() {
+    let mut fx = four_playing_from(0).await;
+    let tracks = fx.tracks[2..5].to_vec();
+    let play = Command::PlayTracks { tracks, start: 0 };
+    told_in_the_middle(&mut fx, play, AudioEvent::Finished).await;
+    assert_eq!(fx.queue_ids(), ["t3", "t4", "t5"]);
+    assert_eq!(at(&fx), playing_at(0, "fake://t3"));
+}
+
+#[tokio::test]
+async fn a_track_that_ends_as_it_is_removed_is_followed_by_the_next_one() {
+    let mut fx = four_playing_from(0).await;
+    told_in_the_middle(&mut fx, Command::RemoveFromQueue(0), AudioEvent::Finished).await;
+    assert_eq!(fx.queue_ids(), ["t2", "t3", "t4"]);
+    assert_eq!(at(&fx), playing_at(0, "fake://t2"));
+}
+
+#[tokio::test]
+async fn an_engine_that_goes_on_in_the_middle_of_a_jump_leaves_the_track_chosen() {
+    let mut fx = playing_ahead(5).await;
+    assert_eq!(fx.engine.queued_url().as_deref(), Some("fake://t2"));
+    // The engine went on to the second track just as the fourth was
+    // chosen, and the core hears of it with the queue already moved.
+    let went_on = AudioEvent::Advanced("fake://t2".into());
+    told_in_the_middle(&mut fx, Command::JumpTo(3), went_on).await;
+    assert_eq!(at(&fx), playing_at(3, "fake://t4"));
 }
 
 #[tokio::test]
