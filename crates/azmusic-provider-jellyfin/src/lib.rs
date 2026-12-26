@@ -1344,6 +1344,20 @@ impl Provider for JellyfinProvider {
         Ok((playlist, self.reader(&session).tracks(&rows)))
     }
 
+    /// What [`Self::library`] answers, of either flavour: the favourites
+    /// are the liked songs, and the server keeps what was played. It
+    /// has no podcasts apart and no uploads.
+    fn library_sections(&self) -> Vec<LibrarySection> {
+        vec![
+            LibrarySection::Playlists,
+            LibrarySection::Tracks,
+            LibrarySection::Albums,
+            LibrarySection::Artists,
+            LibrarySection::Liked,
+            LibrarySection::History,
+        ]
+    }
+
     async fn library(&self, section: LibrarySection) -> Result<Vec<Item>> {
         // Signed out comes first: it is what the caller can do something
         // about.

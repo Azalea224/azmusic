@@ -23,8 +23,8 @@ use azmusic_model::{
     AlbumId, ArtistId, CategoryId, LikeStatus, PlaylistId, PodcastId, SearchQuery, Track, TrackId,
 };
 use azmusic_provider::{
-    Capabilities, Capability, Credentials, LibrarySection, NewPlaylist, ProviderError,
-    ResolveOptions, SaveTarget, SignInMethod,
+    Capabilities, Capability, Credentials, LibrarySection, Needed, NewPlaylist, ProviderError,
+    ResolveOptions, SaveTarget, ServerSignIn, SignInMethod,
 };
 use serde::de::IntoDeserializer;
 use serde::ser::SerializeMap;
@@ -144,6 +144,9 @@ pub enum Call {
     Radio {
         seed: TrackId,
     },
+    /// Answered with what there is to pick from. A look may search the
+    /// user's network: azmusic sends this when the user asks, only.
+    SignInChoices {},
 }
 
 impl Call {
@@ -181,6 +184,7 @@ impl Call {
             Self::Comments { .. } => "comments",
             Self::Podcast { .. } => "podcast",
             Self::Radio { .. } => "radio",
+            Self::SignInChoices {} => "sign_in_choices",
         }
     }
 }
@@ -213,6 +217,17 @@ pub struct Description {
     pub track_url: Option<String>,
     /// The addresses of the service's own pages.
     pub links: Vec<LinkPattern>,
+    /// What signing in to a server takes beside its address, and what
+    /// becomes of the password. Where it does not say: a user name, a
+    /// password that may be empty, and nothing of the password kept.
+    pub server_sign_in: ServerSignIn,
+    /// The parts its library has, in the order to show them in. `None`
+    /// where it does not say, which is every part there is, as far as
+    /// the capabilities cover them.
+    pub library_sections: Option<Vec<LibrarySection>>,
+    /// What its categories are, in a word or two: `Folders`. `None` for
+    /// moods and genres.
+    pub categories_name: Option<String>,
 }
 
 /// One kind of address of a service's own pages: on this host, with a
@@ -254,6 +269,40 @@ struct RawDescription {
     track_url: Option<String>,
     #[serde(default)]
     links: Vec<RawLink>,
+    #[serde(default)]
+    server_sign_in: Option<RawServerSignIn>,
+    #[serde(default)]
+    library_sections: Option<Vec<String>>,
+    #[serde(default)]
+    categories_name: Option<String>,
+}
+
+/// A [`ServerSignIn`] as it arrives. What is left out, or is said in a
+/// word this azmusic has not heard of, is as [`ServerSignIn::default`]
+/// has it.
+#[derive(Deserialize)]
+struct RawServerSignIn {
+    #[serde(default)]
+    user: Option<String>,
+    #[serde(default)]
+    password: Option<String>,
+    #[serde(default)]
+    password_kept: Option<bool>,
+}
+
+impl From<RawServerSignIn> for ServerSignIn {
+    fn from(raw: RawServerSignIn) -> Self {
+        let unsaid = Self::default();
+        let needed = |said: Option<String>, unsaid: Needed| {
+            said.and_then(|name| known::<Needed>(&name))
+                .unwrap_or(unsaid)
+        };
+        Self {
+            user: needed(raw.user, unsaid.user),
+            password: needed(raw.password, unsaid.password),
+            password_kept: raw.password_kept.unwrap_or(unsaid.password_kept),
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -296,6 +345,11 @@ impl From<RawDescription> for Description {
                     })
                 })
                 .collect(),
+            server_sign_in: raw.server_sign_in.map(Into::into).unwrap_or_default(),
+            library_sections: raw
+                .library_sections
+                .map(|names| names.iter().filter_map(|name| known(name)).collect()),
+            categories_name: raw.categories_name,
         }
     }
 }
@@ -762,6 +816,16 @@ mod tests {
                     credentials: Credentials::Address("https://a.example/?code=1".into()),
                 },
             },
+            ToAddOn::Call {
+                id: 4,
+                call: Call::SignIn {
+                    credentials: Credentials::Choice("uuid:1".into()),
+                },
+            },
+            ToAddOn::Call {
+                id: 5,
+                call: Call::SignInChoices {},
+            },
             ToAddOn::Cancel { cancel: 7 },
             ToAddOn::Answer {
                 answer: 3,
@@ -786,7 +850,11 @@ mod tests {
             capabilities: Capabilities::none()
                 .with(Capability::Search)
                 .with(Capability::Library),
-            sign_in_methods: vec![SignInMethod::PastedLink, SignInMethod::Link],
+            sign_in_methods: vec![
+                SignInMethod::PastedLink,
+                SignInMethod::Link,
+                SignInMethod::Pick,
+            ],
             save_notice: Some("Saving asks as you.".into()),
             track_url: Some("https://tidal.com/browse/track/{id}".into()),
             links: vec![LinkPattern {
@@ -794,6 +862,13 @@ mod tests {
                 path: "/browse/track/".into(),
                 kind: LinkKind::Track,
             }],
+            server_sign_in: ServerSignIn {
+                user: Needed::Optional,
+                password: Needed::Optional,
+                password_kept: true,
+            },
+            library_sections: Some(vec![LibrarySection::Liked, LibrarySection::Albums]),
+            categories_name: Some("Folders".into()),
         };
         let to_azmusic = [
             ToAzmusic::Hello(description.clone()),
@@ -876,6 +951,24 @@ mod tests {
                 call: Call::SignOut {}
             })
         );
+        assert_eq!(
+            read_for_add_on(br#"{"id": 2, "call": "sign_in_choices"}"#),
+            Ok(ToAddOn::Call {
+                id: 2,
+                call: Call::SignInChoices {}
+            })
+        );
+        assert_eq!(
+            read_for_add_on(
+                br#"{"id": 3, "call": "sign_in", "args": {"credentials": {"Choice": "uuid:1"}}}"#
+            ),
+            Ok(ToAddOn::Call {
+                id: 3,
+                call: Call::SignIn {
+                    credentials: Credentials::Choice("uuid:1".into())
+                }
+            })
+        );
     }
 
     #[test]
@@ -892,6 +985,9 @@ mod tests {
                 path: "/browse/album/".into(),
                 kind: LinkKind::Album,
             }],
+            server_sign_in: ServerSignIn::default(),
+            library_sections: Some(vec![LibrarySection::Tracks, LibrarySection::Liked]),
+            categories_name: None,
         };
         assert_eq!(
             serde_json::to_value(&description).unwrap(),
@@ -901,6 +997,13 @@ mod tests {
                 "save_notice": null,
                 "track_url": null,
                 "links": [{"host": "tidal.com", "path": "/browse/album/", "kind": "album"}],
+                "server_sign_in": {
+                    "user": "required",
+                    "password": "optional",
+                    "password_kept": false,
+                },
+                "library_sections": ["tracks", "liked"],
+                "categories_name": null,
             })
         );
     }
@@ -909,11 +1012,14 @@ mod tests {
     fn what_a_newer_add_on_says_of_itself_is_read_as_far_as_it_is_known() {
         let read: Description = serde_json::from_value(json!({
             "capabilities": ["search", "teleporting"],
-            "sign_in_methods": ["by_thought", "link"],
+            "sign_in_methods": ["by_thought", "link", "pick"],
             "links": [
                 {"host": "a.example", "path": "/t/", "kind": "track"},
                 {"host": "a.example", "path": "/v/", "kind": "video"},
             ],
+            "server_sign_in": {"user": "unused", "password": "sung", "fingerprint": true},
+            "library_sections": ["liked", "dreamt", "albums"],
+            "categories_name": "Folders",
             "something_new": true,
         }))
         .expect("it is read");
@@ -921,7 +1027,7 @@ mod tests {
             read,
             Description {
                 capabilities: Capabilities::none().with(Capability::Search),
-                sign_in_methods: vec![SignInMethod::Link],
+                sign_in_methods: vec![SignInMethod::Link, SignInMethod::Pick],
                 save_notice: None,
                 track_url: None,
                 links: vec![LinkPattern {
@@ -929,12 +1035,24 @@ mod tests {
                     path: "/t/".into(),
                     kind: LinkKind::Track,
                 }],
+                // A word that is not known leaves that field as it is
+                // when nothing is said.
+                server_sign_in: ServerSignIn {
+                    user: Needed::Unused,
+                    password: Needed::Optional,
+                    password_kept: false,
+                },
+                library_sections: Some(vec![LibrarySection::Liked, LibrarySection::Albums]),
+                categories_name: Some("Folders".into()),
             }
         );
-        assert_eq!(
-            serde_json::from_value::<Description>(json!({})).unwrap(),
-            Description::default()
-        );
+        // An add-on from before any of this says none of it: a server
+        // with accounts, every part of the library, moods and genres.
+        let unsaid = serde_json::from_value::<Description>(json!({})).unwrap();
+        assert_eq!(unsaid, Description::default());
+        assert_eq!(unsaid.server_sign_in, ServerSignIn::default());
+        assert_eq!(unsaid.library_sections, None);
+        assert_eq!(unsaid.categories_name, None);
     }
 
     #[test]

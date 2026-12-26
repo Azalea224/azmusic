@@ -16,3 +16,9 @@ extend-exclude = [
 acent = "acent"
 # The name of the MPRIS signal sent after a seek.
 seeked = "seeked"
+
+[default.extend-identifiers]
+# UPnP as it spells itself, and the element a device's refusal is in:
+# the check takes the "Pn" in the middle of either for a slip.
+UPnP = "UPnP"
+UPnPError = "UPnPError"

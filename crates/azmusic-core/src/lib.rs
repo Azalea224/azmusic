@@ -36,8 +36,8 @@ pub use app::{
 // so they depend on the core alone.
 pub use azmusic_provider::{
     Account, Application, AudioQuality, AuthState, Browser, Capability, Credentials,
-    LibrarySection, LinkSignIn, PlaylistPrivacy, ProviderError, Requirement, RequirementState,
-    SignInMethod,
+    LibrarySection, LinkSignIn, Needed, PlaylistPrivacy, ProviderError, Requirement,
+    RequirementState, ServerSignIn, SignInChoice, SignInMethod,
 };
 pub use diagnostics::{LOG_LINES, LogBuffer, LogLevel, LogLine};
 pub use extras::{

@@ -95,8 +95,17 @@ nothing else.
    Say how you are signed in to with `sign_in_methods`: a browser's
    cookies, a cookies file, a server's address with a name and password,
    a link the user finishes in a web browser (`sign_in_link`), or a page
-   whose last address they copy back (`sign_in_page`). The
-   sign-in window draws its form from that. If you play from folders the
+   whose last address they copy back (`sign_in_page`), or a pick among
+   what you find (`SignInMethod::Pick`: `sign_in_choices` lists, and one
+   comes back as `Credentials::Choice`; it is called only when the user
+   opens the sign-in window or asks you to look again, so it may search
+   the network). The
+   sign-in window draws its form from that. For a server, say what it
+   takes beside the address with `server_sign_in`, and above all
+   whether you keep the password itself: the window tells the user
+   what you say. Say which parts your library has with
+   `library_sections`, and what your categories are with
+   `categories_name` if they are not moods and genres. If you play from folders the
    user names, answer `plays_folders` and let the executable tell you
    which.
 

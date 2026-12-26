@@ -29,10 +29,8 @@ use crate::xml::{self, Limits, escaped};
 /// has.
 pub(crate) const CONTENT_DIRECTORY: &str = "urn:schemas-upnp-org:service:ContentDirectory:1";
 
-/// The element a device's refusal is in. It is written in two parts
-/// because the spelling check takes the middle of the name for a slip,
-/// and its list of names is not this crate's to add to.
-pub(crate) const REFUSAL: &str = concat!("UP", "nPError");
+/// The element a device's refusal is in.
+pub(crate) const REFUSAL: &str = "UPnPError";
 
 /// How long a device gets to take a connection, and to answer in full.
 const CONNECT_WAIT: Duration = Duration::from_secs(5);
@@ -313,12 +311,10 @@ mod tests {
     #[test]
     fn a_refusal_is_told_by_its_number() {
         let text = r#"<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/">
-            <s:Body><s:Fault><faultcode>s:Client</faultcode><faultstring>REFUSAL</faultstring>
-            <detail><REFUSAL xmlns="urn:schemas-upnp-org:control-1-0"><errorCode>701</errorCode>
-            <errorDescription>mind the gap</errorDescription></REFUSAL></detail></s:Fault>
-            </s:Body></s:Envelope>"#
-            .replace("REFUSAL", REFUSAL);
-        let text = text.as_str();
+            <s:Body><s:Fault><faultcode>s:Client</faultcode><faultstring>UPnPError</faultstring>
+            <detail><UPnPError xmlns="urn:schemas-upnp-org:control-1-0"><errorCode>701</errorCode>
+            <errorDescription>mind the gap</errorDescription></UPnPError></detail></s:Fault>
+            </s:Body></s:Envelope>"#;
         assert_eq!(fault(text), Some(701));
         assert_eq!(fault(&text.replace("701", "seven")), None);
         assert_eq!(fault("<html>Internal Server Error</html>"), None);

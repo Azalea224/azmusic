@@ -13,7 +13,7 @@ use std::pin::Pin;
 
 use azmusic_core::{
     AuthState, Capability, Command, CoreError, Credentials, Event, Heard, LibrarySection,
-    LinkSignIn, PlaylistPrivacy, SignInMethod,
+    LinkSignIn, Needed, PlaylistPrivacy, ServerSignIn, SignInChoice, SignInMethod,
 };
 use azmusic_integrations::file_chooser::{self, Filter};
 use azmusic_model::{Item, LikeStatus, PlaylistId, ProviderId, TrackId};
@@ -46,8 +46,17 @@ pub mod qobject {
         /// All of that is about the music source on show. A sign-in can
         /// be to another one: `aim` says which, and `signInService` and
         /// `signInMethods` are its name and the ways it is signed in to
-        /// (`browser`, `cookies`, `server`, `link`, `pasted-link`), the
-        /// one to offer first at the front. While a sign-in by link waits
+        /// (`browser`, `cookies`, `server`, `link`, `pasted-link`,
+        /// `pick`), the one to offer first at the front. For `server`,
+        /// `serverUser` and `serverPassword` say whether a user name and
+        /// a password are asked for (`required`, `optional` or
+        /// `unused`), and `passwordKept` whether the source keeps the
+        /// password itself where another keeps a key in its place. For
+        /// `pick`, `choiceIds`, `choiceNames` and `choiceDetails` are
+        /// what the source's last look found, in the same order;
+        /// `looking` is set while it looks, `looked` once a look has
+        /// come back, and `lookError` says why the last one failed.
+        /// While a sign-in by link waits
         /// for the user, `linkUrl` is the page they finish it on and
         /// `linkCode` what they type there, if anything. `signInPage` is
         /// the page a sign-in by an address copied back was begun on,
@@ -85,18 +94,52 @@ pub mod qobject {
         #[qproperty(QString, link_url, cxx_name = "linkUrl")]
         #[qproperty(QString, link_code, cxx_name = "linkCode")]
         #[qproperty(QString, sign_in_page, cxx_name = "signInPage")]
+        #[qproperty(QString, server_user, cxx_name = "serverUser")]
+        #[qproperty(QString, server_password, cxx_name = "serverPassword")]
+        #[qproperty(bool, password_kept, cxx_name = "passwordKept")]
+        #[qproperty(QStringList, choice_ids, cxx_name = "choiceIds")]
+        #[qproperty(QStringList, choice_names, cxx_name = "choiceNames")]
+        #[qproperty(QStringList, choice_details, cxx_name = "choiceDetails")]
+        #[qproperty(bool, looking)]
+        #[qproperty(bool, looked)]
+        #[qproperty(QString, look_error, cxx_name = "lookError")]
         type Account = super::AccountRust;
 
         /// Says which source the next sign-in is to: the one with this
-        /// id, or the one on show for an empty id. Sets `signInService`
-        /// and `signInMethods`.
+        /// id, or the one on show for an empty id. Sets `signInService`,
+        /// `signInMethods` and what a server of it takes, and forgets
+        /// what a look found for another source.
         #[qinvokable]
         fn aim(self: Pin<&mut Account>, source_id: &QString);
 
+        /// Has the source look for what there is to sign in to and puts
+        /// it in `choiceIds`, `choiceNames` and `choiceDetails`. A look
+        /// may search the user's network: call it as the sign-in window
+        /// opens for a source that takes `pick`, and when the user asks
+        /// to look again, and at no other time.
+        #[qinvokable]
+        #[cxx_name = "lookForChoices"]
+        fn look_for_choices(self: Pin<&mut Account>);
+
+        /// Forgets what the last look found and gives up one that is
+        /// under way, as when the sign-in window closes.
+        #[qinvokable]
+        #[cxx_name = "forgetChoices"]
+        fn forget_choices(self: Pin<&mut Account>);
+
+        /// Signs in to what the user picked: one of `choiceIds`.
+        /// `signedIn` follows when it worked; `error` is set when it did
+        /// not.
+        #[qinvokable]
+        #[cxx_name = "signInWithChoice"]
+        fn sign_in_with_choice(self: Pin<&mut Account>, choice_id: &QString);
+
         /// Signs in to a server the user names, with a user name and a
-        /// password there. The password is handed to the source's
-        /// provider and kept nowhere here. `signedIn` follows when it
-        /// worked; `error` is set when it did not.
+        /// password there where the source takes them (`serverUser`,
+        /// `serverPassword`): one it does not ask for is dropped here.
+        /// The password is handed to the source's provider and kept
+        /// nowhere here. `signedIn` follows when it worked; `error` is
+        /// set when it did not.
         #[qinvokable]
         #[cxx_name = "signInToServer"]
         fn sign_in_to_server(
@@ -290,6 +333,21 @@ pub struct AccountRust {
     link_url: QString,
     link_code: QString,
     sign_in_page: QString,
+    server_user: QString,
+    server_password: QString,
+    password_kept: bool,
+    choice_ids: QStringList,
+    choice_names: QStringList,
+    choice_details: QStringList,
+    looking: bool,
+    looked: bool,
+    look_error: QString,
+    /// What a server of the source aimed at takes to sign in.
+    server: ServerSignIn,
+    /// The look for what to sign in to that is under way, to end it by.
+    look_task: Option<tokio::task::AbortHandle>,
+    /// Counts the looks begun and given up, so a late one says nothing.
+    look_round: u64,
     /// The source a sign-in is to, where it is not the one on show.
     aimed: Option<ProviderId>,
     /// The sign-in by link that is waiting for the user, or the wait for
@@ -321,6 +379,18 @@ impl Default for AccountRust {
             link_url: QString::default(),
             link_code: QString::default(),
             sign_in_page: QString::default(),
+            server_user: QString::from(needed_name(ServerSignIn::default().user)),
+            server_password: QString::from(needed_name(ServerSignIn::default().password)),
+            password_kept: ServerSignIn::default().password_kept,
+            choice_ids: QStringList::default(),
+            choice_names: QStringList::default(),
+            choice_details: QStringList::default(),
+            looking: false,
+            looked: false,
+            look_error: QString::default(),
+            server: ServerSignIn::default(),
+            look_task: None,
+            look_round: 0,
             aimed: None,
             link_task: None,
             link_round: 0,
@@ -363,7 +433,82 @@ pub(crate) fn method_name(method: SignInMethod) -> &'static str {
         SignInMethod::Server => "server",
         SignInMethod::Link => "link",
         SignInMethod::PastedLink => "pasted-link",
+        SignInMethod::Pick => "pick",
     }
+}
+
+/// The name QML uses for whether a field of a sign-in is asked for.
+fn needed_name(needed: Needed) -> &'static str {
+    match needed {
+        Needed::Required => "required",
+        Needed::Optional => "optional",
+        Needed::Unused => "unused",
+    }
+}
+
+/// What a source is handed to sign in to a server with, from what was
+/// typed and what the source takes; or what to tell the user is
+/// missing.
+///
+/// An address and a user name are taken without the spaces around them,
+/// a password as it was typed, since one may begin or end with a space.
+/// What the source does not ask for is dropped here, whatever a field
+/// still held: it is sent as empty.
+fn server_credentials(
+    takes: ServerSignIn,
+    address: &str,
+    username: &str,
+    password: &str,
+) -> Result<Credentials, &'static str> {
+    let address = address.trim();
+    let username = match takes.user {
+        Needed::Unused => "",
+        Needed::Required | Needed::Optional => username.trim(),
+    };
+    let password = match takes.password {
+        Needed::Unused => "",
+        Needed::Required | Needed::Optional => password,
+    };
+    let user_missing = takes.user == Needed::Required && username.is_empty();
+    if address.is_empty() || user_missing {
+        return Err(if takes.user == Needed::Required {
+            "Give the server's address and your user name there."
+        } else {
+            "Give the server's address."
+        });
+    }
+    if takes.password == Needed::Required && password.is_empty() {
+        return Err("Give your password on that server.");
+    }
+    Ok(Credentials::Server {
+        address: address.to_owned(),
+        username: username.to_owned(),
+        password: password.to_owned(),
+    })
+}
+
+/// What a look found, as the three lists QML draws from: ids, names and
+/// what tells one from another. A source hands them out plain and
+/// short; they are held to that here once more, since a row of the
+/// window is drawn from each, and one with no id is left out.
+fn choices_shown(found: Vec<SignInChoice>) -> (Vec<String>, Vec<String>, Vec<String>) {
+    let shown = |words: String| -> String {
+        words
+            .chars()
+            .take(SignInChoice::LONGEST)
+            .map(|c| if c.is_control() { ' ' } else { c })
+            .collect()
+    };
+    let mut lists = (Vec::new(), Vec::new(), Vec::new());
+    for choice in found.into_iter().take(SignInChoice::MOST) {
+        if choice.id.is_empty() {
+            continue;
+        }
+        lists.0.push(choice.id);
+        lists.1.push(shown(choice.name));
+        lists.2.push(shown(choice.detail));
+    }
+    lists
 }
 
 /// The name QML uses for a sign-in state, and the account's name.
@@ -731,21 +876,129 @@ impl qobject::Account {
         let aimed = ProviderId::new(source_id.to_string()).ok();
         self.as_mut().rust_mut().aimed = aimed;
         let target = self.target(context);
-        let methods: Vec<String> = context
+        let source = context
             .app
             .sources()
             .into_iter()
-            .find(|source| source.id == target)
+            .find(|source| source.id == target);
+        let server = source
+            .as_ref()
+            .map(|source| source.server)
+            .unwrap_or_default();
+        let methods: Vec<String> = source
             .map(|source| source.sign_in)
             .unwrap_or_default()
             .into_iter()
             .map(|method| method_name(method).to_owned())
             .collect();
+        // What a look found is another source's now, or old.
+        self.as_mut().forget_choices();
+        self.as_mut().rust_mut().server = server;
+        self.as_mut()
+            .set_server_user(QString::from(needed_name(server.user)));
+        self.as_mut()
+            .set_server_password(QString::from(needed_name(server.password)));
+        self.as_mut().set_password_kept(server.password_kept);
         self.as_mut()
             .set_sign_in_service(QString::from(name_of(context, &target)));
         self.as_mut().set_sign_in_methods(string_list(&methods));
         // A page asked for earlier may be another source's, or old.
         self.as_mut().set_sign_in_page(QString::default());
+    }
+
+    /// Looks for what to sign in to. See the bridge declaration.
+    pub fn look_for_choices(mut self: Pin<&mut Self>) {
+        let Some(context) = context::get() else {
+            return;
+        };
+        if self.looking {
+            return;
+        }
+        let round = self.look_round + 1;
+        self.as_mut().rust_mut().look_round = round;
+        self.as_mut().set_looking(true);
+        self.as_mut().set_look_error(QString::default());
+        let provider = self.target(context);
+        let qt_thread = self.qt_thread();
+        let task = context.runtime.spawn(async move {
+            let found = context
+                .app
+                .sign_in_choices(&provider)
+                .await
+                .map(choices_shown)
+                .map_err(|error| error.to_string());
+            let _ = qt_thread.queue(move |mut account| {
+                // Given up meanwhile, or for another source.
+                if account.look_round != round {
+                    return;
+                }
+                account.as_mut().rust_mut().look_task = None;
+                account.as_mut().set_looking(false);
+                account.as_mut().set_looked(true);
+                let (ids, names, details) = match found {
+                    Ok(lists) => lists,
+                    Err(error) => {
+                        account.as_mut().set_look_error(QString::from(error));
+                        Default::default()
+                    }
+                };
+                account.as_mut().set_choice_names(string_list(&names));
+                account.as_mut().set_choice_details(string_list(&details));
+                // Last: whoever draws from the ids finds the rest there.
+                account.as_mut().set_choice_ids(string_list(&ids));
+            });
+        });
+        self.as_mut().rust_mut().look_task = Some(task.abort_handle());
+    }
+
+    /// Forgets what a look found. See the bridge declaration.
+    pub fn forget_choices(mut self: Pin<&mut Self>) {
+        if let Some(task) = self.as_mut().rust_mut().look_task.take() {
+            // Ending the task drops the source's look with it.
+            task.abort();
+        }
+        let round = self.look_round + 1;
+        self.as_mut().rust_mut().look_round = round;
+        self.as_mut().set_looking(false);
+        self.as_mut().set_looked(false);
+        self.as_mut().set_look_error(QString::default());
+        self.as_mut().set_choice_ids(QStringList::default());
+        self.as_mut().set_choice_names(QStringList::default());
+        self.as_mut().set_choice_details(QStringList::default());
+    }
+
+    /// Signs in to what was picked. See the bridge declaration.
+    pub fn sign_in_with_choice(mut self: Pin<&mut Self>, choice_id: &QString) {
+        let Some(context) = context::get() else {
+            return;
+        };
+        let choice = choice_id.to_string();
+        if self.busy || choice.is_empty() {
+            return;
+        }
+        self.as_mut().set_busy(true);
+        self.as_mut().set_error(QString::default());
+        let provider = self.target(context);
+        let qt_thread = self.qt_thread();
+        context.runtime.spawn(async move {
+            // What was found, and what one of it is, is the source's to
+            // know: it is only told which was picked.
+            let outcome = context
+                .app
+                .dispatch(Command::SignIn {
+                    provider,
+                    credentials: Credentials::Choice(choice),
+                })
+                .await
+                .map_err(|error| error.to_string());
+            let _ = qt_thread.queue(move |mut account| {
+                account.as_mut().set_busy(false);
+                match outcome {
+                    Ok(()) => account.as_mut().signed_in(),
+                    Err(error) => account.as_mut().set_error(QString::from(error)),
+                }
+            });
+        });
     }
 
     /// Signs in to a server. See the bridge declaration.
@@ -761,16 +1014,18 @@ impl qobject::Account {
         if self.busy {
             return;
         }
-        let address = address.to_string().trim().to_owned();
-        let username = username.to_string().trim().to_owned();
-        if address.is_empty() || username.is_empty() {
-            self.as_mut().set_error(QString::from(
-                "Give the server's address and your user name there.",
-            ));
-            return;
-        }
-        // A password may begin or end with a space: taken as typed.
-        let password = password.to_string();
+        let credentials = match server_credentials(
+            self.server,
+            &address.to_string(),
+            &username.to_string(),
+            &password.to_string(),
+        ) {
+            Ok(credentials) => credentials,
+            Err(missing) => {
+                self.as_mut().set_error(QString::from(missing));
+                return;
+            }
+        };
         self.as_mut().set_busy(true);
         self.as_mut().set_error(QString::default());
         let provider = self.target(context);
@@ -780,11 +1035,7 @@ impl qobject::Account {
                 .app
                 .dispatch(Command::SignIn {
                     provider,
-                    credentials: Credentials::Server {
-                        address,
-                        username,
-                        password,
-                    },
+                    credentials,
                 })
                 .await
                 .map_err(|error| error.to_string());
@@ -1165,6 +1416,121 @@ mod tests {
         assert_eq!(sort_given(pasted, home), Given::Text(pasted.into()));
         // Without a home directory `~` cannot be a path.
         assert_eq!(sort_given("~/c.txt", None), Given::Text("~/c.txt".into()));
+    }
+
+    #[test]
+    fn a_server_is_signed_in_to_with_what_its_source_takes_and_no_more() {
+        let server = |address: &str, username: &str, password: &str| Credentials::Server {
+            address: address.into(),
+            username: username.into(),
+            password: password.into(),
+        };
+        // A source that says nothing: a user name, and a password that
+        // may be empty and is taken as typed.
+        let accounts = ServerSignIn::default();
+        assert_eq!(
+            server_credentials(accounts, " https://music.example ", " nadia ", " pass "),
+            Ok(server("https://music.example", "nadia", " pass "))
+        );
+        assert_eq!(
+            server_credentials(accounts, "music.example", "nadia", ""),
+            Ok(server("music.example", "nadia", ""))
+        );
+        for (address, username) in [("", "nadia"), ("music.example", "  "), ("  ", "")] {
+            assert_eq!(
+                server_credentials(accounts, address, username, "pass"),
+                Err("Give the server's address and your user name there.")
+            );
+        }
+
+        // One whose servers mostly ask nobody who they are: the address
+        // alone will do, and what is typed beside it goes along.
+        let open = ServerSignIn {
+            user: Needed::Optional,
+            password: Needed::Optional,
+            password_kept: true,
+        };
+        assert_eq!(
+            server_credentials(open, "192.168.1.5:9000", "", ""),
+            Ok(server("192.168.1.5:9000", "", ""))
+        );
+        assert_eq!(
+            server_credentials(open, "192.168.1.5:9000", "robin ", "wren"),
+            Ok(server("192.168.1.5:9000", "robin", "wren"))
+        );
+        assert_eq!(
+            server_credentials(open, " ", "robin", "wren"),
+            Err("Give the server's address.")
+        );
+
+        // One with no accounts: whatever a field still held is dropped.
+        let none = ServerSignIn {
+            user: Needed::Unused,
+            password: Needed::Unused,
+            password_kept: false,
+        };
+        assert_eq!(
+            server_credentials(none, "192.168.1.20", "left over", "hunter2"),
+            Ok(server("192.168.1.20", "", ""))
+        );
+        assert_eq!(
+            server_credentials(none, "", "left over", "hunter2"),
+            Err("Give the server's address.")
+        );
+
+        // And one that wants all three.
+        let strict = ServerSignIn {
+            password: Needed::Required,
+            ..accounts
+        };
+        assert_eq!(
+            server_credentials(strict, "music.example", "nadia", ""),
+            Err("Give your password on that server.")
+        );
+        assert!(server_credentials(strict, "music.example", "nadia", " ").is_ok());
+    }
+
+    #[test]
+    fn what_a_look_found_is_listed_plain_short_and_with_an_id() {
+        let choice = |id: &str, name: &str, detail: &str| SignInChoice {
+            id: id.into(),
+            name: name.into(),
+            detail: detail.into(),
+        };
+        let long = "n".repeat(SignInChoice::LONGEST + 50);
+        let (ids, names, details) = choices_shown(vec![
+            choice("uuid:1", "Attic", "http://192.168.1.20:8200/rootDesc.xml"),
+            choice("", "Nameless", "nowhere"),
+            choice("uuid:2", "Cel\nlar\u{1b}[2J", &long),
+        ]);
+        assert_eq!(ids, ["uuid:1", "uuid:2"]);
+        assert_eq!(names, ["Attic", "Cel lar [2J"]);
+        assert_eq!(details[0], "http://192.168.1.20:8200/rootDesc.xml");
+        assert_eq!(details[1].chars().count(), SignInChoice::LONGEST);
+        // No more rows than a look may answer with.
+        let many = (0..500)
+            .map(|n| choice(&format!("uuid:{n}"), "A server", ""))
+            .collect();
+        assert_eq!(choices_shown(many).0.len(), SignInChoice::MOST);
+        assert_eq!(choices_shown(Vec::new()), Default::default());
+    }
+
+    #[test]
+    fn every_way_to_sign_in_and_every_need_has_the_name_qml_uses() {
+        let methods = [
+            (SignInMethod::Browser, "browser"),
+            (SignInMethod::Cookies, "cookies"),
+            (SignInMethod::Server, "server"),
+            (SignInMethod::Link, "link"),
+            (SignInMethod::PastedLink, "pasted-link"),
+            (SignInMethod::Pick, "pick"),
+        ];
+        for (method, name) in methods {
+            assert_eq!(method_name(method), name);
+        }
+        assert_eq!(needed_name(Needed::Required), "required");
+        assert_eq!(needed_name(Needed::Optional), "optional");
+        assert_eq!(needed_name(Needed::Unused), "unused");
     }
 
     #[test]

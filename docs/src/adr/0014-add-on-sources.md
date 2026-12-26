@@ -143,11 +143,18 @@ waiting: `capabilities`, `sign_in_methods`, `save_notice`,
 `track_url` (a pattern with `{id}` in it, or none) and `links` (the
 addresses of the service's own pages: for each a host, a path that
 starts so, and whether it is a track, an album, an artist or a
-playlist; what follows the path is the id). `plays_folders` and
-`application` are not offered to an add-on.
+playlist; what follows the path is the id). Three more may be said and
+are taken as the provider interface's own answers when they are not:
+`server_sign_in` (whether a server of the source takes a user name and
+a password, each `required`, `optional` or `unused`, and whether the
+password itself is kept: `password_kept`), `library_sections` (the
+parts its library has, in order) and `categories_name` (what its
+categories are where they are not moods and genres, at most 40 letters).
+`plays_folders` and `application` are not offered to an add-on.
 
 A call is named after the method (`playback`, `save`, `auth_state`,
-`sign_in`, `sign_out`, `sign_in_link`, `sign_in_page`, `requirements`, `home`,
+`sign_in`, `sign_out`, `sign_in_link`, `sign_in_page`, `sign_in_choices`,
+`requirements`, `home`,
 `explore`, `moods`, `category`, `search`, `search_suggestions`, `track`,
 `album`, `artist`, `playlist`, `library`, `rate`, `playlist_add`,
 `playlist_remove`, `playlist_create`, `playlist_edit`,

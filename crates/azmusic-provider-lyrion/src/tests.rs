@@ -844,6 +844,47 @@ async fn a_real_server_follows_them_too() {
 }
 
 #[tokio::test]
+async fn it_says_what_signing_in_takes_and_which_parts_its_library_has() {
+    let server = Server::start().await;
+    let ours = ours();
+    // Said with nothing asked of any server: the window draws from it
+    // before anyone has signed in.
+    assert_eq!(
+        ours.server_sign_in(),
+        ServerSignIn {
+            user: Needed::Optional,
+            password: Needed::Optional,
+            password_kept: true,
+        }
+    );
+    let listed = ours.library_sections();
+    assert_eq!(
+        listed,
+        [
+            LibrarySection::Playlists,
+            LibrarySection::Tracks,
+            LibrarySection::Albums,
+            LibrarySection::Artists,
+            LibrarySection::Liked,
+        ]
+    );
+    assert_eq!(ours.categories_name(), None);
+    assert!(server.take("serverstatus").is_empty());
+
+    // Each part it lists opens, and each it leaves out is one the
+    // server does not have.
+    ours.sign_in(server.credentials()).await.expect("signed in");
+    for section in LibrarySection::ALL {
+        let opened = ours.library(section).await;
+        assert_eq!(
+            opened.is_ok(),
+            listed.contains(&section),
+            "{section:?}: {opened:?}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn an_open_server_is_sent_and_leaves_behind_no_password() {
     let server = Server::open().await;
     let ours = ours();

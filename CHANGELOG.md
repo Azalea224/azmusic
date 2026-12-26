@@ -9,7 +9,27 @@ From the first tagged release this file is generated from commit messages by
 
 ## [Unreleased]
 
+### Added
+
+- UPnP/DLNA: the sign-in window looks for media servers on your network
+  and lists them to pick from, with *Look again* and a field for the
+  address of one that answers no search. It looks only when that window
+  opens or you ask.
+
 ### Changed
+
+- The sign-in window asks only for what a source's servers take. Lyrion
+  Music Server needs just an address where the server has no password,
+  and the window now says that a password such a server asks for is
+  kept as it is, where it said for every source that it is not kept.
+  UPnP/DLNA asks for no user name and no password.
+- The library shows the tabs its source has, and opens on the first:
+  internet radio has *Liked* alone, a UPnP/DLNA server *Albums*,
+  *Artists*, *Playlists* and *Songs*. A source with none has no
+  *Library* in the sidebar.
+- A UPnP/DLNA server's folders are called *Folders*, and the radio
+  directory's genres and countries *Genres & countries*, where both
+  were called *Moods & genres*.
 
 - Signing out is a small button beside your name in the sidebar, in
   place of a wide one under it.

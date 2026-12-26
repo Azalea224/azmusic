@@ -315,7 +315,9 @@ pub fn folders_of_this_desktop() -> Vec<PathBuf> {
 
 #[cfg(test)]
 mod tests {
-    use azmusic_provider::{Capabilities, Capability, SignInMethod};
+    use azmusic_provider::{
+        Capabilities, Capability, LibrarySection, Needed, ServerSignIn, SignInMethod,
+    };
 
     use super::*;
     use crate::scratch::Scratch;
@@ -384,6 +386,7 @@ mod tests {
                         path: "/browse/track/".into(),
                         kind: LinkKind::Track,
                     }],
+                    ..Description::default()
                 },
                 folder: scratch.path().to_owned(),
             }
@@ -581,6 +584,34 @@ mod tests {
                 host: "Tidal.com".into(),
                 path: "/t/".into()
             })
+        );
+    }
+
+    #[test]
+    fn a_file_says_how_its_server_is_signed_in_to_and_what_its_library_has() {
+        let scratch = add_on();
+        let text = format!(
+            "{LEAST}\nsign_in_methods = [\"pick\", \"server\"]\n\
+             library_sections = [\"albums\", \"tracks\", \"albums\"]\n\
+             categories_name = \" Folders\\u0007 \"\n\
+             [server_sign_in]\nuser = \"unused\"\npassword = \"unused\"\npassword_kept = true\n"
+        );
+        let manifest = Manifest::parse(&text, scratch.path()).expect("it is read");
+        assert_eq!(
+            manifest.description,
+            Description {
+                sign_in_methods: vec![SignInMethod::Pick, SignInMethod::Server],
+                // A password that is not asked for is not one that is
+                // kept, whatever the file says.
+                server_sign_in: ServerSignIn {
+                    user: Needed::Unused,
+                    password: Needed::Unused,
+                    password_kept: false,
+                },
+                library_sections: Some(vec![LibrarySection::Albums, LibrarySection::Tracks]),
+                categories_name: Some("Folders".into()),
+                ..Description::default()
+            }
         );
     }
 

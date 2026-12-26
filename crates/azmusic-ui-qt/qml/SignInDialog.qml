@@ -7,7 +7,10 @@
 // - `browser`: the cookies are read out of a browser on this computer;
 // - `cookies`: they are given as a file or pasted;
 // - `server`: the user names a server and gives a user name and a
-//   password there;
+//   password there, where the source says its servers take them
+//   (`Account.serverUser`, `Account.serverPassword`);
+// - `pick`: the source looks for what there is to sign in to, and the
+//   user picks from what it found (`Account.choiceIds`);
 // - `link`: the user finishes on a page of the source's, in their own
 //   web browser;
 // - `pasted-link`: they sign in on such a page and copy back the address
@@ -17,7 +20,12 @@
 // password to `Account.signInToServer` and an address copied back, which
 // is as secret, to `Account.signInWithAddress`: they hand them to the
 // core. A browser is only named (`Account.signInFromBrowser`): the
-// source's provider reads it.
+// source's provider reads it. So is what was picked
+// (`Account.signInWithChoice`).
+//
+// A look for what to pick from may search the user's network, so it is
+// asked for as the window opens for a source that takes `pick` and when
+// the user asks to look again, and at no other time.
 import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Dialogs
@@ -52,6 +60,50 @@ Popup {
     readonly property bool takesServer: Account.signInMethods.indexOf("server") >= 0
     readonly property bool takesLink: Account.signInMethods.indexOf("link") >= 0
     readonly property bool takesPastedLink: Account.signInMethods.indexOf("pasted-link") >= 0
+    readonly property bool takesPick: Account.signInMethods.indexOf("pick") >= 0
+
+    // What a server of this source takes beside its address.
+    readonly property bool wantsUser: Account.serverUser !== "unused"
+    readonly property bool needsUser: Account.serverUser === "required"
+    readonly property bool wantsPassword: Account.serverPassword !== "unused"
+    readonly property bool needsPassword: Account.serverPassword === "required"
+
+    // Whether what a server is signed in to with is all there.
+    readonly property bool serverGiven: address.text.trim().length > 0 && (!dialog.needsUser || username.text.trim().length > 0) && (!dialog.needsPassword || password.text.length > 0)
+
+    // What to give to sign in to a server, in a sentence.
+    readonly property string serverAsks: {
+        // Which kind of server is in the heading; a source's name may
+        // end in the word itself. Beside a list to pick from, the
+        // address is the other way in.
+        const first = dialog.takesPick ? qsTr("A server that was not found can be given by its address.") : qsTr("Give the address of your server.");
+        if (dialog.needsUser && dialog.wantsPassword && !dialog.takesPick)
+            return qsTr("Give the address of your server, and your user name and password there.");
+        if (dialog.needsUser && dialog.wantsPassword)
+            return first + " " + qsTr("Give your user name and password there too.");
+        if (dialog.needsUser)
+            return first + " " + qsTr("Give your user name there too.");
+        if (dialog.wantsUser && dialog.wantsPassword)
+            return first + " " + qsTr("If it asks who you are, give your user name and password there too; if it does not, leave them empty.");
+        if (dialog.wantsUser)
+            return first + " " + qsTr("If it asks who you are, give your user name there too; if it does not, leave that empty.");
+        if (dialog.needsPassword)
+            return first + " " + qsTr("Give its password too.");
+        if (dialog.wantsPassword)
+            return first + " " + qsTr("If it has a password, give that too; if it has none, leave that empty.");
+        return first + " " + qsTr("It asks for no user name and no password.");
+    }
+
+    // What is kept of a sign-in to a server, in a sentence that is true
+    // of this source: one keeps a key in the password's place, another
+    // has only the password to keep.
+    readonly property string serverKeeps: {
+        if (!dialog.wantsPassword)
+            return qsTr("Which server it is is kept, in your desktop keyring or in a file only you can read where there is no keyring, until you sign out.");
+        if (Account.passwordKept)
+            return qsTr("A password the server asks for is not swapped for a key: it is kept as it is, in your desktop keyring or in a file only you can read where there is no keyring, until you sign out, and sent to that server with every request.");
+        return qsTr("The password is used to sign in to that server and is not kept: what is kept, in your desktop keyring or in a file only you can read where there is no keyring, is a key for that server alone, until you sign out.");
+    }
 
     // Opens the window for the source with this id, or for the one on
     // show when the id is empty.
@@ -92,11 +144,23 @@ Popup {
     }
 
     function signInToServer() {
-        if (Account.busy || address.text.trim().length === 0 || username.text.trim().length === 0)
+        if (Account.busy || !dialog.serverGiven)
             return;
         dialog.readingFrom = "";
         dialog.byLink = false;
-        Account.signInToServer(address.text, username.text, password.text);
+        // What this source does not take is not handed over, whatever a
+        // field held from before.
+        Account.signInToServer(address.text, dialog.wantsUser ? username.text : "", dialog.wantsPassword ? password.text : "");
+    }
+
+    // Signs in to one of what the source found.
+    function pick(choiceId) {
+        if (Account.busy || choiceId.length === 0)
+            return;
+        dialog.readingFrom = "";
+        dialog.byLink = false;
+        dialog.askingForPage = false;
+        Account.signInWithChoice(choiceId);
     }
 
     // Closes the window, giving up a sign-in that waits for the user.
@@ -117,7 +181,13 @@ Popup {
             Account.lookForBrowsers();
         Account.dismissError();
         dialog.forget();
-        if (dialog.takesServer)
+        // The one look that is not asked for by a press: the window was
+        // opened to sign in to this source.
+        if (dialog.takesPick)
+            Account.lookForChoices();
+        if (dialog.takesPick)
+            lookAgain.forceActiveFocus();
+        else if (dialog.takesServer)
             address.forceActiveFocus();
         else if (dialog.takesCookies)
             given.forceActiveFocus();
@@ -126,8 +196,12 @@ Popup {
         else
             linkButton.forceActiveFocus();
     }
-    // What was typed or pasted is not kept once the window is gone.
-    onClosed: dialog.forget()
+    // What was typed or pasted is not kept once the window is gone, and
+    // a look still under way is given up.
+    onClosed: {
+        dialog.forget();
+        Account.forgetChoices();
+    }
 
     Connections {
         target: Account
@@ -334,6 +408,135 @@ Popup {
             }
         }
 
+        // What the source found to sign in to, to pick from.
+        ColumnLayout {
+            Layout.fillWidth: true
+            visible: dialog.takesPick
+            spacing: Theme.spacing
+
+            Label {
+                textFormat: Text.PlainText
+                Layout.fillWidth: true
+                text: qsTr("Pick what to sign in to from what %1 finds. It looks when this window opens and when you ask it to look again, and at no other time.").arg(Account.signInService)
+                color: Theme.textMuted
+                wrapMode: Text.WordWrap
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: Theme.spacing
+
+                Label {
+                    textFormat: Text.PlainText
+                    Layout.fillWidth: true
+                    text: {
+                        if (Account.looking)
+                            return qsTr("Looking...");
+                        if (Account.lookError.length > 0)
+                            return Account.lookError;
+                        if (!Account.looked)
+                            return "";
+                        if (choices.count === 0)
+                            return qsTr("Nothing was found.");
+                        return choices.count === 1 ? qsTr("1 found") : qsTr("%L1 found").arg(choices.count);
+                    }
+                    color: !Account.looking && Account.lookError.length > 0 ? Theme.danger : Theme.textMuted
+                    wrapMode: Text.WordWrap
+                }
+
+                // It stays enabled while a look is under way, so that it
+                // keeps the keyboard: a second press then does nothing.
+                PageButton {
+                    id: lookAgain
+
+                    text: qsTr("Look again")
+                    enabled: !Account.busy
+                    onClicked: Account.lookForChoices()
+                }
+            }
+
+            ListView {
+                id: choices
+
+                Layout.fillWidth: true
+                Layout.preferredHeight: Math.min(contentHeight, Theme.baseSize * 14)
+                visible: choices.count > 0
+                clip: true
+                model: Account.choiceIds
+                boundsBehavior: Flickable.StopAtBounds
+                flickDeceleration: 3500
+                highlightMoveDuration: 0
+                Accessible.role: Accessible.List
+                Accessible.name: qsTr("Found to sign in to")
+
+                delegate: ItemDelegate {
+                    id: choice
+
+                    required property int index
+                    required property string modelData
+
+                    readonly property string choiceName: Account.choiceNames[choice.index] ?? ""
+                    readonly property string choiceDetail: Account.choiceDetails[choice.index] ?? ""
+
+                    width: ListView.view.width
+                    padding: Theme.spacing * 1.5
+                    // The list is one Tab stop: the row the keyboard is
+                    // on. A row is never disabled, since it may hold the
+                    // keyboard; a press while a sign-in is under way
+                    // does nothing.
+                    focusPolicy: choice.ListView.isCurrentItem || choice.activeFocus ? Qt.TabFocus : Qt.NoFocus
+                    onActiveFocusChanged: {
+                        if (choice.activeFocus)
+                            choice.ListView.view.currentIndex = choice.index;
+                    }
+                    onClicked: dialog.pick(choice.modelData)
+                    Keys.onReturnPressed: dialog.pick(choice.modelData)
+                    Keys.onEnterPressed: dialog.pick(choice.modelData)
+                    Accessible.name: choice.choiceDetail.length > 0 ? qsTr("%1, %2").arg(choice.choiceName).arg(choice.choiceDetail) : choice.choiceName
+
+                    contentItem: ColumnLayout {
+                        spacing: Theme.spacing / 2
+
+                        Label {
+                            textFormat: Text.PlainText
+                            Layout.fillWidth: true
+                            text: choice.choiceName
+                            color: Theme.text
+                            font.weight: Font.DemiBold
+                            elide: Text.ElideRight
+                        }
+
+                        Label {
+                            textFormat: Text.PlainText
+                            Layout.fillWidth: true
+                            visible: choice.choiceDetail.length > 0
+                            text: choice.choiceDetail
+                            color: Theme.textMuted
+                            elide: Text.ElideMiddle
+                        }
+                    }
+
+                    background: Rectangle {
+                        radius: Theme.radius
+                        color: choice.down || choice.hovered ? Theme.surfaceRaised : Theme.background
+                        // A click gives a row no keyboard, so a row
+                        // that has it was gone to with the keyboard,
+                        // by Tab or from the row beside it.
+                        border.width: choice.activeFocus ? 2 : 1
+                        border.color: choice.activeFocus ? Theme.text : Theme.border
+                    }
+                }
+
+                ScrollBar.vertical: ScrollBar {
+                    policy: ScrollBar.AsNeeded
+                }
+
+                WheelScroll {
+                    view: choices
+                }
+            }
+        }
+
         // A server of the user's own: where it is, and who they are there.
         ColumnLayout {
             Layout.fillWidth: true
@@ -343,7 +546,7 @@ Popup {
             Label {
                 textFormat: Text.PlainText
                 Layout.fillWidth: true
-                text: qsTr("Give the address of your %1 server, and your user name and password there. The password is used to sign in to that server and is not kept: what is kept, in your desktop keyring or in a file only you can read where there is no keyring, is a key for that server alone, until you sign out.").arg(Account.signInService)
+                text: dialog.serverAsks + " " + dialog.serverKeeps
                 color: Theme.textMuted
                 wrapMode: Text.WordWrap
             }
@@ -359,14 +562,16 @@ Popup {
             Field {
                 id: username
 
-                placeholderText: qsTr("User name")
+                visible: dialog.wantsUser
+                placeholderText: dialog.needsUser ? qsTr("User name") : qsTr("User name, if the server asks for one")
                 Accessible.name: qsTr("User name")
             }
 
             Field {
                 id: password
 
-                placeholderText: qsTr("Password")
+                visible: dialog.wantsPassword
+                placeholderText: dialog.needsPassword || dialog.needsUser ? qsTr("Password") : qsTr("Password, if the server asks for one")
                 echoMode: TextInput.Password
                 inputMethodHints: Qt.ImhSensitiveData | Qt.ImhNoPredictiveText | Qt.ImhNoAutoUppercase
                 Accessible.name: qsTr("Password")
@@ -511,7 +716,7 @@ Popup {
                 visible: dialog.takesServer
                 text: qsTr("Sign in")
                 primary: true
-                enabled: !Account.busy && address.text.trim().length > 0 && username.text.trim().length > 0
+                enabled: !Account.busy && dialog.serverGiven
                 onClicked: dialog.signInToServer()
             }
 

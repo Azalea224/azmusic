@@ -829,6 +829,11 @@ async fn the_offline_source_keeps_the_rules_of_a_source_with_no_tracks() {
         assert!(source.library(part).await.unwrap().is_empty());
     }
     check_trackless(&source).await;
+    // The two parts of a library it has something in.
+    assert_eq!(
+        source.library_sections(),
+        [LibrarySection::Playlists, LibrarySection::Tracks]
+    );
 }
 
 fn titles(items: &[Item]) -> Vec<String> {

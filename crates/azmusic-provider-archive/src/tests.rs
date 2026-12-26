@@ -291,6 +291,9 @@ async fn the_provider_conforms() {
         let known = first_track(&provider, item).await.id;
         check_conformance(&provider, &known).await;
     }
+    // It has no library, and says so by listing no part of one.
+    assert!(!provider.capabilities().has(Capability::Library));
+    assert!(provider.library_sections().is_empty());
 }
 
 #[tokio::test]

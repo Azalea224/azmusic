@@ -472,6 +472,17 @@ impl Provider for RadioProvider {
             .ok_or_else(|| ProviderError::NotFound(id.to_string()))
     }
 
+    /// One part: the stations the user keeps, which [`Self::library`]
+    /// also answers as the library's tracks, and which are shown once.
+    fn library_sections(&self) -> Vec<LibrarySection> {
+        vec![LibrarySection::Liked]
+    }
+
+    /// A category here is a genre or a country, and none is a mood.
+    fn categories_name(&self) -> Option<String> {
+        Some("Genres & countries".into())
+    }
+
     /// The stations the user keeps are the liked ones, and the tracks of
     /// the library. It has no playlists, albums or artists.
     async fn library(&self, section: LibrarySection) -> Result<Vec<Item>> {

@@ -327,6 +327,59 @@ choice was made. The shape to keep in mind:
   binary's `local.rs` tells the Local files provider, passes its scan on
   as the source's note (`Command::SetSourceNote`) and asks for the pages
   to be read again when a scan ends (`NoteSourceRefreshed`).
+- **A provider also says what a server of it takes, what its library
+  has and what its categories are** (`server_sign_in`,
+  `library_sections`, `categories_name`; all three answer without
+  asking anything, and an add-on says them in its description and its
+  `source.toml`). The core carries them in `Source`, `Account.aim`
+  turns the first into `serverUser`, `serverPassword` (`required`,
+  `optional`, `unused`) and `passwordKept`, and `SignInDialog.qml`
+  shows, hides and requires its fields by them and **says of the
+  password what the provider says**: `password_kept` is for a provider
+  that has nothing but the password to keep, and a provider that keeps
+  it without saying so makes the window lie. `Account::sign_in_to_server`
+  drops what the source does not take (`server_credentials`). The
+  library's tabs are `Sources.librarySections`, the listed parts the
+  source can also do (`shown_sections` in `pages.rs`); the library
+  opens on the first, and a source with none has no Library in the
+  sidebar. A category row's line and the heading over the moods are
+  `categories_name` where there is one (`Sources.categoriesName`,
+  `category_line` in `items.rs`): a folder is not a mood. The podcasts
+  provider still lists every part, since another change owned that
+  crate when this was written.
+- **A source may be signed in to by picking from what it finds**
+  (`SignInMethod::Pick`, `Provider::sign_in_choices`,
+  `Credentials::Choice`). **A look may search the user's network, so it
+  is made only when asked**: `App::sign_in_choices` is called by
+  `Account.lookForChoices`, which `SignInDialog.qml` calls as it opens
+  for such a source and from *Look again*, and by nothing else. Not at
+  start-up, not on a timer, and never of a source that is off
+  (`CoreError::SourceOff`) or not agreed to. Closing the window gives up
+  a look under way (`forgetChoices`), and a late answer is dropped by
+  its number. What was found is plain, at most 256 letters a text and
+  64 rows (`SignInChoice::LONGEST`, `MOST`), in the provider, again in `answers.rs` for an add-on, and again
+  in `choices_shown`. In the window the found are a list that is one Tab
+  stop, a row is never disabled, and *Look again* stays enabled while
+  it looks so that it keeps the keyboard.
+- **Lyrion keeps the password itself**, where a server asks for one:
+  it has HTTP Basic and nothing to keep in a password's place. The
+  crate says so (`server_sign_in`), the window tells the user before
+  they type it, and the server's refusal says it again. Most servers
+  ask nobody who they are, so both fields may be left empty, and what
+  is typed for such a server is neither sent nor kept. It has met one
+  real server, Lyrion Music Server 9.1.1.
+- **UPnP/DLNA has no accounts: signing in is choosing a server**, from
+  the list or by its address, and the user name and password are
+  `unused`. Its folders are `Item::Category`, named "Folders". It has
+  met one real server (MiniDLNA 1.3.3 in a container) and no device on
+  a real network; the window has met it only with stand-ins. **To try
+  it headless** the search has to reach a stand-in without touching the
+  crate's address rules: `unshare --map-current-user -n -p -f
+  --mount-proc --kill-child --keep-caps`, then `ip link set lo up`,
+  `ip link set lo multicast on` and `ip route add 239.0.0.0/8 dev lo`
+  inside it, with a stand-in that joins 239.255.255.250 on 127.0.0.1,
+  port 1900, and answers with a `LOCATION` on 127.0.0.1. The process
+  namespace ends the portal helpers of the private bus with the run.
 - **Local files gives out only what it scanned.** A track id is a digest
   looked up among the scanned files, never a path, and a cover comes
   from inside a scanned folder or the provider's own cache

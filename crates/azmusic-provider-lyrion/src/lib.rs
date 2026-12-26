@@ -55,9 +55,9 @@ use azmusic_model::{
     ProviderId, SearchFilter, SearchQuery, SearchResults, Shelf, Track, TrackId,
 };
 use azmusic_provider::{
-    Account, AuthState, Capabilities, Capability, Credentials, LibrarySection, NewPlaylist,
+    Account, AuthState, Capabilities, Capability, Credentials, LibrarySection, Needed, NewPlaylist,
     Playback, Provider, ProviderError, ResolveOptions, Result, SaveTarget, SavedFile, SecretStore,
-    SignInMethod, StreamDescriptor,
+    ServerSignIn, SignInMethod, StreamDescriptor,
 };
 use reqwest::StatusCode;
 use serde::{Deserialize, Serialize};
@@ -979,6 +979,30 @@ impl Provider for LyrionProvider {
 
     fn sign_in_methods(&self) -> Vec<SignInMethod> {
         vec![SignInMethod::Server]
+    }
+
+    /// Most servers ask nobody who they are, so both may be left empty;
+    /// one that asks wants both. And the password is what is kept: the
+    /// server gives nothing to keep in its place (see the crate's own
+    /// words), which the user is told before they type one.
+    fn server_sign_in(&self) -> ServerSignIn {
+        ServerSignIn {
+            user: Needed::Optional,
+            password: Needed::Optional,
+            password_kept: true,
+        }
+    }
+
+    /// What [`Self::library`] answers: the favourites are the liked
+    /// songs, and the server keeps no list of what was played.
+    fn library_sections(&self) -> Vec<LibrarySection> {
+        vec![
+            LibrarySection::Playlists,
+            LibrarySection::Tracks,
+            LibrarySection::Albums,
+            LibrarySection::Artists,
+            LibrarySection::Liked,
+        ]
     }
 
     /// The two orders every version of the server has. What was played

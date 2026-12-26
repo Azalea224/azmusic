@@ -228,11 +228,6 @@ pub mod qobject {
         #[cxx_name = "copyToOffline"]
         fn copy_to_offline(self: Pin<&mut PageModel>, title: &QString);
 
-        /// Whether the service has the part of the library that `open`
-        /// takes by this name. A part it has not is not offered.
-        #[qinvokable]
-        fn offers(self: &PageModel, section: &QString) -> bool;
-
         #[qinvokable]
         #[cxx_override]
         fn data(self: &PageModel, index: &QModelIndex, role: i32) -> QVariant;
@@ -519,6 +514,63 @@ fn needed_for(section: LibrarySection) -> &'static [Capability] {
     }
 }
 
+/// The name QML uses for a part of the library.
+pub(crate) fn section_name(section: LibrarySection) -> &'static str {
+    SECTIONS
+        .iter()
+        .find(|(_, known)| *known == section)
+        .map_or("", |(name, _)| name)
+}
+
+/// The parts of a library that are shown, of the ones its source lists
+/// and in that order: each once, and only where the source can do what
+/// the part needs.
+fn shown_of(listed: Vec<LibrarySection>, can: impl Fn(Capability) -> bool) -> Vec<LibrarySection> {
+    let mut shown: Vec<LibrarySection> = Vec::new();
+    for section in listed {
+        let able = needed_for(section).iter().all(|needed| can(*needed));
+        if able && !shown.contains(&section) {
+            shown.push(section);
+        }
+    }
+    shown
+}
+
+/// The parts of a source's library that are shown, in order. None for a
+/// source with no library.
+pub(crate) fn shown_sections(app: &azmusic_core::App, source: &ProviderId) -> Vec<LibrarySection> {
+    shown_of(app.library_sections(source), |capability| {
+        app.can(source, capability)
+    })
+}
+
+/// The page a kind and an id from QML stand for, of a source whose
+/// library has these parts: the library with no part named, or one this
+/// source does not show, opens on the first it has.
+fn page_asked(kind: &str, id: &str, sections: &[LibrarySection]) -> Option<Open> {
+    let page = page_named(kind, id)?;
+    let (Open::Library(section), Some(first)) = (&page, sections.first()) else {
+        return Some(page);
+    };
+    // Where no part was named `page_named` says the playlists, which is
+    // then nobody's wish.
+    let named = SECTIONS.iter().any(|(name, _)| *name == id);
+    Some(if named && sections.contains(section) {
+        page
+    } else {
+        Open::Library(*first)
+    })
+}
+
+/// [`page_asked`] of the source on show.
+fn page_here(kind: &str, id: &str) -> Option<Open> {
+    let sections = match (kind, context::get()) {
+        ("library", Some(context)) => shown_sections(&context.app, &context.source()),
+        _ => Vec::new(),
+    };
+    page_asked(kind, id, &sections)
+}
+
 /// The name QML uses for a kind of page.
 fn kind_name(page: &Open) -> &'static str {
     match page {
@@ -801,7 +853,7 @@ async fn load(context: &Context, page: &Open) -> Result<Shown, CoreError> {
 impl qobject::PageModel {
     /// Opens a page. See the bridge declaration.
     pub fn open(mut self: Pin<&mut Self>, kind: &QString, id: &QString) {
-        let Some(page) = page_named(&kind.to_string(), &id.to_string()) else {
+        let Some(page) = page_here(&kind.to_string(), &id.to_string()) else {
             tracing::warn!(kind = %kind, id = %id, "not a page that can be opened");
             return;
         };
@@ -1037,7 +1089,7 @@ impl qobject::PageModel {
                 // its place: the window goes there too (`Sources.landing`).
                 if self.as_mut().rust_mut().current.take().is_some() {
                     let landing = crate::sources::Pages::of(&context.app, &source).landing();
-                    match page_named(landing, "") {
+                    match page_here(landing, "") {
                         Some(page) => self.show(page),
                         None => self.close(),
                     }
@@ -1375,19 +1427,6 @@ impl qobject::PageModel {
         if !tracks.is_empty() {
             items::send_if(items::offline_new_command(&title.to_string(), tracks));
         }
-    }
-
-    /// Whether a part of the library is there. See the bridge declaration.
-    pub fn offers(&self, section: &QString) -> bool {
-        let name = section.to_string();
-        let Some((_, section)) = SECTIONS.iter().find(|(known, _)| *known == name) else {
-            return false;
-        };
-        context::get().is_some_and(|context| {
-            needed_for(*section)
-                .iter()
-                .all(|capability| context.app.can(&context.source(), *capability))
-        })
     }
 
     fn data(&self, index: &QModelIndex, role: i32) -> QVariant {
@@ -1910,6 +1949,82 @@ mod tests {
     }
 
     #[test]
+    fn a_library_shows_the_parts_its_source_lists_and_can_do_in_that_order() {
+        use LibrarySection::{
+            Albums, Artists, History, Liked, Playlists, Podcasts, Tracks, Uploads,
+        };
+        let everything = |_| true;
+        // A source that says nothing lists every part, and has the ones
+        // it can do: as before sources said.
+        let music = |capability| {
+            matches!(
+                capability,
+                Capability::Library | Capability::Rating | Capability::History
+            )
+        };
+        assert_eq!(
+            shown_of(LibrarySection::ALL.to_vec(), music),
+            [Playlists, Tracks, Albums, Artists, Liked, History]
+        );
+        assert_eq!(
+            shown_of(LibrarySection::ALL.to_vec(), everything),
+            LibrarySection::ALL
+        );
+        // The stations a listener keeps, and nothing beside them.
+        let radio = |capability| matches!(capability, Capability::Library | Capability::Rating);
+        assert_eq!(shown_of(vec![Liked], radio), [Liked]);
+        // A media server's, in its own order.
+        let server = |capability| capability == Capability::Library;
+        assert_eq!(
+            shown_of(vec![Albums, Artists, Playlists, Tracks], server),
+            [Albums, Artists, Playlists, Tracks]
+        );
+        // A part it lists and cannot do is not shown, and none is shown
+        // twice, whatever a source says.
+        assert_eq!(
+            shown_of(vec![Podcasts, Uploads, Liked, Albums, Albums], server),
+            [Albums]
+        );
+        // Nothing listed, or no library at all: no parts.
+        assert!(shown_of(Vec::new(), everything).is_empty());
+        assert!(shown_of(LibrarySection::ALL.to_vec(), |_| false).is_empty());
+    }
+
+    #[test]
+    fn the_library_opens_on_the_first_part_its_source_has() {
+        use LibrarySection::{Albums, Artists, Liked, Playlists, Tracks};
+        let library = |section| Some(Open::Library(section));
+        // The stations: the one part, whatever was asked for.
+        assert_eq!(page_asked("library", "", &[Liked]), library(Liked));
+        assert_eq!(page_asked("library", "playlists", &[Liked]), library(Liked));
+        assert_eq!(page_asked("library", "liked", &[Liked]), library(Liked));
+        // A media server: its first, and any other it has by name.
+        let server = [Albums, Artists, Playlists, Tracks];
+        assert_eq!(page_asked("library", "", &server), library(Albums));
+        assert_eq!(page_asked("library", "songs", &server), library(Tracks));
+        assert_eq!(
+            page_asked("library", "playlists", &server),
+            library(Playlists)
+        );
+        assert_eq!(page_asked("library", "history", &server), library(Albums));
+        assert_eq!(
+            page_asked("library", "no such part", &server),
+            library(Albums)
+        );
+        // With no part known to be shown it is as it was: the playlists.
+        assert_eq!(page_asked("library", "", &[]), library(Playlists));
+        assert_eq!(page_asked("library", "albums", &[]), library(Albums));
+        // Every other page is what its name says.
+        assert_eq!(page_asked("home", "", &server), Some(Open::Home));
+        assert_eq!(page_asked("moods", "", &[Liked]), Some(Open::Moods));
+        assert_eq!(
+            page_asked("album", "fake:al1", &[Liked]),
+            page_named("album", "fake:al1")
+        );
+        assert_eq!(page_asked("nothing", "", &server), None);
+    }
+
+    #[test]
     fn the_library_and_the_landing_pages_are_named_too() {
         assert_eq!(page_named("home", ""), Some(Open::Home));
         assert_eq!(page_named("explore", "anything"), Some(Open::Explore));
@@ -1937,6 +2052,9 @@ mod tests {
             page_named("library", ""),
             Some(Open::Library(LibrarySection::Playlists))
         );
+        for (name, section) in SECTIONS {
+            assert_eq!(section_name(section), name);
+        }
         assert_eq!(page_named("moods", ""), Some(Open::Moods));
         assert_eq!(kind_name(&Open::Moods), "moods");
         assert_eq!(names_of(&Open::Moods), ("", String::new()));
