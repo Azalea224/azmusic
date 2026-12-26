@@ -456,6 +456,7 @@ impl SubsonicProvider {
             provider: &self.id,
             user: &session.user,
             pictures,
+            is_ampache: session.is_ampache() == Some(true),
         }
     }
 
@@ -501,10 +502,54 @@ impl SubsonicProvider {
         what: &str,
     ) -> Result<()> {
         for some in songs.chunks(IDS_AT_A_TIME) {
-            let mut query = vec![("playlistId", playlist)];
-            query.extend(some.iter().map(|song| ("songIdToAdd", *song)));
-            self.ask(session, "updatePlaylist", &query, what).await?;
+            let changes = some.iter().map(|song| ("songIdToAdd", *song)).collect();
+            self.update_playlist(session, playlist, changes, what)
+                .await?;
         }
+        Ok(())
+    }
+
+    /// Changes a playlist, in as many ways as `changes` has.
+    ///
+    /// An Ampache (8.5.0) makes a playlist private with every change that
+    /// does not say it is to be public, and does not hear a value that is
+    /// `0`, which is the first place on a playlist. So it is told what the
+    /// playlist was, and that place is written `00`.
+    async fn update_playlist<'a>(
+        &self,
+        session: &Arc<Session>,
+        playlist: &'a str,
+        mut changes: Vec<(&'a str, &'a str)>,
+        what: &str,
+    ) -> Result<()> {
+        if session.is_ampache().is_none() {
+            // Nothing has been asked in this run yet that would tell.
+            self.ask(session, api::PING, &[], what).await?;
+        }
+        if session.is_ampache() == Some(true) {
+            for (name, value) in &mut changes {
+                if *name == "songIndexToRemove" && *value == "0" {
+                    *value = "00";
+                }
+            }
+            if !changes.iter().any(|(name, _)| *name == "public") {
+                let list = self
+                    .one(
+                        session,
+                        "getPlaylist",
+                        playlist,
+                        Kind::Playlist,
+                        "playlist",
+                        what,
+                    )
+                    .await?;
+                if items::flag(&list.value, "public") == Some(true) {
+                    changes.push(("public", "true"));
+                }
+            }
+        }
+        changes.insert(0, ("playlistId", playlist));
+        self.ask(session, "updatePlaylist", &changes, what).await?;
         Ok(())
     }
 }
@@ -667,7 +712,8 @@ impl Provider for SubsonicProvider {
             });
         }
         let suffix = items::text(&row.value, "suffix");
-        let audio = save::place(target, suffix.as_deref(), &kind)?;
+        let converted = save::converted_to(suffix.as_deref(), &kind, &begun);
+        let audio = save::place(target, converted.or(suffix.as_deref()), &kind)?;
         let workplace = Workplace::new(target)?;
         workplace
             .take_in(&mut incoming, begun, self.limits.most)
@@ -677,7 +723,9 @@ impl Provider for SubsonicProvider {
             Some(id) => self.covers.to_save(&self.http, &session, id).await,
             None => None,
         };
-        workplace.finish(target, audio, cover).await
+        let mut saved = workplace.finish(target, audio, cover).await?;
+        saved.note = converted.map(|_| save::CONVERTED.to_owned());
+        Ok(saved)
     }
 
     /// Answers from what is kept, and asks the server once in a run
@@ -741,7 +789,11 @@ impl Provider for SubsonicProvider {
             Answer::Done(_) => {}
             Answer::Failed(40) => {
                 return Err(ProviderError::Other(
-                    "The Subsonic server does not take this user name and password.".into(),
+                    // As Ampache, Funkwhale and Koel have.
+                    "The Subsonic server does not take this user name and password. Some servers \
+                     have a separate password or key for apps like this one: look for it in your \
+                     account's settings on the server and type that."
+                        .into(),
                 ));
             }
             // For the first two the server knows the kind of sign-in and
@@ -1107,12 +1159,11 @@ impl Provider for SubsonicProvider {
             ));
         }
         for some in places.chunks(IDS_AT_A_TIME) {
-            let mut query = vec![("playlistId", raw)];
-            query.extend(
-                some.iter()
-                    .map(|place| ("songIndexToRemove", place.as_str())),
-            );
-            self.ask(&session, "updatePlaylist", &query, &what).await?;
+            let changes = some
+                .iter()
+                .map(|place| ("songIndexToRemove", place.as_str()))
+                .collect();
+            self.update_playlist(&session, raw, changes, &what).await?;
         }
         Ok(())
     }
@@ -1148,16 +1199,16 @@ impl Provider for SubsonicProvider {
         let public = new.privacy == PlaylistPrivacy::Public;
         let is_public = items::flag(&row.value, "public").unwrap_or(false);
         let description = new.description.trim();
-        let mut query = vec![("playlistId", raw.as_str())];
+        let mut changes = Vec::new();
         if !description.is_empty() {
-            query.push(("comment", description));
+            changes.push(("comment", description));
         }
         if public != is_public {
-            query.push(("public", if public { "true" } else { "false" }));
+            changes.push(("public", if public { "true" } else { "false" }));
         }
-        if query.len() > 1
+        if !changes.is_empty()
             && let Err(error) = self
-                .ask(&session, "updatePlaylist", &query, "the new playlist")
+                .update_playlist(&session, &raw, changes, "the new playlist")
                 .await
         {
             if is_public && !public {
@@ -1187,15 +1238,15 @@ impl Provider for SubsonicProvider {
     ) -> Result<()> {
         let session = self.session().await?;
         let raw = self.raw(playlist.provider(), playlist.raw())?;
-        let mut query = vec![("playlistId", raw)];
+        let mut changes = Vec::new();
         if let Some(title) = title {
-            query.push(("name", title_of(title)?));
+            changes.push(("name", title_of(title)?));
         }
         if let Some(description) = description {
-            query.push(("comment", description.trim()));
+            changes.push(("comment", description.trim()));
         }
-        if query.len() > 1 {
-            self.ask(&session, "updatePlaylist", &query, &playlist.to_string())
+        if !changes.is_empty() {
+            self.update_playlist(&session, raw, changes, &playlist.to_string())
                 .await?;
         }
         Ok(())

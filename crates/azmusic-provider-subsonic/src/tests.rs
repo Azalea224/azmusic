@@ -163,6 +163,8 @@ struct Held {
 struct World {
     /// Whether it has the OpenSubsonic additions.
     open: bool,
+    /// Whether it treats playlists as Ampache 8.5.0 was seen to.
+    ampache: bool,
     version: String,
     password: String,
     /// What it says to anyone who signs in, if not whether they may.
@@ -203,6 +205,7 @@ impl Server {
         };
         let world = Arc::new(Mutex::new(World {
             open: true,
+            ampache: false,
             version: "1.16.1".into(),
             password: PASSWORD.into(),
             refusal: None,
@@ -365,6 +368,9 @@ impl World {
             inside["type"] = json!("stand-in");
             inside["openSubsonic"] = json!(true);
         }
+        if self.ampache {
+            inside["type"] = json!("ampache");
+        }
         match given {
             Ok(Value::Object(fields)) => {
                 for (name, value) in fields {
@@ -451,6 +457,9 @@ impl World {
             "id": id, "name": list.name, "comment": list.comment, "owner": list.owner,
             "public": list.public, "songCount": list.songs.len(), "duration": 0,
         });
+        if self.ampache {
+            value["readonly"] = json!(list.owner == "robin");
+        }
         if entries {
             value["entry"] = list.songs.iter().filter_map(|id| self.song(id)).collect();
         }
@@ -576,7 +585,7 @@ impl World {
                     name: seen.get("name").expect("a name").to_owned(),
                     comment: String::new(),
                     owner: "robin".into(),
-                    public: false,
+                    public: self.ampache,
                     songs: seen.all("songId"),
                 };
                 self.playlists.insert(id.clone(), list);
@@ -584,6 +593,7 @@ impl World {
             }
             "updatePlaylist" | "deletePlaylist" => {
                 let id = seen.get("playlistId").unwrap_or(id).to_owned();
+                let ampache = self.ampache;
                 let list = self.playlists.get_mut(&id).ok_or(70_u64)?;
                 if list.owner != "robin" {
                     return Err(50);
@@ -595,6 +605,9 @@ impl World {
                 // One at a time, each a place on the list as it has become:
                 // the reading of the API that is easiest to get wrong.
                 for place in seen.all("songIndexToRemove") {
+                    if ampache && place == "0" {
+                        continue;
+                    }
                     list.songs.remove(place.parse().expect("a place"));
                 }
                 list.songs.extend(seen.all("songIdToAdd"));
@@ -606,6 +619,8 @@ impl World {
                 }
                 if let Some(public) = seen.get("public") {
                     list.public = public == "true";
+                } else if ampache {
+                    list.public = false;
                 }
                 Ok(json!({}))
             }
@@ -1146,6 +1161,52 @@ async fn edits_a_playlist() {
 }
 
 #[tokio::test]
+async fn a_playlist_on_an_ampache_stays_what_it_was_but_for_the_change() {
+    let server = Server::start().await;
+    server.world().ampache = true;
+    let first = signed_in(&server).await;
+    let mixed: PlaylistId = id(MIXED);
+    let now = || {
+        let world = server.world();
+        let list = &world.playlists[MIXED];
+        (list.songs.join(" "), list.public)
+    };
+    // A run that has asked the server nothing yet does not know what it is.
+    let ours = SubsonicProvider::new(first.secrets.clone(), None).expect("a provider");
+    ours.playlist_add(&mixed, &[id("so-3")]).await.expect("ok");
+    assert_eq!(now(), ("so-1 film so-2 so-1 so-3".into(), true));
+    // The first place is one of those that go.
+    ours.playlist_remove(&mixed, &[id(KELP)]).await.expect("ok");
+    assert_eq!(now(), ("film so-2 so-3".into(), true));
+    ours.playlist_edit(&mixed, Some("Renamed"), None)
+        .await
+        .expect("edited");
+    assert_eq!(now(), ("film so-2 so-3".into(), true));
+    // One that is private is not made anything else.
+    server.world().playlists.get_mut(MIXED).expect("it").public = false;
+    ours.playlist_add(&mixed, &[id(KELP)]).await.expect("ok");
+    assert_eq!(now(), ("film so-2 so-3 so-1".into(), false));
+
+    let (mine, _) = ours.playlist(&mixed).await.expect("it opens");
+    let (theirs, _) = ours.playlist(&id(THEIRS)).await.expect("it opens");
+    assert_eq!((mine.editable, theirs.editable), (true, false));
+
+    for (privacy, public) in [
+        (PlaylistPrivacy::Private, false),
+        (PlaylistPrivacy::Public, true),
+    ] {
+        let new = NewPlaylist {
+            title: "New".into(),
+            description: "Words".into(),
+            privacy,
+            tracks: vec![id(KELP)],
+        };
+        let made = ours.playlist_create(&new).await.expect("made");
+        assert_eq!(server.world().playlists[made.id.raw()].public, public);
+    }
+}
+
+#[tokio::test]
 async fn nothing_is_removed_from_a_playlist_the_server_lists_in_part() {
     let server = Server::start().await;
     let ours = signed_in(&server).await;
@@ -1406,6 +1467,7 @@ async fn saves_the_file_the_server_has_with_its_cover() {
             .await
             .expect("it is saved");
         assert_eq!(saved.audio, folder.path().join("s1.flac"));
+        assert_eq!(saved.note, None);
         assert_eq!(std::fs::read(&saved.audio).expect("it is there"), song());
         let cover = saved.cover.expect("a cover");
         assert_eq!(cover, folder.path().join("s1.cover.jpg"));
@@ -1427,6 +1489,25 @@ async fn saves_the_file_the_server_has_with_its_cover() {
     // A film is not a song, whatever its id is put into.
     let film = ours.save(&plain_track("film"), &target, &options).await;
     assert!(matches!(film, Err(ProviderError::NotFound(_))));
+}
+
+#[tokio::test]
+async fn a_song_the_server_converted_is_saved_as_what_it_is_and_the_user_told() {
+    let server = Server::start().await;
+    let ours = signed_in(&server).await;
+    let sound = b"ID3\x04 made-up sound";
+    server.world().sends = Raw::new(200, "audio/mpeg", sound.len(), sound);
+    let folder = Scratch::new();
+    let saved = ours
+        .save(
+            &plain_track(KELP),
+            &target(folder.path()),
+            &ResolveOptions::default(),
+        )
+        .await
+        .expect("it is saved");
+    assert_eq!(saved.audio, folder.path().join("s1.mp3"));
+    assert!(saved.note.is_some_and(|note| note.contains("converted")));
 }
 
 #[tokio::test]

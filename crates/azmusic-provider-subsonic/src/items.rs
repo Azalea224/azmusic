@@ -206,6 +206,9 @@ pub(crate) struct Reader<'a> {
     /// Who is signed in, to tell whose a playlist is.
     pub(crate) user: &'a str,
     pub(crate) pictures: &'a Pictures,
+    /// Whether the server is an Ampache, which has `readonly` the wrong
+    /// way round: 8.5.0 sets it on the playlists the user may change.
+    pub(crate) is_ampache: bool,
 }
 
 impl Reader<'_> {
@@ -277,14 +280,16 @@ impl Reader<'_> {
             // Newer servers say. Otherwise it is the owner who may, and
             // one that names no owner is taken to list the user's own:
             // the server has the last word either way.
-            editable: flag(value, "readonly").map_or_else(
-                || {
-                    owner
-                        .as_deref()
-                        .is_none_or(|owner| owner.eq_ignore_ascii_case(self.user))
-                },
-                |readonly| !readonly,
-            ),
+            editable: flag(value, "readonly")
+                .filter(|_| !self.is_ampache)
+                .map_or_else(
+                    || {
+                        owner
+                            .as_deref()
+                            .is_none_or(|owner| owner.eq_ignore_ascii_case(self.user))
+                    },
+                    |readonly| !readonly,
+                ),
             owner,
         })
     }
@@ -399,6 +404,7 @@ mod tests {
             provider: &provider,
             user: "robin",
             pictures,
+            is_ampache: false,
         })
     }
 
@@ -494,6 +500,25 @@ mod tests {
             let playlist = with_reader(&Pictures::default(), |reader| reader.playlist(&row));
             assert_eq!(playlist.expect("a playlist").editable, editable, "{fields}");
         }
+    }
+
+    #[test]
+    fn an_ampache_says_the_wrong_way_round_who_may_edit_a_playlist() {
+        // From Ampache 8.5.0, asked by the user named here.
+        let reply = json!({ "playlist": [
+            { "id": "pl-2", "name": "One", "owner": "robin", "public": true, "songCount": 2,
+              "duration": 17, "created": "2026-12-26T19:39:48+00:00", "readonly": true },
+            { "id": "sp-13", "name": "Song 3* (System)", "owner": "System", "public": true,
+              "songCount": 0, "duration": 0, "created": "1970-01-01T00:00:00+00:00",
+              "readonly": false },
+        ] });
+        let rows = Row::listed(Kind::Playlist, &reply, "playlist");
+        let editable: Vec<bool> = with_reader(&Pictures::default(), |mut reader| {
+            reader.is_ampache = true;
+            let lists = rows.iter().filter_map(|row| reader.playlist(row));
+            lists.map(|list| list.editable).collect()
+        });
+        assert_eq!(editable, [true, false]);
     }
 
     #[test]

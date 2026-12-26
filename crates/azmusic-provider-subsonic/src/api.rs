@@ -11,6 +11,7 @@
 
 use std::collections::BTreeSet;
 use std::fmt;
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use azmusic_provider::{ProviderError, Result};
@@ -75,6 +76,11 @@ pub(crate) struct Session {
     pub(crate) token: String,
     /// The OpenSubsonic extensions the server has, once it has been asked.
     pub(crate) extensions: OnceCell<BTreeSet<String>>,
+    /// Whether the server is an Ampache, once one of its answers has said.
+    /// It departs from the API in three things about playlists, which
+    /// [`crate::SubsonicProvider::update_playlist`] and
+    /// [`crate::items::Reader::playlist`] see to.
+    is_ampache: OnceLock<bool>,
 }
 
 impl fmt::Debug for Session {
@@ -92,7 +98,13 @@ impl Session {
             salt,
             token,
             extensions: OnceCell::new(),
+            is_ampache: OnceLock::new(),
         }
+    }
+
+    /// Whether the server is an Ampache. `None` before its first answer.
+    pub(crate) fn is_ampache(&self) -> Option<bool> {
+        self.is_ampache.get().copied()
     }
 
     /// The address of an endpoint with the sign-in in it. See the module's
@@ -303,9 +315,17 @@ impl Http {
         endpoint: &str,
         query: &[(&str, &str)],
     ) -> Result<Answer> {
-        self.fetch(session.signed(endpoint, query), MOST_READ)
+        let answer = self
+            .fetch(session.signed(endpoint, query), MOST_READ)
             .await?
-            .read()
+            .read()?;
+        if let Answer::Done(envelope) = &answer {
+            // OpenSubsonic servers say in every answer what they are.
+            session
+                .is_ampache
+                .get_or_init(|| text(envelope, "type").as_deref() == Some("ampache"));
+        }
+        Ok(answer)
     }
 
     /// A cover. `None` when the server has none by that id.
