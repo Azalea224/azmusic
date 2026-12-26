@@ -969,6 +969,12 @@ without notice, and none of it can be exercised from CI.
   limit runs out (`end_group` in `requirements.rs`): yt-dlp starts the
   JavaScript runtimes, and one of those hanging is what keeps it. What
   such a program prints is read up to a limit.
+- **Nothing asks YouTube without a time limit.** Every catalogue request
+  goes through `within` in `catalog.rs` (`WAIT`, thirty seconds for each
+  request, since `ytmapi-rs` sets none), and yt-dlp has `RESOLVE_LIMIT`
+  (a minute) to find a stream, which does not count the wait for
+  `available_at` after it. A new request goes through `Catalog::send` or
+  `Catalog::ask`, never straight to the client.
 - Streams come from the external `yt-dlp` program (`ytdlp.rs`). It is not
   bundled on purpose, so users can update it without an azmusic release. Ids are
   validated (`is_video_id`) before reaching its command line.

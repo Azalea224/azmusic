@@ -28,8 +28,8 @@ use azmusic_provider::{Account, LibrarySection, PlaylistPrivacy, ProviderError, 
 use reqwest::header::{COOKIE, HeaderMap, HeaderValue};
 use serde_json::Value;
 use tokio::sync::OnceCell;
-use ytmapi_rs::auth::BrowserToken;
 use ytmapi_rs::auth::noauth::NoAuthToken;
+use ytmapi_rs::auth::{AuthToken, BrowserToken};
 use ytmapi_rs::builder::YtMusicBuilder;
 use ytmapi_rs::common::{AlbumID, ArtistChannelID, VideoID, YoutubeID};
 use ytmapi_rs::error::ErrorKind;
@@ -85,6 +85,13 @@ const PLAYLIST_PARTS: usize = 30;
 /// as soon as the page is open and goes on as the listener scrolls; a
 /// show can have thousands, so this stops after a hundred or so.
 const PODCAST_PARTS: usize = 3;
+
+/// How long the service gets to answer one request in full, which is what
+/// the other sources give theirs. An answer takes a second or two; the rest
+/// is for a slow line, on which a hundred tracks of a playlist are the most
+/// to carry. A page fetched in several requests has this for each, and one
+/// that runs out ends the page there, so it is waited out once at most.
+const WAIT: Duration = Duration::from_secs(30);
 
 /// Where catalogue answers come from. The provider holds one of these so
 /// its tests can supply answers without the network.
@@ -209,13 +216,31 @@ struct Session {
 /// is made on first use and then kept. A failed attempt is not kept, so
 /// the next call tries again. While an account is signed in every request
 /// is made as that account, so results are the ones the account would see.
-#[derive(Default)]
 pub(crate) struct Catalog {
     anonymous: OnceCell<ytmapi_rs::YtMusic<NoAuthToken>>,
     session: RwLock<Option<Arc<Session>>>,
     expired: AtomicBool,
     /// Where the lyrics of the songs lately asked about are.
     lyrics_pages: lyrics::Pages,
+    /// How long one request may take: [`WAIT`].
+    wait: Duration,
+    /// A stand-in on this computer every request is sent to.
+    #[cfg(test)]
+    stand_in: Option<String>,
+}
+
+impl Default for Catalog {
+    fn default() -> Self {
+        Self {
+            anonymous: OnceCell::new(),
+            session: RwLock::default(),
+            expired: AtomicBool::default(),
+            lyrics_pages: lyrics::Pages::default(),
+            wait: WAIT,
+            #[cfg(test)]
+            stand_in: None,
+        }
+    }
 }
 
 impl std::fmt::Debug for Catalog {
@@ -237,32 +262,76 @@ fn refusal(reply: &str) -> Option<ProviderError> {
     reply.get("error").map(reply_error)
 }
 
-/// The HTTP client for requests made signed out.
+/// What every request made signed out carries.
 ///
 /// Without a consent cookie, YouTube sends a first visit from the EU
 /// through its consent page, and the page the visitor id is read from may
 /// not come back. `SOCS=CAI` is the answer "reject all".
-fn anonymous_client() -> Result<ytmapi_rs::Client> {
-    let headers = HeaderMap::from_iter([(COOKIE, HeaderValue::from_static("SOCS=CAI"))]);
-    reqwest::Client::builder()
-        .default_headers(headers)
-        // The service's reply headers can be longer than the default allows.
-        .http2_max_header_list_size(64 * 1024)
-        .build()
-        .map(ytmapi_rs::Client::new_from_reqwest_client)
-        .map_err(|_| ProviderError::Other("the network library did not start".into()))
+fn signed_out_headers() -> HeaderMap {
+    HeaderMap::from_iter([(COOKIE, HeaderValue::from_static("SOCS=CAI"))])
+}
+
+/// Waits for a request, for no longer than `wait`. `ytmapi-rs` sets no
+/// limit of its own. One that runs out says so in these words alone.
+async fn within<T>(wait: Duration, asking: impl Future<Output = Result<T>>) -> Result<T> {
+    tokio::time::timeout(wait, asking)
+        .await
+        .unwrap_or_else(|_| {
+            tracing::debug!("YouTube Music took too long to answer");
+            Err(ProviderError::Network(
+                "YouTube Music did not answer in time".into(),
+            ))
+        })
 }
 
 impl Catalog {
+    /// The HTTP client for a connection that sends `headers` with every
+    /// request.
+    fn http(&self, headers: HeaderMap) -> Result<ytmapi_rs::Client> {
+        let builder = reqwest::Client::builder()
+            .default_headers(headers)
+            // The service's reply headers can be longer than the default
+            // allows.
+            .http2_max_header_list_size(64 * 1024);
+        #[cfg(test)]
+        let builder = match &self.stand_in {
+            Some(address) => builder.proxy(reqwest::Proxy::all(address).expect("an address")),
+            None => builder,
+        };
+        builder
+            .build()
+            .map(ytmapi_rs::Client::new_from_reqwest_client)
+            .map_err(|_| ProviderError::Other("the network library did not start".into()))
+    }
+
+    /// Sends one request over a connection.
+    async fn ask<A, Q>(&self, client: &ytmapi_rs::YtMusic<A>, query: Q) -> Result<String>
+    where
+        A: AuthToken + Sync,
+        Q: Query<A> + Send,
+    {
+        within(self.wait, async {
+            client
+                .raw_json_query::<Q>(query)
+                .await
+                .map_err(provider_error)
+        })
+        .await
+    }
+
+    /// The connection for requests made signed out.
+    ///
+    /// The time limit is on the whole of it: whoever waits here for the
+    /// attempt of someone else waits no longer than they would for one of
+    /// their own.
     async fn anonymous(&self) -> Result<&ytmapi_rs::YtMusic<NoAuthToken>> {
-        self.anonymous
-            .get_or_try_init(|| async {
-                YtMusicBuilder::new_with_client(anonymous_client()?)
-                    .build()
-                    .await
-                    .map_err(provider_error)
-            })
-            .await
+        let connecting = self.anonymous.get_or_try_init(|| async {
+            YtMusicBuilder::new_with_client(self.http(signed_out_headers())?)
+                .build()
+                .await
+                .map_err(provider_error)
+        });
+        within(self.wait, connecting).await
     }
 
     fn session(&self) -> Option<Arc<Session>> {
@@ -291,15 +360,13 @@ impl Catalog {
     {
         let session = self.session();
         let reply = match &session {
-            Some(session) => session.client.raw_json_query::<Q>(query).await,
-            None => self.anonymous().await?.raw_json_query::<Q>(query).await,
+            Some(session) => self.ask(&session.client, query).await,
+            None => self.ask(self.anonymous().await?, query).await,
         };
-        let result = reply
-            .map_err(provider_error)
-            .and_then(|reply| match refusal(&reply) {
-                Some(error) => Err(error),
-                None => Ok(reply),
-            });
+        let result = reply.and_then(|reply| match refusal(&reply) {
+            Some(error) => Err(error),
+            None => Ok(reply),
+        });
         self.settle(session.is_some(), result)
     }
 
@@ -677,41 +744,45 @@ impl CatalogSource for Catalog {
             });
         };
         let asked = played::signature_timestamp(std::time::SystemTime::now());
-        let reply = session
-            .client
-            .raw_json_query::<Post>(Post::player(video_id, asked))
+        let reply = self
+            .ask(&session.client, Post::player(video_id, asked))
             .await
-            .map_err(provider_error)
             .and_then(|reply| match refusal(&reply) {
                 Some(error) => Err(error),
                 None => Ok(reply),
             });
         let reply = self.settle(true, reply)?;
         let ping = played::tracking_address(&reply)?.ping(&played::playback_nonce());
-        // Whatever goes wrong is told in these words alone: the error the
-        // request itself gives names the address, which says whose play
-        // of what this is.
-        session
-            .client
-            .raw_json_query::<Ping>(ping)
-            .await
-            .map(|_| ())
-            .map_err(|_| {
-                ProviderError::Network("YouTube Music could not be told what was played".into())
-            })
+        // Whatever goes wrong is told in these words alone, and not
+        // through `ask`, which logs the error the request itself gives:
+        // that names the address, which says whose play of what this is.
+        within(self.wait, async {
+            session
+                .client
+                .raw_json_query::<Ping>(ping)
+                .await
+                .map(|_| ())
+                .map_err(|_| {
+                    ProviderError::Network("YouTube Music could not be told what was played".into())
+                })
+        })
+        .await
     }
 
     async fn sign_in(&self, cookie_header: &str) -> Result<Account> {
-        let client = ytmapi_rs::YtMusic::from_cookie(cookie_header)
-            .await
-            .map_err(provider_error)?;
+        let connecting = YtMusicBuilder::new_with_client(self.http(HeaderMap::new())?)
+            .with_browser_token_cookie(cookie_header.to_owned())
+            .build();
+        let client = within(self.wait, async {
+            connecting.await.map_err(provider_error)
+        })
+        .await?;
         // Which way the service says no is worth knowing when a sign-in
         // that used to work stops: it is all there is to go on, since the
         // cookies themselves are never logged.
-        let reply = client
-            .raw_json_query::<Post>(Post::account())
+        let reply = self
+            .ask(&client, Post::account())
             .await
-            .map_err(provider_error)
             .inspect_err(|error| {
                 if matches!(error, ProviderError::AuthRequired) {
                     tracing::info!("the service refused the cookies outright (401)");
@@ -1248,6 +1319,96 @@ mod tests {
 
     use super::*;
 
+    /// A session as an account of this name, made up here: nothing is
+    /// fetched to build it.
+    fn made_up_session(catalog: &Catalog, name: &str) -> Arc<Session> {
+        let token: BrowserToken = serde_json::from_value(json!({
+            "sapisid": "made-up",
+            "client_version": "1.20261201.01.00",
+            "cookies": "SAPISID=made-up; SID=also-made-up",
+        }))
+        .expect("a token");
+        Arc::new(Session {
+            client: YtMusicBuilder::new_with_client(catalog.http(HeaderMap::new()).unwrap())
+                .with_auth_token(token)
+                .build()
+                .expect("a connection"),
+            account: Account {
+                name: name.into(),
+                avatar_url: None,
+                premium: None,
+            },
+        })
+    }
+
+    /// Every way a request is made, against a service that takes the
+    /// connection and never says a word. The stand-in is named as the
+    /// proxy, so nothing reaches for YouTube.
+    #[tokio::test]
+    async fn a_service_that_never_answers_is_given_up() {
+        let silent = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let catalog = Catalog {
+            wait: Duration::from_millis(300),
+            stand_in: Some(format!("http://{}", silent.local_addr().unwrap())),
+            ..Catalog::default()
+        };
+        let provider = ProviderId::new("ytmusic").unwrap();
+        let given_up = ProviderError::Network("YouTube Music did not answer in time".into());
+        let asked = async {
+            // Signed out, where the connection itself is what hangs.
+            let error = catalog.search_songs(&provider, "anything").await;
+            assert_eq!(error.unwrap_err(), given_up);
+            // Signing in.
+            let error = catalog.sign_in("SAPISID=made-up; SID=x").await;
+            assert_eq!(error.unwrap_err(), given_up);
+            assert_eq!(catalog.account(), None);
+            // And as an account, which the silence does not sign out.
+            catalog.set_session(Some(made_up_session(&catalog, "A")));
+            let error = catalog.search_songs(&provider, "anything").await;
+            assert_eq!(error.unwrap_err(), given_up);
+            let error = catalog.landing(&provider, Landing::Home).await;
+            assert_eq!(error.unwrap_err(), given_up);
+            let error = catalog.report_played("dQw4w9WgXcQ").await;
+            assert_eq!(error.unwrap_err(), given_up);
+            assert!(catalog.account().is_some());
+            assert!(!catalog.expired());
+        };
+        tokio::time::timeout(Duration::from_secs(20), asked)
+            .await
+            .expect("every one of them is given up");
+        // They did get as far as the stand-in, all five.
+        for _ in 0..5 {
+            let (mut asking, _) = silent.accept().await.unwrap();
+            let mut said = String::new();
+            use tokio::io::AsyncReadExt;
+            asking.read_to_string(&mut said).await.unwrap();
+            assert!(said.starts_with("CONNECT music.youtube.com:443"), "{said}");
+        }
+    }
+
+    /// Those who wait for one connection do not wait in turn.
+    #[tokio::test]
+    async fn several_who_wait_for_the_connection_are_given_up_together() {
+        let silent = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let catalog = Catalog {
+            wait: Duration::from_millis(500),
+            stand_in: Some(format!("http://{}", silent.local_addr().unwrap())),
+            ..Catalog::default()
+        };
+        let started = std::time::Instant::now();
+        let (a, b, c, d, e, f) = tokio::join!(
+            catalog.anonymous(),
+            catalog.anonymous(),
+            catalog.anonymous(),
+            catalog.anonymous(),
+            catalog.anonymous(),
+            catalog.anonymous(),
+        );
+        assert!([a, b, c, d, e, f].iter().all(|answer| answer.is_err()));
+        // One after another they would have taken three seconds.
+        assert!(started.elapsed() < Duration::from_secs(2));
+    }
+
     /// A trimmed recording of a real reply to a song search: an ordinary
     /// song, a song whose artist is named like the search, a music video
     /// (no album, a view count instead) and an explicit song.
@@ -1263,7 +1424,7 @@ mod tests {
 
         let server = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = format!("http://{}", server.local_addr().unwrap());
-        let client = anonymous_client().unwrap();
+        let client = Catalog::default().http(signed_out_headers()).unwrap();
         let asked = tokio::spawn(async move {
             let (mut stream, _) = server.accept().await.unwrap();
             let mut request = Vec::new();
