@@ -202,6 +202,7 @@ pub(crate) fn said(mut error: ProviderError) -> ProviderError {
         | ProviderError::Network(words)
         | ProviderError::Incompatible(words)
         | ProviderError::Unplayable(words)
+        | ProviderError::NotForSaving(words)
         | ProviderError::Other(words) => plain(words, Words::Message),
         ProviderError::Unsupported(_)
         | ProviderError::AuthRequired

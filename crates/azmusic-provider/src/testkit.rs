@@ -122,6 +122,9 @@ pub enum FakeSave {
     Noted(String),
     /// It fails with these words and writes nothing.
     Fails(String),
+    /// It says, in these words, that the track is not one it saves
+    /// ([`ProviderError::NotForSaving`]), and writes nothing.
+    Refuses(String),
     /// It waits until [`FakeProvider::let_a_save_go`] is called, then
     /// saves. A save given up meanwhile leaves nothing behind.
     Waits,
@@ -1348,6 +1351,7 @@ impl Provider for FakeProvider {
         let unusable = || ProviderError::Other("the place to save to cannot be used".into());
         match &how {
             FakeSave::Fails(why) => return Err(ProviderError::Other(why.clone())),
+            FakeSave::Refuses(why) => return Err(ProviderError::NotForSaving(why.clone())),
             FakeSave::Waits => {
                 // What a real one has in hand while it fetches. Gone
                 // again when the wait is over or given up.
@@ -1396,7 +1400,11 @@ impl Provider for FakeProvider {
                     note: None,
                 });
             }
-            FakeSave::Works | FakeSave::Noted(_) | FakeSave::Waits | FakeSave::Fails(_) => {}
+            FakeSave::Works
+            | FakeSave::Noted(_)
+            | FakeSave::Waits
+            | FakeSave::Fails(_)
+            | FakeSave::Refuses(_) => {}
         }
         std::fs::write(&audio, &bytes).map_err(not_written)?;
         // A cover that cannot be written is no reason for a save to fail.
