@@ -146,7 +146,7 @@ checksum = "107d767ae7f210ff0fc54d5c3a5b82d419af40bac5d038cc0a8a85c1c9720d0c"
 
 [[package]]
 name = "azmusic"
-version = "0.2.0-rc.1"
+version = "0.5.0"
 dependencies = [
  "async-trait",
  "azmusic-audio",
@@ -169,7 +169,7 @@ dependencies = [
 
 [[package]]
 name = "azmusic-audio"
-version = "0.2.0-rc.1"
+version = "0.5.0"
 dependencies = [
  "azmusic-provider",
  "libmpv2",
@@ -179,7 +179,7 @@ dependencies = [
 
 [[package]]
 name = "azmusic-core"
-version = "0.2.0-rc.1"
+version = "0.5.0"
 dependencies = [
  "async-trait",
  "azmusic-audio",
@@ -197,7 +197,7 @@ dependencies = [
 
 [[package]]
 name = "azmusic-integrations"
-version = "0.2.0-rc.1"
+version = "0.5.0"
 dependencies = [
  "async-trait",
  "azmusic-audio",
@@ -221,7 +221,7 @@ dependencies = [
 
 [[package]]
 name = "azmusic-model"
-version = "0.2.0-rc.1"
+version = "0.5.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -234,7 +234,7 @@ version = "0.1.0"
 
 [[package]]
 name = "azmusic-plugin-host"
-version = "0.2.0-rc.1"
+version = "0.5.0"
 dependencies = [
  "azmusic-audio",
  "azmusic-core",
@@ -263,7 +263,7 @@ dependencies = [
 
 [[package]]
 name = "azmusic-provider"
-version = "0.2.0-rc.1"
+version = "0.5.0"
 dependencies = [
  "async-trait",
  "azmusic-model",
@@ -273,8 +273,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "azmusic-provider-archive"
+version = "0.5.0"
+dependencies = [
+ "async-trait",
+ "azmusic-model",
+ "azmusic-provider",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tokio",
+ "tracing",
+ "url",
+]
+
+[[package]]
 name = "azmusic-provider-jellyfin"
-version = "0.2.0-rc.1"
+version = "0.5.0"
 dependencies = [
  "async-trait",
  "azmusic-model",
@@ -290,7 +306,7 @@ dependencies = [
 
 [[package]]
 name = "azmusic-provider-local"
-version = "0.2.0-rc.1"
+version = "0.5.0"
 dependencies = [
  "async-trait",
  "azmusic-model",
@@ -306,8 +322,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "azmusic-provider-podcasts"
+version = "0.5.0"
+dependencies = [
+ "async-trait",
+ "azmusic-model",
+ "azmusic-provider",
+ "encoding_rs",
+ "icu_normalizer",
+ "quick-xml",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "url",
+]
+
+[[package]]
 name = "azmusic-provider-remote"
-version = "0.2.0-rc.1"
+version = "0.5.0"
 dependencies = [
  "async-trait",
  "azmusic-model",
@@ -325,7 +361,7 @@ dependencies = [
 
 [[package]]
 name = "azmusic-provider-subsonic"
-version = "0.2.0-rc.1"
+version = "0.5.0"
 dependencies = [
  "async-trait",
  "azmusic-model",
@@ -342,7 +378,7 @@ dependencies = [
 
 [[package]]
 name = "azmusic-provider-ytmusic"
-version = "0.2.0-rc.1"
+version = "0.5.0"
 dependencies = [
  "async-trait",
  "azmusic-model",
@@ -360,7 +396,7 @@ dependencies = [
 
 [[package]]
 name = "azmusic-theme"
-version = "0.2.0-rc.1"
+version = "0.5.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -370,7 +406,7 @@ dependencies = [
 
 [[package]]
 name = "azmusic-ui-qt"
-version = "0.2.0-rc.1"
+version = "0.5.0"
 dependencies = [
  "azmusic-audio",
  "azmusic-core",
@@ -2214,6 +2250,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "quick-xml"
+version = "0.43.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d2163a4eb88ec81db00536d33b0a98bc395555c95c6df9da1e5e12b9733b40d7"
+dependencies = [
+ "memchr",
+]
+
+[[package]]
 name = "quote"
 version = "1.0.47"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3063,6 +3108,7 @@ dependencies = [
  "idna",
  "percent-encoding",
  "serde",
+ "serde_derive",
 ]
 
 [[package]]

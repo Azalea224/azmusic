@@ -3,12 +3,15 @@
 > **Status:** one release candidate is out, `v0.2.0-rc.1` (24 December
 > 2026), published as a pre-release: see
 > [The release candidate](#the-release-candidate) for how it was cut and
-> what that showed. The first release proper, `v0.2.0`, is still a
-> rehearsal ([roadmap](https://github.com/Azalea224/azmusic/blob/main/ROADMAP.md),
-> milestone 6): fix this page with what it turns up. What has run: `ci.yml`,
-> the release workflow, and release-plz as a dry run on a developer's
-> machine, which is where [The first release](#the-first-release) comes
-> from. What has not: the release-plz workflow.
+> what that showed. The first release proper is `v0.5.0`, tagged by hand
+> the same way on 26 December 2026; the owner chose the number, for a
+> base about half done. It is the rehearsal of
+> [the roadmap's](https://github.com/Azalea224/azmusic/blob/main/ROADMAP.md)
+> milestone 6: fix this page with what it turns up. What has run:
+> `ci.yml`, the release workflow, and release-plz as a dry run on a
+> developer's machine, which is where
+> [The first release](#the-first-release) comes from. What has not: the
+> release-plz workflow.
 
 Releases are mostly automatic. A maintainer's job is to merge one pull
 request and check the result.
@@ -42,9 +45,10 @@ request and check the result.
    to date.
 3. **Merge it.** `release-plz` tags the commit `vX.Y.Z`.
 4. **The tag starts the release workflow.** It builds the AppImages for
-   x86_64 and aarch64 with a `.zsync` file each, generates checksums and
-   a software bill of materials, and creates a draft GitHub release. If the workflow does not
-   start by itself, see
+   x86_64 and aarch64 with a `.zsync` file each, packs the two Arch
+   `PKGBUILD`s ([The Arch packages](#the-arch-packages)), generates
+   checksums and a software bill of materials, and creates a draft
+   GitHub release. If the workflow does not start by itself, see
    [Setting up release-plz](ci.md#setting-up-release-plz).
 5. **Test the draft.** Download each AppImage and run through the manual
    checks below.
@@ -53,9 +57,35 @@ request and check the result.
    signature is refused by every AppImage that has the key built in.
 7. **Publish the draft.** From this moment every AppImage older than it
    offers it to its user: see [What the updater expects](#what-the-updater-expects).
-8. **Update `packaging/arch/azmusic/PKGBUILD`**: set `pkgver` and the
-   checksum, and build it once with `makepkg`. Carry any change to how it
-   builds over to `packaging/arch/azmusic-git/PKGBUILD`, its twin.
+8. **Build the Arch package once** from the release's own
+   `azmusic-<version>-archlinux.tar.gz` with `makepkg`. Carry any change
+   to how it builds over to `packaging/arch/azmusic-git/PKGBUILD`, its
+   twin.
+
+## The Arch packages
+
+A release carries both `PKGBUILD`s, each packed in a folder of its own:
+
+| File | Holds | Builds |
+|---|---|---|
+| `azmusic-<version>-archlinux.tar.gz` | `azmusic/PKGBUILD` | That release, from GitHub's archive of its tag |
+| `azmusic-git-<version>-archlinux.tar.gz` | `azmusic-git/PKGBUILD` | Whatever `main` is on the day it is built |
+
+Unpack one, go into its folder and run `makepkg -si`.
+
+`packaging/arch/release-files.sh` makes them, and the release workflow
+runs it. The tagged `PKGBUILD` in the repository says
+`sha256sums=('SKIP')`, because the checksum of the tag's archive is not
+known before the tag is pushed and the file is inside that archive. The
+workflow downloads the archive, takes its checksum and writes it into
+the copy the release carries. So **`_pkgver` in
+`packaging/arch/azmusic/PKGBUILD` is set in the commit that is tagged**,
+beside the workspace's version: the script refuses a `PKGBUILD` that
+names another version, and the release workflow fails there. Both files
+are in `SHA256SUMS`.
+
+Not tried: `makepkg` on a file a release carried. `v0.5.0` is the first
+release with them.
 
 ## The first release
 
@@ -65,7 +95,7 @@ in a scratch clone, 23 December 2026):
 
 - **release-plz does not choose its version.** With no tag to count from
   it releases the version in `Cargo.toml` as it stands. That is why the
-  workspace already says `0.2.0`.
+  workspace said `0.2.0` before anything was tagged.
 - **Its changelog entry has to be rewritten in the pull request.**
   release-plz puts `## [0.2.0]` and a list made from commit titles under
   `## [Unreleased]`, above what was written there by hand. For the first
@@ -110,9 +140,12 @@ What that run showed:
   and nearly everything so far was pushed without one: write the notes
   by hand before publishing.
 
-**`main` now says `0.2.0-rc.1`.** Set it to `0.2.0` when that release is
-cut. What release-plz makes of a tag with a pre-release part has not
-been tried: run it in a scratch clone first
+`v0.5.0` was cut the same way on 26 December 2026: the workspace
+version and `_pkgver` set to `0.5.0` and the changelog given its heading
+in one commit on `main`, the tag pushed once CI had passed on that
+commit. No `v0.2.0` was ever tagged. What release-plz makes of tags it
+did not make itself, one of them with a pre-release part, has not been
+tried: run it in a scratch clone first
 ([The first release](#the-first-release)).
 
 ## Manual checks before publishing

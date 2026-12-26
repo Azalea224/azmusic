@@ -6,6 +6,7 @@
 | `appimage/` | `build.sh`, which turns a release build into an AppImage and, with `zsyncmake` installed, the `.zsync` file other update tools read |
 | `arch/azmusic/` | The Arch `PKGBUILD` for tagged releases |
 | `arch/azmusic-git/` | The Arch `PKGBUILD` that builds the latest commit. Its twin: keep the two in step |
+| `arch/release-files.sh` | Packs the two `PKGBUILD`s as a release carries them, the tagged one with its checksum. The release workflow runs it |
 | `build-plugins.sh` | Builds the plugins in `plugins/` into folders azmusic can load |
 | `release-signing.sh` | Makes the release key, signs a release's `SHA256SUMS` and checks a signature, with `openssl` alone. See *Signing a release* in the maintainer handbook |
 
