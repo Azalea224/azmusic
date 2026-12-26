@@ -651,8 +651,14 @@ choice was made. The shape to keep in mind:
   at that moment, a stream it reads ahead and that was taken back
   included. So `queue_next` refuses a stream whose headers differ from
   those of a stream in pieces mpv may still hold (the change then has a
-  short gap), and `load` has mpv close everything first (`let_go`): keep
-  both, or one service's key goes to another's server. A part that cannot
+  short gap), and `load` has mpv close everything first (`let_go`, a
+  second at most, since the core waits with its state locked): keep
+  both, or one service's key goes to another's server. The same headers
+  are never set again while they are held (`use_headers`): setting them
+  is several commands, and a part opened in between goes out without
+  some. They are held until mpv is seen to have opened a later playlist
+  entry (`is_past`), not until the song ends: what mpv read ahead stays
+  open past that. A part that cannot
   be fetched ends the song early, and mpv reports that as its end.
 - **A change of audio quality is a change of what follows.**
   `Command::SetAudioQuality` clears the kept streams and calls
