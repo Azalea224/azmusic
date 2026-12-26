@@ -2604,7 +2604,8 @@ impl App {
     /// that started, never for one skipped past before it did, and again
     /// only when the track is loaded again, as on repeat. Nothing is told
     /// unless the user left the setting on and is signed in to a service
-    /// that takes it; with the setting off the service is asked nothing.
+    /// that takes it, or the service takes it and has no sign-in at all;
+    /// with the setting off the service is asked nothing.
     ///
     /// It is told from a task of its own, so playback never waits for it,
     /// and a failure is only logged: the listener asked for music.
@@ -2623,15 +2624,20 @@ impl App {
                 state.accounts.get(track.provider()),
                 Some(AuthState::SignedIn(_))
             );
-            if !state.settings.playback.report_plays || !signed_in {
+            if !state.settings.playback.report_plays {
                 return;
             }
-            track
+            (track, signed_in)
         };
+        let (track, signed_in) = track;
         let Ok(provider) = self.provider(track.provider()) else {
             return;
         };
-        if !provider.capabilities().has(Capability::PlayReporting) {
+        let capabilities = provider.capabilities();
+        // A source nobody can sign in to is told as nobody: a directory
+        // of radio stations counts how often each is listened to.
+        let nobody_to_be = !capabilities.has(Capability::Auth);
+        if !capabilities.has(Capability::PlayReporting) || !(signed_in || nobody_to_be) {
             return;
         }
         let provider = provider.clone();

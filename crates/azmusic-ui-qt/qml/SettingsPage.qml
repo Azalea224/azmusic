@@ -908,8 +908,9 @@ Item {
 
             Hint {
                 // Said of whichever source a song comes from: the core
-                // tells only a source that takes this and is signed in to.
-                text: qsTr("Tells the source a song comes from about each song as it starts playing here, while you are signed in there, as its own player does: the song shows in your history and counts towards what is suggested to you. Switched off, or signed out, no source is told what you play.")
+                // tells only a source that takes this and is signed in
+                // to, or that has no sign-in at all.
+                text: qsTr("Tells the source a song comes from about each song as it starts playing here, while you are signed in there, as its own player does: the song shows in your history and counts towards what is suggested to you. A source nobody signs in to, as a directory of radio stations is, is told that a station was started, which is how it knows what is popular. Switched off, no source is told what you play.")
             }
 
             // Songs saved to play offline. Not there at all in an

@@ -760,7 +760,8 @@ choice was made. The shape to keep in mind:
   `ytdlp.rs`; every selector must end in a fallback.
 - **The service is told what was played by the core, once per load that
   reaches "playing"** (`track_started`, `State::play_noted`): behind
-  `Capability::PlayReporting`, only signed in, only with
+  `Capability::PlayReporting`, only signed in (or to a source with no
+  `Capability::Auth`, as the radio directory's count of listens), only with
   `playback.report_plays` on, on a task of its own, and a failure is
   logged at debug and nothing more. It asks the provider nothing about
   streams; keep it out of `stream_for` and `prepare_next`.

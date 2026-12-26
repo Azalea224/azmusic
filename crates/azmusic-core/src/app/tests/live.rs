@@ -6,12 +6,14 @@
 
 use super::*;
 
-/// A directory of radio stations: nobody signs in to it and every track
-/// of it is a broadcast.
+/// A directory of radio stations: nobody signs in to it, every track of
+/// it is a broadcast, and it counts what is listened to.
 struct Stations {
     id: ProviderId,
     /// The stations whose stream was asked for, in order.
     asked: Arc<Mutex<Vec<String>>>,
+    /// The stations it was told were listened to, in order.
+    counted: Arc<Mutex<Vec<String>>>,
 }
 
 #[async_trait::async_trait]
@@ -25,7 +27,7 @@ impl Provider for Stations {
     }
 
     fn capabilities(&self) -> azmusic_provider::Capabilities {
-        azmusic_provider::Capabilities::none()
+        azmusic_provider::Capabilities::none().with(Capability::PlayReporting)
     }
 
     async fn playback(
@@ -44,19 +46,30 @@ impl Provider for Stations {
             ..StreamDescriptor::from_url(format!("http://radio.example/{}", track.raw()))
         }))
     }
+
+    async fn report_played(&self, track: &TrackId) -> azmusic_provider::Result<()> {
+        self.counted
+            .lock()
+            .expect("not poisoned")
+            .push(track.raw().to_owned());
+        Ok(())
+    }
 }
 
 struct Radio {
     fx: Fixture,
     asked: Arc<Mutex<Vec<String>>>,
+    counted: Arc<Mutex<Vec<String>>>,
 }
 
 impl Radio {
     fn new() -> Self {
         let asked = Arc::<Mutex<Vec<String>>>::default();
+        let counted = Arc::<Mutex<Vec<String>>>::default();
         let stations = Stations {
             id: ProviderId::new("stations").expect("a valid id"),
             asked: asked.clone(),
+            counted: counted.clone(),
         };
         let fake = FakeProvider::new();
         let tracks = fake.tracks().to_vec();
@@ -82,11 +95,16 @@ impl Radio {
                 asked: Arc::default(),
             },
             asked,
+            counted,
         }
     }
 
     fn asked(&self) -> Vec<String> {
         self.asked.lock().expect("not poisoned").clone()
+    }
+
+    fn counted(&self) -> Vec<String> {
+        self.counted.lock().expect("not poisoned").clone()
     }
 
     fn song(&self, index: usize) -> Track {
@@ -346,4 +364,41 @@ async fn the_end_of_a_station_let_go_of_is_not_the_next_tracks() {
     assert_eq!(radio.fx.app.snapshot().status, PlayerStatus::Playing);
     assert_eq!(radio.fx.app.snapshot().queue_index, Some(1));
     assert!(errors(&mut events).is_empty());
+}
+
+#[tokio::test]
+async fn a_directory_nobody_signs_in_to_is_told_of_each_start() {
+    let mut radio = Radio::new();
+    assert!(radio.fx.app.settings().playback.report_plays);
+    let tracks = vec![station("one"), station("two")];
+    radio
+        .fx
+        .send(Command::PlayTracks { tracks, start: 0 })
+        .await;
+    radio.fx.settle().await;
+    assert_eq!(radio.counted(), ["one"]);
+
+    // A pause and a resume are the same listen.
+    radio.fx.send(Command::TogglePlayPause).await;
+    radio.fx.send(Command::TogglePlayPause).await;
+    radio.fx.settle().await;
+    assert_eq!(radio.counted(), ["one"]);
+
+    radio.fx.send(Command::Next).await;
+    radio.fx.settle().await;
+    assert_eq!(radio.counted(), ["one", "two"]);
+}
+
+#[tokio::test]
+async fn nobody_is_told_of_a_station_with_telling_switched_off() {
+    let mut radio = Radio::new();
+    radio.fx.send(Command::SetReportPlays(false)).await;
+    let tracks = vec![station("one")];
+    radio
+        .fx
+        .send(Command::PlayTracks { tracks, start: 0 })
+        .await;
+    radio.fx.settle().await;
+    assert_eq!(radio.fx.app.snapshot().status, PlayerStatus::Playing);
+    assert!(radio.counted().is_empty());
 }
