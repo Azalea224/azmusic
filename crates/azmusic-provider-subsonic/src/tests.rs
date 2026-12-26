@@ -177,6 +177,9 @@ struct World {
     playlists: BTreeMap<String, List>,
     made: usize,
     played: Vec<String>,
+    /// Whether it answers a play it has counted with nothing in the
+    /// envelope's place, as Funkwhale 2.0.18 does.
+    says_nothing: bool,
     /// The status its covers come with. Nothing for one that never comes.
     cover_status: u16,
     /// What comes for a song's file.
@@ -224,6 +227,7 @@ impl Server {
             ]),
             made: 0,
             played: Vec::new(),
+            says_nothing: false,
             cover_status: 200,
             sends: Raw::song(),
             holds: None,
@@ -362,6 +366,9 @@ impl World {
         });
         if given.is_ok() && seen.endpoint == "getCoverArt" && seen.get("id") != Some("no-such") {
             return (self.cover_status, PICTURE.to_vec());
+        }
+        if self.says_nothing && given.is_ok() && seen.endpoint == "scrobble" {
+            return (200, b"{}".to_vec());
         }
         let mut inside = json!({ "status": "ok", "version": self.version });
         if self.open {
@@ -1363,6 +1370,18 @@ async fn a_play_is_counted_and_home_follows() {
         titles().await,
         "Recently added, Recently played, Played most, From your albums"
     );
+}
+
+#[tokio::test]
+async fn a_play_is_counted_by_a_server_that_does_not_say_so() {
+    let server = Server::start().await;
+    let ours = signed_in(&server).await;
+    server.world().says_nothing = true;
+    ours.report_played(&id(KELP)).await.expect("taken");
+    assert_eq!(server.world().played, [KELP]);
+    // One that is refused, or an endpoint that is not there, still fails.
+    server.world().lacks.insert("scrobble".into());
+    ours.report_played(&id(KELP)).await.expect_err("not there");
 }
 
 #[tokio::test]

@@ -169,6 +169,10 @@ pub(crate) enum Answer {
     /// It did as it was asked. This is what was inside
     /// `subsonic-response`.
     Done(Value),
+    /// `{}` and nothing else, with the HTTP status of a success. It is not
+    /// the API's answer to anything, but all a Funkwhale (2.0.18) says to
+    /// a play it has counted.
+    Empty,
     /// It did not, with the API's number for why. This comes with the
     /// HTTP status of a success.
     Failed(u64),
@@ -187,9 +191,13 @@ struct Reply {
 
 impl Reply {
     fn read(self) -> Result<Answer> {
-        let envelope = serde_json::from_slice::<Value>(&self.body)
-            .ok()
-            .and_then(|mut whole| whole.get_mut("subsonic-response").map(Value::take));
+        let mut whole = serde_json::from_slice::<Value>(&self.body).ok();
+        if self.status.is_success() && whole.as_ref().is_some_and(is_empty) {
+            return Ok(Answer::Empty);
+        }
+        let envelope = whole
+            .as_mut()
+            .and_then(|whole| whole.get_mut("subsonic-response").map(Value::take));
         // Some servers do use the HTTP status as well; what the API says
         // is the more exact.
         if let Some(envelope) = envelope {
@@ -215,6 +223,10 @@ impl Reply {
             _ => Ok(Answer::Strange(self.status)),
         }
     }
+}
+
+fn is_empty(value: &Value) -> bool {
+    value.as_object().is_some_and(serde_json::Map::is_empty)
 }
 
 /// A reply that is read as it comes in, for what is too large to hold.

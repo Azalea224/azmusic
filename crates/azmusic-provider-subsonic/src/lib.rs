@@ -273,7 +273,7 @@ impl SubsonicProvider {
             }
             answer => {
                 match answer {
-                    Answer::Done(_) => {}
+                    Answer::Done(_) | Answer::Empty => {}
                     Answer::Failed(code) => {
                         tracing::debug!(endpoint, code, "the Subsonic server refused a request");
                     }
@@ -578,7 +578,9 @@ fn failure(answer: &Answer, what: &str) -> ProviderError {
                 ProviderError::Incompatible(format!("the Subsonic server answered with {code}"))
             }
         },
-        Answer::Done(_) => ProviderError::Incompatible("the reply could not be read".into()),
+        Answer::Done(_) | Answer::Empty => {
+            ProviderError::Incompatible("the reply could not be read".into())
+        }
     }
 }
 
@@ -705,9 +707,11 @@ impl Provider for SubsonicProvider {
             let answer = incoming.answer(begun).await?;
             let answer = self.look_at(&session, api::DOWNLOAD, answer).await?;
             return Err(match answer {
-                Answer::Done(_) | Answer::Strange(StatusCode::OK) => ProviderError::Incompatible(
-                    "the Subsonic server sent something other than the song".into(),
-                ),
+                Answer::Done(_) | Answer::Empty | Answer::Strange(StatusCode::OK) => {
+                    ProviderError::Incompatible(
+                        "the Subsonic server sent something other than the song".into(),
+                    )
+                }
                 other => failure(&other, &what),
             });
         }
@@ -1271,14 +1275,11 @@ impl Provider for SubsonicProvider {
     async fn report_played(&self, track: &TrackId) -> Result<()> {
         let session = self.session().await?;
         let raw = self.raw(track.provider(), track.raw())?;
-        self.ask(
-            &session,
-            "scrobble",
-            &[("id", raw), ("submission", "true")],
-            &track.to_string(),
-        )
-        .await?;
-        Ok(())
+        let query = [("id", raw), ("submission", "true")];
+        match self.send(&session, "scrobble", &query).await? {
+            Answer::Done(_) | Answer::Empty => Ok(()),
+            other => Err(failure(&other, &track.to_string())),
+        }
     }
 
     /// By the song's id from a server that can, and by its artist and
