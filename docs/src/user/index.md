@@ -24,7 +24,7 @@ application, and audio is played by its own player.
 | Dragging songs in the queue, keyboard shortcuts, a diagnostics page | Milestone 8 |
 | Discord Rich Presence | Milestone 9 (built; needs a build with a Discord application of its own) |
 | Start at login | Milestone 9 |
-| [Other music sources](sources.md): folders on this computer, a Jellyfin or Subsonic server, Tidal | Built (2026-12-24) |
+| [Other music sources](sources.md): folders on this computer, a Jellyfin or Subsonic server | Built (2026-12-24) |
 | [Saving songs to play offline](offline.md), and offline playlists that mix songs of every source | Built (2026-12-25) |
 | A song's link, copied from its menu | Built (2026-12-25) |
 
@@ -274,10 +274,9 @@ and the compositor may only mark the window as wanting attention.
 
 *Settings*, at the bottom of the sidebar and in the tray icon's menu, has:
 
-- **Music sources**: a switch for YouTube Music, Local files, Jellyfin,
-  Subsonic and Tidal, the folders local music is played from, the
-  application Tidal is asked with, and each source's sign-in. See [music
-  sources](sources.md).
+- **Music sources**: a switch for YouTube Music, Local files, Jellyfin
+  and Subsonic, the folders local music is played from, and each
+  source's sign-in. See [music sources](sources.md).
 - **Offline**: the quality songs are [saved](offline.md) at, how many
   are saved, how much room they take and where they are kept.
 - **Theme.** *System* follows your desktop's Qt colours and *Portal* its
@@ -341,12 +340,6 @@ at the top of the window says which and how to get it. Install or update
 it and press *Check again*; there is no need to restart. *Dismiss* puts the
 notice away until azmusic is started again, or until something else goes
 missing. With everything in place there is no notice.
-
-With [Tidal](sources.md#tidal) switched on, azmusic looks for one more
-program, [TIDAL Hi-Fi](https://github.com/Mastermindzh/tidal-hifi), which
-plays Tidal's songs. The notice is the same when it is missing, older than
-version 9, or set up so that it cannot be told what to play. That it is
-not running is nothing to worry about: azmusic starts it when it is needed.
 
 "Too old" means a yt-dlp from before November 2025, when YouTube's player
 began to need the JavaScript runtime. A yt-dlp that is merely a few months
@@ -429,8 +422,6 @@ listener is given, so azmusic cannot promise a number:
   playing carries on as it is; azmusic does not ask YouTube about it
   again.
 - Normal is what azmusic asked for before there was a choice.
-- Songs from [Tidal](sources.md#tidal) play at the quality set in TIDAL
-  Hi-Fi, whatever is chosen here.
 
 > Built in December 2026. What yt-dlp is told was checked against made-up
 > lists of streams, and the rest against a stand-in for the service; which

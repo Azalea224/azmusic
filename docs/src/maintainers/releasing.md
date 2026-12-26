@@ -237,12 +237,6 @@ they get.
 - With yt-dlp taken off the `PATH`, the notice at the top of the window
   says what is missing and how to get it; put back, **Check again**
   takes the notice away.
-- With *Tidal* on, an application's client ID in the settings, and TIDAL
-  Hi-Fi installed and signed in to: **Sign in** comes back from the
-  browser; the library opens; a song starts TIDAL Hi-Fi if it is not
-  running, and plays; pause, seek, volume and *Next* do what they say; a
-  song ends without a second of another one being heard; quitting azmusic
-  pauses it. With TIDAL Hi-Fi uninstalled, the notice names it.
 - Signed in to YouTube Music, **Save for offline** in a song's menu asks
   once whether to save as the account; after *Save* the song is marked
   saved, a file named after artist and title is in
@@ -254,9 +248,6 @@ they get.
 - **Add to offline playlist...** with a song of each source that is on
   makes one playlist that lists them all; it is still there after a
   restart, and deleting it removes no file.
-- With streamrip installed and signed in to Tidal, a Tidal song is saved
-  and then plays in azmusic itself, TIDAL Hi-Fi closed. Without
-  streamrip, a Tidal song has no **Save for offline**.
 - A song of a Jellyfin or a Subsonic server is saved and plays with the
   server unreachable.
 - **Share: copy link** in a song's menu puts a link on the clipboard
