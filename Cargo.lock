@@ -311,6 +311,7 @@ dependencies = [
  "async-trait",
  "azmusic-model",
  "azmusic-provider",
+ "azmusic-provider-remote",
  "rustix",
  "serde",
  "serde_json",

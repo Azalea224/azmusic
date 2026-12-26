@@ -11,6 +11,15 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+# The made-up service as a program that speaks the link, for this crate's
+# own tests. Nothing ships it.
+fake-source = ["azmusic-provider/testkit"]
+
+[[bin]]
+name = "azmusic-fake-source"
+required-features = ["fake-source"]
+
 [dependencies]
 azmusic-model.workspace = true
 azmusic-provider.workspace = true
@@ -24,6 +33,9 @@ toml.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
+# Switches `fake-source` on whenever the tests are built, so that the
+# program the process test starts is built beside them.
+azmusic-provider-remote = { workspace = true, features = ["fake-source"] }
 azmusic-provider = { workspace = true, features = ["testkit"] }
 tokio = { workspace = true, features = ["rt-multi-thread", "test-util"] }
 tracing-subscriber.workspace = true
