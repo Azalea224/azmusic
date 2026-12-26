@@ -780,7 +780,8 @@ choice was made. The shape to keep in mind:
   some thirty of them for a long playlist. The cache follows what the
   user changes: a rating is marked on the kept rows, a changed playlist
   is dropped, a like drops the lists it adds the song to, and a change of
-  account drops everything. `PageModel.reload` (the Try again button, F5)
+  account drops that source's pages and reads the open page again only if
+  it is one of them (`source_of`). `PageModel.reload` (the Try again button, F5)
   always asks. When adding a command that changes what a page lists,
   drop or mend the kept page too.
 - **Playlists are made, renamed and deleted through the core**

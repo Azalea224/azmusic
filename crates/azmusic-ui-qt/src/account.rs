@@ -573,8 +573,14 @@ impl cxx_qt::Initialize for qobject::Account {
                 }
                 loop {
                     let event = match events.recv().await {
-                        Some(Heard::Event(Event::AccountChanged(_) | Event::SourceChanged)) => {
-                            break;
+                        Some(Heard::Event(Event::SourceChanged)) => break,
+                        // Another source's account is not shown here, and
+                        // the playlists of the one on show are the same.
+                        Some(Heard::Event(Event::AccountChanged(changed))) => {
+                            if changed == source {
+                                break;
+                            }
+                            continue;
                         }
                         Some(Heard::Event(event)) => event,
                         // Everything this follows is said once and still
