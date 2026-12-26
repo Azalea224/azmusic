@@ -376,3 +376,40 @@ async fn switched_off_the_program_is_ended_with_what_it_started() {
     assert_eq!(remote.process_id(), None);
     until_gone(second).await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn ended_now_the_program_and_what_it_started_are_gone_with_nothing_waited_for() {
+    let scratch = Scratch::new();
+    let sources = scratch.0.join("sources");
+    install(&sources);
+    let manifest = find(std::slice::from_ref(&sources), &[]).remove(0);
+    let remote = RemoteProvider::new(manifest, Arc::new(MemorySecrets::new()));
+    let track = FakeProvider::new().tracks()[0].id.clone();
+
+    // With no program there is nothing to end, which is no trouble.
+    remote.end_now();
+    remote.track(&track).await.expect("the track is known");
+    let program = remote.process_id().expect("the program runs");
+    assert_eq!(in_group(program).len(), 2, "the program and its helper");
+
+    // As azmusic does when it is about to be ended at once: on a thread
+    // of no runtime's, and with nothing after it.
+    let ending = Instant::now();
+    std::thread::scope(|threads| {
+        threads.spawn(|| remote.end_now());
+    });
+    assert!(ending.elapsed() < Duration::from_secs(1), "it waited");
+    until("the add-on's process group to end", || {
+        in_group(program).is_empty()
+    })
+    .await;
+
+    // Had azmusic lived, the link would have noticed and the next
+    // thing asked would have said so.
+    let error = remote.track(&track).await.expect_err("nobody answers");
+    assert!(
+        words(&error).contains("The Fake Music add-on stopped"),
+        "{error}"
+    );
+    until_gone(program).await;
+}

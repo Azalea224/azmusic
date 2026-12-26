@@ -284,8 +284,12 @@ fn main() -> ExitCode {
     let mut heard = app.subscribe();
 
     // Ctrl+C and `kill` close azmusic as Quit does, so that nothing it
-    // started is left running.
-    signals::quit_when_told(runtime.handle(), app.clone());
+    // started is left running. Ended at once after all, it first ends
+    // the add-ons' programs, which nothing else would.
+    signals::quit_when_told(runtime.handle(), app.clone(), {
+        let add_ons = add_ons.clone();
+        move || add_ons::end_now(&add_ons)
+    });
 
     // Keeps the Qt registration code generated in the UI crate from being
     // dropped by the linker.

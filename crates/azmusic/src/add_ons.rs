@@ -89,3 +89,12 @@ pub(crate) async fn shut_down(add_ons: &[Arc<RemoteProvider>]) {
         add_on.shut_down().await;
     }
 }
+
+/// Ends every add-on's program this instant, with nothing waited for:
+/// for when azmusic is about to be ended at once and
+/// [`shut_down`] will not run. See `signals.rs`.
+pub(crate) fn end_now(add_ons: &[Arc<RemoteProvider>]) {
+    for add_on in add_ons {
+        add_on.end_now();
+    }
+}

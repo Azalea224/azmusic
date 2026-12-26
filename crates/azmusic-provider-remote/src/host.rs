@@ -287,6 +287,20 @@ impl RemoteProvider {
         tracing::debug!(source = %self.manifest.id, "the add-on was shut down");
     }
 
+    /// Ends the add-on's program and everything it started, this
+    /// instant: for when azmusic itself is about to be ended at once,
+    /// with no time to shut anything down and nothing run on its way
+    /// out. Nothing is told, waited for or collected, so this needs no
+    /// runtime and does not block; whatever waits for the program
+    /// fails when the link notices, if azmusic lives that long.
+    ///
+    /// Anywhere else, [`shut_down`](Self::shut_down) is the way.
+    pub fn end_now(&self) {
+        if let Some(open) = &lock(&self.link).link {
+            open.end_group_now();
+        }
+    }
+
     /// Tells the provider whether its source is switched on. It is
     /// taken for on until it is told otherwise.
     ///
@@ -874,6 +888,14 @@ impl Open {
         };
         let look = WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT;
         matches!(waitid(WaitId::Pid(leader), look), Ok(Some(_)))
+    }
+
+    /// Ends the program's group and does nothing else about it.
+    fn end_group_now(&self) {
+        // Under the lock the program is collected under: its id is
+        // still its own.
+        let child = lock(&self.child);
+        end_group(child.as_ref().and_then(Child::id));
     }
 
     /// Lists a call as waiting. `None` when the link has ended.
