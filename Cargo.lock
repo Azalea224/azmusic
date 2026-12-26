@@ -413,6 +413,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "azmusic-provider-upnp"
+version = "0.5.0"
+dependencies = [
+ "async-trait",
+ "azmusic-model",
+ "azmusic-provider",
+ "quick-xml",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tokio",
+ "tracing",
+ "url",
+]
+
+[[package]]
 name = "azmusic-provider-ytmusic"
 version = "0.5.0"
 dependencies = [
