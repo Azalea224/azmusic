@@ -472,7 +472,13 @@ choice was made. The shape to keep in mind:
   time limit on every program and no request to the network. The core
   asks once at start-up (`App::check_requirements`, spawned like
   `refresh_accounts`) and on `Command::CheckRequirements`, and sends
-  `Event::RequirementsChanged` only when the answer differs. The notice
+  `Event::RequirementsChanged` only when the answer differs. **Both ask
+  the sources that are on at the same time and take each answer as it
+  comes**, and switching a source on or off waits for neither, since an
+  add-on's program may be silent for a while. An answer that is late is
+  dropped: `requirements_asked` counts the looks, and `account_turns`
+  the times who is signed in was asked, heard, or ended by a switch.
+  Send a new way of learning either through the same counts. The notice
   (`RequirementsNotice.qml`) is part of the window's layout: it covers
   nothing and takes no focus. Raise `OLDEST_YT_DLP` when a playback break
   needs a newer yt-dlp.

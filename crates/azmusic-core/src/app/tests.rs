@@ -7,6 +7,7 @@
 mod notice;
 mod offline;
 mod own_player;
+mod slow;
 
 use azmusic_audio::NullEngine;
 use azmusic_provider::RequirementState;
@@ -2954,6 +2955,11 @@ async fn a_source_is_switched_on_shown_and_switched_off() {
     let after = heard(&mut events);
     assert!(after.contains(&Event::SettingsChanged));
     assert!(!after.contains(&Event::SourceChanged));
+    // The answer comes a moment after the switch, with its own event.
+    let told = async { while events.recv().await != Ok(Event::RequirementsChanged) {} };
+    tokio::time::timeout(Duration::from_secs(5), told)
+        .await
+        .expect("looked at");
     let needs = app.requirements().expect("looked at");
     assert!(needs.iter().any(|need| need.name == "second-program"));
 

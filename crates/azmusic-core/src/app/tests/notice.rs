@@ -147,10 +147,22 @@ async fn agreeing_switches_it_on_and_asks_who_is_signed_in() {
     let (app, provider) = with_notice().await;
     let mut events = app.subscribe();
     app.dispatch(agree(WORDS)).await.unwrap();
-    assert!(errors(&mut events).is_empty());
     assert!(is_on(&app));
     assert!(is_agreed(&app));
     assert_eq!(app.settings().sources.enabled, ["fake", "second"]);
+    // The answer comes a moment after the switch, with its own event.
+    let told = async {
+        loop {
+            match events.recv().await.expect("the core is there") {
+                Event::AccountChanged(_) => break,
+                Event::Error(words) => panic!("{words}"),
+                _ => {}
+            }
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(5), told)
+        .await
+        .expect("it was asked");
     assert!(matches!(app.account(&id("fake")), AuthState::SignedIn(_)));
     assert!(app.home(&id("fake")).await.is_ok());
     app.dispatch(Command::PlayTracks {

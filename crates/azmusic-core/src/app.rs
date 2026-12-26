@@ -22,6 +22,7 @@ use azmusic_provider::{
     Requirement, ResolveOptions, SessionCommand, SessionEvent, StreamDescriptor,
 };
 use tokio::sync::{broadcast, watch};
+use tokio::task::JoinSet;
 
 use crate::activation::ActivationToken;
 use crate::add_ons::{AddOn, KNOWN};
@@ -324,6 +325,11 @@ pub enum Command {
     /// window's source was the one switched off. One with a notice the
     /// user has not agreed to is not switched on, which is told in words:
     /// see [`Command::AgreeToSource`].
+    ///
+    /// The command is done when the source is on or off. One switched on
+    /// is then asked who is signed in, and what the sources need is
+    /// looked at again: [`Event::AccountChanged`] and
+    /// [`Event::RequirementsChanged`] tell of the answers.
     SetSourceEnabled {
         /// The provider.
         provider: ProviderId,
@@ -722,6 +728,33 @@ impl State {
         }
     }
 
+    /// Makes `requirements` what the sources have answered, in the order
+    /// they are listed in, and says whether that is news. While a first
+    /// look is not `finished`, that nothing is needed so far is not taken
+    /// for an answer: the sources still to be heard may need something.
+    fn gather_needs(&mut self, listed: &[ProviderId], finished: bool) -> bool {
+        let found: Vec<Requirement> = listed
+            .iter()
+            .filter_map(|id| self.needs.get(id))
+            .flatten()
+            .cloned()
+            .collect();
+        let says_something = finished || self.requirements.is_some() || !found.is_empty();
+        if !says_something || self.requirements.as_ref() == Some(&found) {
+            return false;
+        }
+        self.requirements = Some(found);
+        true
+    }
+
+    /// Notes that who is signed in to a source was asked or told just
+    /// now, which makes every answer still on its way an old one.
+    fn account_turn(&mut self, provider: &ProviderId) -> u64 {
+        let turn = self.account_turns.entry(provider.clone()).or_default();
+        *turn += 1;
+        *turn
+    }
+
     /// Notes that the engine is being stopped, or has stopped by itself:
     /// it has nothing loaded and nothing queued.
     fn engine_unloaded(&mut self) {
@@ -750,6 +783,10 @@ struct State {
     /// What the providers need from the computer and whether it is
     /// there, as last looked at. `None` until the first look is done.
     requirements: Option<Vec<Requirement>>,
+    /// What each source last answered to that, which `requirements` is
+    /// put together from. A source that is asked again keeps its last
+    /// answer until it has given the new one.
+    needs: HashMap<ProviderId, Vec<Requirement>>,
     /// Counts the looks at what the providers need. A look takes a
     /// moment, and the answer of one begun before another is dropped.
     requirements_asked: u64,
@@ -758,6 +795,10 @@ struct State {
     discord: DiscordState,
     /// Who is signed in to each provider, as last heard.
     accounts: HashMap<ProviderId, AuthState>,
+    /// Counts, for each provider, the times that was asked, heard or made
+    /// moot by switching the source off. An answer takes a moment, and
+    /// one from before the last of those is dropped.
+    account_turns: HashMap<ProviderId, u64>,
     /// What is said about each source: [`Command::SetSourceNote`].
     source_notes: HashMap<ProviderId, String>,
     /// Counts replacements of the whole queue, so tracks fetched for one
@@ -829,11 +870,48 @@ pub struct App {
     /// The saved songs and the offline playlists. `None` in a run that
     /// has no folder for them: [`App::new`].
     offline: Option<Arc<Store>>,
+    /// A lock of its own, taken for a moment and with nothing else locked
+    /// inside it.
+    notices: Arc<Mutex<NoticeDigests>>,
 }
 
-/// What the settings keep of a notice the user agreed to.
-fn notice_digest(words: &str) -> String {
-    digest("source notice", words)
+/// What the settings keep of a notice the user agreed to: a digest of its
+/// words. Which sources are on is asked all the time and depends on it, so
+/// the last one of each source is kept, with the words it is of: a source
+/// may change them while azmusic runs.
+#[derive(Default)]
+struct NoticeDigests {
+    kept: HashMap<ProviderId, (String, String)>,
+    /// How many were worked out.
+    #[cfg(test)]
+    made: usize,
+}
+
+impl NoticeDigests {
+    fn of(&mut self, provider: &ProviderId, words: String) -> &str {
+        let stale = self
+            .kept
+            .get(provider)
+            .is_none_or(|(known, _)| *known != words);
+        if stale {
+            #[cfg(test)]
+            {
+                self.made += 1;
+            }
+            let made = digest("source notice", &words);
+            self.kept.insert(provider.clone(), (words, made));
+        }
+        self.kept.get(provider).map_or("", |(_, digest)| digest)
+    }
+}
+
+/// Waits until every source has been heard. One that fails is passed over.
+async fn all_heard(mut asked: JoinSet<()>) {
+    while let Some(done) = asked.join_next().await {
+        if done.is_err() {
+            tracing::warn!("a music source failed at a question and gave no answer");
+        }
+    }
 }
 
 /// How many failures are kept for the window to show when it opens. The
@@ -881,9 +959,11 @@ impl App {
             plugin_widgets: BTreeMap::new(),
             update: UpdateState::default(),
             requirements: None,
+            needs: HashMap::new(),
             requirements_asked: 0,
             discord: DiscordState::default(),
             accounts: HashMap::new(),
+            account_turns: HashMap::new(),
             source_notes: HashMap::new(),
             queue_epoch: 0,
             load_generation: 0,
@@ -910,6 +990,7 @@ impl App {
             events,
             early_errors: Arc::new(Mutex::new(Some(Vec::new()))),
             offline: None,
+            notices: Arc::default(),
         }
     }
 
@@ -1050,39 +1131,89 @@ impl App {
 
     /// What the providers need from the computer that azmusic does not
     /// bring along, and whether each is there, as last looked at. `None`
-    /// until [`App::check_requirements`] has finished once.
+    /// until [`App::check_requirements`] has finished once, or a source
+    /// has named something it needs.
     pub fn requirements(&self) -> Option<Vec<Requirement>> {
         self.lock().requirements.clone()
     }
 
-    /// Asks every provider what it needs from the computer and keeps the
-    /// answers; listeners hear [`Event::RequirementsChanged`] when they
-    /// differ from the ones before. A provider answers without asking its
-    /// service anything, but may run programs to find out, which takes a
-    /// moment: call this at start-up from a task, as
+    /// Asks every source that is on what it needs from the computer and
+    /// keeps the answers; listeners hear [`Event::RequirementsChanged`]
+    /// when they differ from the ones before. A provider answers without
+    /// asking its service anything, but may run programs to find out,
+    /// which takes a moment: call this at start-up from a task, as
     /// [`App::refresh_accounts`] is, so the window does not wait for it.
+    ///
+    /// The sources are asked at the same time and each answer counts as
+    /// it comes, so a slow source holds up only its own. This is done
+    /// when all have answered.
     pub async fn check_requirements(&self) {
+        let look = self.begin_look();
+        self.look(look).await;
+    }
+
+    /// Begins a look at what the sources need, which makes any before it
+    /// an old one: its number, and the sources to ask. What a source that
+    /// is off by now had answered is forgotten at once.
+    fn begin_look(&self) -> (u64, Vec<ProviderId>) {
         let asked = {
             let mut state = self.lock();
             state.requirements_asked += 1;
             state.requirements_asked
         };
-        // A source that is switched off needs nothing.
-        let mut found = Vec::new();
-        for id in self.on() {
-            if let Some(provider) = self.providers.get(&id) {
-                found.extend(provider.requirements().await);
-            }
-        }
-        {
+        // Read after the number was given out: the newest look then goes
+        // by the newest settings.
+        let on = self.on();
+        let changed = {
             let mut state = self.lock();
-            // A look begun after this one knows better, or soon will.
-            if state.requirements_asked != asked || state.requirements.as_ref() == Some(&found) {
+            state.requirements_asked == asked && {
+                state.needs.retain(|id, _| on.contains(id));
+                state.gather_needs(&self.listed, false)
+            }
+        };
+        if changed {
+            self.emit(Event::RequirementsChanged);
+        }
+        (asked, on)
+    }
+
+    async fn look(&self, (asked, on): (u64, Vec<ProviderId>)) {
+        let mut answers = JoinSet::new();
+        for id in on {
+            let Some(provider) = self.providers.get(&id).cloned() else {
+                continue;
+            };
+            let app = self.clone();
+            answers.spawn(async move {
+                let needs = provider.requirements().await;
+                app.needs_heard(asked, &id, needs);
+            });
+        }
+        all_heard(answers).await;
+        let changed = {
+            let mut state = self.lock();
+            state.requirements_asked == asked && state.gather_needs(&self.listed, true)
+        };
+        if changed {
+            self.emit(Event::RequirementsChanged);
+        }
+    }
+
+    /// Takes in what one source answered to a look, unless a look begun
+    /// after it knows better, or soon will, or the source is off by now.
+    fn needs_heard(&self, asked: u64, id: &ProviderId, needs: Vec<Requirement>) {
+        if !self.on().contains(id) {
+            return;
+        }
+        let changed = {
+            let mut state = self.lock();
+            if state.requirements_asked != asked || state.needs.get(id) == Some(&needs) {
                 return;
             }
-            state.requirements = Some(found.clone());
-        }
-        for requirement in &found {
+            state.needs.insert(id.clone(), needs.clone());
+            state.gather_needs(&self.listed, false)
+        };
+        for requirement in &needs {
             let version = requirement.version.as_deref().unwrap_or("not known");
             if requirement.is_met() {
                 tracing::info!(name = %requirement.name, version, "found what playback needs");
@@ -1094,7 +1225,9 @@ impl App {
                 );
             }
         }
-        self.emit(Event::RequirementsChanged);
+        if changed {
+            self.emit(Event::RequirementsChanged);
+        }
     }
 
     /// What plays the audio and where the sound goes, in a few words for
@@ -1184,7 +1317,20 @@ impl App {
         self.providers
             .get(id)
             .and_then(|provider| provider.notice())
-            .is_some_and(|words| agreed.get(id.as_str()) != Some(&notice_digest(&words)))
+            .is_some_and(|words| !self.is_agreed(id, words, agreed))
+    }
+
+    /// Whether `agreed` has the digest of these words of a source.
+    fn is_agreed(&self, id: &ProviderId, words: String, agreed: &BTreeMap<String, String>) -> bool {
+        agreed
+            .get(id.as_str())
+            .is_some_and(|kept| kept == self.notices().of(id, words))
+    }
+
+    fn notices(&self) -> MutexGuard<'_, NoticeDigests> {
+        self.notices
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
     /// Writes which of this run's sources are switched on into the
@@ -1218,21 +1364,37 @@ impl App {
     /// Makes these the sources that are on, and does what follows from
     /// it. `before` is the source that was on show, and `new` the one
     /// that was just switched on, if one was.
-    async fn switch_sources(
+    ///
+    /// The switch itself is done when this returns. What has to be asked
+    /// of the sources is asked on tasks of its own, since one may take
+    /// its time: who is signed in to the new one, and what is needed.
+    /// Each answer is told by its own event.
+    fn switch_sources(
         &self,
         now_on: &[ProviderId],
         before: Option<ProviderId>,
         new: Option<&ProviderId>,
     ) {
         self.set_on(now_on);
+        {
+            // Who is signed in to a source that is off is nobody's to
+            // say, an answer asked for while it was on included.
+            let mut state = self.lock();
+            for id in self.listed.iter().filter(|id| !now_on.contains(id)) {
+                state.account_turn(id);
+            }
+        }
         if self.source() != before {
             self.emit(Event::SourceChanged);
         }
         if let Some(new) = new {
             // A sign-in kept from before it was switched off.
-            self.refresh_account(new).await;
+            let (app, new) = (self.clone(), new.clone());
+            tokio::spawn(async move { app.refresh_account(&new).await });
         }
-        self.check_requirements().await;
+        let look = self.begin_look();
+        let app = self.clone();
+        tokio::spawn(async move { app.look(look).await });
     }
 
     /// The music source the window is showing: the one the settings
@@ -1279,7 +1441,7 @@ impl App {
                         about,
                     }),
                     notice: provider.notice().map(|words| SourceNotice {
-                        agreed: agreed.get(id.as_str()) == Some(&notice_digest(&words)),
+                        agreed: self.is_agreed(id, words.clone(), &agreed),
                         words,
                     }),
                     note: notes.get(id).cloned().unwrap_or_default(),
@@ -1378,29 +1540,56 @@ impl App {
     /// also when a sign-in kept from an earlier run is taken up. Listeners
     /// hear [`Event::AccountChanged`] for each one that changed. Call at
     /// start-up, from a task: a provider may need the network to answer.
+    /// They are asked at the same time and each answer counts as it
+    /// comes; this is done when all have answered.
     pub async fn refresh_accounts(&self) {
+        let mut answers = JoinSet::new();
         for id in self.on() {
-            self.refresh_account(&id).await;
+            let app = self.clone();
+            answers.spawn(async move { app.refresh_account(&id).await });
         }
+        all_heard(answers).await;
     }
 
     /// Asks one source who is signed in, if it has accounts. For whoever
     /// changed something the answer depends on, such as the application
     /// the source asks in the name of. One that is switched off is asked
-    /// nothing.
+    /// nothing, and its answer is dropped if it was switched off, or who
+    /// is signed in was heard or asked again, while it was on its way.
     pub async fn refresh_account(&self, id: &ProviderId) {
-        let Some(provider) = self.providers.get(id).filter(|_| self.on().contains(id)) else {
+        let Some(provider) = self.providers.get(id) else {
             return;
         };
-        if provider.capabilities().has(Capability::Auth) {
-            let state = provider.auth_state().await;
-            self.set_account(id, state);
+        if !provider.capabilities().has(Capability::Auth) {
+            return;
+        }
+        // The turn is taken before looking whether the source is on: one
+        // switched off after the look has then ended this turn.
+        let turn = self.lock().account_turn(id);
+        if !self.on().contains(id) {
+            return;
+        }
+        let account = provider.auth_state().await;
+        // Its notice may have changed, which switches it off as well.
+        if self.on().contains(id) {
+            self.set_account_if(id, account, Some(turn));
         }
     }
 
     fn set_account(&self, provider: &ProviderId, account: AuthState) {
+        self.set_account_if(provider, account, None);
+    }
+
+    /// Keeps who is signed in to a provider. An answer to a question
+    /// asked at `turn` ([`State::account_turn`]) counts only if nothing
+    /// has been asked or heard since.
+    fn set_account_if(&self, provider: &ProviderId, account: AuthState, turn: Option<u64>) {
         let changed = {
             let mut state = self.lock();
+            if turn.is_some_and(|turn| state.account_turns.get(provider) != Some(&turn)) {
+                return;
+            }
+            state.account_turn(provider);
             let before = state.accounts.insert(provider.clone(), account.clone());
             before.unwrap_or(AuthState::SignedOut) != account
         };
@@ -1799,8 +1988,7 @@ impl App {
                     self.emit_error("One music source has to stay switched on.".to_owned());
                     return Ok(());
                 }
-                self.switch_sources(&now_on, before, on.then_some(&provider))
-                    .await;
+                self.switch_sources(&now_on, before, on.then_some(&provider));
                 Ok(())
             }
             Command::AgreeToSource { provider, notice } => {
@@ -1817,16 +2005,17 @@ impl App {
                 // settings name already is on from that moment.
                 let before = self.source();
                 let mut now_on = self.on();
+                let digest = self.notices().of(&provider, notice).to_owned();
                 self.change_settings(|settings| {
                     settings
                         .sources
                         .agreed
-                        .insert(provider.as_str().to_owned(), notice_digest(&notice));
+                        .insert(provider.as_str().to_owned(), digest);
                 });
                 if !now_on.contains(&provider) {
                     now_on.push(provider.clone());
                 }
-                self.switch_sources(&now_on, before, Some(&provider)).await;
+                self.switch_sources(&now_on, before, Some(&provider));
                 Ok(())
             }
             Command::SetCurrentSource(provider) => {
@@ -2093,8 +2282,10 @@ impl App {
                 let outcome = self.provider(&provider)?.sign_out().await;
                 // Whatever went wrong, nobody is signed in any more unless
                 // the provider says otherwise.
-                let now = self.provider(&provider)?.auth_state().await;
-                self.set_account(&provider, now);
+                let source = self.provider(&provider)?;
+                let turn = self.lock().account_turn(&provider);
+                let now = source.auth_state().await;
+                self.set_account_if(&provider, now, Some(turn));
                 Ok(outcome?)
             }
             Command::Rate { track, status } => {
