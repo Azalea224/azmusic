@@ -8,7 +8,8 @@
 //! with everything it started when the [`RemoteProvider`] is dropped or
 //! told to shut down. If it ends by itself, whatever waited for it fails
 //! in words that say so and it is started again the next time something
-//! is asked, at most once every ten seconds.
+//! is asked, at most once every ten seconds. One that does not answer a
+//! call in time is taken for stuck and ended the same way.
 //!
 //! Nothing a message carries is ever logged or put in an error of this
 //! module's own: a call's number and its method's name, and no more. A
@@ -37,6 +38,7 @@ use serde::de::DeserializeOwned;
 use serde_json::value::RawValue;
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::process::Child;
+use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::AbortHandle;
 use tokio::time::Instant;
@@ -53,6 +55,12 @@ use crate::wire::{
 /// How long a call is waited for. A save has no limit here: whoever asks
 /// for one has its own.
 const CALL_LIMIT: Duration = Duration::from_secs(120);
+
+/// How long the two things are waited for that azmusic asks as it
+/// starts and that need no service to answer: who is signed in, and
+/// what the source needs. The window waits for neither, but the sources
+/// are asked who is signed in one after another.
+const QUICK_LIMIT: Duration = Duration::from_secs(15);
 
 /// The longest a sign-in that the user finishes in a web browser is
 /// waited for, whatever the add-on says the link lasts.
@@ -305,10 +313,22 @@ impl RemoteProvider {
             return Err(Trouble::Stopped);
         }
         let heard = match limit {
-            Some(limit) => tokio::time::timeout(limit, answer).await.map_err(|_| {
-                tracing::debug!(source = %self.manifest.id, id, method, "no answer in time");
-                Trouble::Slow
-            })?,
+            Some(limit) => match tokio::time::timeout(limit, answer).await {
+                Ok(heard) => heard,
+                Err(_) => {
+                    tracing::warn!(
+                        source = %self.manifest.id,
+                        id,
+                        method,
+                        "the add-on did not answer in time, and is ended"
+                    );
+                    // Nothing is left to tell that the answer is no
+                    // longer wanted.
+                    waiting.heard = true;
+                    self.give_up_on(&open);
+                    return Err(Trouble::Slow);
+                }
+            },
             None => answer.await,
         };
         waiting.heard = true;
@@ -322,10 +342,29 @@ impl RemoteProvider {
         }
     }
 
+    /// Gives up on a link whose program does not answer: the program is
+    /// ended with everything it started, and whatever else waited for it
+    /// fails. A program that is stuck stays stuck; the next thing asked
+    /// starts it afresh, by the rule for one that ended by itself.
+    fn give_up_on(&self, open: &Arc<Open>) {
+        {
+            let mut link = lock(&self.link);
+            if link
+                .link
+                .as_ref()
+                .is_some_and(|current| Arc::ptr_eq(current, open))
+            {
+                link.link = None;
+            }
+        }
+        open.close();
+    }
+
     /// How long a call is waited for.
     fn limit_of(&self, call: &Call) -> Option<Duration> {
         match call {
             Call::Save { .. } => None,
+            Call::AuthState {} | Call::Requirements {} => Some(QUICK_LIMIT),
             // This one waits for the user, for as long as the add-on
             // said they have.
             Call::SignIn {
@@ -474,6 +513,41 @@ fn end_group(leader: Option<u32>) {
     }
 }
 
+/// Ends the link when the program has ended and the link has not heard
+/// of it, which happens when something the program started holds its
+/// output open: no end of that output ever comes, and what waits for an
+/// answer would wait its whole time.
+///
+/// No thread and no clock: the system says when a program azmusic
+/// started has ended (SIGCHLD, which Tokio listens for already), and
+/// only then is the add-on's looked at, without waiting for it, so that
+/// its id stays its own and its group's until the link has ended the
+/// group. Another program's end wakes this too, for one look.
+async fn notice_the_end(open: Arc<Open>) {
+    let Ok(mut a_program_ended) = signal(SignalKind::child()) else {
+        // Then it is noticed when the next thing is asked.
+        return;
+    };
+    // It may have ended before anyone listened.
+    while !open.program_has_ended() {
+        if a_program_ended.recv().await.is_none() {
+            return;
+        }
+    }
+    // What the program said last may still be on its way, and the end
+    // of its output behind that: the reader is given a moment to come
+    // to it by itself.
+    let mut ended = open.ended.subscribe();
+    let heard = tokio::time::timeout(GRACE, ended.wait_for(|ended| *ended)).await;
+    if heard.is_err() {
+        tracing::debug!(
+            source = %open.source,
+            "the add-on's program ended and something holds its output open"
+        );
+    }
+    open.close();
+}
+
 /// What the writing task is handed.
 enum Out {
     /// A line to send.
@@ -532,6 +606,9 @@ impl Open {
         tasks.push(tokio::spawn(write(open.clone(), started.writer, lines)).abort_handle());
         tasks.push(tokio::spawn(read(open.clone(), started.reader, said, asked)).abort_handle());
         tasks.push(tokio::spawn(keep_secret(open.clone(), secrets, asks)).abort_handle());
+        if open.leader().is_some() {
+            tasks.push(tokio::spawn(notice_the_end(open.clone())).abort_handle());
+        }
         drop(tasks);
         if let Some(log) = started.log {
             // Left to read to the end, whatever becomes of the link:

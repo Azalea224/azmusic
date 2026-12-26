@@ -30,6 +30,7 @@ use crate::{About, Link, Manifest, RemoteProvider};
 
 mod believed;
 mod flood;
+mod waits;
 
 /// What an add-on's file says of the made-up service: less than the
 /// service is, so that it shows which of the two is being believed.
@@ -435,8 +436,13 @@ async fn a_provider_that_gives_way_answers_that_it_did() {
 #[tokio::test(start_paused = true)]
 async fn a_call_is_given_up_on_after_two_minutes_and_a_save_is_not() {
     let stuck = Stuck::default();
-    let joined = join(stuck.clone());
-    let remote = &joined.remote;
+    // Giving up on a call ends the add-on, so there has to be a way to
+    // start it again.
+    let Restarted { remote, starts, .. } = {
+        let stuck = stuck.clone();
+        restarted_with(move || Arc::new(stuck.clone()))
+    };
+    let remote = &remote;
 
     let began = tokio::time::Instant::now();
     let error = remote.home().await.unwrap_err();
@@ -449,6 +455,7 @@ async fn a_call_is_given_up_on_after_two_minutes_and_a_save_is_not() {
         stuck.given_up.load(Ordering::SeqCst)
     })
     .await;
+    assert_eq!(starts.load(Ordering::SeqCst), 1);
 
     // A save is whoever asked's to give up on.
     let track = FakeProvider::new().tracks()[0].clone();
@@ -482,6 +489,11 @@ struct Restarted {
 }
 
 fn restarted() -> Restarted {
+    restarted_with(|| Arc::new(FakeProvider::new()))
+}
+
+/// The same, with the provider each "program" serves made by `make`.
+fn restarted_with(make: impl Fn() -> Arc<dyn Provider> + Send + Sync + 'static) -> Restarted {
     let starts = Arc::new(AtomicUsize::new(0));
     let serving = Arc::new(Mutex::new(Vec::new()));
     let start = {
@@ -490,7 +502,7 @@ fn restarted() -> Restarted {
             starts.fetch_add(1, Ordering::SeqCst);
             let ((our_reader, our_writer), (their_reader, their_writer)) = ends();
             let link = Link::new(their_reader, their_writer);
-            let add_on = tokio::spawn(link.serve(Arc::new(FakeProvider::new()), about()));
+            let add_on = tokio::spawn(link.serve(make(), about()));
             serving.lock().unwrap().push(add_on);
             Ok((
                 Box::new(our_reader) as Reader,

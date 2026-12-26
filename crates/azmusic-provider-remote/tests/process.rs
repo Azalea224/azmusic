@@ -294,3 +294,50 @@ async fn a_program_that_ended_is_noticed_though_its_output_stays_open() {
     );
     until_gone(program).await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_program_that_ends_under_a_call_fails_it_soon_though_its_output_stays_open() {
+    let scratch = Scratch::new();
+    let sources = scratch.0.join("sources");
+    install_with(&sources, "holds-output");
+    let manifest = find(std::slice::from_ref(&sources), &[]).remove(0);
+    let remote = Arc::new(RemoteProvider::new(
+        manifest,
+        Arc::new(MemorySecrets::new()),
+    ));
+    let track = FakeProvider::new().tracks()[0].id.clone();
+    remote.track(&track).await.expect("the track is known");
+    let program = remote.process_id().expect("the program runs");
+    let leader = rustix::process::Pid::from_raw(program.cast_signed()).expect("an id");
+
+    // Held still, the program answers nothing: a call waits.
+    rustix::process::kill_process(leader, rustix::process::Signal::STOP).expect("it is stopped");
+    let asking = {
+        let (remote, track) = (remote.clone(), track.clone());
+        tokio::spawn(async move { remote.track(&track).await })
+    };
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(!asking.is_finished());
+
+    // It ends, and its helper holds the output the link is read from:
+    // no end of it comes. The call is not left to wait its two minutes.
+    let ended = Instant::now();
+    rustix::process::kill_process(leader, rustix::process::Signal::KILL).expect("it is ended");
+    let error = tokio::time::timeout(Duration::from_secs(20), asking)
+        .await
+        .expect("the wait ends soon")
+        .unwrap()
+        .expect_err("nobody answers");
+    assert_eq!(
+        words(&error),
+        "The Fake Music add-on stopped before it answered."
+    );
+    assert!(
+        ended.elapsed() < Duration::from_secs(15),
+        "{:?}",
+        ended.elapsed()
+    );
+    // The helper went with it, and the program was collected.
+    until_gone(program).await;
+    assert_eq!(remote.process_id(), None);
+}
