@@ -98,11 +98,12 @@ pub enum PlayerStatus {
     /// Nothing is loaded.
     #[default]
     Stopped,
-    /// Finding or buffering the stream.
+    /// Finding or buffering the stream, to play it.
     Loading,
     /// Playing.
     Playing,
-    /// Paused.
+    /// Paused. Also said of a track that is still being found or
+    /// buffered and will wait, paused, once it is there.
     Paused,
 }
 
@@ -697,7 +698,6 @@ struct Begun {
     track: Track,
     /// Which load it is ([`State::load_generation`]).
     generation: u64,
-    autoplay: bool,
     /// The provider's own player the track before played in, still to be
     /// told to stop.
     own_player: Option<Arc<dyn PlayerSession>>,
@@ -795,21 +795,49 @@ impl State {
     ///
     /// Done in the same breath as whatever moved the cursor, so that
     /// nothing else can move it again in between.
-    fn begin_load(&mut self, autoplay: bool) -> Option<Begun> {
+    ///
+    /// With `play` the track plays once it is there, and without it
+    /// waits paused; a Play or a Pause made while it is found changes
+    /// which ([`State::to_play`]).
+    fn begin_load(&mut self, play: bool) -> Option<Begun> {
         let track = self.queue.current().cloned()?;
         self.load_generation += 1;
-        self.status = PlayerStatus::Loading;
+        self.to_play = play;
+        self.status = self.waiting_status();
         self.position = Duration::ZERO;
         self.duration = track.duration;
         // The engine is stopped next, which drops what it had queued.
         self.engine_unloaded();
         self.loaded = Some((self.load_generation, track.id.clone()));
+        self.finding = Some(self.load_generation);
         Some(Begun {
             track,
             generation: self.load_generation,
-            autoplay,
             own_player: self.own_player_over(),
         })
+    }
+
+    /// Whether the current track is still to come: its stream or its
+    /// provider's player is being found, or playback ran out and waits
+    /// for more tracks. Nothing is loaded then for a Play or a Pause to
+    /// reach, and what the engine says is of a stream from before.
+    fn awaiting(&self) -> bool {
+        let waits_for_more = matches!(
+            self.extension,
+            Extension::Fetching { waiting: Some(waiting), .. } if waiting == self.load_generation
+        );
+        self.finding == Some(self.load_generation) || waits_for_more
+    }
+
+    /// What is shown while a track is on its way, or buffers: loading if
+    /// it is to play, and paused if it is to wait. A client with no word
+    /// for loading, as MPRIS has none, takes loading for playing.
+    fn waiting_status(&self) -> PlayerStatus {
+        if self.to_play {
+            PlayerStatus::Loading
+        } else {
+            PlayerStatus::Paused
+        }
     }
 }
 
@@ -903,6 +931,18 @@ struct State {
     /// The engine is unloaded meanwhile, and what it says is not about
     /// this track.
     own_player: Option<OwnPlayer>,
+    /// Whether what is loaded, or on its way, is to play rather than to
+    /// wait paused: what the last load, Play or Pause said. A track that
+    /// is still being found has nothing loaded to tell, so this is what
+    /// it is handed over with when it is there. Only the core's own
+    /// commands change it, never what a player reports: a provider's
+    /// player that said "paused" before it was told to play would
+    /// otherwise never be told.
+    to_play: bool,
+    /// The load ([`State::load_generation`]) whose stream, or whose
+    /// provider's player, is still being found. `None` once it was
+    /// handed over or could not be found.
+    finding: Option<u64>,
     /// The tracks that wait to be saved for offline, and how the saving
     /// goes.
     saves: saving::SaveQueue,
@@ -1035,6 +1075,8 @@ impl App {
             play_noted: None,
             loaded: None,
             own_player: None,
+            to_play: false,
+            finding: None,
             saves: saving::SaveQueue::default(),
         };
         Self {
@@ -2550,7 +2592,10 @@ impl App {
                         // idle, but the user should keep seeing "loading".
                         // And it was idle before it was handed the stream
                         // it has yet to say a word of.
-                        if state.status == PlayerStatus::Loading || state.unheard {
+                        if state.status == PlayerStatus::Loading
+                            || state.unheard
+                            || state.awaiting()
+                        {
                             return None;
                         }
                     } else if state.unloaded {
@@ -2563,7 +2608,9 @@ impl App {
                     }
                     state.status = match engine_state {
                         EngineState::Idle => PlayerStatus::Stopped,
-                        EngineState::Buffering => PlayerStatus::Loading,
+                        // A track that was paused, or loaded to wait
+                        // paused, is not about to play.
+                        EngineState::Buffering => state.waiting_status(),
                         EngineState::Playing => PlayerStatus::Playing,
                         EngineState::Paused => PlayerStatus::Paused,
                     };
@@ -2582,7 +2629,7 @@ impl App {
                     let mut state = self.lock();
                     // A position still on its way from the track before
                     // would show under the one being loaded.
-                    if state.status == PlayerStatus::Loading || state.unheard {
+                    if state.status == PlayerStatus::Loading || state.unheard || state.awaiting() {
                         return None;
                     }
                     state.position = position;
@@ -2781,8 +2828,11 @@ impl App {
         if generation.is_some_and(|generation| generation != state.ahead_generation)
             || state.ahead_settled != state.ahead_generation
             || state.queued_next.is_some()
-            // The engine has nothing loaded for the next track to follow.
+            // The engine has nothing loaded for the next track to follow,
+            // or has yet to start on what it was handed.
             || state.own_player.is_some()
+            || state.unloaded
+            || state.unheard
             || !matches!(state.status, PlayerStatus::Playing | PlayerStatus::Paused)
         {
             return;
@@ -2874,7 +2924,6 @@ impl App {
         let Begun {
             track,
             generation,
-            autoplay,
             own_player,
         } = begun;
         let_go(own_player).await;
@@ -2916,10 +2965,8 @@ impl App {
                 }
                 return Ok(());
             }
-            Ok(Found::Stream(stream, reused)) => {
-                self.load_stream(&stream, reused, generation, autoplay)
-            }
-            Ok(Found::Session(session)) => self.begin_session(session, generation, autoplay).await,
+            Ok(Found::Stream(stream, reused)) => self.load_stream(&stream, reused, generation),
+            Ok(Found::Session(session)) => self.begin_session(session, generation).await,
             Err(error) => Err(error),
         };
         match result {
@@ -2941,6 +2988,7 @@ impl App {
                         return Err(error);
                     }
                     state.status = PlayerStatus::Stopped;
+                    state.finding = None;
                     state.own_player_over()
                 };
                 self.emit_player();
@@ -2951,14 +2999,14 @@ impl App {
         }
     }
 
-    /// Hands the engine the stream of the track being loaded. `false` if
+    /// Hands the engine the stream of the track being loaded, to play or
+    /// to wait paused as was last said ([`State::to_play`]). `false` if
     /// something else was asked for at the last moment.
     fn load_stream(
         &self,
         stream: &StreamDescriptor,
         reused: bool,
         generation: u64,
-        autoplay: bool,
     ) -> Result<bool, CoreError> {
         // Held while the engine is told, so that a stop or another load
         // made at the same moment comes wholly before or after.
@@ -2966,7 +3014,8 @@ impl App {
         if state.load_generation != generation {
             return Ok(false);
         }
-        self.engine.load(stream, autoplay)?;
+        self.engine.load(stream, state.to_play)?;
+        state.finding = None;
         state.unloaded = false;
         state.unheard = true;
         state.taken_back = None;
@@ -3001,13 +3050,13 @@ impl App {
         })
     }
 
-    /// Plays the track being loaded in its provider's own player. `false`
-    /// if something else was asked for at the last moment.
+    /// Plays the track being loaded in its provider's own player, or
+    /// has it wait there paused, as was last said ([`State::to_play`]).
+    /// `false` if something else was asked for at the last moment.
     async fn begin_session(
         &self,
         session: Arc<dyn PlayerSession>,
         generation: u64,
-        autoplay: bool,
     ) -> Result<bool, CoreError> {
         let (listening, over) = watch::channel(());
         let volume = {
@@ -3018,6 +3067,8 @@ impl App {
                     session: session.clone(),
                     _listening: listening,
                 });
+                // From here on a Play or a Pause reaches the player.
+                state.finding = None;
                 state.reused_stream = false;
                 state.volume
             })
@@ -3028,14 +3079,23 @@ impl App {
         };
         self.listen_to(session.clone(), generation, over);
         session.command(SessionCommand::SetVolume(volume)).await?;
-        if autoplay {
+        // Asked only now: a pause may have come while the player was
+        // found, or while it was told how loud to be.
+        let play = {
+            let state = self.lock();
+            // Unless the player has failed already, or was let go of.
+            if state.own_player.as_ref().map(|own| own.generation) != Some(generation) {
+                return Ok(false);
+            }
+            state.to_play
+        };
+        if play {
             session.command(SessionCommand::Play).await?;
             return Ok(true);
         }
         // Nothing has been started, so nothing will say so.
         {
             let mut state = self.lock();
-            // Unless the player has failed already, or was let go of.
             if state.own_player.as_ref().map(|own| own.generation) != Some(generation) {
                 return Ok(false);
             }
@@ -3171,13 +3231,50 @@ impl App {
 
     /// Sends a transport command to what the current track plays in: its
     /// provider's own player, or the engine.
+    ///
+    /// While the track is still on its way neither has it, and a Play or
+    /// a Pause is kept for when it is there ([`State::to_play`]) and
+    /// shown at once. A seek has nothing to seek in then, and fails as
+    /// it does with nothing loaded.
     async fn steer(&self, command: SessionCommand) -> Result<(), CoreError> {
-        let session = {
-            let state = self.lock();
-            state.own_player.as_ref().map(|own| own.session.clone())
+        /// Who a command is for.
+        enum For {
+            Session(Arc<dyn PlayerSession>),
+            Engine,
+            /// Whatever the track on its way will play in. Whether that
+            /// changed what is shown.
+            Later(bool),
+        }
+        let whom = {
+            let mut state = self.lock();
+            let wish = match command {
+                SessionCommand::Play => Some(true),
+                SessionCommand::Pause => Some(false),
+                _ => None,
+            };
+            if let Some(play) = wish {
+                state.to_play = play;
+            }
+            if let Some(own) = &state.own_player {
+                For::Session(own.session.clone())
+            } else if wish.is_some() && state.awaiting() {
+                let shown = state.waiting_status();
+                let changed = state.status != shown;
+                state.status = shown;
+                For::Later(changed)
+            } else {
+                For::Engine
+            }
         };
-        if let Some(session) = session {
-            return Ok(session.command(command).await?);
+        match whom {
+            For::Session(session) => return Ok(session.command(command).await?),
+            For::Later(changed) => {
+                if changed {
+                    self.emit_player();
+                }
+                return Ok(());
+            }
+            For::Engine => {}
         }
         match command {
             SessionCommand::Play => self.engine.play()?,
@@ -3438,6 +3535,7 @@ impl App {
                     waiting: None,
                 };
             }
+            let shown_while_waiting = state.waiting_status();
             if let Extension::Fetching {
                 advance, waiting, ..
             } = &mut state.extension
@@ -3449,7 +3547,7 @@ impl App {
                     Then::Advance => *advance = Some((cursor, state.load_generation)),
                     Then::AdvanceAndWait => {
                         state.load_generation += 1;
-                        state.status = PlayerStatus::Loading;
+                        state.status = shown_while_waiting;
                         *waiting = Some(state.load_generation);
                         *advance = Some((cursor, state.load_generation));
                     }
@@ -3484,7 +3582,7 @@ impl App {
             Err(error) => Err(error),
         };
 
-        let (added, advance, gave_up) = {
+        let (added, begun, gave_up) = {
             let mut state = self.lock();
             let state = &mut *state;
             let Extension::Fetching {
@@ -3529,7 +3627,11 @@ impl App {
             if gave_up {
                 state.status = PlayerStatus::Stopped;
             }
-            (added, advance, gave_up)
+            // In the same breath as the move, and to wait paused if
+            // that is how things stand: a pause may have come meanwhile.
+            let play = state.status != PlayerStatus::Paused;
+            let begun = advance.then(|| state.begin_load(play)).flatten();
+            (added, begun, gave_up)
         };
 
         if let Err(error) = &fetched {
@@ -3539,9 +3641,10 @@ impl App {
             self.emit(Event::QueueChanged);
             self.emit_player();
         }
-        if advance {
-            // A failure has already been reported by `load_current`.
-            let _ = self.load_current(true).await;
+        if let Some(begun) = begun {
+            self.load_begun(&begun);
+            // A failure has already been reported by `finish_load`.
+            let _ = self.finish_load(begun).await;
         } else if added > 0 {
             self.prepare_next();
         } else if gave_up {
