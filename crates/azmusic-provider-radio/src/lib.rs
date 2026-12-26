@@ -272,6 +272,7 @@ impl Provider for RadioProvider {
     fn capabilities(&self) -> Capabilities {
         [
             Capability::Home,
+            Capability::Explore,
             Capability::Moods,
             Capability::Search,
             Capability::TrackInfo,
@@ -351,6 +352,24 @@ impl Provider for RadioProvider {
         Ok(Page {
             title: "Internet radio".into(),
             shelves: shelves.into_iter().flatten().collect(),
+        })
+    }
+
+    /// The stations somebody started a moment ago. The window has the
+    /// way to the genres and countries on this page.
+    async fn explore(&self) -> Result<Page> {
+        let stations = self
+            .stations(
+                "listened to just now",
+                &["stations", "lastclick", ON_A_SHELF],
+                &[("hidebroken", "true")],
+            )
+            .await?;
+        Ok(Page {
+            title: "Explore".into(),
+            shelves: shelf("Listened to just now", self.rows(&stations).await)
+                .into_iter()
+                .collect(),
         })
     }
 

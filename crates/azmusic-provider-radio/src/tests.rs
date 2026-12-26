@@ -219,7 +219,7 @@ fn answer(world: &World, seen: &Seen) -> (u16, Vec<u8>) {
     };
     let reply = match parts.as_slice() {
         ["json", "stations", "search"] => world.found.clone().unwrap_or_else(|| recorded("search")),
-        ["json", "stations", "topvote" | "topclick", _] => recorded("top"),
+        ["json", "stations", "topvote" | "topclick" | "lastclick", _] => recorded("top"),
         ["json", "stations", "byuuid"] => {
             let wanted = seen.value("uuids").unwrap_or_default();
             let mut rows: Vec<Value> = every()
@@ -310,6 +310,7 @@ async fn nobody_signs_in_and_only_what_works_is_said() {
     let can = provider.capabilities();
     for capability in [
         Capability::Home,
+        Capability::Explore,
         Capability::Moods,
         Capability::Search,
         Capability::TrackInfo,
@@ -321,7 +322,6 @@ async fn nobody_signs_in_and_only_what_works_is_said() {
     }
     for capability in [
         Capability::Auth,
-        Capability::Explore,
         Capability::Catalog,
         Capability::Radio,
         Capability::Saving,
@@ -463,6 +463,26 @@ async fn the_first_page_has_what_is_listened_to_and_voted_for() {
         paths,
         ["/json/stations/topclick/24", "/json/stations/topvote/24"]
     );
+}
+
+#[tokio::test]
+async fn the_page_to_explore_has_what_was_started_a_moment_ago() {
+    let server = Server::start().await;
+    let scratch = Scratch::new();
+    let provider = server.provider(&scratch);
+    let page = provider.explore().await.expect("a page");
+    assert_eq!(shelves(&page), ["Listened to just now"]);
+    assert_eq!(page.shelves[0].items.len(), 3);
+    let seen = server.take();
+    assert_eq!(seen.len(), 1);
+    assert_eq!(seen[0].path, "/json/stations/lastclick/24");
+    assert_eq!(seen[0].value("hidebroken"), Some("true"));
+
+    server.world().status = Some(503);
+    assert!(matches!(
+        provider.explore().await,
+        Err(ProviderError::Network(_))
+    ));
 }
 
 #[tokio::test]
@@ -1224,7 +1244,7 @@ fn only_a_stand_in_on_this_computer_takes_the_place_of_the_directory() {
 }
 
 /// The one test that asks the directory itself, for whoever wants to see
-/// that its servers are still found and still answer as recorded: three
+/// that its servers are still found and still answer as recorded: four
 /// requests, run by hand and never in a loop.
 /// `cargo test -p azmusic-provider-radio the_directory_itself -- --ignored`
 #[tokio::test]
@@ -1247,4 +1267,6 @@ async fn the_directory_itself_is_found_and_answers() {
     assert!(stream.url.starts_with("http"));
     let genres = provider.moods().await.expect("genres and countries");
     assert_eq!(shelves(&genres), ["Genres", "Countries"]);
+    let page = provider.explore().await.expect("what was started lately");
+    assert_eq!(shelves(&page), ["Listened to just now"]);
 }
