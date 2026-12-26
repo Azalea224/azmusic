@@ -207,6 +207,13 @@ An answer is read as what its method answers, and then:
   another source's id, its own or an artist's or album's it points at,
   is dropped; the one thing that was asked for, come back as another
   source's, is refused.
+- **An id's own text is plain and at most 256 bytes**: no control
+  character, no line or paragraph separator, no mark that says which
+  way text runs. The core writes ids to its log as they are, and a
+  line's end in one would be a line in a bug report that nobody wrote.
+  An id is never tidied, since it goes back to the add-on as it came:
+  the row it is in is dropped like another source's, and the one thing
+  that was asked for is refused.
 - **A stream is at an `https` address**, or at plain `http` on
   `127.0.0.1`, `localhost` or `[::1]`: its address, its beginning and
   every part, with headers that are one line each. Anything else is
@@ -215,6 +222,8 @@ An answer is read as what its method answers, and then:
 - **Words that are shown as a message or logged are plain and short**:
   an error's, a note's, a requirement's (500 characters, on one line),
   a notice's (4,000, in paragraphs), an account's name, a code to type.
+  Plain is without control characters and without the marks that turn
+  a line round in a terminal; a space stands where one was.
 - Where a saved file is said to be is the core's to judge, as with any
   provider.
 

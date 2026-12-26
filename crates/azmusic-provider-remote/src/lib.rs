@@ -31,7 +31,8 @@
 //!   stream and a page to open, and a picture or it is no picture;
 //! - an id in an answer is the add-on's own, or the row it is in is
 //!   dropped: an add-on cannot have a song of another source rated or
-//!   a playlist of another source deleted;
+//!   a playlist of another source deleted. And its own text is plain
+//!   and at most 256 bytes: ids are written to the log as they are;
 //! - words of its own that are shown as a message or logged are made
 //!   plain and held to a length, and nothing else a message carries
 //!   reaches a log.
@@ -80,6 +81,10 @@
 //! - Answer only ids of your own source, pictures at `https` addresses,
 //!   and streams at `https` addresses (or plain `http` on this
 //!   computer). Anything else is dropped or refused, as above.
+//! - Keep what follows `source:` in an id to 256 bytes, with no control
+//!   character, no line or paragraph separator and no mark that says
+//!   which way text runs. A space and any letter may be in it. If the
+//!   service's own ids are not like that, encode them.
 //! - Keep the sign-in in [`Link::secrets`] and nowhere else, at most
 //!   [`SECRET_LIMIT`] bytes of it, and ask when it changes, not at every
 //!   call.

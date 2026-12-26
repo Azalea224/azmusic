@@ -636,7 +636,7 @@ impl RemoteProvider {
                 source = %self.manifest.id,
                 method,
                 rows = check.dropped,
-                "rows that were not the add-on's own were dropped from an answer"
+                "rows with an id that is not the add-on's own, or is none, were dropped from an answer"
             );
         }
         Ok(answer)
@@ -706,6 +706,9 @@ impl RemoteProvider {
             }
             Trouble::Refused(method, Refused::NotItsOwn) => ProviderError::Incompatible(format!(
                 "the {name} add-on answered {method} with something of another source"
+            )),
+            Trouble::Refused(method, Refused::NoId) => ProviderError::Incompatible(format!(
+                "the {name} add-on answered {method} with an id that azmusic does not take"
             )),
             Trouble::Refused(_, Refused::Stream) => ProviderError::Incompatible(format!(
                 "the {name} add-on answered a stream that azmusic does not open: it is not at \

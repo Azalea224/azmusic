@@ -272,7 +272,9 @@ choice was made. The shape to keep in mind:
   add-on runs with all the user's rights; what the crate guards is
   azmusic, and **every answer is walked before it is believed**
   (`answers.rs`): an id must be the add-on's own or its row is dropped
-  (a row of `ytmusic:` would be rated or deleted there), a stream must
+  (a row of `ytmusic:` would be rated or deleted there), and its own
+  text plain and at most 256 bytes (`is_id`: the core logs ids as they
+  are, and `azmusic-model` takes any text), a stream must
   be `https` or `http` on this computer (the engine checks only pieces),
   a picture `https`, and an add-on's own words (errors, notes,
   requirements, notices) go through `plain`. The structs are taken apart
