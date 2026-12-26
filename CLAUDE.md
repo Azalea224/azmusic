@@ -869,7 +869,9 @@ choice was made. The shape to keep in mind:
   symbolic link, as into a dotfiles repository, `SettingsFile::save`
   replaces the file it leads to and the link stays; it makes that file
   but never its folder. **A file that could not be taken up is never
-  written over without a copy** (`settings.toml.unreadable`): what cannot
+  written over without a copy** (`settings.toml.unreadable`), nor is one
+  that turns up after a load that found none, as on a disk connected
+  later; after a save the file is the run's own. What cannot
   be copied either is left as it is, the save is refused, and
   `keep_settings_saved` tells the user once of any save that fails. Tests
   and the headless checks must point `XDG_CONFIG_HOME` at a scratch
