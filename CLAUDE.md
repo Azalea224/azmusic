@@ -364,8 +364,22 @@ choice was made. The shape to keep in mind:
   sends encrypted; the owner was shown that and decided to keep it
   (2026-12-25, decision record 13). azmusic itself still does neither: do not move any of that
   into the crate, and do not read streamrip's token. Its command line
-  was read from streamrip 2.2.0's source and has never been run
-  (2026-12-25). Say so when changing it.
+  was read from streamrip 2.2.0's source and met streamrip 2.2.0 itself
+  on 2026-12-26 with no network and no account (`unshare -n`, `HOME`
+  and the `XDG_*_HOME` folders at scratch, `BROWSER=/bin/true` and no
+  display, since it opens a browser to sign in): every option was
+  taken and it went on to ask `auth.tidal.com`. A whole save has only
+  been made by someone else. Say so when changing it.
+- **streamrip 2.2 brings AAC where FLAC was asked for, and ends well**
+  (its issue 974: Tidal lists a lossless song's pieces in XML, it reads
+  JSON only, prints "Retrying with lower quality" and asks one step
+  down). `shortfall` in `streamrip.rs` notices, by that line or by a
+  file that is no FLAC, only at High, and the song is kept with a note
+  (`SavedFile::note`), which the core passes on once a batch through
+  `emit_error`. A note is the provider's own sentences, never a
+  program's or a server's words: it is shown and logged. Asking for
+  level 3 would step down the same way, and fetching the pieces in
+  azmusic would take the sign-in it never reads: do neither.
 - **Jellyfin saves through `Items/<id>/Download`**, which the server
   refuses for an account that may not download, and Subsonic through
   `download`: the file the server has, untouched. Both keep their

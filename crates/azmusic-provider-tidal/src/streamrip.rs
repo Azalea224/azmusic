@@ -23,9 +23,12 @@
 //! GitHub on 25 December 2026: `rip/cli.py`, `rip/main.py`,
 //! `rip/prompter.py`, `config.py`, `config.toml`, `converter.py`,
 //! `client/tidal.py`, `client/downloadable.py`, `media/track.py` and
-//! `media/artwork.py`. **It has never been run here**, nor has Tidal ever
-//! been met; the tests run stand-ins written from the same reading. What
-//! this counts on:
+//! `media/artwork.py`. Tidal has never been met, and the tests run
+//! stand-ins written from the same reading. On 26 December 2026 the
+//! command line below was given to streamrip 2.2.0 itself, with no
+//! network and no account: it took every option, and failed asking
+//! Tidal's sign-in host with the words [`Signs`] takes for "not
+//! reached". No song has been saved with it here. What this counts on:
 //!
 //! - `rip [options] id tidal track <number>` saves one track. `rip url`
 //!   does the same, but also asks PyPI for a newer streamrip.
@@ -46,6 +49,10 @@
 //!   in at, opens the web browser there and waits up to ten minutes. The
 //!   configuration is looked at first so that a save never opens a
 //!   browser, and the words are listened for in case it asks all the same.
+//! - Where it cannot read Tidal's answer for the quality asked for, it
+//!   says "Retrying with lower quality" and asks one step down, and ends
+//!   well with a lesser file. With 2.2.0 that is what a lossless song
+//!   comes to as a rule: see [`shortfall`].
 //! - A sign-in Tidal no longer takes is not asked for again: it stops with
 //!   `Exception: Refresh failed` or `Exception: Login failed`. There is no
 //!   command to sign in anew (its configuration names `rip config
@@ -110,6 +117,13 @@ const NOTHING_LEFT: &str = "streamrip ran and left no song. If running \"rip sea
      hello\" in a terminal asks you to sign in to Tidal, do so and try again";
 const SEVERAL_LEFT: &str = "streamrip left more than one song where one was asked for, so none \
      was kept";
+/// Said of a song that was saved: see [`shortfall`].
+const STEPPED_DOWN: &str = "It was asked for without loss, but streamrip could not read what \
+     Tidal sent for that and fetched a lower quality instead (AAC, about 320 kbit/s). This is a \
+     known fault of streamrip 2.2 that azmusic cannot get around; a newer streamrip may mend it.";
+const NOT_LOSSLESS: &str = "It was asked for without loss, and what streamrip left is not a FLAC \
+     file. Tidal may have this song no better, or streamrip's own configuration converts what it \
+     fetches: \"rip config open\" shows it, under [conversion].";
 
 /// Where streamrip and its configuration are.
 #[derive(Debug, Clone)]
@@ -239,11 +253,20 @@ impl Streamrip {
             .env("NO_COLOR", "1")
             .env_remove("FORCE_COLOR");
         let outcome = run(command, self.time).await;
+        let lowered = matches!(&outcome, Outcome::Finished { signs, .. } if signs.lowered);
         let found = find_songs(&scratch.songs());
-        let saved = judge(outcome, found).and_then(|song| keep(&song, target));
+        let saved = judge(outcome, found).and_then(|song| {
+            let note = shortfall(options.quality, song.1, lowered);
+            keep(&song, target, note)
+        });
         match &saved {
             // The song itself, not what streamrip called it.
-            Ok(_) => tracing::debug!(track = number, "streamrip saved a song"),
+            Ok(saved) => tracing::debug!(
+                track = number,
+                wished = ?options.quality,
+                as_asked = saved.note.is_none(),
+                "streamrip saved a song"
+            ),
             Err(error) => tracing::warn!(track = number, %error, "a song was not saved"),
         }
         saved
@@ -273,11 +296,46 @@ impl Streamrip {
 /// into 24 bits that only an MQA decoder unfolds, Tidal has given it up,
 /// and it is what streamrip's step for encrypted files was written for.
 /// Where Tidal has less, streamrip takes the next lower.
+///
+/// It also takes the next lower when it cannot read Tidal's answer, and
+/// says so in a line it then goes on from: see [`shortfall`]. Asking for
+/// 3 changes nothing about that, since it steps down from there the same
+/// way.
 fn level(quality: AudioQuality) -> &'static str {
     match quality {
         AudioQuality::Low => "0",
         AudioQuality::Normal => "1",
         AudioQuality::High => "2",
+    }
+}
+
+/// What there is to say about a song that was saved, where it was asked
+/// for without loss and came otherwise. `ending` is the file's, and
+/// `lowered` whether streamrip said it took a lower quality.
+///
+/// streamrip 2.2.0 reads Tidal's answer to "how do I fetch this" as JSON.
+/// Tidal has come to answer for its lossless songs with a list of pieces
+/// in XML instead (streamrip's issue 974, open on 26 December 2026), and
+/// streamrip then prints "Failed to get manifest for <number>. Retrying
+/// with lower quality.", asks again one step down, gets AAC and ends
+/// well. So a subscriber who asks for FLAC is left an `.m4a` with nothing
+/// to show for it. azmusic cannot mend that: fetching the pieces itself
+/// would take the sign-in it never reads. It can say what happened.
+///
+/// A song that was stepped down is said to be so whatever the file is
+/// called, since streamrip can be set to convert an AAC song into a FLAC
+/// file. Nothing is said of a quality below High: AAC is what was asked
+/// for there.
+fn shortfall(quality: AudioQuality, ending: &str, lowered: bool) -> Option<&'static str> {
+    if quality != AudioQuality::High {
+        return None;
+    }
+    if lowered {
+        Some(STEPPED_DOWN)
+    } else if ending == "flac" {
+        None
+    } else {
+        Some(NOT_LOSSLESS)
     }
 }
 
@@ -385,6 +443,8 @@ struct Signs {
     full: bool,
     /// It does not know an option or the command.
     unknown_option: bool,
+    /// It could not read Tidal's answer and asked for a lower quality.
+    lowered: bool,
 }
 
 /// What it says before it waits for the user to sign in.
@@ -419,6 +479,7 @@ impl Signs {
         ]);
         self.full |= any(&["no space left on device"]);
         self.unknown_option |= any(&["no such option", "no such command"]);
+        self.lowered |= any(&["retrying with lower quality"]);
     }
 
     fn and(self, other: Self) -> Self {
@@ -429,6 +490,7 @@ impl Signs {
             incomplete: self.incomplete || other.incomplete,
             full: self.full || other.full,
             unknown_option: self.unknown_option || other.unknown_option,
+            lowered: self.lowered || other.lowered,
         }
     }
 }
@@ -601,15 +663,23 @@ fn judge(
 }
 
 /// Moves the song, and the cover if there is one beside it, to where they
-/// were asked for.
-fn keep((song, ending): &(PathBuf, &'static str), target: &SaveTarget) -> Result<SavedFile> {
+/// were asked for. `note` is what there is to say about the song.
+fn keep(
+    (song, ending): &(PathBuf, &'static str),
+    target: &SaveTarget,
+    note: Option<&str>,
+) -> Result<SavedFile> {
     let audio = target.audio(ending).ok_or_else(|| other(NOTHING_LEFT))?;
     std::fs::rename(song, &audio).map_err(|error| cannot_write(&error))?;
     let cover = song.with_file_name("cover.jpg");
     let cover = kind_of_picture(&cover)
         .and_then(|ending| target.cover(ending))
         .filter(|kept| std::fs::rename(&cover, kept).is_ok());
-    Ok(SavedFile { audio, cover })
+    Ok(SavedFile {
+        audio,
+        cover,
+        note: note.map(str::to_owned),
+    })
 }
 
 /// What kind of picture a file is, by how it begins, whatever it is

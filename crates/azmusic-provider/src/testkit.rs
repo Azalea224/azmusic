@@ -109,6 +109,9 @@ pub enum FakeSave {
     /// It writes the audio and a cover where it was told to.
     #[default]
     Works,
+    /// It saves as [`FakeSave::Works`] does, and has this to say about
+    /// what it saved.
+    Noted(String),
     /// It fails with these words and writes nothing.
     Fails(String),
     /// It waits until [`FakeProvider::let_a_save_go`] is called, then
@@ -1287,33 +1290,46 @@ impl Provider for FakeProvider {
             let folder = target.folder.parent().ok_or_else(unusable)?;
             Ok::<_, ProviderError>(folder.join(format!("{}.{ending}", target.stem)))
         };
-        match how {
+        match &how {
             FakeSave::Outside => {
                 let beside = beside()?;
                 std::fs::write(&beside, &bytes).map_err(not_written)?;
                 return Ok(SavedFile {
                     audio: beside,
                     cover: None,
+                    note: None,
                 });
             }
             FakeSave::Link => {
                 let beside = beside()?;
                 std::fs::write(&beside, &bytes).map_err(not_written)?;
                 std::os::unix::fs::symlink(&beside, &audio).map_err(not_written)?;
-                return Ok(SavedFile { audio, cover: None });
+                return Ok(SavedFile {
+                    audio,
+                    cover: None,
+                    note: None,
+                });
             }
             FakeSave::Empty => {
                 std::fs::write(&audio, b"").map_err(not_written)?;
-                return Ok(SavedFile { audio, cover: None });
+                return Ok(SavedFile {
+                    audio,
+                    cover: None,
+                    note: None,
+                });
             }
-            FakeSave::Works | FakeSave::Waits | FakeSave::Fails(_) => {}
+            FakeSave::Works | FakeSave::Noted(_) | FakeSave::Waits | FakeSave::Fails(_) => {}
         }
         std::fs::write(&audio, &bytes).map_err(not_written)?;
         // A cover that cannot be written is no reason for a save to fail.
         let cover = target
             .cover("png")
             .filter(|cover| std::fs::write(cover, COVER_PNG).is_ok());
-        Ok(SavedFile { audio, cover })
+        let note = match how {
+            FakeSave::Noted(note) => Some(note),
+            _ => None,
+        };
+        Ok(SavedFile { audio, cover, note })
     }
 
     async fn search(&self, query: &SearchQuery) -> Result<SearchResults> {

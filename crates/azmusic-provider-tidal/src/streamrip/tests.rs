@@ -56,7 +56,14 @@ impl Place {
     }
 
     async fn save(&self) -> Result<SavedFile> {
-        let options = ResolveOptions::default();
+        self.save_at(AudioQuality::default()).await
+    }
+
+    async fn save_at(&self, quality: AudioQuality) -> Result<SavedFile> {
+        let options = ResolveOptions {
+            quality,
+            ..ResolveOptions::default()
+        };
         self.streamrip(AMPLE)
             .save("101", &self.target(), &options)
             .await
@@ -228,6 +235,73 @@ async fn only_files_of_its_own_are_taken() {
         let place = Place::new(test, &script);
         assert_eq!(place.save().await.unwrap().cover, None);
         assert_eq!(place.saved(), ["abc-1.m4a"]);
+    }
+}
+
+/// What streamrip 2.2.0 prints, and does, when Tidal answers for a
+/// lossless song in the form it cannot read: a line, then the song one
+/// step down, and an end as if all were well.
+const STEPS_DOWN: &str = "echo \"[12:00:00] WARNING  Failed to get manifest for 101. Retrying \
+     with lower quality.            tidal.py:169\"\n\
+     printf aac-song > \"$folder/01. Title.m4a\"\n";
+
+#[tokio::test]
+async fn a_song_that_came_at_less_than_lossless_is_kept_and_said_to_be() {
+    // Asked for without loss, and streamrip stepped down.
+    let lowered = Place::new("lowered", STEPS_DOWN);
+    let saved = lowered.save_at(AudioQuality::High).await.unwrap();
+    assert_eq!(saved.audio, lowered.target().audio("m4a").unwrap());
+    assert_eq!(saved.note.as_deref(), Some(STEPPED_DOWN));
+    assert_eq!(lowered.saved(), ["abc-1.m4a"]);
+
+    // The line is broken wherever there is room for no more, and is on
+    // either of its outputs.
+    let broken = Place::new(
+        "lowered-broken",
+        "echo \"WARNING  Failed to get manifest for 101. Retrying\n          with   lower\n \
+         quality.\" >&2\nprintf aac-song > \"$folder/01. Title.m4a\"\n",
+    );
+    let saved = broken.save_at(AudioQuality::High).await.unwrap();
+    assert_eq!(saved.note.as_deref(), Some(STEPPED_DOWN));
+
+    // Stepped down and then made a FLAC file of, which it can be set to
+    // do: the name of the file proves nothing.
+    let converted = Place::new(
+        "lowered-converted",
+        "echo \"Failed to get manifest for 101. Retrying with lower quality.\"\n\
+         printf flac-of-aac > \"$folder/01. Title.flac\"\n",
+    );
+    let saved = converted.save_at(AudioQuality::High).await.unwrap();
+    assert_eq!(saved.note.as_deref(), Some(STEPPED_DOWN));
+
+    // No word of a step down, and no FLAC file either.
+    let other = Place::new("not-flac", "printf song > \"$folder/01. Title.m4a\"");
+    let saved = other.save_at(AudioQuality::High).await.unwrap();
+    assert_eq!(saved.note.as_deref(), Some(NOT_LOSSLESS));
+
+    // What was asked for.
+    let lossless = Place::new("lossless", SONG);
+    let saved = lossless.save_at(AudioQuality::High).await.unwrap();
+    assert_eq!(saved.note, None);
+
+    // Below High an AAC file is what was asked for, and a step down from
+    // there is nothing the user chose against.
+    for (test, quality) in [("normal", AudioQuality::Normal), ("low", AudioQuality::Low)] {
+        let place = Place::new(test, STEPS_DOWN);
+        let saved = place.save_at(quality).await.unwrap();
+        assert_eq!(saved.note, None, "{quality:?}");
+        assert_eq!(place.saved(), ["abc-1.m4a"]);
+    }
+}
+
+#[test]
+fn what_is_said_of_a_saved_song_is_azmusics_own_words() {
+    // Whole sentences, which the core puts after one of its own, and
+    // nothing in them that streamrip printed.
+    for note in [STEPPED_DOWN, NOT_LOSSLESS] {
+        assert!(note.starts_with("It was asked for without loss"), "{note}");
+        assert!(note.ends_with('.'), "{note}");
+        assert!(!note.contains("101"), "{note}");
     }
 }
 

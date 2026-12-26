@@ -141,7 +141,11 @@ impl Workplace {
             }
             return Err(not_written(&error));
         }
-        Ok(SavedFile { audio, cover })
+        Ok(SavedFile {
+            audio,
+            cover,
+            note: None,
+        })
     }
 }
 

@@ -42,6 +42,12 @@ pub struct SavedFile {
     /// The track's cover: [`SaveTarget::cover`]. `None` when there is none
     /// or it could not be fetched, which is no reason for a save to fail.
     pub cover: Option<PathBuf>,
+    /// What the user is to hear about a save that worked: that the song
+    /// came at less than was wished for, say. Whole sentences of the
+    /// provider's own, never a server's or a program's words, and nothing
+    /// about an account: the core shows them and writes them to the log.
+    /// It says the first of a batch, so an album is one message.
+    pub note: Option<String>,
 }
 
 impl SaveTarget {
