@@ -583,7 +583,34 @@ part of what 1.0 is measured by.
   never the password; covers are fetched by azmusic and kept as files
   because their addresses carry the sign-in. Seen signing in, searching,
   showing covers and playing in a headless window against a stand-in
-  server. It has **never met a real server**.
+  server. Tried on 26 December 2026 against Navidrome, Gonic, Koel,
+  Ampache and Funkwhale, each in a container with a small made-up
+  library; the user guide says
+  [how each went](docs/src/user/subsonic-servers.md).
+- 🟨 **Emby** (26 December 2026): the Jellyfin source speaking to an Emby
+  server, with favourites, playlists, instant mix and play reporting.
+  It neither saves nor gives lyrics, which Emby sells as Emby Premiere.
+  It has **never met a real Emby server**.
+- 🟨 **Lyrion Music Server** (26 December 2026): a server's music by
+  album, artist and playlist, with search and saving. Tried against a
+  real Lyrion 9.1.1 in a container, open and with a password.
+- 🟨 **UPnP/DLNA media servers** (26 December 2026): the servers on the
+  user's own network, found by a search that is only made when asked
+  for, browsed by their folders and searched where the server can.
+  Tried against a real MiniDLNA 1.3.3 in a container; no other server
+  and no real network.
+- 🟨 **Internet radio** (26 December 2026), through the Radio Browser
+  directory: stations by name, genre and country, kept with a like. A
+  station is a broadcast: no length, no seeking, nothing queued behind
+  it. Seen in a headless window against a stand-in directory; **no real
+  station has been played**.
+- 🟨 **Podcasts by their feeds** (26 December 2026): a show is added by
+  its feed's address; no directory is searched. Never tried on a
+  real feed in the window.
+- 🟨 **Internet Archive** (26 December 2026): the live music archive and
+  the netlabels, and nothing else of the archive. Tried once against the
+  real archive; its terms speak of "scholarship and research purposes",
+  which is the owner's to weigh.
 - **Tidal** was built in on 24 December 2026, playing in TIDAL Hi-Fi and
   saved through streamrip, and **left this repository on 26 December
   2026**. It is now an add-on source with a repository of its own,
@@ -612,16 +639,16 @@ its services' terms again.
 
 | Wave | Source | Size | What it waits for |
 |---|---|---|---|
-| 0 | Funkwhale, Koel and Ampache through the Subsonic source | Small: try each and write down what works | A server of each to try |
-| 1 | Internet radio, through the Radio Browser directory | Medium: a live stream has no length, no seeking and no next track | Nothing: no key, no registration |
-| 1 | Podcasts by their feeds | Medium: subscriptions, positions, looking for new episodes | The owner's choice of a directory (below) |
-| 2 | Emby | Small to medium: Jellyfin is a fork of it | A server to try; whether a third-party client needs Emby Premiere |
-| 2 | Audius | Medium | The owner registers an application and accepts its API terms |
-| 2 | Internet Archive | Medium: its descriptions are uneven | The owner's choice of collections, since rights differ item by item |
-| 3 | Plex | Large | The owner's decision on Plex's terms (below) |
-| 3 | iBroadcast, a locker for one's own uploads | Medium | The owner registers an application; no developer terms were found, which is not permission |
-| 3 | Jamendo | Small: reading only, no sign-in | Jamendo's word on a client id in public source |
-| 4, on request | UPnP/DLNA servers, Lyrion Music Server | Medium | Devices to try |
+| 0 | Funkwhale, Koel and Ampache through the Subsonic source | Small: try each and write down what works | ✅ Tried on 26 December 2026 |
+| 1 | Internet radio, through the Radio Browser directory | Medium: a live stream has no length, no seeking and no next track | 🟨 Built on 26 December 2026 |
+| 1 | Podcasts by their feeds | Medium: subscriptions, positions, looking for new episodes | 🟨 Built on 26 December 2026, by a feed's address only: the owner chose no directory |
+| 2 | Emby | Small to medium: Jellyfin is a fork of it | 🟨 Built on 26 December 2026; a server to try |
+| 2 | Audius | Medium | The owner registers an application and accepts its API terms. Set aside by the owner on 26 December 2026 |
+| 2 | Internet Archive | Medium: its descriptions are uneven | 🟨 Built on 26 December 2026 for two collections |
+| 3 | Plex | Large | Written on 26 December 2026 as an add-on with a repository of its own, which is not published: the owner's decision on Plex's terms (below) |
+| 3 | iBroadcast, a locker for one's own uploads | Medium | The owner registers an application; no developer terms were found, which is not permission. Set aside on 26 December 2026 |
+| 3 | Jamendo | Small: reading only, no sign-in | Jamendo's word on a client id in public source. Set aside on 26 December 2026 |
+| 4, on request | UPnP/DLNA servers, Lyrion Music Server | Medium | 🟨 Built on 26 December 2026, each tried against one real server |
 
 Open with the owner:
 
@@ -668,9 +695,9 @@ Roughly in this order. Each will get its own milestone when it starts.
    permission prompt of its own. An unsigned plugin that asks for no files
    does not need the setting, only the usual permission prompt
 2. Freeze the plugin API at 1.0
-3. More providers, in the waves set out above. Local files, Jellyfin and
-   Subsonic are built. Whether a provider can be a plugin is a
-   question for the plugin API
+3. More providers, in the waves set out above. All of them that waited
+   for nothing but work are built. Whether a provider can be a plugin
+   is a question for the plugin API
 4. Music videos
 5. A built-in stream resolver alongside yt-dlp
 6. Scrobbling, equaliser

@@ -1,14 +1,18 @@
 # azmusic
 
 A native desktop music client for Linux, written in Rust with a Qt Quick
-interface. It plays YouTube Music first, and beside it your own files and a
-Jellyfin or Subsonic server; further services can be added as add-on sources.
+interface. It plays YouTube Music first, and beside it your own files, a
+Jellyfin, Emby, Subsonic or Lyrion server, the media servers on your
+network, internet radio, podcasts and the Internet Archive's live music;
+further services can be added as add-on sources.
 
 > **Status: early development.** Searching, playing, signing in and the
 > library work against live YouTube Music, and are in daily use by the
-> author. There has been no release yet, only a release candidate, and the
-> Jellyfin and Subsonic sources have not met a real server, so expect rough
-> edges. See the [roadmap](ROADMAP.md) for what lands when.
+> author. The first release is 0.5.0, for a base about half done. Most of
+> the other sources have met one real server or none, and the Jellyfin
+> and Emby sources none at all, so expect rough edges. See the
+> [roadmap](ROADMAP.md) for what lands when and what each has been tried
+> against.
 > If you want something that works today, the Electron app this project
 > replaces lives at [Azalea224/youtubemusic](https://github.com/Azalea224/youtubemusic).
 
