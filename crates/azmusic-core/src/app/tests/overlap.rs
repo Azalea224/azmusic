@@ -5,6 +5,8 @@
 //! track is still being found, a track that ends as another is chosen,
 //! and an engine that takes its time.
 
+use std::sync::mpsc;
+
 use super::*;
 
 /// Lets every task that can run do so, the engine listener included.
@@ -366,4 +368,279 @@ async fn previous_after_a_stop_goes_back_wherever_the_track_had_got_to() {
     assert_eq!(fx.app.snapshot().queue_index, Some(0));
     assert_eq!(shown(&fx), on(PlayerStatus::Playing, "t1"));
     assert_eq!(fx.engine.loaded_url().as_deref(), Some("fake://t1"));
+}
+
+/// An engine whose `load` waits until it is let through, as mpv's does
+/// while it closes a stream that came in pieces.
+struct Held {
+    inner: NullEngine,
+    /// Told each time a load has begun.
+    begun: Mutex<mpsc::Sender<()>>,
+    /// One load goes through for each word.
+    through: Mutex<mpsc::Receiver<()>>,
+}
+
+impl AudioEngine for Held {
+    fn load(&self, stream: &StreamDescriptor, autoplay: bool) -> Result<(), AudioError> {
+        self.begun
+            .lock()
+            .expect("not poisoned")
+            .send(())
+            .expect("the test listens");
+        self.through
+            .lock()
+            .expect("not poisoned")
+            .recv()
+            .expect("the test lets it through");
+        self.inner.load(stream, autoplay)
+    }
+
+    fn play(&self) -> Result<(), AudioError> {
+        self.inner.play()
+    }
+
+    fn pause(&self) -> Result<(), AudioError> {
+        self.inner.pause()
+    }
+
+    fn stop(&self) -> Result<(), AudioError> {
+        self.inner.stop()
+    }
+
+    fn seek(&self, position: Duration) -> Result<(), AudioError> {
+        self.inner.seek(position)
+    }
+
+    fn set_volume(&self, volume: f32) -> Result<(), AudioError> {
+        self.inner.set_volume(volume)
+    }
+
+    fn set_speed(&self, speed: f32) -> Result<(), AudioError> {
+        self.inner.set_speed(speed)
+    }
+
+    fn queue_next(&self, stream: Option<&StreamDescriptor>) -> Result<(), AudioError> {
+        self.inner.queue_next(stream)
+    }
+
+    fn subscribe(&self) -> broadcast::Receiver<AudioEvent> {
+        self.inner.subscribe()
+    }
+}
+
+/// The core around an engine that holds each load back, on threads of
+/// its own: a command that waits for the engine keeps its thread.
+struct Slowly {
+    app: App,
+    engine: Arc<Held>,
+    tracks: Vec<Track>,
+    audio: broadcast::Receiver<AudioEvent>,
+    begun: mpsc::Receiver<()>,
+    through: mpsc::Sender<()>,
+}
+
+/// How long a test waits for what must come before it gives up.
+const PATIENCE: Duration = Duration::from_secs(10);
+
+/// A command being carried out on a thread of its own.
+struct Sent(mpsc::Receiver<Result<(), String>>);
+
+impl Sent {
+    /// Waits until the command is done, which it must be before long.
+    fn join(self) {
+        self.0
+            .recv_timeout(PATIENCE)
+            .expect("the command is done before long")
+            .expect("the command succeeds");
+    }
+}
+
+impl Slowly {
+    fn new() -> Self {
+        let provider = FakeProvider::new();
+        let tracks = provider.tracks().to_vec();
+        let (begun, has_begun) = mpsc::channel();
+        let (through, let_through) = mpsc::channel();
+        let engine = Arc::new(Held {
+            inner: NullEngine::new(),
+            begun: Mutex::new(begun),
+            through: Mutex::new(let_through),
+        });
+        let audio = engine.subscribe();
+        let app = App::new([Arc::new(provider) as Arc<dyn Provider>], engine.clone());
+        app.set_delays(Duration::ZERO, Duration::ZERO);
+        let mut settings = Settings::default();
+        settings.playback.autoplay = false;
+        app.restore(settings);
+        Self {
+            app,
+            engine,
+            tracks,
+            audio,
+            begun: has_begun,
+            through,
+        }
+    }
+
+    /// Carries out a command on a thread of its own.
+    fn send(&self, command: Command) -> Sent {
+        let app = self.app.clone();
+        let (done, is_done) = mpsc::channel();
+        std::thread::spawn(move || {
+            let result = run(async move { app.dispatch(command).await });
+            let _ = done.send(result.map_err(|error| error.to_string()));
+        });
+        Sent(is_done)
+    }
+
+    /// Waits until the engine has been asked to load a stream.
+    fn wait_for_a_load(&self) {
+        self.begun
+            .recv_timeout(PATIENCE)
+            .expect("the engine is asked to load");
+    }
+
+    fn let_through(&self) {
+        self.through.send(()).expect("the engine waits");
+    }
+
+    /// The player's state, asked for on a thread of its own: it is not to
+    /// wait for the engine.
+    fn snapshot(&self) -> PlayerSnapshot {
+        let app = self.app.clone();
+        let (answer, answered) = mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = answer.send(app.snapshot());
+        });
+        answered
+            .recv_timeout(PATIENCE)
+            .expect("the player's state can be asked for while the engine loads")
+    }
+
+    /// Has the core hear what the engine has said so far.
+    fn hear(&mut self) {
+        while let Ok(event) = self.audio.try_recv() {
+            run(self.app.on_audio_event(event));
+        }
+    }
+}
+
+/// Runs something of the core's to its end on this thread.
+fn run<T>(work: impl Future<Output = T>) -> T {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+        .expect("a runtime")
+        .block_on(work)
+}
+
+/// Waits until listeners are told this of the player.
+fn wait_until_told(
+    mut events: broadcast::Receiver<Event>,
+    what: impl Fn(&PlayerSnapshot) -> bool + Send + 'static,
+) {
+    let (told, heard) = mpsc::channel();
+    std::thread::spawn(move || {
+        while let Ok(event) = events.blocking_recv() {
+            if matches!(&event, Event::Player(snapshot) if what(snapshot)) {
+                let _ = told.send(());
+                return;
+            }
+        }
+    });
+    heard.recv_timeout(PATIENCE).expect("listeners are told");
+}
+
+#[test]
+fn the_player_answers_while_the_engine_takes_its_time_to_load() {
+    let mut slowly = Slowly::new();
+    let tracks = slowly.tracks[..2].to_vec();
+    let play = slowly.send(Command::PlayTracks { tracks, start: 0 });
+    slowly.wait_for_a_load();
+
+    let snapshot = slowly.snapshot();
+    assert_eq!(snapshot.status, PlayerStatus::Loading);
+    assert_eq!(
+        snapshot.track.map(|track| track.id.raw().to_owned()),
+        Some("t1".to_owned())
+    );
+    assert_eq!(slowly.app.queue().len(), 2);
+
+    slowly.let_through();
+    play.join();
+    slowly.hear();
+    assert_eq!(
+        slowly.engine.inner.loaded_url().as_deref(),
+        Some("fake://t1")
+    );
+    assert_eq!(slowly.app.snapshot().status, PlayerStatus::Playing);
+}
+
+#[test]
+fn a_stop_while_the_engine_loads_leaves_nothing_playing() {
+    let mut slowly = Slowly::new();
+    let events = slowly.app.subscribe();
+    let tracks = slowly.tracks[..2].to_vec();
+    let play = slowly.send(Command::PlayTracks { tracks, start: 0 });
+    slowly.wait_for_a_load();
+
+    let stop = slowly.send(Command::Stop);
+    wait_until_told(events, |snapshot| snapshot.status == PlayerStatus::Stopped);
+    slowly.let_through();
+    play.join();
+    stop.join();
+    slowly.hear();
+    assert_eq!(slowly.engine.inner.loaded_url(), None);
+    assert_eq!(slowly.engine.inner.state(), EngineState::Idle);
+    assert_eq!(slowly.app.snapshot().status, PlayerStatus::Stopped);
+}
+
+#[test]
+fn another_track_chosen_while_the_engine_loads_is_the_one_that_plays() {
+    let mut slowly = Slowly::new();
+    let events = slowly.app.subscribe();
+    let tracks = slowly.tracks[..2].to_vec();
+    let play = slowly.send(Command::PlayTracks { tracks, start: 0 });
+    slowly.wait_for_a_load();
+
+    let jump = slowly.send(Command::JumpTo(1));
+    wait_until_told(events, |snapshot| {
+        snapshot.track.as_ref().map(|track| track.id.raw()) == Some("t2")
+    });
+    // The first track's load goes through, and then the second's.
+    slowly.let_through();
+    slowly.wait_for_a_load();
+    slowly.let_through();
+    play.join();
+    jump.join();
+    slowly.hear();
+    assert_eq!(
+        slowly.engine.inner.loaded_url().as_deref(),
+        Some("fake://t2")
+    );
+    assert_eq!(slowly.engine.inner.state(), EngineState::Playing);
+    let snapshot = slowly.app.snapshot();
+    assert_eq!(snapshot.status, PlayerStatus::Playing);
+    assert_eq!(snapshot.queue_index, Some(1));
+}
+
+#[test]
+fn a_pause_while_the_engine_loads_holds_once_it_has() {
+    let mut slowly = Slowly::new();
+    let tracks = slowly.tracks[..2].to_vec();
+    let play = slowly.send(Command::PlayTracks { tracks, start: 0 });
+    slowly.wait_for_a_load();
+
+    // Taken at once: there is nothing in the engine to pause yet.
+    slowly.send(Command::Pause).join();
+    assert_eq!(slowly.snapshot().status, PlayerStatus::Paused);
+    slowly.let_through();
+    play.join();
+    slowly.hear();
+    assert_eq!(
+        slowly.engine.inner.loaded_url().as_deref(),
+        Some("fake://t1")
+    );
+    assert_eq!(slowly.engine.inner.state(), EngineState::Paused);
+    assert_eq!(slowly.app.snapshot().status, PlayerStatus::Paused);
 }

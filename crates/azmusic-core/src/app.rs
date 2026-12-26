@@ -957,6 +957,11 @@ pub struct App {
     listed: Arc<Vec<ProviderId>>,
     engine: Arc<dyn AudioEngine>,
     state: Arc<Mutex<State>>,
+    /// Held by whoever hands the engine a stream, or stops it for a load
+    /// or a stop: one at a time, since the engine may take a second over
+    /// a load and the state is not held that long. Taken before the
+    /// state, never while the state is held.
+    engine_turn: Arc<Mutex<()>>,
     events: broadcast::Sender<Event>,
     /// What was reported before anyone was there to show it: see
     /// [`App::subscribe_from_the_start`]. `None` once that was called.
@@ -1084,6 +1089,7 @@ impl App {
             listed: Arc::new(listed),
             engine,
             state: Arc::new(Mutex::new(state)),
+            engine_turn: Arc::default(),
             events,
             early_errors: Arc::new(Mutex::new(Some(Vec::new()))),
             offline: None,
@@ -1913,7 +1919,7 @@ impl App {
                 Ok(())
             }
             Command::ClearQueue => {
-                let own_player = {
+                let (own_player, generation) = {
                     let mut state = self.lock();
                     state.queue.clear();
                     state.queue_epoch += 1;
@@ -1921,12 +1927,12 @@ impl App {
                     state.load_generation += 1;
                     state.status = PlayerStatus::Stopped;
                     state.engine_unloaded();
-                    state.own_player_over()
+                    (state.own_player_over(), state.load_generation)
                 };
                 self.emit(Event::QueueChanged);
                 self.emit_player();
                 let_go(own_player).await;
-                Ok(self.engine.stop()?)
+                Ok(self.silence(generation)?)
             }
             Command::StartRadio(track) => self.start_radio(track).await,
             Command::OpenLink(link) => {
@@ -1950,18 +1956,18 @@ impl App {
                 }
             }
             Command::Stop => {
-                let own_player = {
+                let (own_player, generation) = {
                     let mut state = self.lock();
                     // Drops a track that is still being found, which would
                     // otherwise start playing after the stop.
                     state.load_generation += 1;
                     state.status = PlayerStatus::Stopped;
                     state.engine_unloaded();
-                    state.own_player_over()
+                    (state.own_player_over(), state.load_generation)
                 };
                 self.emit_player();
                 let_go(own_player).await;
-                Ok(self.engine.stop()?)
+                Ok(self.silence(generation)?)
             }
             Command::Next => {
                 let moved = self.lock().queue.skip_next().is_some();
@@ -2908,12 +2914,28 @@ impl App {
 
     /// Tells listeners of a load that has begun, and silences the track
     /// before.
-    fn load_begun(&self, _begun: &Begun) {
+    fn load_begun(&self, begun: &Begun) {
         self.emit_player();
         // The track before must not play on under the new one's name while
         // the new one is found. A failure here changes nothing: the new
         // stream replaces whatever is loaded.
-        let _ = self.engine.stop();
+        let _ = self.silence(begun.generation);
+    }
+
+    /// Stops the engine for the load or the stop that made `generation`
+    /// the last ([`State::load_generation`]), which has already noted the
+    /// engine as unloaded.
+    ///
+    /// The engine is told a moment after the state was changed, and
+    /// something else may have been asked for in that moment. Whoever
+    /// asked then sees to the engine, and may have handed it a stream by
+    /// now, which a stop come late would end: so this one is left out.
+    fn silence(&self, generation: u64) -> Result<(), AudioError> {
+        let _turn = self.engine_turn();
+        if self.lock().load_generation != generation {
+            return Ok(());
+        }
+        self.engine.stop()
     }
 
     /// Finds the stream of a track whose load has begun and hands it to
@@ -3002,24 +3024,68 @@ impl App {
     /// Hands the engine the stream of the track being loaded, to play or
     /// to wait paused as was last said ([`State::to_play`]). `false` if
     /// something else was asked for at the last moment.
+    ///
+    /// The engine may take a second over a load: before it opens a
+    /// stream it closes one that came in pieces. The state is not held
+    /// meanwhile, so the player can be asked and steered; the engine's
+    /// turn is, so that another load or a stop of the engine comes
+    /// wholly before or after. Whether this load is still the one wanted
+    /// is looked at before the engine is told and again after.
     fn load_stream(
         &self,
         stream: &StreamDescriptor,
         reused: bool,
         generation: u64,
     ) -> Result<bool, CoreError> {
-        // Held while the engine is told, so that a stop or another load
-        // made at the same moment comes wholly before or after.
-        let mut state = self.lock();
-        if state.load_generation != generation {
-            return Ok(false);
+        let _turn = self.engine_turn();
+        let play = {
+            let mut state = self.lock();
+            if state.load_generation != generation {
+                return Ok(false);
+            }
+            // Noted before the engine is told: what it says of this
+            // stream may be heard before it has answered. Until it has
+            // said a first word of it, an end or a failure it tells of
+            // is the stream before's (`unheard`).
+            state.unloaded = false;
+            state.unheard = true;
+            state.taken_back = None;
+            state.reused_stream = reused;
+            state.to_play
+        };
+        let loaded = self.engine.load(stream, play);
+        let resume = {
+            let mut state = self.lock();
+            if state.load_generation != generation {
+                // Something else was asked for while the engine was at
+                // it. Whoever asked has noted the engine as unloaded
+                // and waits for this turn to tell it anything, so the
+                // stream in it is this one, which nobody wants.
+                let unwanted = state.unloaded;
+                drop(state);
+                if unwanted {
+                    let _ = self.engine.stop();
+                }
+                loaded?;
+                return Ok(false);
+            }
+            if let Err(error) = loaded {
+                state.engine_unloaded();
+                return Err(error.into());
+            }
+            state.finding = None;
+            // A Play or a Pause made while the engine was at it had
+            // nothing loaded to reach, and was kept.
+            (state.to_play != play).then_some(state.to_play)
+        };
+        let told = match resume {
+            Some(true) => self.engine.play(),
+            Some(false) => self.engine.pause(),
+            None => Ok(()),
+        };
+        if let Err(error) = told {
+            tracing::debug!(%error, "could not tell the engine what was said while it loaded");
         }
-        self.engine.load(stream, state.to_play)?;
-        state.finding = None;
-        state.unloaded = false;
-        state.unheard = true;
-        state.taken_back = None;
-        state.reused_stream = reused;
         Ok(true)
     }
 
@@ -3416,8 +3482,9 @@ impl App {
             /// The current track went and the next slid into its place.
             LoadNext { play: bool },
             /// The current track went and it was the last. With the
-            /// provider's own player, if it was playing in one.
-            Stop(Option<Arc<dyn PlayerSession>>),
+            /// provider's own player, if it was playing in one, and the
+            /// number the stop was given ([`State::load_generation`]).
+            Stop(Option<Arc<dyn PlayerSession>>, u64),
         }
         let after = {
             let mut state = self.lock();
@@ -3435,7 +3502,7 @@ impl App {
                 state.load_generation += 1;
                 state.status = PlayerStatus::Stopped;
                 state.engine_unloaded();
-                After::Stop(state.own_player_over())
+                After::Stop(state.own_player_over(), state.load_generation)
             }
         };
         self.emit(Event::QueueChanged);
@@ -3450,10 +3517,10 @@ impl App {
                 Ok(())
             }
             After::LoadNext { play } => self.load_current(play).await,
-            After::Stop(own_player) => {
+            After::Stop(own_player, generation) => {
                 self.emit_player();
                 let_go(own_player).await;
-                Ok(self.engine.stop()?)
+                Ok(self.silence(generation)?)
             }
         }
     }
@@ -3673,6 +3740,13 @@ impl App {
         self.providers
             .get(id)
             .ok_or_else(|| CoreError::UnknownProvider(id.clone()))
+    }
+
+    /// The engine's turn: see `engine_turn`. The state must not be held.
+    fn engine_turn(&self) -> MutexGuard<'_, ()> {
+        self.engine_turn
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
     fn lock(&self) -> MutexGuard<'_, State> {
