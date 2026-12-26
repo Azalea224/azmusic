@@ -13,7 +13,9 @@
 //! A call that is not answered in time fails by itself, and the program
 //! is told that its answer is no longer wanted. The program is ended
 //! only when it is stuck: when a call has waited the whole of its time
-//! and nothing at all came from the program in it. Time in which
+//! and nothing at all came from the program in it, and no sign-in waits
+//! on the same program for the user to finish it in a browser, which
+//! ending the program would throw away. Time in which
 //! azmusic's own store is asked on the program's behalf, which may wait
 //! for the user to unlock a keyring, is nobody's time: see [`Pace`].
 //!
@@ -540,6 +542,8 @@ impl RemoteProvider {
             id,
             heard: false,
         };
+        // Counted until this is over, however that comes about.
+        let _for_the_user = matches!(wait, Wait::ForTheUser(_)).then(|| ForTheUser::begin(&open));
         // Before the call is sent: whatever comes after it counts.
         let lines = open.lines_heard();
         tracing::trace!(source = %self.manifest.id, id, method, "asked");
@@ -555,8 +559,15 @@ impl RemoteProvider {
             Some(limit) => match open.in_time(limit, &mut answer).await {
                 Ok(heard) => heard,
                 // It had the whole of its time and said nothing at all
-                // in it, to this call or to any other.
-                Err(Late::Program) if for_the_program && open.lines_heard() == lines => {
+                // in it, to this call or to any other. While a sign-in
+                // waits for the user that is not held against it:
+                // ending it would end the sign-in too. The next call
+                // that is late once that is over judges as ever.
+                Err(Late::Program)
+                    if for_the_program
+                        && open.lines_heard() == lines
+                        && !open.waits_for_the_user() =>
+                {
                     tracing::warn!(
                         source = %self.manifest.id,
                         id,
@@ -570,8 +581,9 @@ impl RemoteProvider {
                     return Err(Trouble::Slow);
                 }
                 // Late with this and alive, or waiting for the user as
-                // it should: the call fails by itself, and the add-on
-                // is told as the wait is dropped.
+                // it should, with this or with a sign-in beside it: the
+                // call fails by itself, and the add-on is told as the
+                // wait is dropped.
                 Err(late) => {
                     tracing::warn!(
                         source = %self.manifest.id,
@@ -1053,6 +1065,23 @@ impl Drop for Using {
     }
 }
 
+/// A call that waits for the user while it does: for as long as this is
+/// kept, its link's program is not taken for stuck.
+struct ForTheUser<'a>(&'a Open);
+
+impl<'a> ForTheUser<'a> {
+    fn begin(open: &'a Open) -> Self {
+        open.for_the_user.fetch_add(1, Ordering::Relaxed);
+        Self(open)
+    }
+}
+
+impl Drop for ForTheUser<'_> {
+    fn drop(&mut self) {
+        self.0.for_the_user.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
 /// One link to an add-on, from when it was made until it ended.
 struct Open {
     source: ProviderId,
@@ -1063,6 +1092,8 @@ struct Open {
     unsent: AtomicUsize,
     /// How many calls wait for the program, and since when none does.
     in_use: watch::Sender<InUse>,
+    /// How many of them wait for the user: each is a [`ForTheUser`].
+    for_the_user: AtomicUsize,
     /// What tells the program's time from azmusic's own.
     pace: watch::Sender<Pace>,
     /// The calls that wait for an answer. `None` once the link has
@@ -1095,6 +1126,7 @@ impl Open {
                 calls: 0,
                 since: Instant::now(),
             }),
+            for_the_user: AtomicUsize::new(0),
             pace: watch::Sender::new(Pace {
                 lines: 0,
                 asks: 0,
@@ -1134,6 +1166,11 @@ impl Open {
     fn idle_for(&self) -> Option<Duration> {
         let in_use = *self.in_use.borrow();
         (in_use.calls == 0).then(|| in_use.since.elapsed())
+    }
+
+    /// Whether a call waits on this link for the user to do something.
+    fn waits_for_the_user(&self) -> bool {
+        self.for_the_user.load(Ordering::Relaxed) > 0
     }
 
     /// How many lines the program has sent so far.

@@ -184,7 +184,14 @@ as serde writes them.
   thing. Nothing keeps time for this: it is looked at when a call's
   own wait runs out. The sign-in the user finishes in a browser is
   left out of it: that one waits for the user, and a user who never
-  finished says nothing of the program.
+  finished says nothing of the program. And while it waits no other
+  call's silence ends the program either, or the sign-in would go with
+  it: the late call fails by itself. Once it is over (answered, given
+  up, or its link run out) the next call that is late with nothing
+  heard ends the program as ever. A program that hangs under a sign-in
+  is so ended with the first call whose two minutes run out after the
+  sign-in is over, which itself lasts half an hour at most, and five
+  minutes more where azmusic's own store was waited for.
 - A program that ends, or was ended so, is started again the next time
   something is asked, at most once every ten seconds; what was waiting
   for it fails with words that say so.

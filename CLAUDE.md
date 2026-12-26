@@ -285,7 +285,8 @@ choice was made. The shape to keep in mind:
   `offline` are no add-on's id. **A call that runs out of time fails
   by itself; the program is ended only when it is stuck**: a call
   waited its whole two minutes and not a line came from the program in
-  them (`Pace` in `host.rs`). The time azmusic's own store takes to
+  them (`Pace` in `host.rs`), and no sign-in waits for the user on the
+  same program (`ForTheUser`). The time azmusic's own store takes to
   answer the add-on about its secret counts against no call, since a
   keyring waits for the user. Nothing keeps time for any of it: it is
   looked at when a call's own wait runs out, so do not add a watchdog.

@@ -19,6 +19,7 @@ use tokio::time::{Instant, sleep};
 
 use super::flood::Gated;
 use super::off::settle;
+use super::waits::signing_in;
 use super::{ByHand, Keeper, about, by_hand_with, ends, manifest};
 use crate::host::{Reader, Writer};
 use crate::{Link, RemoteProvider};
@@ -185,6 +186,24 @@ async fn a_program_that_is_late_with_a_sign_out_does_not_bring_the_sign_in_back(
     settle().await;
     assert_eq!(store.load("fake").await, Ok(None));
     assert_eq!(remote.auth_state().await, AuthState::SignedOut);
+}
+
+#[tokio::test(start_paused = true)]
+async fn forgetting_the_sign_in_gives_up_one_that_waits_for_the_user_too() {
+    // Or it would be kept a moment after everything was forgotten.
+    let store = a_token().await;
+    let (remote, mut add_on) = by_hand_with(store.clone());
+    let remote = Arc::new(remote);
+    let (signing_in, _) = signing_in(&remote, &mut add_on, 10 * MINUTE).await;
+    let asking = signing_out(&remote);
+    add_on.called("sign_out").await;
+    assert_eq!(asking.await.unwrap(), Ok(()));
+    let stopped = "The Fake Music add-on stopped before it answered.";
+    assert_eq!(
+        signing_in.await.unwrap(),
+        Err(ProviderError::Other(stopped.into()))
+    );
+    assert_eq!(store.load("fake").await, Ok(None));
 }
 
 #[tokio::test(start_paused = true)]
