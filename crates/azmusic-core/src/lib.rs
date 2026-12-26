@@ -16,6 +16,7 @@
 //! is what lets services, front ends and integrations change independently.
 
 mod activation;
+mod add_ons;
 mod app;
 mod diagnostics;
 mod extras;
@@ -26,6 +27,7 @@ pub mod settings;
 mod streams;
 
 pub use activation::ActivationToken;
+pub use add_ons::AddOn;
 pub use app::{App, Command, CoreError, Event, PageRef, PlayerSnapshot, PlayerStatus};
 // What clients of the App need to name about accounts and the library,
 // so they depend on the core alone.
@@ -37,7 +39,7 @@ pub use azmusic_provider::{
 pub use diagnostics::{LOG_LINES, LogBuffer, LogLevel, LogLine};
 pub use extras::{
     DiscordState, LYRICS_ROLE, PluginInfo, PluginSlot, PluginWidget, Source, SourceApplication,
-    UpdateState,
+    SourceNotice, UpdateState,
 };
 pub use offline::{FailedSave, OFFLINE_SOURCE, OfflineUsage, SaveNotice, SaveState, Saves};
 pub use persist::keep_settings_saved;

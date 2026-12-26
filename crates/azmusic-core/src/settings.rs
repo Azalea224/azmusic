@@ -15,6 +15,8 @@ use std::path::{Path, PathBuf};
 use azmusic_provider::AudioQuality;
 use serde::{Deserialize, Serialize};
 
+use crate::offline::names::is_stem;
+
 /// The slowest and fastest playback speed.
 pub const SPEED_RANGE: std::ops::RangeInclusive<f32> = 0.25..=4.0;
 
@@ -82,6 +84,11 @@ pub struct Sources {
     /// name of, by provider id, where the user registered one of their
     /// own.
     pub applications: BTreeMap<String, String>,
+    /// What the user agreed to before switching a source on, by provider
+    /// id: a digest of the words they were shown, never the words. A
+    /// source whose words have another digest is off until they agree
+    /// again.
+    pub agreed: BTreeMap<String, String>,
 }
 
 /// Window and startup behaviour.
@@ -330,6 +337,7 @@ impl Settings {
             *id = id.trim().to_owned();
         }
         sources.applications.retain(|_, id| is_application_id(id));
+        sources.agreed.retain(|_, digest| is_stem(digest));
         without_repeats(&mut self.offline.agreed);
         self
     }
@@ -763,6 +771,19 @@ mod tests {
         assert_eq!(s.sources.current, "");
         assert!(s.sources.folders.is_empty());
         assert!(s.sources.applications.is_empty());
+        assert!(s.sources.agreed.is_empty());
+    }
+
+    #[test]
+    fn what_was_agreed_to_is_kept_as_a_digest_and_as_nothing_else() {
+        let digest = "0123456789abcdef0123456789abcdef";
+        let text =
+            format!("[sources.agreed]\none = \"{digest}\"\ntwo = \"I agree\"\nthree = \"\"\n");
+        let s = Settings::from_toml(&text).expect("parses").sanitised();
+        assert_eq!(s.sources.agreed.len(), 1);
+        assert_eq!(s.sources.agreed["one"], digest);
+        let again = Settings::from_toml(&s.to_toml().expect("writes")).expect("parses");
+        assert_eq!(again, s);
     }
 
     #[test]

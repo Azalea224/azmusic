@@ -53,7 +53,7 @@ plugins/ (a workspace of its own, built for WebAssembly) ─► azmusic-plugin-s
 | `azmusic-provider-subsonic` | The music on a server that speaks the Subsonic API (Navidrome, Gonic and others). Its sign-in goes in every address, so it fetches covers itself and hands them out as files | provider, model |
 | `azmusic-provider-tidal` | Tidal's catalogue and library through its published API, in the name of an application the user registers. Its songs play in TIDAL Hi-Fi, a separate program, which this crate finds, starts and steers | provider, model |
 | `azmusic-audio` | The `AudioEngine` trait; the libmpv engine (feature `mpv`); a silent engine for tests | provider (for the stream type) |
-| `azmusic-core` | The `App` API, the queue, player state, settings, and the offline library: the songs saved as files, the offline playlists, and the Offline source that lists them | model, provider, audio |
+| `azmusic-core` | The `App` API, the queue, player state, settings, and the offline library: the songs saved as files, the offline playlists, and the Offline source that lists them; what the user agreed to before a source was switched on, and the add-on sources there are to install | model, provider, audio |
 | `azmusic-theme` | Design tokens, theme files, the built-in themes, and turning a desktop's colours (a `.colors` scheme, Qt's palette, the portal's settings) into a theme | Nothing else |
 | `azmusic-plugin-api` | The plugin API as a WIT file | Nothing else |
 | `azmusic-plugin-host` | Finds plugins, reads their manifests, and runs the ones switched on as WebAssembly components (wasmtime), each shut in with only what its manifest asks for. A client of the `App`; only the binary depends on it | plugin-api, core |

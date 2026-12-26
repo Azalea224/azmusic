@@ -47,9 +47,17 @@ pub(crate) enum Part {
 /// and digits made from its id, the same every time. The id itself never
 /// becomes part of a path.
 pub(crate) fn stem_of(id: &TrackId) -> String {
+    digest("saved track", &id.to_string())
+}
+
+/// A digest of `text`, as lowercase letters and digits. `of` says what
+/// kind of thing it is, so that one text gives another digest as another
+/// kind.
+pub(crate) fn digest(of: &str, text: &str) -> String {
     let mut hash = Sha256::new();
-    hash.update(b"saved track\0");
-    hash.update(id.to_string().as_bytes());
+    hash.update(of.as_bytes());
+    hash.update([0]);
+    hash.update(text.as_bytes());
     let hex: String = hash
         .finalize()
         .iter()
@@ -58,8 +66,8 @@ pub(crate) fn stem_of(id: &TrackId) -> String {
     hex[..STEM_LENGTH].to_owned()
 }
 
-/// Whether `text` is shaped as a stem is.
-fn is_stem(text: &str) -> bool {
+/// Whether `text` is shaped as a stem, and so any [`digest`], is.
+pub(crate) fn is_stem(text: &str) -> bool {
     text.len() == STEM_LENGTH
         && text
             .bytes()
@@ -199,6 +207,11 @@ mod tests {
         let stem = stem_of(&id);
         assert_eq!(stem, stem_of(&id));
         assert!(is_stem(&stem), "{stem}");
+        // Files already saved are called after it: it may never change.
+        assert_eq!(
+            stem_of(&"fake:t1".parse().unwrap()),
+            "4056251da21ce9f3443eeb45cf862bf6"
+        );
         assert!(azmusic_provider::SaveTarget::new("/music", stem.clone()).is_some());
         // An id that tries to be a path leaves nothing of itself.
         let odd: TrackId = "local:../../etc/passwd".parse().unwrap();

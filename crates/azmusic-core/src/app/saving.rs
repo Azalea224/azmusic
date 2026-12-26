@@ -648,7 +648,7 @@ impl App {
         provider: &ProviderId,
         agreed: bool,
     ) -> Result<(), CoreError> {
-        let has_notice = self.provider(provider)?.save_notice().is_some();
+        let has_notice = self.known(provider)?.save_notice().is_some();
         if agreed {
             if has_notice {
                 self.change_settings(|settings| {
