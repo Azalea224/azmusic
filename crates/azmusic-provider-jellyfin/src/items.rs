@@ -1,9 +1,9 @@
 // SPDX-FileCopyrightText: 2026 Azalea224 and azmusic contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Jellyfin's items, turned into azmusic's types.
+//! Jellyfin's and Emby's items, turned into azmusic's types.
 //!
-//! Everything in a Jellyfin library is a `BaseItemDto`, told apart by its
+//! Everything in a library of either is a `BaseItemDto`, told apart by its
 //! `Type`. Nearly every field may be missing or null. A row that cannot
 //! be read, or that is not music, is passed over; it does not spoil the
 //! list it is in.
@@ -19,7 +19,7 @@ use serde::Deserialize;
 use serde_json::Value;
 use url::Url;
 
-use crate::api::endpoint;
+use crate::flavour::Flavour;
 
 /// The sizes covers are offered in, in pixels. The server makes and keeps
 /// whichever is asked for.
@@ -76,6 +76,8 @@ struct Named {
 #[serde(rename_all = "PascalCase", default)]
 pub(crate) struct UserData {
     is_favorite: bool,
+    /// Emby's description has this up to some version before 4.10 and
+    /// then no longer.
     pub(crate) likes: Option<bool>,
 }
 
@@ -129,11 +131,21 @@ pub(crate) struct Row {
     production_year: Option<i32>,
     child_count: Option<u32>,
     can_delete: Option<bool>,
+    /// Only Emby's, and only of late.
+    can_edit_items: Option<bool>,
     image_tags: Option<HashMap<String, String>>,
     user_data: Option<UserData>,
     /// Which place on a playlist this is, on a playlist's page.
     pub(crate) playlist_item_id: Option<String>,
     pub(crate) media_sources: Option<Vec<Source>>,
+}
+
+impl Row {
+    /// Whether the server says that the user may delete this and does not
+    /// say that they may not change it.
+    pub(crate) fn may_be_changed(&self) -> bool {
+        self.can_delete == Some(true) && self.can_edit_items != Some(false)
+    }
 }
 
 /// Rows, the unreadable ones left out.
@@ -154,6 +166,7 @@ pub(crate) fn rows(values: Vec<Value>) -> Vec<Row> {
 /// their pictures come from.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Reader<'a> {
+    pub(crate) flavour: Flavour,
     pub(crate) provider: &'a ProviderId,
     pub(crate) base: &'a Url,
 }
@@ -164,18 +177,18 @@ impl Reader<'_> {
             return None;
         }
         let artwork = self.own_cover(row).or_else(|| {
-            let album = item_id(row.album_id.as_deref()?)?;
+            let album = self.flavour.item_id(row.album_id.as_deref()?)?;
             Some(self.cover(&album, row.album_primary_image_tag.as_deref()?))
         });
         Some(Track {
-            id: TrackId::new(self.provider.clone(), item_id(&row.id)?).ok()?,
+            id: TrackId::new(self.provider.clone(), self.flavour.item_id(&row.id)?).ok()?,
             title: row.name.clone()?,
             artists: self.track_artists(row),
             album: row.album.clone().map(|title| AlbumRef {
                 id: row
                     .album_id
                     .as_deref()
-                    .and_then(item_id)
+                    .and_then(|id| self.flavour.item_id(id))
                     .and_then(|id| AlbumId::new(self.provider.clone(), id).ok()),
                 title,
             }),
@@ -199,7 +212,7 @@ impl Reader<'_> {
             };
         }
         Some(Album {
-            id: AlbumId::new(self.provider.clone(), item_id(&row.id)?).ok()?,
+            id: AlbumId::new(self.provider.clone(), self.flavour.item_id(&row.id)?).ok()?,
             title: row.name.clone()?,
             artists,
             year: row
@@ -215,7 +228,7 @@ impl Reader<'_> {
             return None;
         }
         Some(Artist {
-            id: ArtistId::new(self.provider.clone(), item_id(&row.id)?).ok()?,
+            id: ArtistId::new(self.provider.clone(), self.flavour.item_id(&row.id)?).ok()?,
             name: row.name.clone()?,
             artwork: self.own_cover(row).unwrap_or_default(),
         })
@@ -231,12 +244,12 @@ impl Reader<'_> {
             return None;
         }
         Some(Playlist {
-            id: PlaylistId::new(self.provider.clone(), item_id(&row.id)?).ok()?,
+            id: PlaylistId::new(self.provider.clone(), self.flavour.item_id(&row.id)?).ok()?,
             title: row.name.clone()?,
             owner: None,
             track_count: row.child_count,
             artwork: self.own_cover(row).unwrap_or_default(),
-            editable: row.can_delete.unwrap_or(false),
+            editable: row.may_be_changed(),
         })
     }
 
@@ -280,7 +293,7 @@ impl Reader<'_> {
                     id: named
                         .id
                         .as_deref()
-                        .and_then(item_id)
+                        .and_then(|id| self.flavour.item_id(id))
                         .and_then(|id| ArtistId::new(self.provider.clone(), id).ok()),
                     name: named.name.clone()?,
                 })
@@ -290,11 +303,13 @@ impl Reader<'_> {
 
     fn own_cover(&self, row: &Row) -> Option<Artwork> {
         let tag = row.image_tags.as_ref()?.get("Primary")?;
-        Some(self.cover(&item_id(&row.id)?, tag))
+        Some(self.cover(&self.flavour.item_id(&row.id)?, tag))
     }
 
     /// An item's picture. The server gives pictures to anyone who asks,
-    /// so the address needs no token and must not be given one. The tag
+    /// so the address needs no token and must not be given one. (Emby's
+    /// page on pictures asks for no token; its API description marks every
+    /// request as needing one, this and those made signed out alike.) The tag
     /// changes with the picture, which is what lets it be cached.
     fn cover(&self, id: &str, tag: &str) -> Artwork {
         Artwork(
@@ -302,12 +317,13 @@ impl Reader<'_> {
                 .iter()
                 .map(|size| {
                     let pixels = size.to_string();
-                    let url = endpoint(
+                    let [width, height] = self.flavour.picture_size();
+                    let url = self.flavour.endpoint(
                         self.base,
                         &["Items", id, "Images", "Primary"],
                         &[
-                            ("fillWidth", &pixels),
-                            ("fillHeight", &pixels),
+                            (width, &pixels),
+                            (height, &pixels),
                             ("quality", "90"),
                             ("tag", tag),
                         ],
@@ -423,6 +439,7 @@ mod tests {
         let provider = ProviderId::new("jellyfin").expect("static id is valid");
         let base = Url::parse("https://music.example/jf").expect("an address");
         work(Reader {
+            flavour: Flavour::Jellyfin,
             provider: &provider,
             base: &base,
         })
@@ -473,6 +490,43 @@ mod tests {
                  ?fillWidth=300&fillHeight=300&quality=90&tag=t1"
             )
         );
+    }
+
+    #[test]
+    fn embys_rows_are_read_with_ids_that_are_numbers() {
+        let provider = ProviderId::new("emby").expect("static id is valid");
+        let base = Url::parse("https://music.example/emby").expect("an address");
+        let reader = Reader {
+            flavour: Flavour::Emby,
+            provider: &provider,
+            base: &base,
+        };
+        let rows = rows(vec![json!({ "Id": "4711", "Type": "Audio", "Name": "Kelp",
+            "Album": "Low Tide", "AlbumId": "4700", "AlbumPrimaryImageTag": "t1",
+            "ArtistItems": [{ "Name": "The Paper Boats", "Id": "12" }] })]);
+        let track = reader.track(&rows[0]).expect("a track");
+        assert_eq!(track.id.to_string(), "emby:4711");
+        let artist = track.artists[0].id.as_ref().expect("a linked artist");
+        assert_eq!(artist.to_string(), "emby:12");
+        assert_eq!(
+            track.artwork.best_for(200).expect("a cover").url,
+            "https://music.example/emby/Items/4700/Images/Primary\
+             ?MaxWidth=300&MaxHeight=300&Quality=90&Tag=t1"
+        );
+    }
+
+    #[test]
+    fn a_playlist_is_not_to_be_changed_when_the_server_says_so() {
+        let may = |value| {
+            let row: Row = serde_json::from_value(value).expect("a row");
+            row.may_be_changed()
+        };
+        assert!(may(json!({ "CanDelete": true })));
+        assert!(may(json!({ "CanDelete": true, "CanEditItems": true })));
+        assert!(!may(json!({ "CanDelete": true, "CanEditItems": false })));
+        assert!(!may(json!({ "CanDelete": false, "CanEditItems": true })));
+        assert!(!may(json!({ "CanEditItems": true })));
+        assert!(!may(json!({})));
     }
 
     #[test]
