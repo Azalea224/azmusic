@@ -57,7 +57,7 @@ const MOST_KEPT: u64 = 256 * 1024 * 1024;
 const LOOK_AFTER: u64 = MOST_KEPT / 8;
 
 /// How a kept picture's name can end.
-const ENDINGS: [&str; 3] = ["jpg", "png", "webp"];
+const ENDINGS: [&str; 4] = ["jpg", "png", "webp", "avif"];
 
 /// The provider's covers.
 pub(crate) struct Covers {
@@ -262,6 +262,10 @@ fn ending_of(bytes: &[u8]) -> Option<&'static str> {
         Some("png")
     } else if bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP") {
         Some("webp")
+    } else if matches!(bytes.get(4..12), Some(b"ftypavif" | b"ftypavis")) {
+        // Koel makes all of its covers these. Qt shows them where it has
+        // the plugin for it, and nothing in their place where it has not.
+        Some("avif")
     } else {
         None
     }
@@ -396,7 +400,16 @@ mod tests {
         assert_eq!(ending_of(b"\xff\xd8\xff\xe0rest"), Some("jpg"));
         assert_eq!(ending_of(b"\x89PNG\r\n\x1a\nrest"), Some("png"));
         assert_eq!(ending_of(b"RIFF\0\0\0\0WEBPrest"), Some("webp"));
-        for other in [&b""[..], b"<svg>", b"{\"a\":1}", b"RIFF\0\0\0\0WAVE"] {
+        // How a cover from Koel 10.0.0 begins.
+        let avif = b"\0\0\0\x20ftypavif\0\0\0\0avifmif1miafMA1B";
+        assert_eq!(ending_of(avif), Some("avif"));
+        for other in [
+            &b""[..],
+            b"\0\0\0\x20ftypM4A ",
+            b"<svg>",
+            b"{\"a\":1}",
+            b"RIFF\0\0\0\0WAVE",
+        ] {
             assert_eq!(ending_of(other), None);
         }
     }

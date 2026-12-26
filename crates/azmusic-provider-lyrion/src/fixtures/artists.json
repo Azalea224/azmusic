@@ -1,0 +1,50 @@
+{
+  "count": 9,
+  "artists_loop": [
+    {
+      "id": 9,
+      "artist": "Bo Pike",
+      "favorites_url": "db:contributor.name=Bo%20Pike"
+    },
+    {
+      "id": 4,
+      "artist": "Idris Vane",
+      "favorites_url": "db:contributor.name=Idris%20Vane"
+    },
+    {
+      "id": 10,
+      "favorites_url": "db:contributor.name=Marsh%2C%20Reed",
+      "artist": "Marsh, Reed"
+    },
+    {
+      "favorites_url": "db:contributor.name=Nell%20Orr",
+      "artist": "Nell Orr",
+      "id": 8
+    },
+    {
+      "favorites_url": "db:contributor.name=No%20Artist",
+      "artist": "No Artist",
+      "id": 6
+    },
+    {
+      "artist": "Osk Lind",
+      "favorites_url": "db:contributor.name=Osk%20Lind",
+      "id": 7
+    },
+    {
+      "artist": "The Paper Boats",
+      "favorites_url": "db:contributor.name=The%20Paper%20Boats",
+      "id": 5
+    },
+    {
+      "id": 2,
+      "favorites_url": "db:contributor.name=Various%20Artists",
+      "artist": "Various Artists"
+    },
+    {
+      "id": 3,
+      "artist": "Wren Ashby",
+      "favorites_url": "db:contributor.name=Wren%20Ashby"
+    }
+  ]
+}
