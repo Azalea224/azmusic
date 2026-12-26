@@ -28,7 +28,7 @@ impl Restarted {
 }
 
 /// Lets whatever is ready run, with no time passing.
-async fn settle() {
+pub(super) async fn settle() {
     for _ in 0..50 {
         tokio::task::yield_now().await;
     }

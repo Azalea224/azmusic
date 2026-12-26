@@ -46,8 +46,12 @@
 //!   else once nothing has been asked of it for three minutes, which is
 //!   also what becomes of one started for a song that was queued before
 //!   the source was switched off ([`RemoteProvider::set_switched_on`]);
-//! - when it does not answer a call in time, or leaves what it is sent
-//!   unread, or sends a line longer than a line may be;
+//! - when it is stuck: a call waited the whole of its time and nothing
+//!   at all came from the program in it. A call that is merely late
+//!   fails by itself, and the program is told that its answer is no
+//!   longer wanted;
+//! - when it leaves what it is sent unread, or sends a line longer than
+//!   a line may be;
 //! - when azmusic is told to end at once, by a second Ctrl+C or because
 //!   it did not close in time ([`RemoteProvider::end_now`]).
 //!
@@ -75,10 +79,13 @@
 //! - Keep the sign-in in [`Link::secrets`] and nowhere else, at most
 //!   [`SECRET_LIMIT`] bytes of it, and ask when it changes, not at every
 //!   call.
-//! - Answer `auth_state` and `requirements` without asking the
-//!   network where that can be helped: they are waited for fifteen
-//!   seconds, other calls two minutes, and a program that lets a call
-//!   run out of time is ended.
+//! - A call is waited for two minutes, `auth_state` and `requirements`
+//!   like any other, not counting the time azmusic's own store takes
+//!   to answer what the add-on asked about its secret: a keyring may
+//!   wait for the user. A late answer is dropped, and `cancel` says so.
+//! - Never let the whole program wait on one thing. One that sends
+//!   nothing at all, to any call, for as long as a call waits is taken
+//!   for stuck and ended, with whatever else it was doing: a save too.
 
 mod answers;
 mod guest;

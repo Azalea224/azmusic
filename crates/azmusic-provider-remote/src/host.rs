@@ -8,8 +8,14 @@
 //! with everything it started when the [`RemoteProvider`] is dropped or
 //! told to shut down. If it ends by itself, whatever waited for it fails
 //! in words that say so and it is started again the next time something
-//! is asked, at most once every ten seconds. One that does not answer a
-//! call in time is taken for stuck and ended the same way.
+//! is asked, at most once every ten seconds.
+//!
+//! A call that is not answered in time fails by itself, and the program
+//! is told that its answer is no longer wanted. The program is ended
+//! only when it is stuck: when a call has waited the whole of its time
+//! and nothing at all came from the program in it. Time in which
+//! azmusic's own store is asked on the program's behalf, which may wait
+//! for the user to unlock a keyring, is nobody's time: see [`Pace`].
 //!
 //! A source that is switched off is still asked what the core asks of
 //! it, which is how a song of it that was queued before plays: so its
@@ -59,15 +65,22 @@ use crate::wire::{
     ToAddOn, Unread, line_of, read_for_azmusic,
 };
 
-/// How long a call is waited for. A save has no limit here: whoever asks
-/// for one has its own.
+/// How long a call is waited for, by the program's own time ([`Pace`]).
+/// A save has no limit here: whoever asks for one has its own.
+///
+/// Who is signed in and what the source needs are waited for as long as
+/// anything else. An add-on may ask its service who is signed in, and
+/// run programs to see what is there, as the sources built in do. The
+/// core asks its sources side by side and takes each answer as it
+/// comes, so a slow one holds up nobody; and a call that runs out of
+/// time ends nothing, so a shorter limit would only make the wrong
+/// answer likelier: nobody signed in, nothing needed.
 const CALL_LIMIT: Duration = Duration::from_secs(120);
 
-/// How long the two things are waited for that azmusic asks as it
-/// starts and that need no service to answer: who is signed in, and
-/// what the source needs. The window waits for neither, but the sources
-/// are asked who is signed in one after another.
-const QUICK_LIMIT: Duration = Duration::from_secs(15);
+/// The most that azmusic's own store adds to the time a call is waited
+/// for. The desktop's keyring gives the user two minutes to answer a
+/// prompt, and unlocking it and reading from it may each show one.
+const LONGEST_STORE_WAIT: Duration = Duration::from_secs(5 * 60);
 
 /// The longest a sign-in that the user finishes in a web browser is
 /// waited for, whatever the add-on says the link lasts.
@@ -133,7 +146,8 @@ enum Trouble {
     Resting,
     /// The program ended, or the link broke, before the answer came.
     Stopped,
-    /// No answer came in time.
+    /// No answer came in time. The call was given up by itself, unless
+    /// the program was stuck, in which case it was ended.
     Slow,
     /// What was to be asked does not fit on a line.
     TooLong,
@@ -407,31 +421,47 @@ impl RemoteProvider {
         let open = self.open_link()?;
         let id = self.next.fetch_add(1, Ordering::Relaxed);
         let line = line_of(&ToAddOn::Call { id, call }).ok_or(Trouble::TooLong)?;
-        let answer = open.expect(id).ok_or(Trouble::Stopped)?;
+        let mut answer = open.expect(id).ok_or(Trouble::Stopped)?;
         // From here on, giving up the wait tells the add-on so.
         let mut waiting = Waiting {
             open: &open.0,
             id,
             heard: false,
         };
+        // Before the call is sent: whatever comes after it counts.
+        let lines = open.lines_heard();
         tracing::trace!(source = %self.manifest.id, id, method, "asked");
         if !open.send(line) {
             return Err(Trouble::Stopped);
         }
         let heard = match limit {
-            Some(limit) => match tokio::time::timeout(limit, answer).await {
+            Some(limit) => match open.in_time(limit, &mut answer).await {
                 Ok(heard) => heard,
-                Err(_) => {
+                // It had the whole of its time and said nothing at all
+                // in it, to this call or to any other.
+                Err(Late::Program) if open.lines_heard() == lines => {
                     tracing::warn!(
                         source = %self.manifest.id,
                         id,
                         method,
-                        "the add-on did not answer in time, and is ended"
+                        "the add-on said nothing for as long as a call waited, and is ended"
                     );
                     // Nothing is left to tell that the answer is no
                     // longer wanted.
                     waiting.heard = true;
                     self.give_up_on(&open.0);
+                    return Err(Trouble::Slow);
+                }
+                // Late with this, and alive: the call fails by itself,
+                // and the add-on is told as the wait is dropped.
+                Err(late) => {
+                    tracing::warn!(
+                        source = %self.manifest.id,
+                        id,
+                        method,
+                        ?late,
+                        "the add-on did not answer a call in time"
+                    );
                     return Err(Trouble::Slow);
                 }
             },
@@ -448,8 +478,8 @@ impl RemoteProvider {
         }
     }
 
-    /// Gives up on a link whose program does not answer: the program is
-    /// ended with everything it started, and whatever else waited for it
+    /// Gives up on a link whose program is stuck: the program is ended
+    /// with everything it started, and whatever else waited for it
     /// fails. A program that is stuck stays stuck; the next thing asked
     /// starts it afresh, by the rule for one that ended by itself.
     fn give_up_on(&self, open: &Arc<Open>) {
@@ -470,7 +500,6 @@ impl RemoteProvider {
     fn limit_of(&self, call: &Call) -> Option<Duration> {
         match call {
             Call::Save { .. } => None,
-            Call::AuthState {} | Call::Requirements {} => Some(QUICK_LIMIT),
             // This one waits for the user, for as long as the add-on
             // said they have.
             Call::SignIn {
@@ -531,6 +560,18 @@ impl RemoteProvider {
     fn note_account(&self, state: AuthState) -> AuthState {
         *lock(&self.account) = Some(state.clone());
         state
+    }
+
+    /// Who is signed in as far as azmusic's own store knows, for when
+    /// the add-on has never said: nobody where nothing is kept for the
+    /// source, and a sign-in that could not be confirmed where one is.
+    /// What is kept is looked at and dropped. A store that cannot be
+    /// read knows of no sign-in.
+    async fn as_far_as_is_kept(&self) -> AuthState {
+        match self.secrets.load(self.manifest.id.as_str()).await {
+            Ok(Some(_)) => AuthState::Expired,
+            Ok(None) | Err(_) => AuthState::SignedOut,
+        }
     }
 
     /// How long the program still rests before it is started again.
@@ -766,6 +807,44 @@ struct InUse {
     since: Instant,
 }
 
+/// What tells the program's time from azmusic's own, and a program that
+/// works from one that is stuck.
+///
+/// The add-on keeps its sign-in in azmusic's store, and the store may be
+/// a keyring that shows the user a prompt and waits for them. While
+/// azmusic has yet to answer something the program asked about its
+/// secret, it is azmusic that is waited for: that time counts against
+/// no call. It is also the only time in which the link is not read (see
+/// [`ASKS_WAITING`]), so an answer the program gave and that lies unread
+/// is never taken for one it did not give.
+///
+/// Nothing here keeps time: these are notes, read when a call's own
+/// wait runs out.
+#[derive(Debug, Clone, Copy)]
+struct Pace {
+    /// How many lines the program has sent, of any kind: an answer, a
+    /// question, what it is, or noise. A call that waited its whole
+    /// time while this stood still waited for a program that is stuck.
+    lines: u64,
+    /// How many things asked about the secret azmusic has yet to
+    /// answer.
+    asks: usize,
+    /// Since when at least one has waited, while one does.
+    asked: Instant,
+    /// How long azmusic's store was waited for before that, all told.
+    store_took: Duration,
+}
+
+/// Why the wait for a call's answer was given up.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Late {
+    /// The program had the whole of the call's time.
+    Program,
+    /// azmusic's own store was waited for, for longer than a call waits
+    /// for it.
+    Store,
+}
+
 /// A link while one call uses it. Made under the provider's lock, so
 /// that whoever looks under that lock and finds the link idle knows no
 /// call is about to begin on it.
@@ -805,6 +884,8 @@ struct Open {
     unsent: AtomicUsize,
     /// How many calls wait for the program, and since when none does.
     in_use: watch::Sender<InUse>,
+    /// What tells the program's time from azmusic's own.
+    pace: watch::Sender<Pace>,
     /// The calls that wait for an answer. `None` once the link has
     /// ended.
     waiting: Mutex<Option<HashMap<u64, Heard>>>,
@@ -833,6 +914,12 @@ impl Open {
             in_use: watch::Sender::new(InUse {
                 calls: 0,
                 since: Instant::now(),
+            }),
+            pace: watch::Sender::new(Pace {
+                lines: 0,
+                asks: 0,
+                asked: Instant::now(),
+                store_took: Duration::ZERO,
             }),
             waiting: Mutex::new(Some(HashMap::new())),
             child: Mutex::new(started.child),
@@ -866,6 +953,92 @@ impl Open {
     fn idle_for(&self) -> Option<Duration> {
         let in_use = *self.in_use.borrow();
         (in_use.calls == 0).then(|| in_use.since.elapsed())
+    }
+
+    /// How many lines the program has sent so far.
+    fn lines_heard(&self) -> u64 {
+        self.pace.borrow().lines
+    }
+
+    /// Notes that the program sent a line.
+    fn heard_a_line(&self) {
+        self.pace.send_if_modified(|pace| {
+            pace.lines += 1;
+            false
+        });
+    }
+
+    /// Notes that the program asked something about its secret, which
+    /// azmusic now has to answer.
+    fn store_is_asked(&self) {
+        self.pace.send_if_modified(|pace| {
+            if pace.asks == 0 {
+                pace.asked = Instant::now();
+            }
+            pace.asks += 1;
+            false
+        });
+    }
+
+    /// Notes that azmusic answered one thing asked about the secret.
+    /// Whoever waits for the store to be free hears when none is left.
+    fn store_has_answered(&self) {
+        self.pace.send_if_modified(|pace| {
+            pace.asks = pace.asks.saturating_sub(1);
+            if pace.asks == 0 {
+                pace.store_took += pace.asked.elapsed();
+            }
+            pace.asks == 0
+        });
+    }
+
+    /// How long azmusic's store has been waited for on this link, all
+    /// told and up to now.
+    fn store_took(&self) -> Duration {
+        let pace = *self.pace.borrow();
+        if pace.asks == 0 {
+            pace.store_took
+        } else {
+            pace.store_took + pace.asked.elapsed()
+        }
+    }
+
+    /// Waits for a call's answer for `limit` of the program's own time:
+    /// what azmusic's store took meanwhile is added, up to
+    /// [`LONGEST_STORE_WAIT`]. One timer at a time, and none once this
+    /// is over.
+    async fn in_time(
+        &self,
+        limit: Duration,
+        answer: &mut oneshot::Receiver<Answer>,
+    ) -> Result<Result<Answer, oneshot::error::RecvError>, Late> {
+        let asked = Instant::now();
+        let took_before = self.store_took();
+        let longest = asked + limit + LONGEST_STORE_WAIT;
+        let mut store = self.pace.subscribe();
+        let mut until = asked + limit;
+        loop {
+            if let Ok(heard) = tokio::time::timeout_at(until, &mut *answer).await {
+                return Ok(heard);
+            }
+            if until >= longest {
+                return Err(Late::Store);
+            }
+            // While the store is asked the program's time stands still,
+            // and how long that goes on is not known until it has
+            // answered.
+            tokio::select! {
+                heard = &mut *answer => return Ok(heard),
+                _ = store.wait_for(|pace| pace.asks == 0) => {}
+                () = tokio::time::sleep_until(longest) => return Err(Late::Store),
+            }
+            let took = self.store_took().saturating_sub(took_before);
+            let due = (asked + limit + took).min(longest);
+            if due <= until {
+                return Err(Late::Program);
+            }
+            until = due;
+        }
     }
 
     /// The program's id while it has not been waited for.
@@ -1024,7 +1197,9 @@ async fn read(
     let mut line = Vec::new();
     loop {
         match read_line(&mut reader, LINE_LIMIT, TooLong::Stop, &mut line).await {
-            Ok(Line::Whole) => {}
+            // Whatever it says, a program that says something is not
+            // stuck.
+            Ok(Line::Whole) => open.heard_a_line(),
             Ok(Line::End) => {
                 tracing::debug!(source = %open.source, "the add-on closed the link");
                 break;
@@ -1061,8 +1236,12 @@ async fn read(
                 });
             }
             Ok(FromAddOn::Ask { ask, secret }) => {
+                // From here until it is answered, it is azmusic that is
+                // waited for.
+                open.store_is_asked();
                 // Waited for: while the store is busy and a few more
                 // wait, nothing is read, and the add-on's pipe fills.
+                // No call's time runs meanwhile.
                 let _ = asked.send((ask, secret)).await;
             }
             Err(Unread::Answer(id)) => open.heard(
@@ -1108,6 +1287,7 @@ async fn keep_secret(
                 result: Err("what is kept is too long to send".into()),
             }),
         }
+        open.store_has_answered();
     }
 }
 
@@ -1209,20 +1389,30 @@ impl Provider for RemoteProvider {
     }
 
     /// Who is signed in, as the add-on says. This cannot fail, and the
-    /// core asks it once as azmusic starts and believes the answer for
-    /// the whole session, so when the add-on cannot be asked the answer
-    /// is the least wrong one there is:
+    /// core asks it as azmusic starts and believes the answer for the
+    /// whole session, so when the add-on does not say, the answer is
+    /// the least wrong one there is:
     ///
     /// - what was last heard, if anything was: the add-on's own answer,
     ///   or what a sign-in or sign-out that worked made of it. A program
     ///   that ended has not signed anyone out; the sign-in is kept by
     ///   azmusic.
-    /// - when nothing was ever heard and the program has just ended or
-    ///   rests after ending, the rest is waited out (ten seconds at
-    ///   most) and the add-on asked once more;
-    /// - nobody, when that fails too or the program cannot be started
-    ///   or does not answer. The account then shows as signed out
-    ///   though a sign-in may be kept, until something asks again.
+    /// - when nothing was ever heard and the trouble is the link's (the
+    ///   program ended, rests after ending, or was late), the rest is
+    ///   waited out (ten seconds at most) and the add-on asked once
+    ///   more, with the whole of a call's time again. The core asks its
+    ///   sources side by side, so this holds up no other.
+    /// - when that fails too, or the program cannot be started, or what
+    ///   it answered is no answer: what azmusic's own store says. With
+    ///   nothing kept for the source nobody is signed in, and that is
+    ///   then right, since an add-on keeps its sign-in nowhere else.
+    ///   With a sign-in kept, it is one that could not be confirmed:
+    ///   [`AuthState::Expired`], under which the window offers to sign
+    ///   in again and to forget the sign-in. Never "nobody" while a
+    ///   sign-in is kept.
+    ///
+    /// The last of these is a guess the core keeps until something
+    /// asks again; it is not noted here as heard.
     async fn auth_state(&self) -> AuthState {
         let trouble = match self.try_call(Call::AuthState {}).await {
             Ok(state) => return self.note_account(state),
@@ -1231,13 +1421,17 @@ impl Provider for RemoteProvider {
         if let Some(last) = lock(&self.account).clone() {
             return last;
         }
-        if matches!(trouble, Trouble::Resting | Trouble::Stopped) {
+        if matches!(trouble, Trouble::Resting | Trouble::Stopped | Trouble::Slow) {
             tokio::time::sleep(self.rest_left()).await;
             if let Ok(state) = self.try_call(Call::AuthState {}).await {
                 return self.note_account(state);
             }
+            // A sign-in may have worked meanwhile.
+            if let Some(last) = lock(&self.account).clone() {
+                return last;
+            }
         }
-        AuthState::SignedOut
+        self.as_far_as_is_kept().await
     }
 
     async fn sign_in(&self, credentials: Credentials) -> Result<Account> {

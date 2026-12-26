@@ -279,9 +279,16 @@ choice was made. The shape to keep in mind:
   with no `..` on purpose: a new field of a model type, a new `Item` or
   a new answer type does not compile there until it is dealt with. Also:
   what is asked about the secret is answered one at a time with the
-  reader waiting, a call that runs out of time ends the program, and
-  `ytmusic`, `local`, `jellyfin`, `subsonic` and `offline` are no
-  add-on's id. A new method of `Provider` needs a `Call` in `wire.rs`
+  reader waiting, and `ytmusic`, `local`, `jellyfin`, `subsonic` and
+  `offline` are no add-on's id. **A call that runs out of time fails
+  by itself; the program is ended only when it is stuck**: a call
+  waited its whole two minutes and not a line came from the program in
+  them (`Pace` in `host.rs`). The time azmusic's own store takes to
+  answer the add-on about its secret counts against no call, since a
+  keyring waits for the user. Nothing keeps time for any of it: it is
+  looked at when a call's own wait runs out, so do not add a watchdog.
+  `auth_state` never answers "nobody" while a sign-in is kept for the
+  source: last heard, else asked twice, else `Expired`. A new method of `Provider` needs a `Call` in `wire.rs`
   and both ends, or an add-on never hears of it. It has met the Tidal
   add-on's program and the made-up one, never an AppImage.
 - **To try an add-on headless**: an ordinary run with

@@ -21,14 +21,14 @@ use crate::wire::SECRET_LIMIT;
 
 /// A store that keeps a secret only when it is let, and counts what it
 /// was asked.
-struct Gated {
-    asked: AtomicUsize,
-    gate: Semaphore,
-    kept: MemorySecrets,
+pub(super) struct Gated {
+    pub(super) asked: AtomicUsize,
+    pub(super) gate: Semaphore,
+    pub(super) kept: MemorySecrets,
 }
 
 impl Gated {
-    fn new() -> Arc<Self> {
+    pub(super) fn new() -> Arc<Self> {
         Arc::new(Self {
             asked: AtomicUsize::new(0),
             gate: Semaphore::new(0),
