@@ -72,6 +72,52 @@ pub(crate) fn is_web_page(address: &str) -> bool {
         && !address.chars().any(|c| c.is_control() || c.is_whitespace())
 }
 
+/// Whether `address` is one a picture is loaded from: a page's rule.
+/// The window's `Image` would as readily load a file, or anything else
+/// Qt has a name for.
+pub(crate) fn is_picture(address: &str) -> bool {
+    is_web_page(address)
+}
+
+/// Whether the audio engine may be sent to `address`: `https`, or plain
+/// `http` to exactly this computer (`127.0.0.1`, `localhost` or `[::1]`,
+/// with a port or without), and nothing in it that is no part of an
+/// address. mpv would as readily open a file or run another of its
+/// protocols (`edl://`, `lavfi://`, `av://`).
+///
+/// The same rule as the engine's own for the parts of a stream in
+/// pieces (`is_allowed` in `azmusic-audio`), written again here: the
+/// two crates do not depend on each other. Change them together.
+pub(crate) fn is_stream_address(address: &str) -> bool {
+    if address
+        .chars()
+        .any(|c| c.is_control() || c.is_whitespace() || c == '\\')
+    {
+        return false;
+    }
+    let authority = |rest: &str| -> String {
+        rest.split(['/', '?', '#'])
+            .next()
+            .unwrap_or_default()
+            .to_owned()
+    };
+    if let Some(rest) = address.strip_prefix("https://") {
+        return !authority(rest).is_empty();
+    }
+    let Some(rest) = address.strip_prefix("http://") else {
+        return false;
+    };
+    let authority = authority(rest);
+    ["127.0.0.1", "localhost", "[::1]"].iter().any(|host| {
+        authority.strip_prefix(host).is_some_and(|port| {
+            port.is_empty()
+                || port.strip_prefix(':').is_some_and(|digits| {
+                    !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())
+                })
+        })
+    })
+}
+
 /// Whether `id` is one an address may carry: not empty, not long, and
 /// with nothing in it that would end the path or begin another part of
 /// it.

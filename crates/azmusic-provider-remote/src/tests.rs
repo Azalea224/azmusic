@@ -28,6 +28,7 @@ use crate::scratch::Scratch;
 use crate::wire::{Description, LINE_LIMIT, LinkKind, LinkPattern};
 use crate::{About, Link, Manifest, RemoteProvider};
 
+mod believed;
 mod flood;
 
 /// What an add-on's file says of the made-up service: less than the
@@ -94,6 +95,12 @@ fn join(provider: impl Provider + 'static) -> Joined {
     join_made(|_| Arc::new(provider))
 }
 
+/// The made-up service as an add-on has to be: with a stream at an
+/// address azmusic takes from one.
+fn made_up() -> FakeProvider {
+    FakeProvider::new().with_stream_url("https://fake.example/audio.flac")
+}
+
 /// Joins a provider that is made with the link's secret store.
 fn join_made(make: impl FnOnce(Arc<dyn SecretStore>) -> Arc<dyn Provider>) -> Joined {
     let ((our_reader, our_writer), (their_reader, their_writer)) = ends();
@@ -126,7 +133,7 @@ fn words(error: &ProviderError) -> String {
 
 #[tokio::test]
 async fn the_made_up_service_conforms_through_the_link() {
-    let joined = join(FakeProvider::new());
+    let joined = join(made_up());
     // Its file says less than it is, and the rules are for what it is:
     // that is known once its program has said it, which it does before
     // it answers the first thing asked.

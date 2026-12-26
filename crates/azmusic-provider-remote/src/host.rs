@@ -41,6 +41,7 @@ use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::AbortHandle;
 use tokio::time::Instant;
 
+use crate::answers::{Answered, Check, Refused, WebPage};
 use crate::lines::{Line, TooLong, read_line};
 use crate::links;
 use crate::manifest::Manifest;
@@ -117,6 +118,8 @@ enum Trouble {
     TooLong,
     /// The answer is not what this method answers.
     Unreadable(&'static str),
+    /// The answer could be read and is not one azmusic passes on.
+    Refused(&'static str, Refused),
 }
 
 /// An add-on source: a [`Provider`] whose every method that can be
@@ -335,21 +338,41 @@ impl RemoteProvider {
         }
     }
 
-    /// A call's answer as what its method answers.
-    async fn try_call<T: DeserializeOwned>(&self, call: Call) -> Result<T, Trouble> {
+    /// A call's answer as what its method answers, and no more of it
+    /// than azmusic believes: see [`crate::answers`].
+    async fn try_call<T: DeserializeOwned + Answered>(&self, call: Call) -> Result<T, Trouble> {
         let method = call.name();
         let limit = self.limit_of(&call);
         let answer = self.ask(call, limit).await?;
         // Straight into what the method answers: a tree of JSON values
         // between the two would be several times the size of a long
         // answer.
-        serde_json::from_str(answer.get()).map_err(|_| {
+        let answer: T = serde_json::from_str(answer.get()).map_err(|_| {
             tracing::debug!(source = %self.manifest.id, method, "an answer could not be read");
             Trouble::Unreadable(method)
-        })
+        })?;
+        let mut check = Check::new(&self.manifest.id);
+        let answer = answer.checked(&mut check).map_err(|refused| {
+            tracing::debug!(
+                source = %self.manifest.id,
+                method,
+                ?refused,
+                "an answer was refused"
+            );
+            Trouble::Refused(method, refused)
+        })?;
+        if check.dropped > 0 {
+            tracing::debug!(
+                source = %self.manifest.id,
+                method,
+                rows = check.dropped,
+                "rows that were not the add-on's own were dropped from an answer"
+            );
+        }
+        Ok(answer)
     }
 
-    async fn call<T: DeserializeOwned>(&self, call: Call) -> Result<T> {
+    async fn call<T: DeserializeOwned + Answered>(&self, call: Call) -> Result<T> {
         self.try_call(call)
             .await
             .map_err(|trouble| self.in_words(trouble))
@@ -376,8 +399,17 @@ impl RemoteProvider {
             Trouble::TooLong => ProviderError::Other(format!(
                 "That is more than azmusic can send to the {name} add-on at once."
             )),
-            Trouble::Unreadable(method) => ProviderError::Incompatible(format!(
-                "the {name} add-on's answer to {method} is not one azmusic can read"
+            Trouble::Unreadable(method) | Trouble::Refused(method, Refused::Page) => {
+                ProviderError::Incompatible(format!(
+                    "the {name} add-on's answer to {method} is not one azmusic can read"
+                ))
+            }
+            Trouble::Refused(method, Refused::NotItsOwn) => ProviderError::Incompatible(format!(
+                "the {name} add-on answered {method} with something of another source"
+            )),
+            Trouble::Refused(_, Refused::Stream) => ProviderError::Incompatible(format!(
+                "the {name} add-on answered a stream that azmusic does not open: it is not at \
+                 an https address"
             )),
         }
     }
@@ -868,19 +900,12 @@ impl Provider for RemoteProvider {
 
     async fn sign_in_link(&self) -> Result<LinkSignIn> {
         let link: LinkSignIn = self.call(Call::SignInLink {}).await?;
-        // The window opens it: a page on the web and nothing else.
-        if !links::is_web_page(&link.url) {
-            return Err(self.in_words(Trouble::Unreadable("sign_in_link")));
-        }
         *lock(&self.sign_in_lasts) = Some(link.expires_in);
         Ok(link)
     }
 
     async fn sign_in_page(&self) -> Result<String> {
-        let page: String = self.call(Call::SignInPage {}).await?;
-        if !links::is_web_page(&page) {
-            return Err(self.in_words(Trouble::Unreadable("sign_in_page")));
-        }
+        let WebPage(page) = self.call(Call::SignInPage {}).await?;
         Ok(page)
     }
 
