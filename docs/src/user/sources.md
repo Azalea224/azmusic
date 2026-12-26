@@ -160,6 +160,41 @@ Things worth knowing:
 > Subsonic API and OpenSubsonic and tried against a stand-in server. It
 > **had not met a real server** when it was built (2026-12-24).
 
+## Podcasts
+
+The Podcasts source plays shows by the addresses of their feeds. **No
+directory is searched**: azmusic asks the feeds you name and nobody
+else, so no company learns what you look for or listen to.
+
+- **Add a show** by pasting its feed's address into *Search* and
+  pressing Enter. Most shows give the address on their own page as
+  "RSS"; a page that names its feed works too. Words typed there search
+  the shows you follow and their episodes.
+- **Follow** it with the button on its page. The shows you follow are
+  under *Library → Podcasts* and on *Home*, with their newest episodes.
+  The same button, which then reads *Following*, lets go of it. A show
+  whose feed has gone can still be opened from the library to let go
+  of it.
+- **An episode goes on where you left it.** How far you got is kept
+  when you pause, play something else or close azmusic, and a few times
+  a minute while it plays. An episode played to its end is marked played
+  and begins from the start the next time. *Home* lists what you have
+  begun under *Continue listening*.
+- **New episodes** are looked for when Podcasts comes on show, and every
+  half hour while it stays there; never while it is switched off or
+  another source is on show. A feed that could not be reached is said
+  under the source's switch in the settings, not in a notice.
+- **Import the shows another program follows**: have it export them as
+  an OPML file, then use *Import podcasts from a file...* under the
+  source's switch in *Settings*. Nothing is asked of the shows' servers
+  for that; their episodes are fetched when the source is next looked
+  at, which is at once if it is on show.
+
+Everything is kept on this computer, in
+`~/.local/share/azmusic/podcasts`. Following and resuming also work at
+any other source that says it keeps them; YouTube Music's podcasts are
+not followed from azmusic.
+
 ## Tidal
 
 Tidal is not built into azmusic. It is an add-on source, a separate
