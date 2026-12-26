@@ -11,6 +11,7 @@
 use azmusic_model::{AlbumId, ArtistId, PlaylistId, ProviderId, TrackId};
 use azmusic_provider::{Capability, LinkTarget, SignInMethod};
 
+use crate::answers::{Words, plain};
 use crate::wire::{Description, LinkKind, LinkPattern};
 
 /// Where a track's id goes in the pattern of its address.
@@ -169,6 +170,15 @@ pub(crate) fn target(
     })
 }
 
+/// A notice as it is shown to the user and kept as what they agreed
+/// to: plain words in paragraphs, of a length, or none when nothing is
+/// left of it.
+pub(crate) fn notice(words: String) -> Option<String> {
+    let mut words = words.trim().to_owned();
+    plain(&mut words, Words::Notice);
+    Some(words).filter(|words| !words.is_empty())
+}
+
 /// A description with everything taken out that an add-on is not
 /// offered or that is not what it should be:
 ///
@@ -177,7 +187,10 @@ pub(crate) fn target(
 /// - signing in out of a browser ([`SignInMethod::Browser`]), since the
 ///   link has no way to ask which browsers there are;
 /// - a pattern that is none, and more kinds of address than
-///   [`MOST_LINKS`].
+///   [`MOST_LINKS`];
+/// - anything in the notice about saving that is not plain words in
+///   paragraphs, and what of it is past the length a notice may have
+///   ([`notice`]).
 pub(crate) fn tidied(said: Description) -> Description {
     let mut sign_in_methods = Vec::new();
     for method in said.sign_in_methods {
@@ -192,10 +205,7 @@ pub(crate) fn tidied(said: Description) -> Description {
             .filter(|capability| *capability != Capability::OwnPlayer)
             .collect(),
         sign_in_methods,
-        save_notice: said
-            .save_notice
-            .map(|words| words.trim().to_owned())
-            .filter(|words| !words.is_empty()),
+        save_notice: said.save_notice.and_then(notice),
         track_url: said.track_url.filter(|pattern| is_track_pattern(pattern)),
         links: said
             .links

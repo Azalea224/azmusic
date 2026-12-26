@@ -41,7 +41,7 @@ use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::AbortHandle;
 use tokio::time::Instant;
 
-use crate::answers::{Answered, Check, Refused, WebPage};
+use crate::answers::{Answered, Check, Refused, WebPage, Words, plain, said};
 use crate::lines::{Line, TooLong, read_line};
 use crate::links;
 use crate::manifest::Manifest;
@@ -378,12 +378,13 @@ impl RemoteProvider {
             .map_err(|trouble| self.in_words(trouble))
     }
 
-    /// What the user is told. Fixed words: nothing of what the program
-    /// printed or the system said.
+    /// What the user is told. Fixed words, but for an error the add-on
+    /// answered, whose words are its own made plain: nothing of what the
+    /// program printed or the system said.
     fn in_words(&self, trouble: Trouble) -> ProviderError {
         let name = &self.manifest.name;
         match trouble {
-            Trouble::Said(error) => error,
+            Trouble::Said(error) => said(error),
             Trouble::NotStarted => {
                 ProviderError::Other(format!("The {name} add-on could not be started."))
             }
@@ -789,12 +790,9 @@ async fn pass_on_log(source: ProviderId, log: Reader) {
             Ok(Line::Whole | Line::Cut) => {}
             Ok(Line::End) | Err(_) => return,
         }
-        let said = String::from_utf8_lossy(&line);
         // Nothing that would steer a terminal the log is read in.
-        let said: String = said
-            .chars()
-            .map(|c| if c.is_control() { ' ' } else { c })
-            .collect();
+        let mut said = String::from_utf8_lossy(&line).into_owned();
+        plain(&mut said, Words::Log);
         let said = said.trim_end();
         if !said.is_empty() {
             tracing::debug!(source = %source, "{said}");

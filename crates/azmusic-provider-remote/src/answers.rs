@@ -18,6 +18,13 @@
 //!   computer, in every part of it: the engine would as readily open a
 //!   file or run another of its protocols.
 //!
+//! - **Words that are shown as a message or written to the log are plain
+//!   and of a length** ([`plain`]): an error's, a note's, a
+//!   requirement's, a notice's, an account's name, a code to type. The
+//!   log is read in terminals and pasted into bug reports. Titles and
+//!   names inside the catalogue are not part of this: the window shows
+//!   them as plain text and nothing logs them.
+//!
 //! The walk goes by the types and never by searching text. Every struct
 //! is taken apart field by field and every enum matched arm by arm, with
 //! no `..` and no `_`, so that a field or a kind that is added to the
@@ -29,8 +36,8 @@ use azmusic_model::{
     Track,
 };
 use azmusic_provider::{
-    Account, AuthState, LinkSignIn, Requirement, SavedFile, StreamDescriptor, StreamPiece,
-    StreamPieces,
+    Account, AuthState, LinkSignIn, ProviderError, Requirement, SavedFile, StreamDescriptor,
+    StreamPiece, StreamPieces,
 };
 use serde::Deserialize;
 
@@ -46,6 +53,99 @@ pub(crate) enum Refused {
     Stream,
     /// A page to open that is no page on the web.
     Page,
+}
+
+/// The most requirements one source may list.
+const MOST_REQUIREMENTS: usize = 16;
+
+/// A kind of words an add-on says that azmusic shows as a message or
+/// writes to its log, and how much of them it takes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Words {
+    /// What an error says, a note about a save, or one field of a
+    /// requirement: 500 characters on one line.
+    Message,
+    /// What the user is told before a save, or agrees to before a
+    /// source is switched on: 4,000 characters, and its paragraphs.
+    Notice,
+    /// Whose account it is: 200 characters on one line.
+    Name,
+    /// What to type on a page to sign in: 64 characters on one line.
+    Code,
+    /// A line of the program's own log, of which no more is read than
+    /// 2,000 bytes: one line.
+    Log,
+}
+
+impl Words {
+    /// The most characters of it that cross.
+    const fn limit(self) -> usize {
+        match self {
+            Self::Message => 500,
+            Self::Notice => 4000,
+            Self::Name => 200,
+            Self::Code => 64,
+            Self::Log => 2000,
+        }
+    }
+
+    /// Whether a line may end in it.
+    const fn keeps_lines(self) -> bool {
+        matches!(self, Self::Notice)
+    }
+}
+
+/// Makes words of an add-on's own fit to show and to log: every control
+/// character becomes a space, a line's end among them unless the kind
+/// keeps its lines, so that nothing steers a terminal the log is read
+/// in or makes one line of it look like two; and no more is kept than
+/// the kind allows, with `…` where words were cut.
+///
+/// The one place such words are tidied: anything an add-on says that is
+/// shown as a message or logged goes through here.
+pub(crate) fn plain(words: &mut String, kind: Words) {
+    // U+2028 and U+2029 end a line as well, and are no control
+    // characters.
+    let spoils = |c: char| {
+        (c.is_control() || c == '\u{2028}' || c == '\u{2029}') && !(c == '\n' && kind.keeps_lines())
+    };
+    let fits = words.chars().nth(kind.limit()).is_none();
+    if fits && !words.contains(spoils) {
+        return;
+    }
+    let mut tidy: String = words
+        .chars()
+        .take(kind.limit())
+        .map(|c| if spoils(c) { ' ' } else { c })
+        .collect();
+    if !fits {
+        tidy.push('…');
+    }
+    *words = tidy;
+}
+
+/// The same for words that may not be there.
+fn plain_if_any(words: &mut Option<String>, kind: Words) {
+    if let Some(words) = words {
+        plain(words, kind);
+    }
+}
+
+/// An error an add-on answered, with its words made [`plain`]. They go
+/// on to the window and to the core's log.
+pub(crate) fn said(mut error: ProviderError) -> ProviderError {
+    match &mut error {
+        ProviderError::NotFound(words)
+        | ProviderError::Network(words)
+        | ProviderError::Incompatible(words)
+        | ProviderError::Unplayable(words)
+        | ProviderError::Other(words) => plain(words, Words::Message),
+        ProviderError::Unsupported(_)
+        | ProviderError::AuthRequired
+        | ProviderError::AuthExpired
+        | ProviderError::RateLimited => {}
+    }
+    error
 }
 
 /// The walk over one answer.
@@ -393,10 +493,11 @@ impl Answered for Comments {
 impl Answered for Account {
     fn checked(mut self, _: &mut Check<'_>) -> Result<Self, Refused> {
         let Account {
-            name: _,
+            name,
             avatar_url,
             premium: _,
         } = &mut self;
+        plain(name, Words::Name);
         picture(avatar_url);
         Ok(self)
     }
@@ -445,28 +546,32 @@ impl Answered for StreamDescriptor {
 }
 
 impl Answered for SavedFile {
-    /// Passed on as it is. Whether the files are where the target said,
-    /// regular files and not empty is the core's to judge
+    /// The files are passed on as they are. Whether they are where the
+    /// target said, regular files and not empty is the core's to judge
     /// (`SaveTarget::holds`), as with every provider: it believes
     /// nothing a save answers, and this end knows no more than it does.
-    fn checked(self, _: &mut Check<'_>) -> Result<Self, Refused> {
+    /// The note is shown and logged.
+    fn checked(mut self, _: &mut Check<'_>) -> Result<Self, Refused> {
         let Self {
             audio: _,
             cover: _,
-            note: _,
-        } = &self;
+            note,
+        } = &mut self;
+        plain_if_any(note, Words::Message);
         Ok(self)
     }
 }
 
 impl Answered for LinkSignIn {
-    /// The window opens it: a page on the web and nothing else.
-    fn checked(self, _: &mut Check<'_>) -> Result<Self, Refused> {
+    /// The window opens it: a page on the web and nothing else. And it
+    /// shows the code.
+    fn checked(mut self, _: &mut Check<'_>) -> Result<Self, Refused> {
         let Self {
             url,
-            code: _,
+            code,
             expires_in: _,
-        } = &self;
+        } = &mut self;
+        plain_if_any(code, Words::Code);
         if is_web_page(url) {
             Ok(self)
         } else {
@@ -492,7 +597,35 @@ impl Answered for WebPage {
 }
 
 impl Answered for Vec<Requirement> {
-    fn checked(self, _: &mut Check<'_>) -> Result<Self, Refused> {
+    /// Every field of a requirement is shown in the window's notice.
+    fn checked(mut self, _: &mut Check<'_>) -> Result<Self, Refused> {
+        self.truncate(MOST_REQUIREMENTS);
+        for requirement in &mut self {
+            let Requirement {
+                name,
+                purpose,
+                state: _,
+                version,
+                location,
+                note,
+                advice,
+            } = requirement;
+            plain(name, Words::Message);
+            plain(purpose, Words::Message);
+            plain_if_any(version, Words::Message);
+            plain_if_any(note, Words::Message);
+            plain(advice, Words::Message);
+            // A path is shown too. One of an ordinary kind is left as it
+            // is, bytes that are no text included.
+            if let Some(path) = location {
+                let mut shown = path.to_string_lossy().into_owned();
+                let before = shown.clone();
+                plain(&mut shown, Words::Message);
+                if shown != before {
+                    *path = shown.into();
+                }
+            }
+        }
         Ok(self)
     }
 }
@@ -980,6 +1113,166 @@ mod tests {
                 "{name:?} {value:?}"
             );
         }
+    }
+
+    fn tidied(words: &str, kind: Words) -> String {
+        let mut words = words.to_owned();
+        plain(&mut words, kind);
+        words
+    }
+
+    #[test]
+    fn words_that_are_shown_or_logged_are_plain_and_of_a_length() {
+        let ordinary = "The song could not be fetched: it is not out yet. “Später” — 後で";
+        for kind in [Words::Message, Words::Notice, Words::Name, Words::Code] {
+            let short: String = ordinary.chars().take(kind.limit().min(60)).collect();
+            assert_eq!(tidied(&short, kind), short);
+            assert_eq!(tidied("", kind), "");
+        }
+        // Nothing that steers a terminal or ends a line.
+        assert_eq!(
+            tidied(
+                "one\ntwo\r\nthree\tfour\u{1b}[31m\u{7}\u{0}\u{9b}x",
+                Words::Message
+            ),
+            "one two  three four [31m   x"
+        );
+        assert_eq!(
+            tidied("fake line\u{2028}2026-12-26 ERROR\u{2029}x", Words::Message),
+            "fake line 2026-12-26 ERROR x"
+        );
+        // A notice keeps its paragraphs, and nothing else of the kind.
+        assert_eq!(
+            tidied("One.\n\nTwo.\r\n\u{1b}[2J\u{2028}Three.", Words::Notice),
+            "One.\n\nTwo. \n [2J Three."
+        );
+        // No more than the kind allows, counted in characters.
+        for kind in [Words::Message, Words::Notice, Words::Name, Words::Code] {
+            let limit = kind.limit();
+            let exactly = "é".repeat(limit);
+            assert_eq!(tidied(&exactly, kind), exactly);
+            let cut = tidied(&"é".repeat(limit + 1), kind);
+            assert_eq!(cut.chars().count(), limit + 1);
+            assert_eq!(cut, format!("{exactly}…"));
+            let long = tidied(&"a\n".repeat(1_000_000), kind);
+            assert_eq!(long.chars().count(), limit + 1);
+            assert_eq!(long.contains('\n'), kind == Words::Notice);
+        }
+        assert_eq!(Words::Message.limit(), 500);
+        assert_eq!(Words::Notice.limit(), 4000);
+    }
+
+    #[test]
+    fn an_errors_words_are_made_plain_whichever_error_it_is() {
+        let spoilt = format!("no\u{1b}[31m\n{}", "a".repeat(600));
+        let plain_words = tidied(&spoilt, Words::Message);
+        assert_eq!(plain_words.chars().count(), 501);
+        assert!(!plain_words.contains(['\n', '\u{1b}']));
+        for (error, wanted) in [
+            (
+                ProviderError::NotFound(spoilt.clone()),
+                ProviderError::NotFound(plain_words.clone()),
+            ),
+            (
+                ProviderError::Network(spoilt.clone()),
+                ProviderError::Network(plain_words.clone()),
+            ),
+            (
+                ProviderError::Incompatible(spoilt.clone()),
+                ProviderError::Incompatible(plain_words.clone()),
+            ),
+            (
+                ProviderError::Unplayable(spoilt.clone()),
+                ProviderError::Unplayable(plain_words.clone()),
+            ),
+            (
+                ProviderError::Other(spoilt.clone()),
+                ProviderError::Other(plain_words.clone()),
+            ),
+            (ProviderError::AuthRequired, ProviderError::AuthRequired),
+            (ProviderError::AuthExpired, ProviderError::AuthExpired),
+            (ProviderError::RateLimited, ProviderError::RateLimited),
+            (
+                ProviderError::Unsupported(azmusic_provider::Capability::Lyrics),
+                ProviderError::Unsupported(azmusic_provider::Capability::Lyrics),
+            ),
+        ] {
+            assert_eq!(said(error), wanted);
+        }
+    }
+
+    #[test]
+    fn a_note_a_requirement_a_name_and_a_code_are_made_plain() {
+        let spoilt = format!("line one\nline two\u{1b}]0;title\u{7}{}", "a".repeat(600));
+        let wanted = tidied(&spoilt, Words::Message);
+        assert_ne!(spoilt, wanted);
+
+        let saved = SavedFile {
+            audio: "/music/abc.flac".into(),
+            cover: None,
+            note: Some(spoilt.clone()),
+        };
+        let kept = checked(saved).0.unwrap();
+        assert_eq!(kept.note.as_deref(), Some(wanted.as_str()));
+        assert_eq!(kept.audio, std::path::Path::new("/music/abc.flac"));
+
+        let requirement = Requirement {
+            name: spoilt.clone(),
+            purpose: spoilt.clone(),
+            state: azmusic_provider::RequirementState::Missing,
+            version: Some(spoilt.clone()),
+            location: Some(format!("/usr/bin/{spoilt}").into()),
+            note: Some(spoilt.clone()),
+            advice: spoilt.clone(),
+        };
+        let ordinary = Requirement {
+            name: "a-helper".into(),
+            purpose: "playing".into(),
+            state: azmusic_provider::RequirementState::Ok,
+            version: None,
+            location: Some("/usr/bin/a-helper".into()),
+            note: None,
+            advice: String::new(),
+        };
+        let mut many = vec![requirement, ordinary.clone()];
+        many.extend(std::iter::repeat_n(ordinary.clone(), 100));
+        let kept = checked(many).0.unwrap();
+        assert_eq!(kept.len(), 16);
+        assert_eq!(kept[1], ordinary);
+        let first = &kept[0];
+        for words in [&first.name, &first.purpose, &first.advice] {
+            assert_eq!(words, &wanted);
+        }
+        assert_eq!(first.version.as_deref(), Some(wanted.as_str()));
+        assert_eq!(first.note.as_deref(), Some(wanted.as_str()));
+        let location = first.location.as_ref().unwrap().to_str().unwrap();
+        assert!(
+            !location.contains(['\n', '\u{1b}', '\u{7}']),
+            "{location:?}"
+        );
+        assert_eq!(location.chars().count(), 501);
+
+        let account = Account {
+            name: format!("Some\nbody\u{1b}[1m{}", "a".repeat(300)),
+            avatar_url: None,
+            premium: None,
+        };
+        let name = checked(AuthState::SignedIn(account.clone())).0.unwrap();
+        let AuthState::SignedIn(named) = name else {
+            panic!("somebody is signed in");
+        };
+        assert_eq!(named.name, tidied(&account.name, Words::Name));
+        assert_eq!(named.name.chars().count(), 201);
+        assert!(named.name.starts_with("Some body [1m"));
+
+        let link = LinkSignIn {
+            url: "https://login.example/device".into(),
+            code: Some(format!("AB\nCD{}", "E".repeat(100))),
+            expires_in: Duration::from_secs(300),
+        };
+        let code = checked(link).0.unwrap().code.unwrap();
+        assert!(code.starts_with("AB CDE"));
+        assert_eq!(code.chars().count(), 65);
     }
 
     #[test]

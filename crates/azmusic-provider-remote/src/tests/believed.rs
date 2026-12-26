@@ -224,3 +224,115 @@ async fn a_picture_at_an_address_that_is_not_https_does_not_cross() {
         })
     );
 }
+
+#[tokio::test]
+async fn words_of_the_add_ons_own_cross_plain_and_of_a_length() {
+    let (remote, mut add_on) = joined();
+    let spoilt = format!(
+        "It failed.\n2026-12-26 ERROR a made-up line\u{1b}[2J\u{7}{}",
+        "a".repeat(5000)
+    );
+    let is_plain = |words: &str, most: usize| {
+        assert!(!words.contains(|c: char| c.is_control()), "{words:?}");
+        assert!(words.chars().count() <= most, "{}", words.chars().count());
+    };
+
+    // An error, which goes on to the window and the core's log.
+    let asking = {
+        let remote = remote.clone();
+        tokio::spawn(async move { remote.home().await })
+    };
+    let id = add_on.called("home").await;
+    add_on
+        .say(&json!({"id": id, "err": {"Other": spoilt}}).to_string())
+        .await;
+    let error = asking.await.unwrap().unwrap_err();
+    let ProviderError::Other(said) = &error else {
+        panic!("the add-on's own error: {error:?}");
+    };
+    assert!(said.starts_with("It failed. 2026-12-26 ERROR a made-up line [2J a"));
+    is_plain(said, 501);
+
+    // What it needs, which the window's notice shows.
+    let asking = {
+        let remote = remote.clone();
+        tokio::spawn(async move { remote.requirements().await })
+    };
+    let requirement = json!({
+        "name": spoilt, "purpose": spoilt, "state": "missing", "version": spoilt,
+        "location": "/usr/bin/a-helper", "note": spoilt, "advice": spoilt,
+    });
+    answer(&mut add_on, "requirements", json!([requirement])).await;
+    let requirements = asking.await.unwrap();
+    assert_eq!(requirements.len(), 1);
+    let needed = &requirements[0];
+    for words in [&needed.name, &needed.purpose, &needed.advice] {
+        is_plain(words, 501);
+    }
+    is_plain(needed.version.as_deref().unwrap(), 501);
+    is_plain(needed.note.as_deref().unwrap(), 501);
+    assert_eq!(
+        needed.location.as_deref(),
+        Some(std::path::Path::new("/usr/bin/a-helper"))
+    );
+
+    // A note about a save, which the core says and logs.
+    let track = FakeProvider::new().tracks()[0].clone();
+    let target = azmusic_provider::SaveTarget::new("/nowhere", "abc").unwrap();
+    let asking = {
+        let (remote, target) = (remote.clone(), target.clone());
+        tokio::spawn(async move {
+            let options = ResolveOptions::default();
+            remote.save(&track, &target, &options).await
+        })
+    };
+    let saved = json!({"audio": "/nowhere/abc.flac", "cover": null, "note": spoilt});
+    answer(&mut add_on, "save", saved).await;
+    let saved = asking.await.unwrap().expect("the save is answered");
+    is_plain(saved.note.as_deref().unwrap(), 501);
+    // Where the file is said to be is the core's to judge.
+    assert_eq!(saved.audio, std::path::Path::new("/nowhere/abc.flac"));
+
+    // Who is signed in, and the code of a sign-in.
+    let asking = {
+        let remote = remote.clone();
+        tokio::spawn(async move { remote.auth_state().await })
+    };
+    let account = json!({"SignedIn": {"name": spoilt, "avatar_url": null, "premium": null}});
+    answer(&mut add_on, "auth_state", account).await;
+    let AuthState::SignedIn(account) = asking.await.unwrap() else {
+        panic!("somebody is signed in");
+    };
+    is_plain(&account.name, 201);
+
+    let asking = {
+        let remote = remote.clone();
+        tokio::spawn(async move { remote.sign_in_link().await })
+    };
+    let link = json!({
+        "url": "https://login.example/device", "code": spoilt,
+        "expires_in": {"secs": 300, "nanos": 0},
+    });
+    answer(&mut add_on, "sign_in_link", link).await;
+    let link = asking.await.unwrap().expect("the link comes");
+    is_plain(link.code.as_deref().unwrap(), 65);
+
+    // What the user is told before a save keeps its paragraphs and
+    // nothing else of the kind.
+    let notice = format!(
+        "Saving asks as you.\n\nMind\u{1b}[31m that.{}",
+        "a".repeat(5000)
+    );
+    add_on
+        .say(&json!({"changed": {"save_notice": notice}}).to_string())
+        .await;
+    let asking = {
+        let remote = remote.clone();
+        tokio::spawn(async move { remote.sign_out().await })
+    };
+    answer(&mut add_on, "sign_out", Value::Null).await;
+    asking.await.unwrap().expect("signed out");
+    let notice = remote.save_notice().expect("there is a notice");
+    assert!(notice.starts_with("Saving asks as you.\n\nMind [31m that.aaa"));
+    assert_eq!(notice.chars().count(), 4001);
+}

@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use azmusic_model::ProviderId;
 use serde::Deserialize;
 
-use crate::links::{is_link_pattern, is_track_pattern, tidied};
+use crate::links::{is_link_pattern, is_track_pattern, notice, tidied};
 use crate::wire::{Description, PROTOCOL};
 
 /// What an add-on's description is called, in the folder it is in.
@@ -225,10 +225,7 @@ impl Manifest {
             version: version.to_owned(),
             protocol: written.protocol,
             program,
-            notice: written
-                .notice
-                .map(|words| words.trim().to_owned())
-                .filter(|words| !words.is_empty()),
+            notice: written.notice.and_then(notice),
             description: tidied(written.description),
             folder: folder.to_owned(),
         })
@@ -400,6 +397,16 @@ mod tests {
         let blank = format!("{LEAST}\nnotice = \"  \\n \"");
         let manifest = Manifest::parse(&blank, scratch.path()).expect("it is read");
         assert_eq!(manifest.notice, None);
+        // One keeps its paragraphs, and nothing that steers a terminal.
+        let spoilt = format!("{LEAST}\nnotice = \"One.\\n\\nTwo\\u001b[2J.\\r\\n\"");
+        let manifest = Manifest::parse(&spoilt, scratch.path()).expect("it is read");
+        assert_eq!(manifest.notice.as_deref(), Some("One.\n\nTwo [2J."));
+        let long = format!("{LEAST}\nnotice = \"{}\"", "a".repeat(5000));
+        let manifest = Manifest::parse(&long, scratch.path()).expect("it is read");
+        assert_eq!(
+            manifest.notice.map(|words| words.chars().count()),
+            Some(4001)
+        );
     }
 
     /// What reading `LEAST` with one line put in place of another says.
