@@ -342,6 +342,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "azmusic-provider-radio"
+version = "0.5.0"
+dependencies = [
+ "async-trait",
+ "azmusic-model",
+ "azmusic-provider",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
+ "url",
+]
+
+[[package]]
 name = "azmusic-provider-remote"
 version = "0.5.0"
 dependencies = [
