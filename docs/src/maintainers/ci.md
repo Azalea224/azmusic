@@ -34,7 +34,7 @@ Variables*):
 | `PUBLISH_WIKI` | The Wiki is enabled and has a first page | Syncing `wiki/` |
 | `RUN_CANARY` | You want the daily yt-dlp check | The extractor canary |
 | `RUN_NIGHTLY` | You want nightly builds | The nightly workflow |
-| `RUN_RELEASE_PLZ` | A release is to be cut: from the rehearsal release, `v0.2.0`, on | The release pull request and tagging |
+| `RUN_RELEASE_PLZ` | A release is to be cut by release-plz: from the release after `v0.5.0` on | The release pull request and tagging |
 
 They default to off because each publishes something or runs every day,
 which is the owner's to switch on, and because the repository began as a

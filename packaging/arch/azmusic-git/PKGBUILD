@@ -8,7 +8,7 @@
 #   source=("$pkgname::git+file:///path/to/your/azmusic")
 
 pkgname=azmusic-git
-pkgver=0.1.0.alpha.0.r50.gade5803
+pkgver=0.5.0.r0.g0000000
 pkgrel=1
 pkgdesc='Native desktop music client with themes and sandboxed plugins (development version)'
 arch=('x86_64' 'aarch64')

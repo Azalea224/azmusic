@@ -9,6 +9,11 @@ From the first tagged release this file is generated from commit messages by
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-26
+
+The first release. The number is the owner's: the base is about half
+done.
+
 ### Added
 
 - The native rewrite: a Cargo workspace with the core, provider, audio,
@@ -17,7 +22,8 @@ From the first tagged release this file is generated from commit messages by
 - Playback through libmpv.
 - `--demo`, which runs the interface against a made-up catalogue.
 - `install.fish`, which builds and installs azmusic on Arch Linux.
-- An `azmusic-git` `PKGBUILD` that builds the latest commit.
+- Two Arch `PKGBUILD`s, which every release carries: `azmusic` builds
+  that release and `azmusic-git` the latest commit.
 - An application icon: an azalea blossom.
 - Plugins: sandboxed WebAssembly components with declared permissions,
   switched on in the settings, which can show controls in the player bar,

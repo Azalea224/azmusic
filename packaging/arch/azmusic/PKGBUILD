@@ -3,12 +3,13 @@
 # Builds azmusic from a tagged release against the system's Qt, mpv and
 # OpenSSL, following the Arch Rust package guidelines.
 #
-# Status: no release has been tagged yet, so there is nothing for this to
-# download. Until then use ../azmusic-git, which is this file's twin and has
-# been built with makepkg. Keep the two in step.
+# Each release carries this file with its checksum filled in
+# (azmusic-<version>-archlinux.tar.gz, made by ../release-files.sh);
+# here it says SKIP, since the archive's checksum is not known before the
+# tag is pushed. ../azmusic-git is this file's twin: keep the two in step.
 
 pkgname=azmusic
-_pkgver=0.2.0
+_pkgver=0.5.0
 # pkgver may not contain a hyphen.
 pkgver=${_pkgver//-/_}
 pkgrel=1
@@ -32,7 +33,7 @@ optdepends=(
   'qt6-wayland: run natively on Wayland'
 )
 source=("$pkgname-$_pkgver.tar.gz::$url/archive/refs/tags/v$_pkgver.tar.gz")
-# Replaced with the real checksum at each release.
+# The release's copy of this file has the real checksum.
 sha256sums=('SKIP')
 
 prepare() {

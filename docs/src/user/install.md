@@ -1,8 +1,9 @@
 # Installing
 
-> **Status:** there is one release candidate for early testing,
-> `v0.2.0-rc.1`, under *Pre-release* on the releases page. The first
-> release proper, `v0.2.0`, comes with milestone 6. You can also
+> **Status:** the first release, `v0.5.0`, was tagged on 26 December
+> 2026 and appears on the releases page once it has been checked and
+> published. Until then there is one release candidate for early
+> testing, `v0.2.0-rc.1`, under *Pre-release*. You can also
 > [build from source](../contributing/index.md).
 
 ## AppImage
@@ -78,6 +79,18 @@ rustup target add --toolchain stable wasm32-wasip2
 The top of that `PKGBUILD` shows how to point it at a checkout you
 already have. `packaging/arch/azmusic/` holds the `PKGBUILD` for tagged
 releases.
+
+From `v0.5.0` on a release carries both, so neither needs a checkout:
+`azmusic-<version>-archlinux.tar.gz` builds that release, and
+`azmusic-git-<version>-archlinux.tar.gz` builds the latest commit.
+Download one from the
+[releases page](https://github.com/Azalea224/azmusic/releases), then:
+
+```bash
+tar xf azmusic-0.5.0-archlinux.tar.gz
+cd azmusic
+makepkg -si
+```
 
 When the packages are published to the AUR is not decided.
 
