@@ -620,8 +620,10 @@ enum Extension {
         /// The queue it is for ([`State::queue_epoch`]).
         epoch: u64,
         /// Move on to the first new track when it arrives, provided the
-        /// cursor is still at this position.
-        advance_from: Option<usize>,
+        /// cursor is still at this position and nothing has been loaded
+        /// or stopped since that was wanted: the load it was wanted
+        /// under ([`State::load_generation`]) is still the last.
+        advance: Option<(usize, u64)>,
         /// Playback ran out while waiting, and "loading" is being shown
         /// under this load generation ([`State::load_generation`]).
         waiting: Option<u64>,
@@ -3301,23 +3303,25 @@ impl App {
                 }
                 state.extension = Extension::Fetching {
                     epoch: state.queue_epoch,
-                    advance_from: None,
+                    advance: None,
                     waiting: None,
                 };
             }
             if let Extension::Fetching {
-                advance_from,
-                waiting,
-                ..
+                advance, waiting, ..
             } = &mut state.extension
             {
-                if then != Then::Nothing {
-                    advance_from.get_or_insert(cursor);
-                }
-                if then == Then::AdvanceAndWait {
-                    state.load_generation += 1;
-                    state.status = PlayerStatus::Loading;
-                    *waiting = Some(state.load_generation);
+                // The last wish counts: one from before a stop or another
+                // load is as good as none.
+                match then {
+                    Then::Nothing => {}
+                    Then::Advance => *advance = Some((cursor, state.load_generation)),
+                    Then::AdvanceAndWait => {
+                        state.load_generation += 1;
+                        state.status = PlayerStatus::Loading;
+                        *waiting = Some(state.load_generation);
+                        *advance = Some((cursor, state.load_generation));
+                    }
                 }
             }
             if fetching {
@@ -3354,7 +3358,7 @@ impl App {
             let state = &mut *state;
             let Extension::Fetching {
                 epoch: fetching,
-                advance_from,
+                advance,
                 waiting,
             } = state.extension
             else {
@@ -3383,10 +3387,12 @@ impl App {
             let added = fresh.len();
             state.queue.append(fresh);
 
-            let advance = added > 0
-                && advance_from.is_some()
-                && advance_from == state.queue.current_index()
-                && state.queue.skip_next().is_some();
+            // A stop, or a track loaded since, takes the wish to move on
+            // back: what arrives is then only added.
+            let still_wanted = advance.is_some_and(|(from, wanted_under)| {
+                Some(from) == state.queue.current_index() && wanted_under == state.load_generation
+            });
+            let advance = added > 0 && still_wanted && state.queue.skip_next().is_some();
             // Playback stopped to wait for this, and nothing came.
             let gave_up = !advance && waiting == Some(state.load_generation);
             if gave_up {
