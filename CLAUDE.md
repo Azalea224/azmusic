@@ -85,6 +85,10 @@ Environment notes:
   `AZMUSIC_SECRETS` (`keyring`, `file` or `memory`: where a sign-in is
   kept), `AZMUSIC_DEMO_REQUIREMENTS` (with `--demo`: the real check for
   yt-dlp and its runtime, so a `PATH` without them shows the notice),
+  `AZMUSIC_DEMO_ADD_ON` (with `--demo`, set to 1: the made-up service has
+  a notice to agree to, so it starts switched off and Local files is on
+  show, and is signed in to by pasting
+  `https://fake-music.invalid/signed-in?code=demo`),
   `AZMUSIC_DISCORD_APP_ID` (a Discord application to publish under in
   place of the built-in one; set and empty, no application at all),
   `AZMUSIC_TIDAL_CLIENT_ID` (an application registered with Tidal, in
@@ -226,6 +230,31 @@ choice was made. The shape to keep in mind:
   `Sources.ratable` in QML, never `Account.state`, which is the source on
   show. A name in `enabled` that is no provider of this run (the demo's
   `fake` in an ordinary run) is left where it is. Decision record 11.
+- **A source with a notice is off until the user has agreed to it**
+  (`Provider::notice`, decision record 14). `App::on` leaves it out
+  whatever the settings name, and `App::provider`, which is how the core
+  gets a provider to ask something of, answers `CoreError::NotAgreed`:
+  a song of it in an offline playlist or a link to it asks nothing
+  either. Use `App::known` only for what a provider answers without
+  being asked anything (its name, its capabilities). Neither may be
+  called with the state locked. `Command::AgreeToSource` carries the
+  words that were shown and is taken only if they are the ones the
+  provider has now; `settings.sources.agreed` keeps a digest of them,
+  never the words, so changed words are agreed to afresh.
+  `SetSourceEnabled` never agrees to anything. In the interface the
+  switch opens `SourceNoticeDialog.qml`, which hands the words back
+  letter for letter. The switch is put back with `toggle()`: setting
+  `checked` from QML ends the `Binding` that shows the setting.
+- **azmusic lists add-on sources and installs none.** `add_ons.rs` in the
+  core holds the ones it knows of (what each is, its risk, its page), and
+  `App::add_ons` answers those whose id no registered provider has. The
+  settings show them under "More sources" with a button that opens the
+  page in the browser. Do not add a download.
+- **An address copied back is a secret** (`SignInMethod::PastedLink`,
+  `Credentials::Address`): the code in it signs in. `Account` hands it to
+  the core and keeps it nowhere, the field is emptied as it is sent, and
+  no error or log line repeats it. A page to sign in on is opened only
+  if it is `https`.
 - **A provider says how it is signed in to and whether it plays from
   folders** (`sign_in_methods`, `sign_in_link`, `plays_folders`);
   `SignInDialog.qml` and the settings draw from that and name no
@@ -1026,8 +1055,9 @@ Things that cost time once and are not obvious from the code:
   animated keeps a picture of each glyph at every size it passes
   through, as the lyrics page's sung line does through five.
 - **The settings, the diagnostics and the comments are built on first
-  visit, and the two dialogs on first use** (`built(loader)`,
-  `signInDialog()` and `playlistDialog()` in `Main.qml`): 9 MB that
+  visit, and the three dialogs on first use** (`built(loader)`,
+  `signInDialog()`, `playlistDialog()` and `sourceNoticeDialog()` in
+  `Main.qml`): 9 MB that
   most sessions never need. A page or dialog that is seldom opened
   goes the same way, and nothing may reach into one that is not built:
   ask through those functions. The mini player stays built from the

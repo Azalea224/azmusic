@@ -57,6 +57,10 @@ Environment:
                             `alsa`, or `null` for no sound
   AZMUSIC_DEMO_AUDIO        With --demo: an audio file or address that every
                             track plays
+  AZMUSIC_DEMO_ADD_ON       With --demo, set to 1: the made-up service is as
+                            an add-on source may be. There is something to
+                            agree to before it is switched on, and it is
+                            signed in to by an address to copy back
   AZMUSIC_DEMO_REQUIREMENTS With --demo, set to 1: look for yt-dlp and its
                             JavaScript runtime as without --demo, though
                             the made-up catalogue needs neither
@@ -173,10 +177,15 @@ fn main() -> ExitCode {
     if let Some(tidal) = &tidal {
         runtime.block_on(tidal::tell(&app, tidal));
     }
-    if demo && !app.sources().first().is_some_and(|source| source.on) {
+    if demo
+        && app.sources().first().is_some_and(|source| {
+            !source.on && source.notice.as_ref().is_none_or(|notice| notice.agreed)
+        })
+    {
         // The settings are those of an ordinary run, and may switch on
         // only sources the demo does not have all of. Its made-up
-        // service is what it is for, so that one is on whatever they say.
+        // service is what it is for, so that one is on whatever they say,
+        // unless there is something of it to agree to first.
         let made_up = Command::SetSourceEnabled {
             provider: provider_id.clone(),
             on: true,
@@ -547,6 +556,11 @@ impl SecretStore for SignInStore {
 /// does, so that the notice about a missing yt-dlp can be seen and tested
 /// without the real provider; nothing is played through yt-dlp.
 ///
+/// With `AZMUSIC_DEMO_ADD_ON=1` it is as an add-on source may be: it is
+/// off until the user has agreed to its notice in the settings, and is
+/// signed in to by a page to open and the address it ends at to copy
+/// back, which is [`FakeProvider::SIGNED_IN_ADDRESS`].
+///
 /// The local files source is there too, since it needs no network: it
 /// is off unless the settings switch it on, and then a second source is
 /// there to try the switcher with.
@@ -559,6 +573,14 @@ fn demo_backends() -> Backends {
     );
     if std::env::var_os("AZMUSIC_DEMO_REQUIREMENTS").is_some_and(|value| value == "1") {
         provider = provider.with_requirements_of(Arc::new(YtDlpResolver::new()));
+    }
+    if std::env::var_os("AZMUSIC_DEMO_ADD_ON").is_some_and(|value| value == "1") {
+        provider = provider.with_pasted_link().with_notice(
+            "Fake Music is made up, and so is the risk in this notice: a real add-on says here \
+             what using it could mean for your account with its service.\n\n\
+             It says it before it is switched on at all, and asks again if it ever has \
+             something else to say.",
+        );
     }
     let local = local_files();
     let (provider, engine): (Arc<dyn Provider>, Arc<dyn AudioEngine>) =

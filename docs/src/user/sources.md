@@ -35,6 +35,31 @@ source. On Discord, a song with no public page of its own (a local file, a
 song on your server) shows its title and artist and no cover: a cover's
 address would be your own server's.
 
+## Add-on sources
+
+A music source can also be a program of its own, installed after azmusic:
+an *add-on source*. *Settings* lists the ones azmusic knows of and does not
+find installed under **More sources**, with what each is, what you risk
+with it, and **How to get it**, which opens its page in your web browser.
+azmusic downloads none of them: you install one as you install yt-dlp, and
+start azmusic again. An add-on runs with all the rights you have, so
+install one only from somewhere you trust.
+
+Once installed it is in the list of sources like any other, switched off.
+**A source may have something to say before it is switched on**, as when
+using it could cost you your account with its service. Its switch then
+shows what it says, in its own words. *I understand, switch it on* agrees
+to that; *Not now* leaves it off. Until you have agreed it is asked
+nothing and its program is not started. You are asked once: switching it
+off and on again later does not ask afresh. If a newer version says
+something else, it is off again until you have read and agreed to that.
+
+Some sources are signed in to by **an address you copy back**. Press *Open
+the sign-in page*, sign in there, copy the whole address your browser ends
+at, even if the page is empty or shows an error, and paste it into
+azmusic's window. Show that address to nobody: until it is used, it can
+sign in as you. azmusic does not keep it, and it is good for one try.
+
 ## Local files
 
 Switch *Local files* on and add the folders your music is in with **Add a

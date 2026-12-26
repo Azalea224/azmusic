@@ -12,8 +12,8 @@
 use std::pin::Pin;
 
 use azmusic_core::{
-    AuthState, Capability, Command, Credentials, Event, LibrarySection, PlaylistPrivacy,
-    SignInMethod,
+    AuthState, Capability, Command, CoreError, Credentials, Event, LibrarySection, LinkSignIn,
+    PlaylistPrivacy, SignInMethod,
 };
 use azmusic_integrations::file_chooser::{self, Filter};
 use azmusic_model::{Item, LikeStatus, PlaylistId, ProviderId, TrackId};
@@ -47,10 +47,12 @@ pub mod qobject {
         /// All of that is about the music source on show. A sign-in can
         /// be to another one: `aim` says which, and `signInService` and
         /// `signInMethods` are its name and the ways it is signed in to
-        /// (`browser`, `cookies`, `server`, `link`), the one to offer
-        /// first at the front. While a sign-in by link waits for the
-        /// user, `linkUrl` is the page they finish it on and `linkCode`
-        /// what they type there, if anything.
+        /// (`browser`, `cookies`, `server`, `link`, `pasted-link`), the
+        /// one to offer first at the front. While a sign-in by link waits
+        /// for the user, `linkUrl` is the page they finish it on and
+        /// `linkCode` what they type there, if anything. `signInPage` is
+        /// the page a sign-in by an address copied back was begun on,
+        /// until it is used or another sign-in is begun.
         ///
         /// `playlistNames` and `playlistIds` are the playlists in the
         /// library that a track could be added to, in the same order.
@@ -83,6 +85,7 @@ pub mod qobject {
         #[qproperty(QStringList, sign_in_methods, cxx_name = "signInMethods")]
         #[qproperty(QString, link_url, cxx_name = "linkUrl")]
         #[qproperty(QString, link_code, cxx_name = "linkCode")]
+        #[qproperty(QString, sign_in_page, cxx_name = "signInPage")]
         type Account = super::AccountRust;
 
         /// Says which source the next sign-in is to: the one with this
@@ -111,7 +114,24 @@ pub mod qobject {
         #[cxx_name = "signInWithLink"]
         fn sign_in_with_link(self: Pin<&mut Account>);
 
-        /// Gives up a sign-in by link that is waiting for the user.
+        /// Asks for the page a sign-in by an address copied back begins
+        /// on. `linkReady` follows with it, and it is then `signInPage`;
+        /// or `error` is set.
+        #[qinvokable]
+        #[cxx_name = "askForSignInPage"]
+        fn ask_for_sign_in_page(self: Pin<&mut Account>);
+
+        /// Signs in with the address the user's browser ended at after
+        /// that page. It is as secret as a password: it is handed to the
+        /// source's provider and kept nowhere here. `signedIn` follows
+        /// when it worked; `error` is set when it did not, and the next
+        /// try begins with a page of its own.
+        #[qinvokable]
+        #[cxx_name = "signInWithAddress"]
+        fn sign_in_with_address(self: Pin<&mut Account>, address: &QString);
+
+        /// Gives up a sign-in by link that is waiting for the user, or
+        /// the wait for a page to sign in on.
         #[qinvokable]
         #[cxx_name = "cancelLink"]
         fn cancel_link(self: Pin<&mut Account>);
@@ -219,8 +239,8 @@ pub mod qobject {
         #[cxx_name = "signedIn"]
         fn signed_in(self: Pin<&mut Account>);
 
-        /// The page a sign-in by link is finished on, for QML to open in
-        /// the user's web browser.
+        /// The page a sign-in is finished on, by link or by an address
+        /// copied back, for QML to open in the user's web browser.
         #[qsignal]
         #[cxx_name = "linkReady"]
         fn link_ready(self: Pin<&mut Account>, url: QString);
@@ -270,9 +290,11 @@ pub struct AccountRust {
     sign_in_methods: QStringList,
     link_url: QString,
     link_code: QString,
+    sign_in_page: QString,
     /// The source a sign-in is to, where it is not the one on show.
     aimed: Option<ProviderId>,
-    /// The sign-in by link that is waiting for the user, to end it by.
+    /// The sign-in by link that is waiting for the user, or the wait for
+    /// a page to sign in on, to end it by.
     link_task: Option<tokio::task::AbortHandle>,
     /// Counts the sign-ins by link begun, so one given up says nothing.
     link_round: u64,
@@ -299,10 +321,22 @@ impl Default for AccountRust {
             sign_in_methods: QStringList::default(),
             link_url: QString::default(),
             link_code: QString::default(),
+            sign_in_page: QString::default(),
             aimed: None,
             link_task: None,
             link_round: 0,
         }
+    }
+}
+
+/// The page a sign-in is finished on, if it is one to hand to the
+/// desktop to open: an ordinary web page and nothing else.
+fn page_to_open(answer: Result<LinkSignIn, CoreError>) -> Result<LinkSignIn, String> {
+    let link = answer.map_err(|error| error.to_string())?;
+    if link.url.starts_with("https://") {
+        Ok(link)
+    } else {
+        Err("The sign-in page is not one that can be opened.".to_owned())
     }
 }
 
@@ -695,6 +729,8 @@ impl qobject::Account {
         self.as_mut()
             .set_sign_in_service(QString::from(name_of(context, &target)));
         self.as_mut().set_sign_in_methods(string_list(&methods));
+        // A page asked for earlier may be another source's, or old.
+        self.as_mut().set_sign_in_page(QString::default());
     }
 
     /// Signs in to a server. See the bridge declaration.
@@ -759,21 +795,12 @@ impl qobject::Account {
         self.as_mut().rust_mut().link_round = round;
         self.as_mut().set_busy(true);
         self.as_mut().set_error(QString::default());
+        self.as_mut().set_sign_in_page(QString::default());
         let provider = self.target(context);
         let qt_thread = self.qt_thread();
         let task = context.runtime.spawn(async move {
             let outcome = async {
-                let link = context
-                    .app
-                    .sign_in_link(&provider)
-                    .await
-                    .map_err(|error| error.to_string())?;
-                // The page is opened in the user's browser, so it has to
-                // be an ordinary one: nothing else is handed to the
-                // desktop to open.
-                if !link.url.starts_with("https://") {
-                    return Err("The sign-in page is not one that can be opened.".to_owned());
-                }
+                let link = page_to_open(context.app.sign_in_link(&provider).await)?;
                 let (url, code) = (link.url, link.code.unwrap_or_default());
                 let _ = qt_thread.queue(move |mut account| {
                     if account.link_round != round {
@@ -808,6 +835,82 @@ impl qobject::Account {
             });
         });
         self.as_mut().rust_mut().link_task = Some(task.abort_handle());
+    }
+
+    /// Asks for a page to sign in on. See the bridge declaration.
+    pub fn ask_for_sign_in_page(mut self: Pin<&mut Self>) {
+        let Some(context) = context::get() else {
+            return;
+        };
+        if self.busy {
+            return;
+        }
+        let round = self.link_round + 1;
+        self.as_mut().rust_mut().link_round = round;
+        self.as_mut().set_busy(true);
+        self.as_mut().set_error(QString::default());
+        self.as_mut().set_sign_in_page(QString::default());
+        let provider = self.target(context);
+        let qt_thread = self.qt_thread();
+        let task = context.runtime.spawn(async move {
+            let page = page_to_open(context.app.sign_in_link(&provider).await);
+            let _ = qt_thread.queue(move |mut account| {
+                if account.link_round != round {
+                    return;
+                }
+                account.as_mut().rust_mut().link_task = None;
+                account.as_mut().set_busy(false);
+                match page {
+                    Ok(page) => {
+                        let url = QString::from(page.url);
+                        account.as_mut().set_sign_in_page(url.clone());
+                        account.as_mut().link_ready(url);
+                    }
+                    Err(error) => account.as_mut().set_error(QString::from(error)),
+                }
+            });
+        });
+        self.as_mut().rust_mut().link_task = Some(task.abort_handle());
+    }
+
+    /// Signs in with an address copied back. See the bridge declaration.
+    pub fn sign_in_with_address(mut self: Pin<&mut Self>, address: &QString) {
+        let Some(context) = context::get() else {
+            return;
+        };
+        if self.busy {
+            return;
+        }
+        let address = address.to_string().trim().to_owned();
+        if address.is_empty() {
+            self.as_mut().set_error(QString::from(
+                "Paste the address your browser ended at after signing in.",
+            ));
+            return;
+        }
+        self.as_mut().set_busy(true);
+        self.as_mut().set_error(QString::default());
+        let provider = self.target(context);
+        let qt_thread = self.qt_thread();
+        context.runtime.spawn(async move {
+            let outcome = context
+                .app
+                .dispatch(Command::SignIn {
+                    provider,
+                    credentials: Credentials::Address(address),
+                })
+                .await
+                .map_err(|error| error.to_string());
+            let _ = qt_thread.queue(move |mut account| {
+                account.as_mut().set_busy(false);
+                // Good or not, what the page led to has been used.
+                account.as_mut().set_sign_in_page(QString::default());
+                match outcome {
+                    Ok(()) => account.as_mut().signed_in(),
+                    Err(error) => account.as_mut().set_error(QString::from(error)),
+                }
+            });
+        });
     }
 
     /// Gives up a sign-in by link. See the bridge declaration.
@@ -1042,6 +1145,28 @@ mod tests {
         assert_eq!(sort_given(pasted, home), Given::Text(pasted.into()));
         // Without a home directory `~` cannot be a path.
         assert_eq!(sort_given("~/c.txt", None), Given::Text("~/c.txt".into()));
+    }
+
+    #[test]
+    fn only_a_web_page_is_opened_to_sign_in_on() {
+        let page = |url: &str| {
+            page_to_open(Ok(LinkSignIn {
+                url: url.into(),
+                code: None,
+                expires_in: std::time::Duration::from_secs(60),
+            }))
+        };
+        assert!(page("https://example.invalid/sign-in").is_ok());
+        for other in [
+            "http://example.invalid/",
+            "file:///etc/passwd",
+            "azmusic://open",
+            "",
+        ] {
+            assert!(page(other).is_err(), "{other}");
+        }
+        let failed = page_to_open(Err(CoreError::NotAgreed("Fake Music".into())));
+        assert!(failed.unwrap_err().starts_with("Fake Music stays off"));
     }
 
     #[test]
