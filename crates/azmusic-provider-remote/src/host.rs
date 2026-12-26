@@ -34,7 +34,7 @@ use azmusic_provider::{
     Result, SaveTarget, SavedFile, SecretStore, SignInMethod,
 };
 use serde::de::DeserializeOwned;
-use serde_json::Value;
+use serde_json::value::RawValue;
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::process::Child;
 use tokio::sync::{mpsc, oneshot, watch};
@@ -45,7 +45,7 @@ use crate::lines::{Line, TooLong, read_line};
 use crate::links;
 use crate::manifest::Manifest;
 use crate::wire::{
-    Call, Description, LINE_LIMIT, PROTOCOL, PROTOCOL_VARIABLE, SecretAsk, ToAddOn, ToAzmusic,
+    Call, Description, FromAddOn, LINE_LIMIT, PROTOCOL, PROTOCOL_VARIABLE, SecretAsk, ToAddOn,
     Unread, line_of, read_for_azmusic,
 };
 
@@ -270,8 +270,9 @@ impl RemoteProvider {
         Ok(open)
     }
 
-    /// Asks the add-on one thing and waits for what it answers.
-    async fn ask(&self, call: Call, limit: Option<Duration>) -> Result<Value, Trouble> {
+    /// Asks the add-on one thing and waits for what it answers: the
+    /// text of it, as it came.
+    async fn ask(&self, call: Call, limit: Option<Duration>) -> Result<Box<RawValue>, Trouble> {
         let method = call.name();
         let open = self.open_link()?;
         let id = self.next.fetch_add(1, Ordering::Relaxed);
@@ -325,8 +326,11 @@ impl RemoteProvider {
     async fn try_call<T: DeserializeOwned>(&self, call: Call) -> Result<T, Trouble> {
         let method = call.name();
         let limit = self.limit_of(&call);
-        let value = self.ask(call, limit).await?;
-        serde_json::from_value(value).map_err(|_| {
+        let answer = self.ask(call, limit).await?;
+        // Straight into what the method answers: a tree of JSON values
+        // between the two would be several times the size of a long
+        // answer.
+        serde_json::from_str(answer.get()).map_err(|_| {
             tracing::debug!(source = %self.manifest.id, method, "an answer could not be read");
             Trouble::Unreadable(method)
         })
@@ -432,7 +436,11 @@ enum Out {
     End,
 }
 
-type Heard = oneshot::Sender<Result<Value, ProviderError>>;
+/// What a call is answered with: the text of what the method answered,
+/// as it came, or the add-on's error.
+type Answer = Result<Box<RawValue>, ProviderError>;
+
+type Heard = oneshot::Sender<Answer>;
 
 /// One link to an add-on, from when it was made until it ended.
 struct Open {
@@ -510,7 +518,7 @@ impl Open {
     }
 
     /// Lists a call as waiting. `None` when the link has ended.
-    fn expect(&self, id: u64) -> Option<oneshot::Receiver<Result<Value, ProviderError>>> {
+    fn expect(&self, id: u64) -> Option<oneshot::Receiver<Answer>> {
         let (heard, hear) = oneshot::channel();
         lock(&self.waiting).as_mut()?.insert(id, heard);
         Some(hear)
@@ -518,7 +526,7 @@ impl Open {
 
     /// Hands an answer to whoever waits for it. Nobody may: the wait may
     /// have been given up.
-    fn heard(&self, id: u64, result: Result<Value, ProviderError>) {
+    fn heard(&self, id: u64, result: Answer) {
         let heard = lock(&self.waiting)
             .as_mut()
             .and_then(|waiting| waiting.remove(&id));
@@ -639,12 +647,12 @@ async fn read(
             continue;
         }
         match read_for_azmusic(&line) {
-            Ok(ToAzmusic::Hello(description) | ToAzmusic::Changed(description)) => {
+            Ok(FromAddOn::Hello(description) | FromAddOn::Changed(description)) => {
                 tracing::trace!(source = %open.source, "the add-on said what it is");
                 *lock(&said) = links::tidied(description);
             }
-            Ok(ToAzmusic::Answer { id, result }) => open.heard(id, result),
-            Ok(ToAzmusic::Ask { ask, secret }) => {
+            Ok(FromAddOn::Answer { id, result }) => open.heard(id, result),
+            Ok(FromAddOn::Ask { ask, secret }) => {
                 let _ = asked.send((ask, secret));
             }
             Err(Unread::Answer(id)) => open.heard(

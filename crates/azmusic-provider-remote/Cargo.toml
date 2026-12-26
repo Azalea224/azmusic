@@ -26,7 +26,9 @@ azmusic-provider.workspace = true
 async-trait.workspace = true
 rustix.workspace = true
 serde.workspace = true
-serde_json.workspace = true
+# `raw_value`: what an answer carries is kept as the text it came as
+# until it is read as what the method answers.
+serde_json = { workspace = true, features = ["raw_value"] }
 thiserror.workspace = true
 tokio = { workspace = true, features = ["io-std", "io-util", "macros", "process", "rt", "sync", "time"] }
 toml.workspace = true

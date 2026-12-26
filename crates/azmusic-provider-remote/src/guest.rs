@@ -26,15 +26,15 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use async_trait::async_trait;
 use azmusic_provider::{Playback, Provider, ProviderError, SecretError, SecretStore};
 use serde::Serialize;
-use serde_json::Value;
+use serde_json::value::RawValue;
 use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::AbortHandle;
 
 use crate::lines::{Line, TooLong, read_line};
 use crate::wire::{
-    Call, Description, LINE_LIMIT, LinkPattern, SecretAsk, ToAddOn, ToAzmusic, Unread, line_of,
-    read_for_add_on,
+    Call, Description, LINE_LIMIT, LinkPattern, SecretAsk, ToAddOn, ToAzmusic, Unread, answer_line,
+    line_of, read_for_add_on,
 };
 
 /// What `hello` says of a provider that the [`Provider`] interface only
@@ -218,15 +218,12 @@ impl Serving {
         }
     }
 
-    fn send(&self, id: u64, result: Result<Value, ProviderError>) {
-        let line = line_of(&ToAzmusic::Answer { id, result }).or_else(|| {
+    fn send(&self, id: u64, result: Written) {
+        let line = answer_line(id, &result).or_else(|| {
             tracing::warn!(id, "an answer was too long for the link");
-            line_of(&ToAzmusic::Answer {
-                id,
-                result: Err(ProviderError::Other(
-                    "the answer was too long to send to azmusic".into(),
-                )),
-            })
+            let too_long =
+                ProviderError::Other("the answer was too long to send to azmusic".into());
+            answer_line(id, &Err(too_long))
         });
         if let Some(line) = line {
             let _ = self.out.send(line);
@@ -367,20 +364,26 @@ impl Drop for Answering<'_> {
     }
 }
 
-/// An answer as it is sent.
-fn written<T: Serialize>(answer: T) -> Result<Value, ProviderError> {
-    serde_json::to_value(answer).map_err(|_| {
+/// What a call is answered with: the text of what the method answered,
+/// or its error.
+type Written = Result<Box<RawValue>, ProviderError>;
+
+/// An answer as it is sent: written once, as text, and not by way of a
+/// tree of JSON values that a long answer would be several times the
+/// size of.
+fn written<T: Serialize>(answer: T) -> Written {
+    serde_json::value::to_raw_value(&answer).map_err(|_| {
         ProviderError::Other("the add-on's answer could not be written for azmusic".into())
     })
 }
 
 /// A method's own answer, written.
-fn sent<T: Serialize>(answer: Result<T, ProviderError>) -> Result<Value, ProviderError> {
+fn sent<T: Serialize>(answer: Result<T, ProviderError>) -> Written {
     answer.and_then(written)
 }
 
 /// Asks the provider what a call asks.
-async fn answer(provider: &dyn Provider, call: Call) -> Result<Value, ProviderError> {
+async fn answer(provider: &dyn Provider, call: Call) -> Written {
     match call {
         Call::Playback { track, options } => match provider.playback(&track, &options).await? {
             Playback::Stream(stream) => written(stream),
