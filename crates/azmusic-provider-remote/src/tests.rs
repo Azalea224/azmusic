@@ -28,6 +28,8 @@ use crate::scratch::Scratch;
 use crate::wire::{Description, LINE_LIMIT, LinkKind, LinkPattern};
 use crate::{About, Link, Manifest, RemoteProvider};
 
+mod flood;
+
 /// What an add-on's file says of the made-up service: less than the
 /// service is, so that it shows which of the two is being believed.
 fn manifest() -> Manifest {
@@ -854,8 +856,12 @@ impl ByHand {
 
 /// azmusic's end of a link whose other end is spoken by hand.
 fn by_hand() -> (RemoteProvider, ByHand) {
+    by_hand_with(Arc::new(MemorySecrets::new()))
+}
+
+/// The same, keeping the add-on's secret in `secrets`.
+fn by_hand_with(secrets: Arc<dyn SecretStore>) -> (RemoteProvider, ByHand) {
     let (ours, theirs) = ends();
-    let secrets = Arc::new(MemorySecrets::new());
     let remote = RemoteProvider::over(manifest(), secrets, ours.0, ours.1);
     (remote, ByHand::new(theirs))
 }

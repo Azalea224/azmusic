@@ -18,7 +18,7 @@
 use std::collections::HashMap;
 use std::path::Path;
 use std::process::Stdio;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -45,8 +45,8 @@ use crate::lines::{Line, TooLong, read_line};
 use crate::links;
 use crate::manifest::Manifest;
 use crate::wire::{
-    Call, Description, FromAddOn, LINE_LIMIT, PROTOCOL, PROTOCOL_VARIABLE, SecretAsk, ToAddOn,
-    Unread, line_of, read_for_azmusic,
+    Call, Description, FromAddOn, LINE_LIMIT, PROTOCOL, PROTOCOL_VARIABLE, SECRET_LIMIT, SecretAsk,
+    ToAddOn, Unread, line_of, read_for_azmusic,
 };
 
 /// How long a call is waited for. A save has no limit here: whoever asks
@@ -66,6 +66,19 @@ const LOG_LINE: usize = 2000;
 /// How long the program is given to end by itself when it is shut down,
 /// before it is ended.
 const GRACE: Duration = Duration::from_secs(2);
+
+/// How many things asked about the secret may wait to be answered. They
+/// are answered one at a time, each with a call to the store, and while
+/// this many wait nothing more is read from the add-on: a program that
+/// asks without end is held to the pace of the store, and what it sends
+/// stays in its own pipe.
+const ASKS_WAITING: usize = 4;
+
+/// How many lines may wait to be sent to the add-on. One that does not
+/// read what it is sent is ended when more than this wait: every answer
+/// about the secret carries the secret, and they would pile up without
+/// end.
+const MOST_UNSENT: usize = 256;
 
 /// What a program started by an AppImage must not inherit: it would take
 /// itself for a part of that AppImage.
@@ -285,9 +298,9 @@ impl RemoteProvider {
             heard: false,
         };
         tracing::trace!(source = %self.manifest.id, id, method, "asked");
-        open.out
-            .send(Out::Line(line))
-            .map_err(|_| Trouble::Stopped)?;
+        if !open.send(line) {
+            return Err(Trouble::Stopped);
+        }
         let heard = match limit {
             Some(limit) => tokio::time::timeout(limit, answer).await.map_err(|_| {
                 tracing::debug!(source = %self.manifest.id, id, method, "no answer in time");
@@ -445,8 +458,11 @@ type Heard = oneshot::Sender<Answer>;
 /// One link to an add-on, from when it was made until it ended.
 struct Open {
     source: ProviderId,
-    /// What is to be sent, in order.
+    /// What is to be sent, in order. Lines go through [`Open::send`],
+    /// which counts them.
     out: mpsc::UnboundedSender<Out>,
+    /// How many lines wait to be sent.
+    unsent: AtomicUsize,
     /// The calls that wait for an answer. `None` once the link has
     /// ended.
     waiting: Mutex<Option<HashMap<u64, Heard>>>,
@@ -467,10 +483,11 @@ impl Open {
         secrets: Arc<dyn SecretStore>,
     ) -> Arc<Self> {
         let (out, lines) = mpsc::unbounded_channel();
-        let (asked, asks) = mpsc::unbounded_channel();
+        let (asked, asks) = mpsc::channel(ASKS_WAITING);
         let open = Arc::new(Self {
             source: source.clone(),
             out,
+            unsent: AtomicUsize::new(0),
             waiting: Mutex::new(Some(HashMap::new())),
             child: Mutex::new(started.child),
             tasks: Mutex::new(Vec::new()),
@@ -538,9 +555,25 @@ impl Open {
         }
     }
 
+    /// Queues a line for the add-on. `false` when the link has ended,
+    /// which it does here when the add-on has left too many unread.
+    fn send(&self, line: String) -> bool {
+        if self.unsent.fetch_add(1, Ordering::Relaxed) >= MOST_UNSENT {
+            if self.is_open() {
+                tracing::warn!(
+                    source = %self.source,
+                    "the add-on does not read what azmusic sends it, and is ended"
+                );
+            }
+            self.close();
+            return false;
+        }
+        self.out.send(Out::Line(line)).is_ok()
+    }
+
     fn say(&self, message: &ToAddOn) {
         if let Some(line) = line_of(message) {
-            let _ = self.out.send(Out::Line(line));
+            self.send(line);
         }
     }
 
@@ -599,6 +632,7 @@ impl Drop for Waiting<'_> {
 /// Sends what there is to send, in order.
 async fn write(open: Arc<Open>, mut writer: Writer, mut lines: mpsc::UnboundedReceiver<Out>) {
     while let Some(Out::Line(mut line)) = lines.recv().await {
+        open.unsent.fetch_sub(1, Ordering::Relaxed);
         line.push('\n');
         let sent = async {
             writer.write_all(line.as_bytes()).await?;
@@ -620,7 +654,7 @@ async fn read(
     open: Arc<Open>,
     reader: Reader,
     said: Arc<Mutex<Description>>,
-    asked: mpsc::UnboundedSender<(u64, SecretAsk)>,
+    asked: mpsc::Sender<(u64, SecretAsk)>,
 ) {
     let mut reader = BufReader::new(reader);
     let mut line = Vec::new();
@@ -652,8 +686,20 @@ async fn read(
                 *lock(&said) = links::tidied(description);
             }
             Ok(FromAddOn::Answer { id, result }) => open.heard(id, result),
+            Ok(FromAddOn::Ask {
+                ask,
+                secret: SecretAsk::Set(secret),
+            }) if secret.len() > SECRET_LIMIT => {
+                drop(secret);
+                open.say(&ToAddOn::Answer {
+                    answer: ask,
+                    result: Err("That is too long for azmusic to keep as a sign-in.".into()),
+                });
+            }
             Ok(FromAddOn::Ask { ask, secret }) => {
-                let _ = asked.send((ask, secret));
+                // Waited for: while the store is busy and a few more
+                // wait, nothing is read, and the add-on's pipe fills.
+                let _ = asked.send((ask, secret)).await;
             }
             Err(Unread::Answer(id)) => open.heard(
                 id,
@@ -679,7 +725,7 @@ async fn read(
 async fn keep_secret(
     open: Arc<Open>,
     secrets: Arc<dyn SecretStore>,
-    mut asks: mpsc::UnboundedReceiver<(u64, SecretAsk)>,
+    mut asks: mpsc::Receiver<(u64, SecretAsk)>,
 ) {
     let key = open.source.to_string();
     while let Some((answer, secret)) = asks.recv().await {
@@ -691,7 +737,7 @@ async fn keep_secret(
         let result = result.map_err(|error| error.0);
         match line_of(&ToAddOn::Answer { answer, result }) {
             Some(line) => {
-                let _ = open.out.send(Out::Line(line));
+                open.send(line);
             }
             None => open.say(&ToAddOn::Answer {
                 answer,

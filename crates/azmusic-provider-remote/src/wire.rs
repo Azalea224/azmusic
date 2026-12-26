@@ -49,6 +49,11 @@ pub const PROTOCOL_VARIABLE: &str = "AZMUSIC_SOURCE_PROTOCOL";
 /// never by way of a tree of JSON values, several times the size.
 pub const LINE_LIMIT: usize = 16 * 1024 * 1024;
 
+/// The longest secret azmusic keeps for an add-on, in bytes. A sign-in
+/// is a token or a few of them; one longer than this is refused, by the
+/// add-on's end before it is sent and by azmusic's when it arrives.
+pub const SECRET_LIMIT: usize = 64 * 1024;
+
 /// One method of the provider interface, asked for over the link. It is
 /// named after the method and its arguments are the method's own.
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
@@ -302,7 +307,8 @@ impl From<RawDescription> for Description {
 pub enum SecretAsk {
     /// What is kept. Answered with the secret, or `null` for none.
     Get(()),
-    /// Keep this, in place of what was kept.
+    /// Keep this, in place of what was kept. No longer than
+    /// [`SECRET_LIMIT`].
     Set(String),
     /// Forget what is kept.
     Delete(()),

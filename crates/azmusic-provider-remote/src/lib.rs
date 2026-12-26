@@ -41,4 +41,4 @@ mod tests;
 pub use guest::{About, Link};
 pub use host::RemoteProvider;
 pub use manifest::{Manifest, ManifestError, SOURCE_FILE, find, folders_of_this_desktop};
-pub use wire::{Description, LinkKind, LinkPattern, PROTOCOL};
+pub use wire::{Description, LinkKind, LinkPattern, PROTOCOL, SECRET_LIMIT};

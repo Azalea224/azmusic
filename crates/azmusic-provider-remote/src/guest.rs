@@ -33,8 +33,8 @@ use tokio::task::AbortHandle;
 
 use crate::lines::{Line, TooLong, read_line};
 use crate::wire::{
-    Call, Description, LINE_LIMIT, LinkPattern, SecretAsk, ToAddOn, ToAzmusic, Unread, answer_line,
-    line_of, read_for_add_on,
+    Call, Description, LINE_LIMIT, LinkPattern, SECRET_LIMIT, SecretAsk, ToAddOn, ToAzmusic,
+    Unread, answer_line, line_of, read_for_add_on,
 };
 
 /// What `hello` says of a provider that the [`Provider`] interface only
@@ -101,7 +101,11 @@ where
     /// user chose: where a provider keeps its sign-in. An add-on keeps
     /// none anywhere else.
     ///
-    /// There is one secret, whatever key it is asked for under. What is
+    /// There is one secret, whatever key it is asked for under, and it
+    /// is no longer than [`SECRET_LIMIT`](crate::SECRET_LIMIT). azmusic
+    /// answers one thing at a time and reads nothing else of the link
+    /// while more than a few wait, so a provider asks when a sign-in
+    /// changes and not at every call. What is
     /// asked before [`Link::serve`] runs is answered once it does, so a
     /// provider must not wait for a secret before it is served.
     pub fn secrets(&self) -> Arc<dyn SecretStore> {
@@ -459,6 +463,10 @@ fn gone() -> SecretError {
 
 impl Asks {
     async fn ask(&self, secret: SecretAsk) -> Result<Option<String>, SecretError> {
+        // azmusic would refuse it: said here, with nothing sent.
+        if matches!(&secret, SecretAsk::Set(secret) if secret.len() > SECRET_LIMIT) {
+            return Err(SecretError("the sign-in is too long to keep".into()));
+        }
         let ask = self.next.fetch_add(1, Ordering::Relaxed);
         let (heard, hear) = oneshot::channel();
         lock(&self.waiting)
