@@ -73,6 +73,9 @@ pub struct Saves {
     pub current: Option<Track>,
     /// How many tracks were saved since the queue was last empty.
     pub done: usize,
+    /// How many could not be saved since then, the ones that were not
+    /// tried included.
+    pub not_saved: usize,
     /// The tracks that could not be saved, in the order they failed.
     /// One stays here until it is asked for again or
     /// [`Command::RemoveSaved`](crate::Command::RemoveSaved) names it.

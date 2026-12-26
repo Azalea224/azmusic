@@ -10,11 +10,10 @@ use std::pin::Pin;
 use std::time::Duration;
 
 use azmusic_core::settings::SPEED_RANGE;
-use azmusic_core::{Command, Event, PlayerSnapshot, PlayerStatus, RepeatMode};
+use azmusic_core::{Command, Event, Heard, PlayerSnapshot, PlayerStatus, RepeatMode};
 use azmusic_model::LikeStatus;
 use cxx_qt::{CxxQtType, Threading};
 use cxx_qt_lib::QString;
-use tokio::sync::broadcast::error::RecvError;
 
 use crate::{context, format};
 
@@ -263,22 +262,23 @@ impl cxx_qt::Initialize for qobject::Player {
         context.runtime.spawn(async move {
             loop {
                 let queued = match events.recv().await {
-                    Ok(Event::Player(snapshot)) => {
+                    Some(Heard::Event(Event::Player(snapshot))) => {
                         qt_thread.queue(move |player| player.show(&snapshot))
                     }
-                    Ok(Event::Position(position)) => {
+                    Some(Heard::Event(Event::Position(position))) => {
                         qt_thread.queue(move |player| player.show_position(position))
                     }
-                    Ok(Event::Error(message)) => qt_thread
+                    Some(Heard::Event(Event::Error(message))) => qt_thread
                         .queue(move |player| player.set_error(QString::from(message.as_str()))),
                     // Not the player bar's business.
-                    Ok(_) => Ok(()),
-                    // Some events were missed, so start again from the truth.
-                    Err(RecvError::Lagged(_)) => {
+                    Some(Heard::Event(_)) => Ok(()),
+                    // Some events were missed, so start again from the
+                    // truth. A failure among them is still to come.
+                    Some(Heard::Missed) => {
                         let snapshot = context.app.snapshot();
                         qt_thread.queue(move |player| player.show(&snapshot))
                     }
-                    Err(RecvError::Closed) => break,
+                    None => break,
                 };
                 // Queuing fails once the object is destroyed.
                 if queued.is_err() {

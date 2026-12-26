@@ -13,11 +13,12 @@
 // `QAbstractListModel` is an opaque C++ type and cannot derive `Debug`.
 #![allow(missing_debug_implementations)]
 
+use std::collections::HashMap;
 use std::pin::Pin;
 use std::time::{Duration, Instant};
 
 use azmusic_core::{
-    Capability, Command, CoreError, Event, LibrarySection, PageRef, ProviderError, SaveState,
+    Capability, Command, CoreError, Event, Heard, LibrarySection, PageRef, ProviderError, SaveState,
 };
 use azmusic_model::{
     CategoryId, Item, LikeStatus, Playlist, PlaylistId, ProviderId, Track, TrackId,
@@ -26,7 +27,6 @@ use cxx_qt::{CxxQtType, Threading};
 use cxx_qt_lib::{
     QHash, QHashPair_i32_QByteArray, QList, QModelIndex, QString, QStringList, QVariant,
 };
-use tokio::sync::broadcast::error::RecvError;
 
 use crate::context::{self, Context};
 use crate::items::{self, Row};
@@ -377,11 +377,18 @@ struct PageCache {
     /// Counts the times something kept was dropped because it no longer
     /// held. An answer asked for before the count moved is not kept.
     epoch: u64,
+    /// The same for what was dropped of one source alone.
+    of_source: HashMap<ProviderId, u64>,
 }
 
 impl PageCache {
     fn epoch(&self) -> u64 {
         self.epoch
+    }
+
+    /// The count as it matters to a page of `source`.
+    fn epoch_of(&self, source: &ProviderId) -> u64 {
+        self.epoch() + self.of_source.get(source).copied().unwrap_or_default()
     }
 
     /// Keeps a page the service has just given.
@@ -413,10 +420,19 @@ impl PageCache {
         self.pages.retain(|kept| &kept.page != page);
     }
 
-    /// Drops everything, as when another account signs in.
+    /// Drops everything, as when another source comes on show.
     fn clear(&mut self) {
         self.epoch += 1;
         self.pages.clear();
+    }
+
+    /// Drops what a source gave, as when another account signs in to it.
+    /// The pages of the others, on their way included, are none of its
+    /// business.
+    fn forget_source(&mut self, source: &ProviderId, on_show: &ProviderId) {
+        *self.of_source.entry(source.clone()).or_default() += 1;
+        self.pages
+            .retain(|kept| source_of(&kept.page, on_show) != source);
     }
 
     /// Follows a rating on every page kept.
@@ -558,6 +574,36 @@ fn page_named(kind: &str, id: &str) -> Option<Open> {
         "category" => id.parse().ok().map(Open::Category),
         _ => None,
     }
+}
+
+/// The source a page is of: the one its id names, and for a page without
+/// one the source on show.
+fn source_of<'a>(page: &'a Open, on_show: &'a ProviderId) -> &'a ProviderId {
+    match page {
+        Open::Catalogue(PageRef::Album(id)) => id.provider(),
+        Open::Catalogue(PageRef::Artist(id)) => id.provider(),
+        Open::Catalogue(PageRef::Playlist(id)) => id.provider(),
+        Open::Catalogue(PageRef::Podcast(id)) => id.provider(),
+        Open::Category(id) => id.provider(),
+        Open::Home | Open::Explore | Open::Library(_) | Open::Moods => on_show,
+    }
+}
+
+/// Whether the open page is to be read again now that someone else is, or
+/// nobody is, signed in to `changed`: it is a page of that source, and
+/// what it holds depends on who is asking, or it could not be read for
+/// want of a sign-in.
+fn depends_on_account(
+    page: &Open,
+    needs_sign_in: bool,
+    changed: &ProviderId,
+    on_show: &ProviderId,
+) -> bool {
+    let personal = matches!(
+        page,
+        Open::Home | Open::Library(_) | Open::Catalogue(PageRef::Playlist(_))
+    );
+    source_of(page, on_show) == changed && (personal || needs_sign_in)
 }
 
 /// Whether a provider is the music source on show.
@@ -841,7 +887,8 @@ impl qobject::PageModel {
             return;
         };
         self.as_mut().set_busy(true);
-        let epoch = self.cache.epoch();
+        let source = source_of(&page, &context.source()).clone();
+        let epoch = self.cache.epoch_of(&source);
         let qt_thread = self.qt_thread();
         context.runtime.spawn(async move {
             let result = load(context, &page).await;
@@ -853,7 +900,7 @@ impl qobject::PageModel {
                 // something was dropped since, such as on a sign-out: the
                 // answer is from before that.
                 if let Ok(shown) = &result
-                    && model.cache.epoch() == epoch
+                    && model.cache.epoch_of(&source) == epoch
                 {
                     let (page, shown) = (page.clone(), shown.clone());
                     let mut state = model.as_mut().rust_mut();
@@ -933,7 +980,7 @@ impl qobject::PageModel {
                     self.rated(&track, status);
                 }
             }
-            Event::SaveChanged { track, .. } => self.saved_changed(&track),
+            Event::SaveChanged { tracks, .. } => self.saved_changed(Some(&tracks)),
             Event::PlaylistChanged(changed) => {
                 let listed_here = on_show(changed.provider());
                 let page = Open::Catalogue(PageRef::Playlist(changed));
@@ -1015,14 +1062,21 @@ impl qobject::PageModel {
                     self.reload();
                 }
             }
-            Event::AccountChanged(_) => {
-                self.as_mut().rust_mut().cache.clear();
-                // What these pages hold depends on who is asking.
-                let personal = matches!(
-                    self.current,
-                    Some(Open::Home | Open::Library(_) | Open::Catalogue(PageRef::Playlist(_)))
-                );
-                if personal || self.needs_sign_in {
+            Event::AccountChanged(changed) => {
+                let Some(context) = context::get() else {
+                    return;
+                };
+                // Each source is signed in to by itself, at start-up one
+                // after another: the others' pages stay as they are.
+                let on_show = context.source();
+                self.as_mut()
+                    .rust_mut()
+                    .cache
+                    .forget_source(&changed, &on_show);
+                let again = self.current.as_ref().is_some_and(|page| {
+                    depends_on_account(page, self.needs_sign_in, &changed, &on_show)
+                });
+                if again {
                     self.reload();
                 }
             }
@@ -1077,18 +1131,17 @@ impl qobject::PageModel {
         });
     }
 
-    /// Tells views that a track's saved state changed, on the rows that
-    /// show the track. The rows hold nothing of it: it is read from the
-    /// core when a view asks.
-    fn saved_changed(mut self: Pin<&mut Self>, track: &TrackId) {
+    /// Tells views that the saved state of these tracks changed, or, with
+    /// none named, that any track's may have: on the rows that show them.
+    /// The rows hold nothing of it: it is read from the core when a view
+    /// asks.
+    fn saved_changed(mut self: Pin<&mut Self>, tracks: Option<&[TrackId]>) {
         let mut roles = QList::<i32>::default();
         roles.append(items::SAVED_ROLE);
-        for row in items::rows_showing(&self.rows, track)
-            .into_iter()
-            .filter_map(|row| i32::try_from(row).ok())
-        {
-            let index = self.index(row, 0, &QModelIndex::default());
-            self.as_mut().data_changed(&index, &index, &roles);
+        for (first, last) in items::runs_showing(items::tracks_of(&self.rows), tracks) {
+            let first = self.index(first, 0, &QModelIndex::default());
+            let last = self.index(last, 0, &QModelIndex::default());
+            self.as_mut().data_changed(&first, &last, &roles);
         }
     }
 
@@ -1365,11 +1418,11 @@ impl cxx_qt::Initialize for qobject::PageModel {
         let has_moods = context.app.can(&context.source(), Capability::Moods);
         self.as_mut().set_has_moods(has_moods);
         let qt_thread = self.qt_thread();
-        let mut events = context.app.subscribe();
+        let mut events = context.app.listen();
         context.runtime.spawn(async move {
             loop {
-                let event = match events.recv().await {
-                    Ok(
+                let queued = match events.recv().await {
+                    Some(Heard::Event(
                         event @ (Event::Rated { .. }
                         | Event::SaveChanged { .. }
                         | Event::PlaylistChanged(_)
@@ -1379,12 +1432,15 @@ impl cxx_qt::Initialize for qobject::PageModel {
                         | Event::AccountChanged(_)
                         | Event::SourceChanged
                         | Event::SourceRefreshed(_)),
-                    ) => event,
-                    Ok(_) | Err(RecvError::Lagged(_)) => continue,
-                    Err(RecvError::Closed) => break,
+                    )) => qt_thread.queue(move |model| model.heard(event)),
+                    Some(Heard::Event(_)) => continue,
+                    // All of the above but how songs stand with being
+                    // saved is still to come, and that can be read again.
+                    Some(Heard::Missed) => qt_thread.queue(|model| model.saved_changed(None)),
+                    None => break,
                 };
                 // Queuing fails once the model is destroyed.
-                if qt_thread.queue(move |model| model.heard(event)).is_err() {
+                if queued.is_err() {
                     break;
                 }
             }
@@ -1535,6 +1591,71 @@ mod tests {
         cache.clear();
         assert_eq!(cache.get(&Open::Explore, start), None);
         assert_ne!(cache.epoch(), asked_at);
+    }
+
+    #[test]
+    fn a_sign_in_to_one_source_leaves_the_pages_of_the_others() {
+        let provider = |id: &str| ProviderId::new(id).expect("a provider id");
+        let (shown, other) = (provider("fake"), provider("other"));
+        let named = |kind: &str, id: &str| page_named(kind, id).expect("a page");
+        let ours = named("playlist", "fake:p1");
+        let theirs = named("playlist", "other:p1");
+        let start = Instant::now();
+        let mut cache = PageCache::default();
+        for kept in [&Open::Home, &LIKED, &ours, &theirs] {
+            cache.keep(kept.clone(), page("A page", Vec::new()), start);
+        }
+
+        // Someone signs in to the source that is not on show: a page of
+        // that source opened by a link is dropped, and one of the source
+        // on show that is on its way is still kept when it comes.
+        let (on_its_way, of_other) = (cache.epoch_of(&shown), cache.epoch_of(&other));
+        cache.forget_source(&other, &shown);
+        assert_eq!(cache.epoch_of(&shown), on_its_way);
+        assert_ne!(cache.epoch_of(&other), of_other);
+        for kept in [&Open::Home, &LIKED, &ours] {
+            assert!(cache.get(kept, start).is_some(), "{kept:?}");
+        }
+        assert_eq!(cache.get(&theirs, start), None);
+
+        // To the one on show: its own go, pages without an id included.
+        cache.keep(theirs.clone(), page("A page", Vec::new()), start);
+        cache.forget_source(&shown, &shown);
+        assert_ne!(cache.epoch_of(&shown), on_its_way);
+        for gone in [&Open::Home, &LIKED, &ours] {
+            assert_eq!(cache.get(gone, start), None, "{gone:?}");
+        }
+        assert!(cache.get(&theirs, start).is_some());
+
+        // Dropping everything is a change to every source.
+        let before = (cache.epoch_of(&shown), cache.epoch_of(&other));
+        cache.clear();
+        assert_ne!(cache.epoch_of(&shown), before.0);
+        assert_ne!(cache.epoch_of(&other), before.1);
+    }
+
+    #[test]
+    fn only_a_sign_in_to_the_source_of_the_open_page_reads_it_again() {
+        let provider = |id: &str| ProviderId::new(id).expect("a provider id");
+        let (shown, other) = (provider("fake"), provider("other"));
+        let named = |kind: &str, id: &str| page_named(kind, id).expect("a page");
+        let again = |page: &Open, needs_sign_in: bool, changed: &ProviderId| {
+            depends_on_account(page, needs_sign_in, changed, &shown)
+        };
+        for personal in [Open::Home, LIKED, named("playlist", "fake:p1")] {
+            assert!(again(&personal, false, &shown), "{personal:?}");
+            assert!(!again(&personal, false, &other), "{personal:?}");
+            assert!(!again(&personal, true, &other), "{personal:?}");
+        }
+        // The same for everyone, unless it wanted a sign-in.
+        let album = named("album", "fake:al1");
+        assert!(!again(&album, false, &shown));
+        assert!(again(&album, true, &shown));
+        assert!(!again(&album, true, &other));
+        // Another source's playlist, opened by a link, goes by its own.
+        let linked = named("playlist", "other:p1");
+        assert!(again(&linked, false, &other));
+        assert!(!again(&linked, false, &shown));
     }
 
     #[test]

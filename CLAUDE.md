@@ -399,7 +399,11 @@ choice was made. The shape to keep in mind:
   `SAVE_LIMIT` for one, and after `FAILURES_IN_A_ROW` failures in a row
   from one source the rest of that source's songs is marked not tried
   and it is asked nothing more. Only a save the source was asked for
-  counts. Only the first failure of a batch goes through `emit_error`;
+  counts; a failure nobody was asked about (the source is off, the
+  folder cannot be used) is told to all that wait of that source at
+  once, since nothing slows such failures down. **What changes for many
+  tracks is one `Event::SaveChanged` that names them all**, never one
+  event each: the channel holds 256. Only the first failure of a batch goes through `emit_error`;
   the rest are read from `App::saves`. `SaveTracks` on a page of mixed
   sources passes over the songs whose source cannot save, unless none
   can. `queue_saves` asks which sources can save before it takes the
@@ -483,7 +487,16 @@ choice was made. The shape to keep in mind:
   before there is a window: the core sends every failure through
   `emit_error`, which keeps the first few until the player bar takes
   them with `App::subscribe_from_the_start`. Send a new failure that
-  way, never as a bare `Event::Error`. The WIT file in `azmusic-plugin-api/wit/` is a draft.
+  way, never as a bare `Event::Error`. **A listener that falls behind
+  misses events.** `App::listen` (`app/listener.rs`) gives it
+  `Heard::Missed`, on which it reads what it shows from the `App` again,
+  and then the missed events that are said only once (a failure, a quit,
+  a rating, a change to a playlist or an account), of which the last 64
+  are kept. `said_once` names every event: a new one has to be sorted
+  there, and one that is said often must not be among the kept.
+  Whatever shows failures, obeys requests or follows ratings and
+  playlists uses `listen`; plain `subscribe` is for a client that can
+  read everything again. The WIT file in `azmusic-plugin-api/wit/` is a draft.
   `Command::ShowWindow` and `Event::ShowWindowRequested` carry an
   `Option<ActivationToken>`: a second launch passes on the one its
   launcher gave it, MPRIS and the tray pass `None`. The interface puts it
@@ -791,7 +804,8 @@ choice was made. The shape to keep in mind:
   some thirty of them for a long playlist. The cache follows what the
   user changes: a rating is marked on the kept rows, a changed playlist
   is dropped, a like drops the lists it adds the song to, and a change of
-  account drops everything. `PageModel.reload` (the Try again button, F5)
+  account drops that source's pages and reads the open page again only if
+  it is one of them (`source_of`). `PageModel.reload` (the Try again button, F5)
   always asks. When adding a command that changes what a page lists,
   drop or mend the kept page too.
 - **Playlists are made, renamed and deleted through the core**
@@ -837,10 +851,17 @@ choice was made. The shape to keep in mind:
   follows the cursor is ever mixed.
 - **Settings** live in `$XDG_CONFIG_HOME/azmusic/settings.toml`. The binary
   loads them into the core (`App::restore`) and `keep_settings_saved`
-  writes them after `Event::SettingsChanged`. Tests and the headless checks
-  must point `XDG_CONFIG_HOME` at a scratch directory. The settings page
-  keeps nothing: `Preferences` and `Theme` send `Command::SetGeneral`,
-  `SetAppearance` and the rest, and show what comes back.
+  writes them after `Event::SettingsChanged`. Where the file is a
+  symbolic link, as into a dotfiles repository, `SettingsFile::save`
+  replaces the file it leads to and the link stays; it makes that file
+  but never its folder. **A file that could not be taken up is never
+  written over without a copy** (`settings.toml.unreadable`): what cannot
+  be copied either is left as it is, the save is refused, and
+  `keep_settings_saved` tells the user once of any save that fails. Tests
+  and the headless checks must point `XDG_CONFIG_HOME` at a scratch
+  directory. The settings page keeps nothing: `Preferences` and `Theme`
+  send `Command::SetGeneral`, `SetAppearance` and the rest, and show what
+  comes back.
 - **The theme is worked out in the interface, from a setting the core
   keeps.** `azmusic-theme` turns the choice into tokens with no Qt and no
   D-Bus in it: `library.rs` has the built-in themes (`themes/*.toml`,

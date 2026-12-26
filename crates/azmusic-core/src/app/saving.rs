@@ -66,6 +66,8 @@ pub(super) struct SaveQueue {
     failed: Vec<FailedSave>,
     /// How many were saved since the queue was last empty.
     done: usize,
+    /// How many could not be saved since then.
+    not_saved: usize,
     /// For each source, how many of its songs failed one after another,
     /// up to now. Only a save the source was asked for counts: the rule
     /// is there for a service that refuses, and a song nobody could be
@@ -100,6 +102,7 @@ impl Default for SaveQueue {
             current: None,
             failed: Vec::new(),
             done: 0,
+            not_saved: 0,
             failures_in_a_row: HashMap::new(),
             told: false,
             noted: false,
@@ -152,6 +155,7 @@ impl Drop for AtWork {
             let saves = &mut state.saves;
             saves.running = false;
             let track = saves.current.take().map(|now| now.track);
+            saves.not_saved += usize::from(track.is_some());
             saves.failed.extend(track.iter().map(|track| FailedSave {
                 track: track.clone(),
                 reason: reason.to_owned(),
@@ -160,7 +164,7 @@ impl Drop for AtWork {
         };
         if let Some(track) = track {
             self.0
-                .save_changed(&track.id, SaveState::Failed(reason.to_owned()));
+                .save_changed([track.id], SaveState::Failed(reason.to_owned()));
         }
         self.0.emit(Event::SavesChanged);
     }
@@ -170,6 +174,7 @@ impl SaveQueue {
     /// Forgets how the batch before went.
     fn begin_batch(&mut self) {
         self.done = 0;
+        self.not_saved = 0;
         self.failures_in_a_row.clear();
         self.told = false;
         self.noted = false;
@@ -288,6 +293,7 @@ impl App {
             waiting: saves.waiting.len(),
             current: saves.current.as_ref().map(|now| now.track.clone()),
             done: saves.done,
+            not_saved: saves.not_saved,
             failed: saves.failed.clone(),
         }
     }
@@ -363,11 +369,14 @@ impl App {
         }
     }
 
-    fn save_changed(&self, track: &TrackId, state: SaveState) {
-        self.emit(Event::SaveChanged {
-            track: track.clone(),
-            state,
-        });
+    /// Tells listeners how tracks now stand: once for all of them. There
+    /// may be thousands, and one event for each would push everything
+    /// else out of the channel before anyone had heard it.
+    fn save_changed(&self, tracks: impl Into<Arc<[TrackId]>>, state: SaveState) {
+        let tracks = tracks.into();
+        if !tracks.is_empty() {
+            self.emit(Event::SaveChanged { tracks, state });
+        }
     }
 
     /// Starts the task that saves, unless it is at work or has nothing
@@ -442,9 +451,7 @@ impl App {
         if queued.is_empty() {
             return;
         }
-        for track in &queued {
-            self.save_changed(track, SaveState::Waiting);
-        }
+        self.save_changed(queued, SaveState::Waiting);
         self.saves_changed();
     }
 
@@ -484,9 +491,7 @@ impl App {
         if dropped.is_empty() {
             return;
         }
-        for track in &dropped {
-            self.save_changed(track, SaveState::No);
-        }
+        self.save_changed(dropped, SaveState::No);
         self.saves_changed();
     }
 
@@ -505,15 +510,10 @@ impl App {
             let (store, tracks) = (store.clone(), tracks);
             off_the_workers(move || store.forget(&tracks)).await?
         };
-        for track in &removed {
-            if !changed.contains(track) {
-                changed.push(track.clone());
-            }
-        }
-        for track in &changed {
-            self.save_changed(track, SaveState::No);
-        }
+        let known: HashSet<TrackId> = changed.iter().cloned().collect();
+        changed.extend(removed.iter().filter(|id| !known.contains(id)).cloned());
         if !changed.is_empty() {
+            self.save_changed(changed, SaveState::No);
             self.saves_changed();
         }
         self.saved_set_changed(&removed);
@@ -681,9 +681,7 @@ impl App {
             state.saves.waiting = kept;
             dropped.into_iter().map(|track: Track| track.id).collect()
         };
-        for track in &dropped {
-            self.save_changed(track, SaveState::No);
-        }
+        self.save_changed(dropped, SaveState::No);
         self.saves_changed();
         Ok(())
     }
@@ -744,7 +742,7 @@ impl App {
             let Some((job, track, unwanted, limit)) = next else {
                 break;
             };
-            self.save_changed(&track.id, SaveState::Saving);
+            self.save_changed([track.id.clone()], SaveState::Saving);
             self.saves_changed();
 
             let outcome = self.save_one(&store, &track, unwanted, limit).await;
@@ -890,7 +888,7 @@ impl App {
                     // not.
                     let (store, id) = (store.clone(), track.id.clone());
                     let _ = off_the_workers(move || store.forget(&[id])).await;
-                    self.save_changed(&track.id, SaveState::No);
+                    self.save_changed([track.id.clone()], SaveState::No);
                     self.saves_changed();
                     return;
                 }
@@ -908,7 +906,7 @@ impl App {
                         ));
                     }
                 }
-                self.save_changed(&track.id, SaveState::Saved);
+                self.save_changed([track.id.clone()], SaveState::Saved);
                 self.saves_changed();
                 self.saved_set_changed(std::slice::from_ref(&track.id));
                 if first {
@@ -916,7 +914,7 @@ impl App {
                 }
             }
             Outcome::Failed { reason, asked } => {
-                let (tell, not_tried) = {
+                let (tell, not_tried, why) = {
                     let mut state = self.lock();
                     let state = &mut *state;
                     if !state.saves.is_current(job) {
@@ -926,27 +924,30 @@ impl App {
                     let saves = &mut state.saves;
                     saves.current = None;
                     let source = track.id.provider();
-                    // A failure nobody was asked about is no sign of a
-                    // source that refuses.
-                    let in_a_row = if asked {
+                    // What the rest of the source's songs is told, if they
+                    // are not to be tried. A failure nobody was asked
+                    // about is no sign of a source that refuses, but it is
+                    // not about this one song either (the source is off,
+                    // the folder cannot be used): trying the others would
+                    // say the same of each, thousands of them maybe, with
+                    // nothing to slow it down.
+                    let why = if asked {
                         let count = saves.failures_in_a_row.entry(source.clone()).or_default();
                         *count += 1;
-                        *count
+                        (*count >= FAILURES_IN_A_ROW).then(|| NOT_TRIED.to_owned())
                     } else {
-                        0
+                        Some(reason.clone())
                     };
                     saves.failed.push(FailedSave {
                         track: track.clone(),
                         reason: reason.clone(),
                     });
                     let tell = !std::mem::replace(&mut saves.told, true);
-                    // Enough in a row, and the rest of that source's
-                    // songs is not tried: all but what waits for the
-                    // user's answer, which was not to be tried yet
-                    // anyway. Another source's songs go on: it has
-                    // refused nothing.
+                    // All but what waits for the user's answer, which was
+                    // not to be tried yet anyway. Another source's songs
+                    // go on: it has refused nothing.
                     let mut not_tried = Vec::new();
-                    if in_a_row >= FAILURES_IN_A_ROW {
+                    if let Some(why) = &why {
                         let (dropped, held): (VecDeque<Track>, VecDeque<Track>) =
                             std::mem::take(&mut saves.waiting)
                                 .into_iter()
@@ -959,16 +960,17 @@ impl App {
                             not_tried.push(track.id.clone());
                             saves.failed.push(FailedSave {
                                 track,
-                                reason: NOT_TRIED.to_owned(),
+                                reason: why.clone(),
                             });
                         }
                     }
-                    (tell, not_tried)
+                    saves.not_saved += 1 + not_tried.len();
+                    (tell, not_tried, why)
                 };
                 tracing::warn!(track = %track.id, reason, "could not save a song for offline");
-                self.save_changed(&track.id, SaveState::Failed(reason.clone()));
-                for track in &not_tried {
-                    self.save_changed(track, SaveState::Failed(NOT_TRIED.to_owned()));
+                self.save_changed([track.id.clone()], SaveState::Failed(reason.clone()));
+                if let Some(why) = why {
+                    self.save_changed(not_tried, SaveState::Failed(why));
                 }
                 if tell {
                     self.emit_error(format!(
@@ -1002,7 +1004,7 @@ impl App {
             }
             Audio::Gone => {
                 tracing::info!(track = %track.id, "a saved song's file has gone; asking its source");
-                self.save_changed(&track.id, SaveState::No);
+                self.save_changed([track.id.clone()], SaveState::No);
                 if let Some(offline) = self.offline_source() {
                     self.emit(Event::SourceRefreshed(offline));
                 }
