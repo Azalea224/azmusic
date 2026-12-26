@@ -443,3 +443,111 @@ async fn a_sign_in_the_user_never_finished_in_the_browser_ends_nothing() {
     assert_eq!(asking.await.unwrap(), Ok(()));
     assert!(!saving.is_finished());
 }
+
+/// Has the user sent to the browser with a link that lasts `lasts`, and
+/// waits for them. Also the number of the call that does.
+pub(super) async fn signing_in(
+    remote: &Arc<crate::RemoteProvider>,
+    add_on: &mut ByHand,
+    lasts: Duration,
+) -> (tokio::task::JoinHandle<Result<Account, ProviderError>>, u64) {
+    let asking = {
+        let remote = remote.clone();
+        tokio::spawn(async move { remote.sign_in_link().await })
+    };
+    let id = add_on.called("sign_in_link").await;
+    let link = json!({
+        "url": "https://fake.example/link", "code": "ABCD",
+        "expires_in": {"secs": lasts.as_secs(), "nanos": 0}
+    });
+    add_on.say(&json!({"id": id, "ok": link}).to_string()).await;
+    asking.await.unwrap().expect("a link to sign in at");
+    let signing_in = {
+        let remote = remote.clone();
+        tokio::spawn(async move { remote.sign_in(azmusic_provider::Credentials::Link).await })
+    };
+    let id = add_on.called("sign_in").await;
+    (signing_in, id)
+}
+
+fn asking_home(
+    remote: &Arc<crate::RemoteProvider>,
+) -> tokio::task::JoinHandle<Result<Page, ProviderError>> {
+    let remote = remote.clone();
+    tokio::spawn(async move { remote.home().await })
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_late_call_does_not_end_the_sign_in_the_user_is_finishing_in_the_browser() {
+    let (remote, mut add_on) = by_hand();
+    let remote = Arc::new(remote);
+    let (signing_in, sign_in) = signing_in(&remote, &mut add_on, 10 * MINUTE).await;
+
+    // Twice, something else is asked that nothing at all comes back
+    // for. It fails by itself, and the add-on is told.
+    for _ in 0..2 {
+        let began = Instant::now();
+        let home = asking_home(&remote);
+        let id = add_on.called("home").await;
+        assert_eq!(home.await.unwrap(), Err(late()));
+        assert_eq!(began.elapsed(), 2 * MINUTE);
+        assert!(!signing_in.is_finished(), "the sign-in went with it");
+        assert_eq!(add_on.hear().await, json!({"cancel": id}));
+    }
+
+    // The user finishes, and is signed in.
+    add_on
+        .say(&json!({"id": sign_in, "ok": somebody()}).to_string())
+        .await;
+    assert_eq!(signing_in.await.unwrap(), Ok(somebody()));
+}
+
+#[tokio::test(start_paused = true)]
+async fn once_nobody_signs_in_any_more_a_silent_program_is_ended_as_before() {
+    // The sign-in was given up, as when its dialog is closed, while
+    // something else was waited for already.
+    let (remote, mut add_on) = by_hand();
+    let remote = Arc::new(remote);
+    let (waiting, sign_in) = signing_in(&remote, &mut add_on, 10 * MINUTE).await;
+    let home = asking_home(&remote);
+    add_on.called("home").await;
+    sleep(MINUTE).await;
+    waiting.abort();
+    assert_eq!(add_on.hear().await, json!({"cancel": sign_in}));
+    assert_eq!(home.await.unwrap(), Err(late()));
+    assert!(ended(&mut add_on).await);
+
+    // The user finished, and the program says nothing after that.
+    let (remote, mut add_on) = by_hand();
+    let remote = Arc::new(remote);
+    let (waiting, sign_in) = signing_in(&remote, &mut add_on, 10 * MINUTE).await;
+    add_on
+        .say(&json!({"id": sign_in, "ok": somebody()}).to_string())
+        .await;
+    assert_eq!(waiting.await.unwrap(), Ok(somebody()));
+    let home = asking_home(&remote);
+    add_on.called("home").await;
+    assert_eq!(home.await.unwrap(), Err(late()));
+    assert!(ended(&mut add_on).await);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_program_that_hangs_under_a_sign_in_outlives_it_by_two_minutes_at_most() {
+    let (remote, mut add_on) = by_hand();
+    let remote = Arc::new(remote);
+    // The longest there is, whatever the add-on says its link lasts.
+    let began = Instant::now();
+    let (waiting, _) = signing_in(&remote, &mut add_on, 600 * MINUTE).await;
+    sleep(Duration::from_secs(1)).await;
+    // It never says anything again, while one thing after another is
+    // asked of it.
+    let asking = {
+        let remote = remote.clone();
+        tokio::spawn(async move { while remote.home().await == Err(late()) {} })
+    };
+    while !ended(&mut add_on).await {}
+    assert_eq!(waiting.await.unwrap(), Err(late()));
+    // The call that was under way as the sign-in ran out ended it.
+    assert_eq!(began.elapsed(), 30 * MINUTE + Duration::from_secs(1));
+    asking.await.unwrap();
+}

@@ -31,6 +31,7 @@ use crate::{About, Link, Manifest, RemoteProvider};
 mod account;
 mod believed;
 mod flood;
+mod forgotten;
 mod off;
 mod taken;
 mod waits;
@@ -413,7 +414,7 @@ async fn an_add_on_that_ends_in_the_middle_of_a_call_fails_it_in_words() {
         ProviderError::Other("The Fake Music add-on stopped before it answered.".into())
     );
     // Not started again straight away.
-    let error = joined.remote.sign_out().await.unwrap_err();
+    let error = joined.remote.explore().await.unwrap_err();
     assert_eq!(
         error,
         ProviderError::Other(
