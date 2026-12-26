@@ -33,7 +33,7 @@ pub use playback::{
 };
 pub use provider::{
     Account, Application, AuthState, Browser, Credentials, LibrarySection, LinkSignIn, LinkTarget,
-    NewPlaylist, PlaylistPrivacy, Provider, SignInMethod,
+    Needed, NewPlaylist, PlaylistPrivacy, Provider, ServerSignIn, SignInChoice, SignInMethod,
 };
 pub use requirement::{Requirement, RequirementState, find_program};
 pub use resolver::{AudioQuality, ResolveOptions, StreamResolver};

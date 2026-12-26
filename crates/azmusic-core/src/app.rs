@@ -20,7 +20,8 @@ use azmusic_model::{
 use azmusic_provider::{
     Account, AudioQuality, AuthState, Browser, Capability, Credentials, LibrarySection, LinkSignIn,
     LinkTarget, NewPlaylist, Playback, PlayerSession, PlaylistPrivacy, Provider, ProviderError,
-    Requirement, ResolveOptions, SessionCommand, SessionEvent, StreamDescriptor,
+    Requirement, ResolveOptions, SessionCommand, SessionEvent, SignInChoice, SignInMethod,
+    StreamDescriptor,
 };
 use tokio::sync::{broadcast, watch};
 use tokio::task::JoinSet;
@@ -81,6 +82,11 @@ pub enum CoreError {
         "Songs cannot be kept for offline in this azmusic: it has no folder of its own for them."
     )]
     NoOfflineLibrary,
+    /// Something was asked of a source that is switched off and that
+    /// only a source that is on is asked: to look for what there is to
+    /// sign in to, which may search the network. Holds its name.
+    #[error("{0} is switched off: switch it on in the settings first.")]
+    SourceOff(String),
 }
 
 /// A page of the catalogue the interface can show.
@@ -1622,9 +1628,56 @@ impl App {
                         words,
                     }),
                     note: notes.get(id).cloned().unwrap_or_default(),
+                    server: provider.server_sign_in(),
+                    library: provider.library_sections(),
+                    categories: provider.categories_name(),
                 })
             })
             .collect()
+    }
+
+    /// What a source's categories are, in a word or two, where they are
+    /// not the moods and genres of a music service: a server's folders,
+    /// say ([`Provider::categories_name`]). Answered without asking the
+    /// source anything, and for any registered one: a row of a source
+    /// that is not on show is named by it too.
+    pub fn categories_name(&self, provider: &ProviderId) -> Option<String> {
+        self.providers.get(provider)?.categories_name()
+    }
+
+    /// The parts a source's library has, in the order to show them in
+    /// ([`Provider::library_sections`]). Answered without asking the
+    /// source anything; none for one that is not registered.
+    pub fn library_sections(&self, provider: &ProviderId) -> Vec<LibrarySection> {
+        self.providers
+            .get(provider)
+            .map(|provider| provider.library_sections())
+            .unwrap_or_default()
+    }
+
+    /// Has a source look for what there is to sign in to and lists it:
+    /// [`Provider::sign_in_choices`], for a source that lists
+    /// [`SignInMethod::Pick`]. One of them is given back as
+    /// [`Credentials::Choice`] in [`Command::SignIn`].
+    ///
+    /// **A look may be a search of the user's network.** Call this when
+    /// the user opens the window to sign in to that source, or asks it
+    /// to look again, and at no other time: nothing in the core calls
+    /// it, not as azmusic starts and not on a timer. A source that is
+    /// off is asked nothing, as ever, and neither is one that is not
+    /// signed in to by picking.
+    pub async fn sign_in_choices(
+        &self,
+        provider: &ProviderId,
+    ) -> Result<Vec<SignInChoice>, CoreError> {
+        let asked = self.provider(provider)?;
+        if !self.on().contains(provider) {
+            return Err(CoreError::SourceOff(asked.display_name().to_owned()));
+        }
+        if !asked.sign_in_methods().contains(&SignInMethod::Pick) {
+            return Err(ProviderError::Unsupported(Capability::Auth).into());
+        }
+        Ok(asked.sign_in_choices().await?)
     }
 
     /// The music sources that can be installed beside azmusic and are

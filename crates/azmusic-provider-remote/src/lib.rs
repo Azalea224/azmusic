@@ -16,6 +16,17 @@
 //!   made from a [`Manifest`] that [`find`] read from one of
 //!   [`folders_of_this_desktop`].
 //!
+//! What a provider answers without waiting crosses in what the add-on
+//! says of itself ([`Description`]), and in `source.toml` until the
+//! program has run: how a server of it is signed in to
+//! (`server_sign_in`), the parts its library has (`library_sections`)
+//! and what its categories are (`categories_name`) among them. An
+//! add-on from before those says none of them and is taken as a
+//! provider that leaves them alone. What a source finds to sign in to
+//! (`sign_in_choices`) is a call like any other, asked only when the
+//! user looks; an add-on that does not know the call, or a way to sign
+//! in that is newer than it, fails in words.
+//!
 //! Three things of the provider interface do not cross the link: a
 //! player of the provider's own (`Playback::Session`), the browsers a
 //! sign-in could be read out of (`sign_in_browsers`), and what record 14

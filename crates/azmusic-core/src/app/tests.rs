@@ -9,6 +9,7 @@ mod notice;
 mod offline;
 mod overlap;
 mod own_player;
+mod picking;
 mod slow;
 
 use azmusic_audio::NullEngine;

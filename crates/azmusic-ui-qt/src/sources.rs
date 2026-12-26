@@ -25,6 +25,7 @@ use tokio::sync::broadcast::error::RecvError;
 
 use crate::account::method_name;
 use crate::context;
+use crate::pages::{section_name, shown_sections};
 
 #[cxx_qt::bridge]
 pub mod qobject {
@@ -68,6 +69,11 @@ pub mod qobject {
         /// which pages the source on show has, `hasPodcasts` whether it
         /// has podcasts to search for, and `landing` is the page to
         /// open when it comes on show (`home`, `library` or `search`).
+        /// `librarySections` are the parts its library has, by the
+        /// names `PageModel.open` takes and in the order to show them
+        /// in; with none there is no library to show. `categoriesName`
+        /// is what its categories are where they are not moods and
+        /// genres (a server's folders, say), and empty otherwise.
         ///
         /// `ratable` holds the ids of the sources whose songs can be
         /// liked and disliked right now: switched on, able to, and
@@ -97,6 +103,8 @@ pub mod qobject {
         #[qproperty(bool, has_library, cxx_name = "hasLibrary")]
         #[qproperty(bool, has_podcasts, cxx_name = "hasPodcasts")]
         #[qproperty(QString, landing)]
+        #[qproperty(QStringList, library_sections, cxx_name = "librarySections")]
+        #[qproperty(QString, categories_name, cxx_name = "categoriesName")]
         #[qproperty(QStringList, ratable)]
         #[qproperty(QStringList, savable)]
         #[qproperty(bool, choosing)]
@@ -189,6 +197,8 @@ pub struct SourcesRust {
     has_library: bool,
     has_podcasts: bool,
     landing: QString,
+    library_sections: QStringList,
+    categories_name: QString,
     ratable: QStringList,
     savable: QStringList,
     choosing: bool,
@@ -208,6 +218,8 @@ impl Default for SourcesRust {
             has_library: true,
             has_podcasts: true,
             landing: QString::from("home"),
+            library_sections: QStringList::default(),
+            categories_name: QString::default(),
             ratable: QStringList::default(),
             savable: QStringList::default(),
             choosing: false,
@@ -223,6 +235,11 @@ struct Shown {
     current_name: String,
     count: usize,
     pages: Pages,
+    /// The parts of the library of the source on show, as QML names
+    /// them.
+    library: Vec<String>,
+    /// What the source on show says its categories are, if it says.
+    categories: String,
     ratable: Vec<String>,
     savable: Vec<String>,
 }
@@ -238,13 +255,14 @@ pub(crate) struct Pages {
 }
 
 impl Pages {
-    /// The pages of a provider, by what it says it can do.
+    /// The pages of a provider, by what it says it can do. A library
+    /// none of whose parts would be shown is no page.
     pub(crate) fn of(app: &App, source: &ProviderId) -> Self {
         Self {
             home: app.can(source, Capability::Home),
             explore: app.can(source, Capability::Explore),
             search: app.can(source, Capability::Search),
-            library: app.can(source, Capability::Library),
+            library: !shown_sections(app, source).is_empty(),
             podcasts: app.can(source, Capability::Podcasts),
         }
     }
@@ -369,6 +387,15 @@ fn read(app: &App) -> Shown {
         current_name: current.map(|s| s.name.clone()).unwrap_or_default(),
         count: sources.iter().filter(|source| source.on).count(),
         pages,
+        library: current
+            .map(|source| shown_sections(app, &source.id))
+            .unwrap_or_default()
+            .into_iter()
+            .map(|section| section_name(section).to_owned())
+            .collect(),
+        categories: current
+            .and_then(|source| source.categories.clone())
+            .unwrap_or_default(),
         ratable: sources
             .iter()
             .filter(|source| may_rate(source, app.can(&source.id, Capability::Rating)))
@@ -414,6 +441,10 @@ impl qobject::Sources {
         self.as_mut().set_has_podcasts(shown.pages.podcasts);
         self.as_mut()
             .set_landing(QString::from(shown.pages.landing()));
+        self.as_mut()
+            .set_library_sections(string_list(&shown.library));
+        self.as_mut()
+            .set_categories_name(QString::from(shown.categories));
         self.as_mut().set_rows(QString::from(shown.rows));
         // A count is small enough to be exact as a float.
         #[allow(clippy::cast_precision_loss)]
@@ -622,6 +653,9 @@ mod tests {
                 agreed: false,
             }),
             note: String::new(),
+            server: azmusic_core::ServerSignIn::default(),
+            library: azmusic_core::LibrarySection::ALL.to_vec(),
+            categories: None,
         }
     }
 

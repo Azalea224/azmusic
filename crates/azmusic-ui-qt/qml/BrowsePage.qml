@@ -85,56 +85,31 @@ Item {
         scroller.takeKeyboard();
     }
 
-    // The parts of the library, by the names `PageModel.open` takes.
-    readonly property var librarySections: [
-        {
-            "name": "playlists",
-            "text": qsTr("Playlists")
-        },
-        {
-            "name": "songs",
-            "text": qsTr("Songs")
-        },
-        {
-            "name": "albums",
-            "text": qsTr("Albums")
-        },
-        {
-            "name": "artists",
-            "text": qsTr("Artists")
-        },
-        {
-            "name": "liked",
-            "text": qsTr("Liked")
-        },
-        {
-            "name": "history",
-            "text": qsTr("History")
-        },
-        {
-            "name": "podcasts",
-            "text": qsTr("Podcasts")
-        },
-        {
-            "name": "uploads",
-            "text": qsTr("Uploads")
-        }
-    ]
+    // What the parts of a library are called, by the names
+    // `PageModel.open` takes. Which of them a source has, and in which
+    // order, is the source's to say: `Sources.librarySections`.
+    readonly property var sectionNames: ({
+            "playlists": qsTr("Playlists"),
+            "songs": qsTr("Songs"),
+            "albums": qsTr("Albums"),
+            "artists": qsTr("Artists"),
+            "liked": qsTr("Liked"),
+            "history": qsTr("History"),
+            "podcasts": qsTr("Podcasts"),
+            "uploads": qsTr("Uploads")
+        })
 
-    // Whether a part of the library is offered. One the service does not
-    // have is not, and the listener's own uploads are there only for a
-    // listener: signed out there is nobody whose they could be.
+    // Whether a part the source has is offered right now. The listener's
+    // own uploads are there only for a listener: signed out there is
+    // nobody whose they could be.
     function offered(name) {
-        // Read so that this is worked out again for another source.
-        void Sources.current;
-        if (!PageModel.offers(name))
-            return false;
-        // What is saved is songs and playlists: it keeps no albums and
-        // follows no artists.
-        if (page.offlineSource && (name === "albums" || name === "artists"))
-            return false;
         return name !== "uploads" || Account.state === "in";
     }
+
+    // What the source on show calls its categories: a server's folders,
+    // say. One that says nothing has the moods and genres of a music
+    // service.
+    readonly property string categoriesName: Sources.categoriesName.length > 0 ? Sources.categoriesName : qsTr("Moods & genres")
 
     // The "back" button some mice have.
     TapHandler {
@@ -204,7 +179,7 @@ Item {
                     Layout.fillWidth: true
                     // A mood or genre is called what the service calls it,
                     // which is not known until its page has come.
-                    text: PageModel.kind === "home" ? qsTr("Home") : PageModel.kind === "explore" ? qsTr("Explore") : page.grid || (PageModel.kind === "category" && PageModel.title.length === 0) ? qsTr("Moods & genres") : PageModel.kind === "category" ? PageModel.title : qsTr("Library")
+                    text: PageModel.kind === "home" ? qsTr("Home") : PageModel.kind === "explore" ? qsTr("Explore") : page.grid || (PageModel.kind === "category" && PageModel.title.length === 0) ? page.categoriesName : PageModel.kind === "category" ? PageModel.title : qsTr("Library")
                     color: Theme.text
                     font.pixelSize: Theme.baseSize * 2
                     font.weight: Font.Bold
@@ -217,25 +192,25 @@ Item {
                     spacing: Theme.spacing
 
                     Repeater {
-                        model: page.librarySections
+                        model: Sources.librarySections
 
                         PageButton {
-                            required property var modelData
+                            required property string modelData
 
-                            text: modelData.text
-                            visible: page.offered(modelData.name)
-                            primary: PageModel.section === modelData.name
-                            onClicked: PageModel.open("library", modelData.name)
+                            text: page.sectionNames[modelData] ?? ""
+                            visible: page.offered(modelData)
+                            primary: PageModel.section === modelData
+                            onClicked: PageModel.open("library", modelData)
                             Accessible.role: Accessible.PageTab
                         }
                     }
                 }
 
                 // The way to the moods and genres, for a service that
-                // has them.
+                // has them, called what its categories are.
                 PageButton {
                     visible: PageModel.kind === "explore" && PageModel.hasMoods
-                    text: qsTr("Moods & genres")
+                    text: page.categoriesName
                     onClicked: {
                         // Reached with the keyboard, the page it opens
                         // takes the keyboard's place over.

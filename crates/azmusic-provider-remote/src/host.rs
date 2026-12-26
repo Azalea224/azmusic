@@ -51,7 +51,7 @@ use azmusic_model::{
 use azmusic_provider::{
     Account, AuthState, Capabilities, Credentials, LibrarySection, LinkSignIn, LinkTarget,
     NewPlaylist, Playback, Provider, ProviderError, Requirement, RequirementState, ResolveOptions,
-    Result, SaveTarget, SavedFile, SecretStore, SignInMethod,
+    Result, SaveTarget, SavedFile, SecretStore, ServerSignIn, SignInChoice, SignInMethod,
 };
 use serde::de::DeserializeOwned;
 use serde_json::value::RawValue;
@@ -1825,6 +1825,30 @@ impl Provider for RemoteProvider {
 
     async fn radio(&self, seed: &TrackId) -> Result<Vec<Track>> {
         self.call(Call::Radio { seed: seed.clone() }).await
+    }
+
+    fn server_sign_in(&self) -> ServerSignIn {
+        lock(&self.said).server_sign_in
+    }
+
+    /// Asked of the add-on each time: what there is to pick from is
+    /// whatever its look finds now. The core asks only when the user
+    /// does.
+    async fn sign_in_choices(&self) -> Result<Vec<SignInChoice>> {
+        self.call(Call::SignInChoices {}).await
+    }
+
+    /// Every part there is for an add-on that does not say, as with a
+    /// provider that does not.
+    fn library_sections(&self) -> Vec<LibrarySection> {
+        lock(&self.said)
+            .library_sections
+            .clone()
+            .unwrap_or_else(|| LibrarySection::ALL.to_vec())
+    }
+
+    fn categories_name(&self) -> Option<String> {
+        lock(&self.said).categories_name.clone()
     }
 }
 

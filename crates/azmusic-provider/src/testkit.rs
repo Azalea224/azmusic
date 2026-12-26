@@ -23,9 +23,9 @@ use azmusic_model::{LyricLine, Lyrics, LyricsBody};
 
 use crate::{
     Account, AudioQuality, AuthState, Browser, Capabilities, Capability, Credentials,
-    LibrarySection, LinkTarget, NewPlaylist, Playback, PlayerSession, PlaylistPrivacy, Provider,
-    ProviderError, Requirement, RequirementState, ResolveOptions, Result, SaveTarget, SavedFile,
-    SessionCommand, SessionEvent, SignInMethod, StreamDescriptor, StreamResolver,
+    LibrarySection, LinkTarget, Needed, NewPlaylist, Playback, PlayerSession, PlaylistPrivacy,
+    Provider, ProviderError, Requirement, RequirementState, ResolveOptions, Result, SaveTarget,
+    SavedFile, SessionCommand, SessionEvent, SignInMethod, StreamDescriptor, StreamResolver,
 };
 
 /// What the fake service knows about its one listener.
@@ -1747,6 +1747,12 @@ impl Provider for FakeProvider {
 ///     asked for, and its episodes are the provider's own.
 /// 15. Only a provider that advertises a player of its own answers with a
 ///     session, and a session can be stopped before it has played.
+/// 16. What it says of itself without being asked anything holds
+///     together: a choice it did not offer ([`Credentials::Choice`]) is
+///     refused by one that is signed in to by picking, a password it
+///     does not ask for is not one it keeps, no part of the library is
+///     listed twice, and what it calls its categories is a word or two
+///     of plain text.
 ///
 /// Nobody must be signed in when this is called. [`check_account`] has the
 /// rules for a provider that can be signed in to, and
@@ -2107,6 +2113,45 @@ async fn check_surroundings(provider: &dyn Provider) {
         );
         assert_eq!(provider.auth_state().await, AuthState::SignedOut);
     }
+    check_what_it_says_of_itself(provider).await;
+}
+
+/// Rule 16 of [`check_conformance`]: what the window draws from without
+/// asking the service. Nobody is signed in.
+async fn check_what_it_says_of_itself(provider: &dyn Provider) {
+    let methods = provider.sign_in_methods();
+    // Looking for what there is to pick is not tried here: a look may
+    // be a search of the network.
+    if methods.contains(&SignInMethod::Pick) {
+        let unknown = Credentials::Choice("a-choice-nobody-offered".to_owned());
+        assert!(
+            provider.sign_in(unknown).await.is_err(),
+            "a choice the provider did not offer is refused"
+        );
+        assert_eq!(provider.auth_state().await, AuthState::SignedOut);
+    }
+    let server = provider.server_sign_in();
+    assert!(
+        !(server.password == Needed::Unused && server.password_kept),
+        "a password that is not asked for cannot be one that is kept"
+    );
+
+    let sections = provider.library_sections();
+    for (index, section) in sections.iter().enumerate() {
+        assert!(
+            !sections[..index].contains(section),
+            "{section:?} is listed twice among the parts of the library"
+        );
+    }
+
+    if let Some(name) = provider.categories_name() {
+        assert!(
+            !name.trim().is_empty()
+                && name.chars().count() <= 40
+                && !name.chars().any(char::is_control),
+            "what the categories are called is a word or two of plain text: {name:?}"
+        );
+    }
 }
 
 /// The part of [`check_conformance`] about playing.
@@ -2346,7 +2391,8 @@ async fn check_moods(provider: &dyn Provider) {
 ///
 /// 1. Signing in says whose account it is, and [`Provider::auth_state`]
 ///    agrees until signing out.
-/// 2. Every advertised part of the library opens and holds only the
+/// 2. Every advertised part of the library that the provider lists
+///    ([`Provider::library_sections`]) opens and holds only the
 ///    provider's own ids: the saved podcasts and the uploads too, where
 ///    the provider has them.
 /// 3. A track that is liked is among the liked tracks, and is not once its
@@ -2378,9 +2424,9 @@ pub async fn check_account(
     assert!(!account.name.trim().is_empty(), "an account has a name");
     assert_eq!(provider.auth_state().await, AuthState::SignedIn(account));
 
-    let mut sections = Vec::new();
+    let mut advertised = Vec::new();
     if caps.has(Capability::Library) {
-        sections.extend([
+        advertised.extend([
             LibrarySection::Playlists,
             LibrarySection::Tracks,
             LibrarySection::Albums,
@@ -2389,14 +2435,20 @@ pub async fn check_account(
         ]);
     }
     if caps.has(Capability::History) {
-        sections.push(LibrarySection::History);
+        advertised.push(LibrarySection::History);
     }
     if caps.has(Capability::Library) && caps.has(Capability::Podcasts) {
-        sections.push(LibrarySection::Podcasts);
+        advertised.push(LibrarySection::Podcasts);
     }
     if caps.has(Capability::Uploads) {
-        sections.push(LibrarySection::Uploads);
+        advertised.push(LibrarySection::Uploads);
     }
+    // The parts the window shows: the ones the provider lists, as far
+    // as it advertises them.
+    let sections = provider
+        .library_sections()
+        .into_iter()
+        .filter(|section| advertised.contains(section));
     for section in sections {
         let items = provider
             .library(section)

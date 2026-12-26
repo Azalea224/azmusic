@@ -204,6 +204,11 @@ impl Provider for OfflineSource {
             .ok_or_else(|| ProviderError::NotFound(id.to_string()))
     }
 
+    /// The two parts [`Self::library`] has something in.
+    fn library_sections(&self) -> Vec<LibrarySection> {
+        vec![LibrarySection::Playlists, LibrarySection::Tracks]
+    }
+
     /// The playlists, and every saved song with the one saved last
     /// first. It keeps no albums and follows no artists, so those parts
     /// are empty; the rest it does not have.
