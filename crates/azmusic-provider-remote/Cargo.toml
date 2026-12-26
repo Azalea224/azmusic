@@ -1,0 +1,29 @@
+[package]
+name = "azmusic-provider-remote"
+description = "Both ends of the link to a music source that is a program of its own"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+azmusic-model.workspace = true
+azmusic-provider.workspace = true
+async-trait.workspace = true
+rustix.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["io-std", "io-util", "macros", "process", "rt", "sync", "time"] }
+toml.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+azmusic-provider = { workspace = true, features = ["testkit"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "test-util"] }
+tracing-subscriber.workspace = true

@@ -1,0 +1,1009 @@
+// SPDX-FileCopyrightText: 2026 Azalea224 and azmusic contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! azmusic's end of the link: an add-on's program as a [`Provider`].
+//!
+//! The program is started the first time something is asked that has to
+//! be waited for, as the leader of a process group of its own, and ended
+//! with everything it started when the [`RemoteProvider`] is dropped or
+//! told to shut down. If it ends by itself, whatever waited for it fails
+//! in words that say so and it is started again the next time something
+//! is asked, at most once every ten seconds.
+//!
+//! Nothing a message carries is ever logged or put in an error of this
+//! module's own: a call's number and its method's name, and no more. A
+//! sign-in carries a password or a pasted address, and an answer may
+//! carry an address with a token in it.
+
+use std::collections::HashMap;
+use std::path::Path;
+use std::process::Stdio;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
+
+use async_trait::async_trait;
+use azmusic_model::{
+    Album, AlbumId, Artist, ArtistId, CategoryId, Comments, Episode, Item, LikeStatus, Lyrics,
+    Page, Playlist, PlaylistId, Podcast, PodcastId, ProviderId, SearchQuery, SearchResults,
+    SearchSuggestion, Track, TrackId,
+};
+use azmusic_provider::{
+    Account, AuthState, Capabilities, Credentials, LibrarySection, LinkSignIn, LinkTarget,
+    NewPlaylist, Playback, Provider, ProviderError, Requirement, RequirementState, ResolveOptions,
+    Result, SaveTarget, SavedFile, SecretStore, SignInMethod,
+};
+use serde::de::DeserializeOwned;
+use serde_json::Value;
+use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
+use tokio::process::Child;
+use tokio::sync::{mpsc, oneshot, watch};
+use tokio::task::AbortHandle;
+use tokio::time::Instant;
+
+use crate::lines::{Line, TooLong, read_line};
+use crate::links;
+use crate::manifest::Manifest;
+use crate::wire::{
+    Call, Description, LINE_LIMIT, PROTOCOL, PROTOCOL_VARIABLE, SecretAsk, ToAddOn, ToAzmusic,
+    Unread, line_of, read_for_azmusic,
+};
+
+/// How long a call is waited for. A save has no limit here: whoever asks
+/// for one has its own.
+const CALL_LIMIT: Duration = Duration::from_secs(120);
+
+/// The longest a sign-in that the user finishes in a web browser is
+/// waited for, whatever the add-on says the link lasts.
+const LONGEST_SIGN_IN: Duration = Duration::from_secs(30 * 60);
+
+/// The least time between two starts of the program.
+const RESTART_GAP: Duration = Duration::from_secs(10);
+
+/// How much of a line of the program's log is passed on, in bytes.
+const LOG_LINE: usize = 2000;
+
+/// How long the program is given to end by itself when it is shut down,
+/// before it is ended.
+const GRACE: Duration = Duration::from_secs(2);
+
+/// What a program started by an AppImage must not inherit: it would take
+/// itself for a part of that AppImage.
+const NOT_INHERITED: [&str; 4] = ["APPIMAGE", "APPDIR", "ARGV0", "OWD"];
+
+pub(crate) type Reader = Box<dyn AsyncRead + Send + Unpin>;
+pub(crate) type Writer = Box<dyn AsyncWrite + Send + Unpin>;
+
+/// A link that has just been made.
+struct Started {
+    reader: Reader,
+    writer: Writer,
+    /// The program's standard error.
+    log: Option<Reader>,
+    /// The program, when there is one at the other end.
+    child: Option<Child>,
+}
+
+/// How a link is made. Called again after one has ended.
+type Start = Box<dyn Fn() -> std::io::Result<Started> + Send + Sync>;
+
+/// Why a call has no answer of the add-on's own.
+#[derive(Debug)]
+enum Trouble {
+    /// The add-on answered with an error, which is passed on as it is.
+    Said(ProviderError),
+    /// The program could not be started.
+    NotStarted,
+    /// The program ended a moment ago and is not started again yet.
+    Resting,
+    /// The program ended, or the link broke, before the answer came.
+    Stopped,
+    /// No answer came in time.
+    Slow,
+    /// What was to be asked does not fit on a line.
+    TooLong,
+    /// The answer is not what this method answers.
+    Unreadable(&'static str),
+}
+
+/// An add-on source: a [`Provider`] whose every method that can be
+/// waited for is answered by the add-on's program, over the link.
+///
+/// What a provider answers at once comes from the add-on's `source.toml`
+/// until the program has said what it is, and from the program after
+/// that. Its id, its name and its notice are always the file's.
+pub struct RemoteProvider {
+    manifest: Manifest,
+    secrets: Arc<dyn SecretStore>,
+    /// What the source is, as last heard.
+    said: Arc<Mutex<Description>>,
+    /// The number of the next call. Never begun afresh, so that an answer
+    /// to a call of an earlier program is no answer to a later one's.
+    next: AtomicU64,
+    link: Mutex<LinkState>,
+    start: Start,
+    /// How long the add-on said its last sign-in link lasts.
+    sign_in_lasts: Mutex<Option<Duration>>,
+}
+
+#[derive(Default)]
+struct LinkState {
+    link: Option<Arc<Open>>,
+    /// When the program was last started, or tried to be.
+    begun: Option<Instant>,
+}
+
+impl std::fmt::Debug for RemoteProvider {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RemoteProvider")
+            .field("id", &self.manifest.id)
+            .field("program", &self.manifest.program)
+            .field("process_id", &self.process_id())
+            .finish_non_exhaustive()
+    }
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+impl RemoteProvider {
+    /// The source `manifest` describes. Nothing is started until
+    /// something is asked that has to be waited for.
+    ///
+    /// `secrets` is where the one secret the add-on may keep goes, under
+    /// the source's id.
+    pub fn new(manifest: Manifest, secrets: Arc<dyn SecretStore>) -> Self {
+        let program = manifest.program.clone();
+        Self::with_start(manifest, secrets, Box::new(move || start(&program)))
+    }
+
+    /// A source at the other end of a link that is already there, with
+    /// no program of this end's making: how a test joins an add-on's
+    /// provider (see [`Link::new`](crate::Link::new)) to azmusic's end.
+    /// Once that link has ended there is no other, and every call fails.
+    pub fn over<R, W>(
+        manifest: Manifest,
+        secrets: Arc<dyn SecretStore>,
+        reader: R,
+        writer: W,
+    ) -> Self
+    where
+        R: AsyncRead + Send + Unpin + 'static,
+        W: AsyncWrite + Send + Unpin + 'static,
+    {
+        let ends: Mutex<Option<(Reader, Writer)>> =
+            Mutex::new(Some((Box::new(reader), Box::new(writer))));
+        let start = move || {
+            let (reader, writer) = lock(&ends)
+                .take()
+                .ok_or_else(|| std::io::Error::other("the one link there was has ended"))?;
+            Ok(Started {
+                reader,
+                writer,
+                log: None,
+                child: None,
+            })
+        };
+        Self::with_start(manifest, secrets, Box::new(start))
+    }
+
+    fn with_start(manifest: Manifest, secrets: Arc<dyn SecretStore>, start: Start) -> Self {
+        Self {
+            said: Arc::new(Mutex::new(links::tidied(manifest.description.clone()))),
+            manifest,
+            secrets,
+            next: AtomicU64::new(1),
+            link: Mutex::new(LinkState::default()),
+            start,
+            sign_in_lasts: Mutex::new(None),
+        }
+    }
+
+    /// What the add-on's `source.toml` says.
+    pub fn manifest(&self) -> &Manifest {
+        &self.manifest
+    }
+
+    /// The id of the add-on's program while it runs, which is also the
+    /// id of its process group.
+    pub fn process_id(&self) -> Option<u32> {
+        let link = lock(&self.link);
+        link.link.as_ref().and_then(|open| open.leader())
+    }
+
+    /// Ends the add-on's program and everything it started: for when the
+    /// source is switched off, and before azmusic quits. The program is
+    /// first told that the link has closed and given a moment to end by
+    /// itself. Whatever still waits for it fails.
+    ///
+    /// The source is not spoilt by this: the next call starts the
+    /// program again, at once.
+    pub async fn shut_down(&self) {
+        let open = {
+            let mut link = lock(&self.link);
+            link.begun = None;
+            link.link.take()
+        };
+        let Some(open) = open else { return };
+        if open.is_open() {
+            let mut ended = open.ended.subscribe();
+            let _ = open.out.send(Out::End);
+            let _ = tokio::time::timeout(GRACE, ended.wait_for(|ended| *ended)).await;
+        }
+        open.close();
+        tracing::debug!(source = %self.manifest.id, "the add-on was shut down");
+    }
+
+    /// The link, started if there is none.
+    fn open_link(&self) -> Result<Arc<Open>, Trouble> {
+        let mut link = lock(&self.link);
+        if let Some(open) = link.link.take() {
+            if open.is_open() && !open.program_has_ended() {
+                link.link = Some(open.clone());
+                return Ok(open);
+            }
+            open.close();
+        }
+        if link.begun.is_some_and(|at| at.elapsed() < RESTART_GAP) {
+            return Err(Trouble::Resting);
+        }
+        link.begun = Some(Instant::now());
+        let started = (self.start)().map_err(|error| {
+            tracing::warn!(
+                source = %self.manifest.id,
+                error = %error.kind(),
+                "the add-on's program could not be started"
+            );
+            Trouble::NotStarted
+        })?;
+        tracing::debug!(source = %self.manifest.id, "the add-on was started");
+        let open = Open::begin(
+            started,
+            &self.manifest.id,
+            self.said.clone(),
+            self.secrets.clone(),
+        );
+        link.link = Some(open.clone());
+        Ok(open)
+    }
+
+    /// Asks the add-on one thing and waits for what it answers.
+    async fn ask(&self, call: Call, limit: Option<Duration>) -> Result<Value, Trouble> {
+        let method = call.name();
+        let open = self.open_link()?;
+        let id = self.next.fetch_add(1, Ordering::Relaxed);
+        let line = line_of(&ToAddOn::Call { id, call }).ok_or(Trouble::TooLong)?;
+        let answer = open.expect(id).ok_or(Trouble::Stopped)?;
+        // From here on, giving up the wait tells the add-on so.
+        let mut waiting = Waiting {
+            open: &open,
+            id,
+            heard: false,
+        };
+        tracing::trace!(source = %self.manifest.id, id, method, "asked");
+        open.out
+            .send(Out::Line(line))
+            .map_err(|_| Trouble::Stopped)?;
+        let heard = match limit {
+            Some(limit) => tokio::time::timeout(limit, answer).await.map_err(|_| {
+                tracing::debug!(source = %self.manifest.id, id, method, "no answer in time");
+                Trouble::Slow
+            })?,
+            None => answer.await,
+        };
+        waiting.heard = true;
+        match heard {
+            Ok(Ok(value)) => Ok(value),
+            Ok(Err(error)) => Err(Trouble::Said(error)),
+            Err(_) => {
+                tracing::debug!(source = %self.manifest.id, id, method, "the add-on stopped");
+                Err(Trouble::Stopped)
+            }
+        }
+    }
+
+    /// How long a call is waited for.
+    fn limit_of(&self, call: &Call) -> Option<Duration> {
+        match call {
+            Call::Save { .. } => None,
+            // This one waits for the user, for as long as the add-on
+            // said they have.
+            Call::SignIn {
+                credentials: Credentials::Link,
+            } => {
+                let lasts = lock(&self.sign_in_lasts).unwrap_or(CALL_LIMIT);
+                Some(lasts.clamp(CALL_LIMIT, LONGEST_SIGN_IN))
+            }
+            _ => Some(CALL_LIMIT),
+        }
+    }
+
+    /// A call's answer as what its method answers.
+    async fn try_call<T: DeserializeOwned>(&self, call: Call) -> Result<T, Trouble> {
+        let method = call.name();
+        let limit = self.limit_of(&call);
+        let value = self.ask(call, limit).await?;
+        serde_json::from_value(value).map_err(|_| {
+            tracing::debug!(source = %self.manifest.id, method, "an answer could not be read");
+            Trouble::Unreadable(method)
+        })
+    }
+
+    async fn call<T: DeserializeOwned>(&self, call: Call) -> Result<T> {
+        self.try_call(call)
+            .await
+            .map_err(|trouble| self.in_words(trouble))
+    }
+
+    /// What the user is told. Fixed words: nothing of what the program
+    /// printed or the system said.
+    fn in_words(&self, trouble: Trouble) -> ProviderError {
+        let name = &self.manifest.name;
+        match trouble {
+            Trouble::Said(error) => error,
+            Trouble::NotStarted => {
+                ProviderError::Other(format!("The {name} add-on could not be started."))
+            }
+            Trouble::Resting => ProviderError::Other(format!(
+                "The {name} add-on stopped. azmusic starts it again in a few seconds."
+            )),
+            Trouble::Stopped => {
+                ProviderError::Other(format!("The {name} add-on stopped before it answered."))
+            }
+            Trouble::Slow => {
+                ProviderError::Other(format!("The {name} add-on did not answer in time."))
+            }
+            Trouble::TooLong => ProviderError::Other(format!(
+                "That is more than azmusic can send to the {name} add-on at once."
+            )),
+            Trouble::Unreadable(method) => ProviderError::Incompatible(format!(
+                "the {name} add-on's answer to {method} is not one azmusic can read"
+            )),
+        }
+    }
+}
+
+impl Drop for RemoteProvider {
+    fn drop(&mut self) {
+        if let Some(open) = lock(&self.link).link.take() {
+            open.close();
+        }
+    }
+}
+
+/// How an add-on's program is started: no arguments, a process group of
+/// its own, its three standard streams this end's, and azmusic's
+/// environment but for what says which version of the link is spoken
+/// and what only an AppImage's own programs should see.
+fn command(program: &Path) -> tokio::process::Command {
+    let mut command = tokio::process::Command::new(program);
+    command
+        .env(PROTOCOL_VARIABLE, PROTOCOL.to_string())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .process_group(0)
+        .kill_on_drop(true);
+    for variable in NOT_INHERITED {
+        command.env_remove(variable);
+    }
+    command
+}
+
+/// Starts an add-on's program.
+fn start(program: &Path) -> std::io::Result<Started> {
+    let mut child = command(program).spawn()?;
+    match (child.stdin.take(), child.stdout.take()) {
+        (Some(stdin), Some(stdout)) => Ok(Started {
+            reader: Box::new(stdout),
+            writer: Box::new(stdin),
+            log: child.stderr.take().map(|log| Box::new(log) as Reader),
+            child: Some(child),
+        }),
+        _ => {
+            end_group(child.id());
+            Err(std::io::Error::other("the program has no streams"))
+        }
+    }
+}
+
+/// Ends the process group a program was started as the leader of, which
+/// takes what it started with it. `leader` is the program's id while it
+/// has not been waited for: until then the number cannot have gone to
+/// another program.
+fn end_group(leader: Option<u32>) {
+    let group = leader
+        .and_then(|id| i32::try_from(id).ok())
+        .and_then(rustix::process::Pid::from_raw);
+    if let Some(group) = group {
+        // It may have gone by itself a moment ago, which is no failure.
+        let _ = rustix::process::kill_process_group(group, rustix::process::Signal::KILL);
+    }
+}
+
+/// What the writing task is handed.
+enum Out {
+    /// A line to send.
+    Line(String),
+    /// Nothing more is coming: close the link from this end.
+    End,
+}
+
+type Heard = oneshot::Sender<Result<Value, ProviderError>>;
+
+/// One link to an add-on, from when it was made until it ended.
+struct Open {
+    source: ProviderId,
+    /// What is to be sent, in order.
+    out: mpsc::UnboundedSender<Out>,
+    /// The calls that wait for an answer. `None` once the link has
+    /// ended.
+    waiting: Mutex<Option<HashMap<u64, Heard>>>,
+    /// The program, for as long as it has not been waited for: its id is
+    /// its own, and its group's, until then and no longer.
+    child: Mutex<Option<Child>>,
+    /// The tasks that read and write.
+    tasks: Mutex<Vec<AbortHandle>>,
+    /// Whether the link has ended.
+    ended: watch::Sender<bool>,
+}
+
+impl Open {
+    fn begin(
+        started: Started,
+        source: &ProviderId,
+        said: Arc<Mutex<Description>>,
+        secrets: Arc<dyn SecretStore>,
+    ) -> Arc<Self> {
+        let (out, lines) = mpsc::unbounded_channel();
+        let (asked, asks) = mpsc::unbounded_channel();
+        let open = Arc::new(Self {
+            source: source.clone(),
+            out,
+            waiting: Mutex::new(Some(HashMap::new())),
+            child: Mutex::new(started.child),
+            tasks: Mutex::new(Vec::new()),
+            ended: watch::Sender::new(false),
+        });
+        // Held while the tasks start: one may find the link ended at
+        // once, and must then find the others to end them.
+        let mut tasks = lock(&open.tasks);
+        tasks.push(tokio::spawn(write(open.clone(), started.writer, lines)).abort_handle());
+        tasks.push(tokio::spawn(read(open.clone(), started.reader, said, asked)).abort_handle());
+        tasks.push(tokio::spawn(keep_secret(open.clone(), secrets, asks)).abort_handle());
+        drop(tasks);
+        if let Some(log) = started.log {
+            // Left to read to the end, whatever becomes of the link:
+            // what a program says last is why it ended.
+            tokio::spawn(pass_on_log(source.clone(), log));
+        }
+        open
+    }
+
+    fn is_open(&self) -> bool {
+        lock(&self.waiting).is_some()
+    }
+
+    /// The program's id while it has not been waited for.
+    fn leader(&self) -> Option<u32> {
+        lock(&self.child).as_ref().and_then(Child::id)
+    }
+
+    /// Whether the program has ended without the link having noticed,
+    /// which happens when something it started still holds its output
+    /// open. Asked without waiting for the program, so that its id stays
+    /// its own.
+    fn program_has_ended(&self) -> bool {
+        use rustix::process::{Pid, WaitId, WaitIdOptions, waitid};
+        let Some(leader) = self
+            .leader()
+            .and_then(|id| i32::try_from(id).ok())
+            .and_then(Pid::from_raw)
+        else {
+            return false;
+        };
+        let look = WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT;
+        matches!(waitid(WaitId::Pid(leader), look), Ok(Some(_)))
+    }
+
+    /// Lists a call as waiting. `None` when the link has ended.
+    fn expect(&self, id: u64) -> Option<oneshot::Receiver<Result<Value, ProviderError>>> {
+        let (heard, hear) = oneshot::channel();
+        lock(&self.waiting).as_mut()?.insert(id, heard);
+        Some(hear)
+    }
+
+    /// Hands an answer to whoever waits for it. Nobody may: the wait may
+    /// have been given up.
+    fn heard(&self, id: u64, result: Result<Value, ProviderError>) {
+        let heard = lock(&self.waiting)
+            .as_mut()
+            .and_then(|waiting| waiting.remove(&id));
+        match heard {
+            Some(heard) => {
+                let _ = heard.send(result);
+            }
+            None => tracing::trace!(source = %self.source, id, "an answer nobody waits for"),
+        }
+    }
+
+    fn say(&self, message: &ToAddOn) {
+        if let Some(line) = line_of(message) {
+            let _ = self.out.send(Out::Line(line));
+        }
+    }
+
+    /// Ends the link: whoever waits hears that it has, the program and
+    /// everything it started is ended, and the tasks stop. Does nothing
+    /// the second time.
+    fn close(&self) {
+        // Dropped, which is how every wait hears.
+        let waiting = lock(&self.waiting).take();
+        drop(waiting);
+        if let Some(mut child) = lock(&self.child).take() {
+            // In this order: the id is the program's only until it has
+            // been waited for.
+            end_group(child.id());
+            match tokio::runtime::Handle::try_current() {
+                Ok(runtime) => {
+                    runtime.spawn(async move {
+                        let _ = child.wait().await;
+                    });
+                }
+                // With no runtime left, Tokio keeps it until it can.
+                Err(_) => drop(child),
+            }
+            tracing::debug!(source = %self.source, "the add-on's program was ended");
+        }
+        for task in lock(&self.tasks).drain(..) {
+            task.abort();
+        }
+        self.ended.send_replace(true);
+    }
+}
+
+/// A call that is waited for. Given up, it is taken off the list and the
+/// add-on is told that its answer is no longer wanted.
+struct Waiting<'a> {
+    open: &'a Open,
+    id: u64,
+    heard: bool,
+}
+
+impl Drop for Waiting<'_> {
+    fn drop(&mut self) {
+        if self.heard {
+            return;
+        }
+        let listed = lock(&self.open.waiting)
+            .as_mut()
+            .is_some_and(|waiting| waiting.remove(&self.id).is_some());
+        if listed {
+            tracing::trace!(source = %self.open.source, id = self.id, "a call is given up");
+            self.open.say(&ToAddOn::Cancel { cancel: self.id });
+        }
+    }
+}
+
+/// Sends what there is to send, in order.
+async fn write(open: Arc<Open>, mut writer: Writer, mut lines: mpsc::UnboundedReceiver<Out>) {
+    while let Some(Out::Line(mut line)) = lines.recv().await {
+        line.push('\n');
+        let sent = async {
+            writer.write_all(line.as_bytes()).await?;
+            writer.flush().await
+        };
+        if sent.await.is_err() {
+            tracing::debug!(source = %open.source, "the add-on no longer listens");
+            open.close();
+            return;
+        }
+    }
+    // Told to end: the add-on sees its input close, which is how it
+    // knows to end too.
+    let _ = writer.shutdown().await;
+}
+
+/// Hears what the add-on sends until it sends no more.
+async fn read(
+    open: Arc<Open>,
+    reader: Reader,
+    said: Arc<Mutex<Description>>,
+    asked: mpsc::UnboundedSender<(u64, SecretAsk)>,
+) {
+    let mut reader = BufReader::new(reader);
+    let mut line = Vec::new();
+    loop {
+        match read_line(&mut reader, LINE_LIMIT, TooLong::Stop, &mut line).await {
+            Ok(Line::Whole) => {}
+            Ok(Line::End) => {
+                tracing::debug!(source = %open.source, "the add-on closed the link");
+                break;
+            }
+            Ok(Line::Cut) => {
+                tracing::warn!(
+                    source = %open.source,
+                    "the add-on sent a line longer than the link allows, and is ended"
+                );
+                break;
+            }
+            Err(error) => {
+                tracing::debug!(source = %open.source, error = %error.kind(), "the link broke");
+                break;
+            }
+        }
+        if line.iter().all(u8::is_ascii_whitespace) {
+            continue;
+        }
+        match read_for_azmusic(&line) {
+            Ok(ToAzmusic::Hello(description) | ToAzmusic::Changed(description)) => {
+                tracing::trace!(source = %open.source, "the add-on said what it is");
+                *lock(&said) = links::tidied(description);
+            }
+            Ok(ToAzmusic::Answer { id, result }) => open.heard(id, result),
+            Ok(ToAzmusic::Ask { ask, secret }) => {
+                let _ = asked.send((ask, secret));
+            }
+            Err(Unread::Answer(id)) => open.heard(
+                id,
+                Err(ProviderError::Incompatible(
+                    "the add-on's answer is not one azmusic can read".into(),
+                )),
+            ),
+            Err(Unread::Ask(answer)) => open.say(&ToAddOn::Answer {
+                answer,
+                result: Err("azmusic could not read what the add-on asked".into()),
+            }),
+            Err(_) => tracing::debug!(
+                source = %open.source,
+                "a line from the add-on was no message and is passed over"
+            ),
+        }
+    }
+    open.close();
+}
+
+/// Answers what the add-on asks about its secret, one thing after
+/// another, so that what was kept first is kept first.
+async fn keep_secret(
+    open: Arc<Open>,
+    secrets: Arc<dyn SecretStore>,
+    mut asks: mpsc::UnboundedReceiver<(u64, SecretAsk)>,
+) {
+    let key = open.source.to_string();
+    while let Some((answer, secret)) = asks.recv().await {
+        let result = match secret {
+            SecretAsk::Get(()) => secrets.load(&key).await,
+            SecretAsk::Set(secret) => secrets.save(&key, &secret).await.map(|()| None),
+            SecretAsk::Delete(()) => secrets.clear(&key).await.map(|()| None),
+        };
+        let result = result.map_err(|error| error.0);
+        match line_of(&ToAddOn::Answer { answer, result }) {
+            Some(line) => {
+                let _ = open.out.send(Out::Line(line));
+            }
+            None => open.say(&ToAddOn::Answer {
+                answer,
+                result: Err("what is kept is too long to send".into()),
+            }),
+        }
+    }
+}
+
+/// Passes the program's log on to azmusic's, a line at a time and no
+/// more of a line than [`LOG_LINE`].
+async fn pass_on_log(source: ProviderId, log: Reader) {
+    let mut reader = BufReader::new(log);
+    let mut line = Vec::new();
+    loop {
+        match read_line(&mut reader, LOG_LINE, TooLong::SkipTheRest, &mut line).await {
+            Ok(Line::Whole | Line::Cut) => {}
+            Ok(Line::End) | Err(_) => return,
+        }
+        let said = String::from_utf8_lossy(&line);
+        // Nothing that would steer a terminal the log is read in.
+        let said: String = said
+            .chars()
+            .map(|c| if c.is_control() { ' ' } else { c })
+            .collect();
+        let said = said.trim_end();
+        if !said.is_empty() {
+            tracing::debug!(source = %source, "{said}");
+        }
+    }
+}
+
+#[async_trait]
+impl Provider for RemoteProvider {
+    fn id(&self) -> &ProviderId {
+        &self.manifest.id
+    }
+
+    fn display_name(&self) -> &str {
+        &self.manifest.name
+    }
+
+    fn capabilities(&self) -> Capabilities {
+        lock(&self.said).capabilities.clone()
+    }
+
+    fn link_target(&self, url: &str) -> Option<LinkTarget> {
+        links::target(&lock(&self.said).links, &self.manifest.id, url)
+    }
+
+    /// What the add-on says it needs. An add-on whose program cannot be
+    /// started at all is itself what is missing.
+    async fn requirements(&self) -> Vec<Requirement> {
+        match self.try_call(Call::Requirements {}).await {
+            Ok(requirements) => requirements,
+            Err(Trouble::NotStarted) => vec![Requirement {
+                name: format!("{} add-on", self.manifest.name),
+                purpose: format!("playing from {}", self.manifest.name),
+                state: RequirementState::Broken,
+                version: Some(self.manifest.version.clone()),
+                location: Some(self.manifest.program.clone()),
+                note: None,
+                advice: "Its program could not be started. Install the add-on again, or switch \
+                         the source off."
+                    .into(),
+            }],
+            Err(_) => Vec::new(),
+        }
+    }
+
+    fn notice(&self) -> Option<String> {
+        self.manifest.notice.clone()
+    }
+
+    fn track_url(&self, track: &TrackId) -> Option<String> {
+        if track.provider() != &self.manifest.id {
+            return None;
+        }
+        let pattern = lock(&self.said).track_url.clone()?;
+        links::track_url(&pattern, track.raw())
+    }
+
+    async fn playback(&self, track: &TrackId, options: &ResolveOptions) -> Result<Playback> {
+        self.call(Call::Playback {
+            track: track.clone(),
+            options: options.clone(),
+        })
+        .await
+        .map(Playback::Stream)
+    }
+
+    async fn save(
+        &self,
+        track: &Track,
+        target: &SaveTarget,
+        options: &ResolveOptions,
+    ) -> Result<SavedFile> {
+        self.call(Call::Save {
+            track: Box::new(track.clone()),
+            target: target.clone(),
+            options: options.clone(),
+        })
+        .await
+    }
+
+    fn save_notice(&self) -> Option<String> {
+        lock(&self.said).save_notice.clone()
+    }
+
+    /// Nobody, when the add-on cannot be asked.
+    async fn auth_state(&self) -> AuthState {
+        self.try_call(Call::AuthState {})
+            .await
+            .unwrap_or(AuthState::SignedOut)
+    }
+
+    async fn sign_in(&self, credentials: Credentials) -> Result<Account> {
+        self.call(Call::SignIn { credentials }).await
+    }
+
+    async fn sign_out(&self) -> Result<()> {
+        self.call(Call::SignOut {}).await
+    }
+
+    fn sign_in_methods(&self) -> Vec<SignInMethod> {
+        lock(&self.said).sign_in_methods.clone()
+    }
+
+    async fn sign_in_link(&self) -> Result<LinkSignIn> {
+        let link: LinkSignIn = self.call(Call::SignInLink {}).await?;
+        // The window opens it: a page on the web and nothing else.
+        if !links::is_web_page(&link.url) {
+            return Err(self.in_words(Trouble::Unreadable("sign_in_link")));
+        }
+        *lock(&self.sign_in_lasts) = Some(link.expires_in);
+        Ok(link)
+    }
+
+    async fn sign_in_page(&self) -> Result<String> {
+        let page: String = self.call(Call::SignInPage {}).await?;
+        if !links::is_web_page(&page) {
+            return Err(self.in_words(Trouble::Unreadable("sign_in_page")));
+        }
+        Ok(page)
+    }
+
+    async fn home(&self) -> Result<Page> {
+        self.call(Call::Home {}).await
+    }
+
+    async fn explore(&self) -> Result<Page> {
+        self.call(Call::Explore {}).await
+    }
+
+    async fn moods(&self) -> Result<Page> {
+        self.call(Call::Moods {}).await
+    }
+
+    async fn category(&self, id: &CategoryId) -> Result<Page> {
+        self.call(Call::Category { id: id.clone() }).await
+    }
+
+    async fn search(&self, query: &SearchQuery) -> Result<SearchResults> {
+        self.call(Call::Search {
+            query: query.clone(),
+        })
+        .await
+    }
+
+    async fn search_suggestions(&self, prefix: &str) -> Result<Vec<SearchSuggestion>> {
+        self.call(Call::SearchSuggestions {
+            prefix: prefix.to_owned(),
+        })
+        .await
+    }
+
+    async fn track(&self, id: &TrackId) -> Result<Track> {
+        self.call(Call::Track { id: id.clone() }).await
+    }
+
+    async fn album(&self, id: &AlbumId) -> Result<(Album, Vec<Track>)> {
+        self.call(Call::Album { id: id.clone() }).await
+    }
+
+    async fn artist(&self, id: &ArtistId) -> Result<(Artist, Page)> {
+        self.call(Call::Artist { id: id.clone() }).await
+    }
+
+    async fn playlist(&self, id: &PlaylistId) -> Result<(Playlist, Vec<Track>)> {
+        self.call(Call::Playlist { id: id.clone() }).await
+    }
+
+    async fn library(&self, section: LibrarySection) -> Result<Vec<Item>> {
+        self.call(Call::Library { section }).await
+    }
+
+    async fn rate(&self, track: &TrackId, status: LikeStatus) -> Result<()> {
+        self.call(Call::Rate {
+            track: track.clone(),
+            status,
+        })
+        .await
+    }
+
+    async fn playlist_add(&self, playlist: &PlaylistId, tracks: &[TrackId]) -> Result<()> {
+        self.call(Call::PlaylistAdd {
+            playlist: playlist.clone(),
+            tracks: tracks.to_vec(),
+        })
+        .await
+    }
+
+    async fn playlist_remove(&self, playlist: &PlaylistId, tracks: &[TrackId]) -> Result<()> {
+        self.call(Call::PlaylistRemove {
+            playlist: playlist.clone(),
+            tracks: tracks.to_vec(),
+        })
+        .await
+    }
+
+    async fn playlist_create(&self, new: &NewPlaylist) -> Result<Playlist> {
+        self.call(Call::PlaylistCreate { new: new.clone() }).await
+    }
+
+    async fn playlist_edit(
+        &self,
+        playlist: &PlaylistId,
+        title: Option<&str>,
+        description: Option<&str>,
+    ) -> Result<()> {
+        self.call(Call::PlaylistEdit {
+            playlist: playlist.clone(),
+            title: title.map(str::to_owned),
+            description: description.map(str::to_owned),
+        })
+        .await
+    }
+
+    async fn playlist_delete(&self, playlist: &PlaylistId) -> Result<()> {
+        self.call(Call::PlaylistDelete {
+            playlist: playlist.clone(),
+        })
+        .await
+    }
+
+    async fn report_played(&self, track: &TrackId) -> Result<()> {
+        self.call(Call::ReportPlayed {
+            track: track.clone(),
+        })
+        .await
+    }
+
+    async fn lyrics(&self, track: &TrackId) -> Result<Option<Lyrics>> {
+        self.call(Call::Lyrics {
+            track: track.clone(),
+        })
+        .await
+    }
+
+    async fn comments(&self, track: &TrackId, more: Option<&str>) -> Result<Comments> {
+        self.call(Call::Comments {
+            track: track.clone(),
+            more: more.map(str::to_owned),
+        })
+        .await
+    }
+
+    async fn podcast(&self, id: &PodcastId) -> Result<(Podcast, Vec<Episode>)> {
+        self.call(Call::Podcast { id: id.clone() }).await
+    }
+
+    async fn radio(&self, seed: &TrackId) -> Result<Vec<Track>> {
+        self.call(Call::Radio { seed: seed.clone() }).await
+    }
+}
+
+#[cfg(test)]
+impl RemoteProvider {
+    /// A source whose link is made by `start`, each time one is wanted.
+    pub(crate) fn started_by(
+        manifest: Manifest,
+        secrets: Arc<dyn SecretStore>,
+        start: impl Fn() -> std::io::Result<(Reader, Writer)> + Send + Sync + 'static,
+    ) -> Self {
+        let start = move || {
+            let (reader, writer) = start()?;
+            Ok(Started {
+                reader,
+                writer,
+                log: None,
+                child: None,
+            })
+        };
+        Self::with_start(manifest, secrets, Box::new(start))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::ffi::OsStr;
+
+    use super::*;
+
+    #[test]
+    fn the_program_is_told_the_links_version_and_not_that_it_is_an_appimage() {
+        let command = command(Path::new("/nowhere/add-on"));
+        let command = command.as_std();
+        assert_eq!(command.get_program(), "/nowhere/add-on");
+        assert_eq!(command.get_args().count(), 0);
+        let changed: Vec<_> = command.get_envs().collect();
+        assert!(
+            changed.contains(&(OsStr::new("AZMUSIC_SOURCE_PROTOCOL"), Some(OsStr::new("1")))),
+            "{changed:?}"
+        );
+        for gone in ["APPIMAGE", "APPDIR", "ARGV0", "OWD"] {
+            assert!(
+                changed.contains(&(OsStr::new(gone), None)),
+                "{gone}: {changed:?}"
+            );
+        }
+        assert_eq!(changed.len(), 5);
+    }
+}

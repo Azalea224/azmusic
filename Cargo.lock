@@ -305,6 +305,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "azmusic-provider-remote"
+version = "0.2.0-rc.1"
+dependencies = [
+ "async-trait",
+ "azmusic-model",
+ "azmusic-provider",
+ "rustix",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "toml",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "azmusic-provider-subsonic"
 version = "0.2.0-rc.1"
 dependencies = [
