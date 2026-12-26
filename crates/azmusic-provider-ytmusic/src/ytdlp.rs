@@ -45,6 +45,19 @@ use crate::{is_video_id, requirements, saving, watch_url};
 /// the few seconds YouTube asks for, so only a nonsensical time is cut short.
 const MAX_AVAILABILITY_WAIT: Duration = Duration::from_secs(120);
 
+/// How long yt-dlp gets to find a stream. It takes a few seconds, more on
+/// a slow computer, where most of it is the JavaScript runtime's. yt-dlp
+/// gives up on a silent connection by itself after twenty seconds and tries
+/// again, so this leaves room for that to happen and still be mended, and
+/// is an end to what would otherwise have none: a player waits for it.
+///
+/// The wait for [`Resolved::available_at`] comes after it and is not in it.
+const RESOLVE_LIMIT: Duration = Duration::from_secs(60);
+
+/// The most that is read of what yt-dlp says about a stream: a few hundred
+/// kilobytes as a rule, and more where a configuration asks for comments.
+const DUMP_LIMIT: usize = 16 * 1024 * 1024;
+
 /// What of a yt-dlp configuration is overruled when a song is saved. The
 /// configuration is read first, so these win.
 ///
@@ -93,6 +106,8 @@ const OVERRULED: [&str; 19] = [
 pub struct YtDlpResolver {
     program: PathBuf,
     cookies_file: Option<PathBuf>,
+    /// How long finding one stream may take.
+    resolve_limit: Duration,
     /// How long fetching one song into a file may take.
     download_limit: Duration,
 }
@@ -103,6 +118,7 @@ impl YtDlpResolver {
         Self {
             program: PathBuf::from("yt-dlp"),
             cookies_file: None,
+            resolve_limit: RESOLVE_LIMIT,
             download_limit: saving::LIMIT,
         }
     }
@@ -119,6 +135,13 @@ impl YtDlpResolver {
     #[must_use]
     pub fn with_cookies_file(mut self, path: impl Into<PathBuf>) -> Self {
         self.cookies_file = Some(path.into());
+        self
+    }
+
+    /// Gives finding a stream less time than [`RESOLVE_LIMIT`].
+    #[cfg(test)]
+    fn with_resolve_limit(mut self, limit: Duration) -> Self {
+        self.resolve_limit = limit;
         self
     }
 
@@ -256,18 +279,25 @@ impl StreamResolver for YtDlpResolver {
         if !is_video_id(track.raw()) {
             return Err(ProviderError::NotFound(track.to_string()));
         }
-        let output = Command::new(&self.program)
-            .args(self.args(track, options))
-            .stdin(Stdio::null())
-            .kill_on_drop(true)
-            .output()
+        let mut command = Command::new(&self.program);
+        command.args(self.args(track, options));
+        let finished = saving::finish(command, self.resolve_limit, DUMP_LIMIT)
             .await
             .map_err(|e| not_runnable(&self.program, &e))?;
-        if !output.status.success() {
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            return Err(failed(track, &stderr, "yt-dlp could not find the stream"));
+        let Some(finished) = finished else {
+            tracing::warn!(%track, "yt-dlp took too long to find the stream and was ended");
+            return Err(ProviderError::Network(
+                "yt-dlp took too long to find the song's audio".into(),
+            ));
+        };
+        if !finished.status.success() {
+            return Err(failed(
+                track,
+                &finished.stderr,
+                "yt-dlp could not find the stream",
+            ));
         }
-        let resolved = parse_output(&output.stdout)?;
+        let resolved = parse_output(finished.stdout.as_bytes())?;
         tracing::debug!(
             %track,
             wished = ?options.quality,
@@ -505,7 +535,7 @@ fn parse_output(stdout: &[u8]) -> Result<Resolved> {
     let expires_at = expiry_of(&url);
     let available_at = available_at
         .and_then(|seconds| Duration::try_from_secs_f64(seconds).ok())
-        .map(|since_epoch| UNIX_EPOCH + since_epoch);
+        .and_then(|since_epoch| UNIX_EPOCH.checked_add(since_epoch));
     let stream = StreamDescriptor {
         url,
         headers,
@@ -515,8 +545,8 @@ fn parse_output(stdout: &[u8]) -> Result<Resolved> {
             .map(|b| b.round() as u32),
         duration: dump
             .duration
-            .filter(|d| d.is_finite() && *d > 0.0)
-            .map(Duration::from_secs_f64),
+            .filter(|d| *d > 0.0)
+            .and_then(|d| Duration::try_from_secs_f64(d).ok()),
         expires_at,
         pieces: None,
     };
@@ -527,10 +557,11 @@ fn parse_output(stdout: &[u8]) -> Result<Resolved> {
 }
 
 /// Stream URLs carry their expiry as an `expire=<unix seconds>` parameter.
+/// One that is no number, or a time too far off to be told, is none.
 fn expiry_of(stream_url: &str) -> Option<SystemTime> {
     let url = Url::parse(stream_url).ok()?;
     let (_, value) = url.query_pairs().find(|(key, _)| key == "expire")?;
-    Some(UNIX_EPOCH + Duration::from_secs(value.parse().ok()?))
+    UNIX_EPOCH.checked_add(Duration::from_secs(value.parse().ok()?))
 }
 
 #[cfg(test)]
@@ -712,6 +743,40 @@ mod tests {
             at(br#"{ "url": "https://example.googlevideo.com/a", "available_at": null }"#),
             None
         );
+    }
+
+    #[test]
+    fn a_time_or_a_length_past_all_reckoning_is_the_same_as_none() {
+        let read = |expire: &str| {
+            let json = serde_json::json!({
+                "url": format!("https://example.googlevideo.com/a?expire={expire}&itag=251"),
+            });
+            parse_output(json.to_string().as_bytes()).expect("parses")
+        };
+        let most = u64::MAX.to_string();
+        let thirty_digits = "9".repeat(30);
+        for expire in [
+            &*most,
+            "9223372036854775808",
+            "-1",
+            &*thirty_digits,
+            "",
+            "soon",
+        ] {
+            let stream = read(expire).stream;
+            assert_eq!(stream.expires_at, None, "{expire}");
+            assert!(stream.url.contains("itag=251"), "the stream is kept");
+        }
+        assert_eq!(read("0").stream.expires_at, Some(UNIX_EPOCH));
+
+        // The other numbers yt-dlp passes on from the service.
+        let found = parse_output(
+            br#"{ "url": "https://example.googlevideo.com/a", "available_at": 1e19,
+                  "duration": 1e300 }"#,
+        )
+        .expect("parses");
+        assert_eq!(found.available_at, None);
+        assert_eq!(found.stream.duration, None);
     }
 
     #[test]
@@ -1022,6 +1087,51 @@ mod tests {
             "{error}"
         );
         assert_eq!(scratch.left_behind(), 0);
+    }
+
+    #[tokio::test]
+    async fn a_stream_that_takes_too_long_to_find_is_given_up_with_all_it_started() {
+        let _alone = requirements::ONE_AT_A_TIME.lock().await;
+        let scratch = Scratch::new("resolve-hangs");
+        std::fs::create_dir_all(scratch.private()).unwrap();
+        let script = format!("cd '{}'\n{}", scratch.private().display(), hangs(&scratch));
+        let resolver = YtDlpResolver::new()
+            .with_program(scratch.yt_dlp(&script))
+            .with_resolve_limit(Duration::from_secs(1));
+        let (track, options) = (track(), ResolveOptions::default());
+        let answer =
+            tokio::time::timeout(Duration::from_secs(20), resolver.resolve(&track, &options));
+        let error = answer.await.expect("it is given up").unwrap_err();
+        assert_eq!(
+            error,
+            ProviderError::Network("yt-dlp took too long to find the song's audio".into())
+        );
+        assert!(are_gone(&scratch).await);
+    }
+
+    #[tokio::test]
+    async fn the_wait_for_a_stream_to_be_given_out_is_not_yt_dlps_time() {
+        let _alone = requirements::ONE_AT_A_TIME.lock().await;
+        let scratch = Scratch::new("resolve-waits");
+        let limit = Duration::from_secs(1);
+        let at = SystemTime::now() + Duration::from_secs(3);
+        // More than the pipe holds, and more than is kept of a save's
+        // words: all of it is needed.
+        let dump = serde_json::json!({
+            "formats": "x".repeat(300 * 1024),
+            "url": "https://example.googlevideo.com/a",
+            "available_at": at.duration_since(UNIX_EPOCH).unwrap().as_secs_f64(),
+        });
+        let said = scratch.0.join("dump.json");
+        std::fs::write(&said, dump.to_string()).unwrap();
+        let stream = YtDlpResolver::new()
+            .with_program(scratch.yt_dlp(&format!("cat '{}'", said.display())))
+            .with_resolve_limit(limit)
+            .resolve(&track(), &ResolveOptions::default())
+            .await
+            .unwrap();
+        assert_eq!(stream.url, "https://example.googlevideo.com/a");
+        assert!(SystemTime::now() >= at, "waited for past the limit");
     }
 
     #[tokio::test]

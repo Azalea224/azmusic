@@ -33,8 +33,8 @@ use crate::requirements::end_group;
 /// is for a long podcast episode and a slow connection.
 pub(crate) const LIMIT: Duration = Duration::from_secs(10 * 60);
 
-/// The most that is kept of what yt-dlp says, on each of its two outputs.
-/// It says a line or two.
+/// The most that is kept of what yt-dlp says while it saves a song, and of
+/// what it says about problems whatever it does. It says a line or two.
 const SAID_LIMIT: usize = 64 * 1024;
 
 /// How long a program that was ended is waited for, a millisecond at a
@@ -90,6 +90,7 @@ fn clear(place: &Path) {
 #[derive(Debug)]
 pub(crate) struct Finished {
     pub(crate) status: ExitStatus,
+    /// The end of what it printed, as much as was asked for.
     pub(crate) stdout: String,
     pub(crate) stderr: String,
 }
@@ -130,15 +131,29 @@ pub(crate) async fn run(
     } else {
         program.to_owned()
     };
+    let mut command = Command::new(program);
+    command
+        .args(args)
+        .current_dir(place.path())
+        // What it puts aside while it works goes with the folder,
+        // whatever ends it.
+        .env("TMPDIR", place.path())
+        .env("TMP", place.path())
+        .env("TEMP", place.path());
+    finish(command, limit, SAID_LIMIT).await
+}
+
+/// Runs a program with nothing to read, for no longer than `limit`, and
+/// keeps the last `most` bytes of what it prints. `None` when the limit
+/// ran out. It is ended then, and when the future is dropped, with
+/// everything it started. An error is one of starting it.
+pub(crate) async fn finish(
+    mut command: Command,
+    limit: Duration,
+    most: usize,
+) -> io::Result<Option<Finished>> {
     let mut running = Running(
-        Command::new(program)
-            .args(args)
-            .current_dir(place.path())
-            // What it puts aside while it works goes with the folder,
-            // whatever ends it.
-            .env("TMPDIR", place.path())
-            .env("TMP", place.path())
-            .env("TEMP", place.path())
+        command
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -152,7 +167,7 @@ pub(crate) async fn run(
     let finished = async {
         // Waited for last: until then its number is its own, and the
         // group can be ended by it.
-        let (stdout, stderr) = tokio::join!(end_of(stdout), end_of(stderr));
+        let (stdout, stderr) = tokio::join!(end_of(stdout, most), end_of(stderr, SAID_LIMIT));
         (running.0.wait().await, stdout, stderr)
     };
     match tokio::time::timeout(limit, finished).await {
@@ -165,21 +180,24 @@ pub(crate) async fn run(
     }
 }
 
-/// The end of what a program printed, [`SAID_LIMIT`] of it: the file it
+/// The end of what a program printed, `most` bytes of it: the file it
 /// wrote and the error it stopped at come last. What was before is read
 /// and forgotten, since closing the output would end a program that is
 /// only talkative.
-async fn end_of(output: Option<impl AsyncRead + Unpin>) -> String {
+async fn end_of(output: Option<impl AsyncRead + Unpin>, most: usize) -> String {
     let mut kept = Vec::new();
     if let Some(mut output) = output {
         let mut some = [0; 4096];
         while let Ok(read @ 1..) = output.read(&mut some).await {
             kept.extend_from_slice(&some[..read]);
-            let over = kept.len().saturating_sub(SAID_LIMIT);
-            kept.drain(..over);
+            // Not at every read: what is kept is moved each time.
+            if kept.len() > most.saturating_mul(2) {
+                kept.drain(..kept.len() - most);
+            }
         }
     }
-    String::from_utf8_lossy(&kept).into_owned()
+    let over = kept.len().saturating_sub(most);
+    String::from_utf8_lossy(&kept[over..]).into_owned()
 }
 
 /// What yt-dlp is told to print for the file it ends up with: the id of
@@ -307,9 +325,9 @@ mod tests {
     #[tokio::test]
     async fn the_end_of_a_long_output_is_what_is_kept() {
         let long = format!("{}\nthe last line", "x".repeat(3 * SAID_LIMIT));
-        let kept = end_of(Some(long.as_bytes())).await;
+        let kept = end_of(Some(long.as_bytes()), SAID_LIMIT).await;
         assert_eq!(kept.len(), SAID_LIMIT);
         assert!(kept.ends_with("\nthe last line"));
-        assert_eq!(end_of(Some(&b"short"[..])).await, "short");
+        assert_eq!(end_of(Some(&b"short"[..]), SAID_LIMIT).await, "short");
     }
 }
