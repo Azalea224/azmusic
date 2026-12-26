@@ -333,8 +333,13 @@ impl Default for AccountRust {
 /// desktop to open: an ordinary web page and nothing else.
 fn page_to_open(answer: Result<LinkSignIn, CoreError>) -> Result<LinkSignIn, String> {
     let link = answer.map_err(|error| error.to_string())?;
-    if link.url.starts_with("https://") {
-        Ok(link)
+    address_to_open(link.url.clone()).map(|_| link)
+}
+
+/// The page's address, if it is one a browser may be sent to.
+fn address_to_open(address: String) -> Result<String, String> {
+    if address.starts_with("https://") {
+        Ok(address)
     } else {
         Err("The sign-in page is not one that can be opened.".to_owned())
     }
@@ -853,7 +858,12 @@ impl qobject::Account {
         let provider = self.target(context);
         let qt_thread = self.qt_thread();
         let task = context.runtime.spawn(async move {
-            let page = page_to_open(context.app.sign_in_link(&provider).await);
+            let page = context
+                .app
+                .sign_in_page(&provider)
+                .await
+                .map_err(|error| error.to_string())
+                .and_then(address_to_open);
             let _ = qt_thread.queue(move |mut account| {
                 if account.link_round != round {
                     return;
@@ -862,7 +872,7 @@ impl qobject::Account {
                 account.as_mut().set_busy(false);
                 match page {
                     Ok(page) => {
-                        let url = QString::from(page.url);
+                        let url = QString::from(page);
                         account.as_mut().set_sign_in_page(url.clone());
                         account.as_mut().link_ready(url);
                     }

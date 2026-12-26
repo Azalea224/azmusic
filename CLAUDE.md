@@ -256,7 +256,7 @@ choice was made. The shape to keep in mind:
   no error or log line repeats it. A page to sign in on is opened only
   if it is `https`.
 - **A provider says how it is signed in to and whether it plays from
-  folders** (`sign_in_methods`, `sign_in_link`, `plays_folders`);
+  folders** (`sign_in_methods`, `sign_in_link`, `sign_in_page`, `plays_folders`);
   `SignInDialog.qml` and the settings draw from that and name no
   service. The folders are kept by provider id
   (`settings.sources.folders`, `Command::SetSourceFolders`), and the

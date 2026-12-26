@@ -1305,6 +1305,13 @@ impl App {
         Ok(self.provider(provider)?.sign_in_link().await?)
     }
 
+    /// Begins a sign-in whose page ends at an address the user copies
+    /// back, and says the page: [`Provider::sign_in_page`]. Signing in
+    /// with [`Credentials::Address`] finishes it.
+    pub async fn sign_in_page(&self, provider: &ProviderId) -> Result<String, CoreError> {
+        Ok(self.provider(provider)?.sign_in_page().await?)
+    }
+
     /// A new receiver of core events.
     pub fn subscribe(&self) -> broadcast::Receiver<Event> {
         self.events.subscribe()

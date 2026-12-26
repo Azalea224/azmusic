@@ -116,7 +116,7 @@ playlist; what follows the path is the id). `plays_folders` and
 `application` are not offered to an add-on.
 
 A call is named after the method (`playback`, `save`, `auth_state`,
-`sign_in`, `sign_out`, `sign_in_link`, `requirements`, `home`,
+`sign_in`, `sign_out`, `sign_in_link`, `sign_in_page`, `requirements`, `home`,
 `explore`, `moods`, `category`, `search`, `search_suggestions`, `track`,
 `album`, `artist`, `playlist`, `library`, `rate`, `playlist_add`,
 `playlist_remove`, `playlist_create`, `playlist_edit`,

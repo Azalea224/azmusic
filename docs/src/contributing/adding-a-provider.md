@@ -94,7 +94,8 @@ nothing else.
 
    Say how you are signed in to with `sign_in_methods`: a browser's
    cookies, a cookies file, a server's address with a name and password,
-   or a link the user finishes in a web browser (`sign_in_link`). The
+   a link the user finishes in a web browser (`sign_in_link`), or a page
+   whose last address they copy back (`sign_in_page`). The
    sign-in window draws its form from that. If you play from folders the
    user names, answer `plays_folders` and let the executable tell you
    which.

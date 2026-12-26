@@ -23,9 +23,9 @@ use azmusic_model::{LyricLine, Lyrics, LyricsBody};
 
 use crate::{
     Account, AudioQuality, AuthState, Browser, Capabilities, Capability, Credentials,
-    LibrarySection, LinkSignIn, LinkTarget, NewPlaylist, Playback, PlayerSession, PlaylistPrivacy,
-    Provider, ProviderError, Requirement, RequirementState, ResolveOptions, Result, SaveTarget,
-    SavedFile, SessionCommand, SessionEvent, SignInMethod, StreamDescriptor, StreamResolver,
+    LibrarySection, LinkTarget, NewPlaylist, Playback, PlayerSession, PlaylistPrivacy, Provider,
+    ProviderError, Requirement, RequirementState, ResolveOptions, Result, SaveTarget, SavedFile,
+    SessionCommand, SessionEvent, SignInMethod, StreamDescriptor, StreamResolver,
 };
 
 /// What the fake service knows about its one listener.
@@ -1018,13 +1018,9 @@ impl Provider for FakeProvider {
             .clone()
     }
 
-    async fn sign_in_link(&self) -> Result<LinkSignIn> {
+    async fn sign_in_page(&self) -> Result<String> {
         if self.pasted_link {
-            Ok(LinkSignIn {
-                url: Self::SIGN_IN_PAGE.to_owned(),
-                code: None,
-                expires_in: Duration::from_secs(600),
-            })
+            Ok(Self::SIGN_IN_PAGE.to_owned())
         } else {
             Err(ProviderError::Unsupported(Capability::Auth))
         }
@@ -2792,8 +2788,9 @@ mod tests {
     async fn an_address_copied_back_signs_in_where_that_is_the_way() {
         let provider = FakeProvider::new().with_pasted_link();
         assert_eq!(provider.sign_in_methods(), [SignInMethod::PastedLink]);
-        let page = provider.sign_in_link().await.unwrap();
-        assert_eq!(page.url, FakeProvider::SIGN_IN_PAGE);
+        let page = provider.sign_in_page().await.unwrap();
+        assert_eq!(page, FakeProvider::SIGN_IN_PAGE);
+        assert!(provider.sign_in_link().await.is_err());
 
         let wrong = "https://fake-music.invalid/signed-in?code=s3cret";
         let error = provider
@@ -2807,7 +2804,7 @@ mod tests {
 
         // The ordinary made-up service has no such page and takes none.
         let ordinary = FakeProvider::new();
-        assert!(ordinary.sign_in_link().await.is_err());
+        assert!(ordinary.sign_in_page().await.is_err());
         assert!(ordinary.sign_in(right).await.is_err());
     }
 
