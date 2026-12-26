@@ -556,12 +556,20 @@ fn parse_output(stdout: &[u8]) -> Result<Resolved> {
     })
 }
 
+/// The furthest off an expiry is believed. A stream address holds for
+/// some hours; one that claims days is not saying when it stops working.
+const FURTHEST_EXPIRY: Duration = Duration::from_secs(24 * 60 * 60);
+
 /// Stream URLs carry their expiry as an `expire=<unix seconds>` parameter.
-/// One that is no number, or a time too far off to be told, is none.
+/// One that is no number, a time too far off to be told, or further off
+/// than [`FURTHEST_EXPIRY`] is none: the stream is then trusted only as
+/// long as one that says nothing.
 fn expiry_of(stream_url: &str) -> Option<SystemTime> {
     let url = Url::parse(stream_url).ok()?;
     let (_, value) = url.query_pairs().find(|(key, _)| key == "expire")?;
-    UNIX_EPOCH.checked_add(Duration::from_secs(value.parse().ok()?))
+    let expiry = UNIX_EPOCH.checked_add(Duration::from_secs(value.parse().ok()?))?;
+    let furthest = SystemTime::now().checked_add(FURTHEST_EXPIRY)?;
+    (expiry <= furthest).then_some(expiry)
 }
 
 #[cfg(test)]
@@ -571,6 +579,24 @@ mod tests {
 
     fn track() -> TrackId {
         "ytmusic:dQw4w9WgXcQ".parse().expect("valid id")
+    }
+
+    #[test]
+    fn an_expiry_days_off_is_not_believed() {
+        let seconds = |from_now: u64| {
+            (SystemTime::now() + Duration::from_secs(from_now))
+                .duration_since(UNIX_EPOCH)
+                .expect("after 1970")
+                .as_secs()
+        };
+        let address = |expire: u64| format!("https://example.invalid/a?expire={expire}&itag=251");
+
+        assert!(expiry_of(&address(seconds(6 * 60 * 60))).is_some());
+        assert!(expiry_of(&address(seconds(3 * 24 * 60 * 60))).is_none());
+        assert!(expiry_of(&address(seconds(50 * 365 * 24 * 60 * 60))).is_none());
+        // One that has passed is still said: the stream is then asked
+        // for afresh, which is right.
+        assert!(expiry_of(&address(1_000_000_000)).is_some());
     }
 
     #[test]
