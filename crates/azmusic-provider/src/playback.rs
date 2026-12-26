@@ -34,6 +34,14 @@ pub struct StreamDescriptor {
     /// the stream is from; an engine plays the pieces.
     #[serde(default)]
     pub pieces: Option<StreamPieces>,
+    /// Set for a broadcast: a stream with no beginning and no end, as a
+    /// radio station sends one. It has no length whatever `duration`
+    /// says, there is nowhere in it to seek to, and it plays at normal
+    /// speed only. It never ends by itself, so an end is a failure: the
+    /// station stopped sending. Whoever plays it shows it as live and
+    /// goes on to nothing after it unasked.
+    #[serde(default)]
+    pub live: bool,
 }
 
 /// One audio file cut into a beginning and numbered parts, each at an
@@ -97,6 +105,7 @@ impl fmt::Debug for StreamDescriptor {
             .field("duration", &self.duration)
             .field("expires_at", &self.expires_at)
             .field("pieces", &self.pieces)
+            .field("live", &self.live)
             .finish()
     }
 }
@@ -112,6 +121,7 @@ impl StreamDescriptor {
             duration: None,
             expires_at: None,
             pieces: None,
+            live: false,
         }
     }
 
@@ -224,6 +234,15 @@ mod tests {
         let shown = format!("{:?}", Playback::Stream(stream));
         assert!(shown.contains("Authorization"), "{shown}");
         assert!(!shown.contains("hunter2"), "{shown}");
+    }
+
+    #[test]
+    fn a_stream_is_not_live_unless_its_provider_says_so() {
+        let mut stream = StreamDescriptor::from_url("http://radio.example/stream");
+        assert!(!stream.live);
+        assert!(format!("{stream:?}").contains("live: false"));
+        stream.live = true;
+        assert!(format!("{stream:?}").contains("live: true"));
     }
 
     #[test]

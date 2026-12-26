@@ -714,6 +714,17 @@ choice was made. The shape to keep in mind:
   handed a stream, or stopped a moment after the state was changed, with
   its turn held (`engine_turn`, `silence`), never the state: a load may
   take it a second.
+- **A broadcast is a stream that says `live`** (`StreamDescriptor::live`,
+  carried to `PlayerSnapshot::live` as `own_player` is). It has no
+  length whatever the engine reports, a `Seek` is dropped in
+  `App::steer`, and it plays at normal speed, the set speed coming back
+  with the next song. While one plays nothing is found or handed over
+  to follow it, and one that follows a song is found ahead but never
+  given to `queue_next`: what comes after a broadcast is the user's to
+  ask for. Its end is a failure (`broadcast_ended`): playback stops,
+  the queue stays where it is and the user is told once; play loads the
+  station again. The window shows "Live" where the length would be and
+  MPRIS says `CanSeek` false and no `mpris:length`.
 - **A stream in pieces is played as an EDL the engine writes**
   (`StreamDescriptor::pieces`, `pieces.rs` in `azmusic-audio`, mpv's
   `!mp4_dash` header); a provider never writes one, `url` is then only
