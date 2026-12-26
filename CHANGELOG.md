@@ -11,6 +11,27 @@ From the first tagged release this file is generated from commit messages by
 
 ### Added
 
+- Six more music sources, each a switch in the settings and off to
+  begin with:
+  - **Emby**: the music on an Emby server, as the Jellyfin source plays
+    a Jellyfin one. No saving and no lyrics from the server, which Emby
+    keeps for Emby Premiere. It has never met a real Emby server.
+  - **Lyrion Music Server**: a server's albums, artists, playlists and
+    search, with saving. Tried against Lyrion 9.1.1.
+  - **UPnP/DLNA**: the media servers on your own network, by their
+    folders and by search where the server can. Tried against
+    MiniDLNA 1.3.3.
+  - **Internet radio**, through the Radio Browser directory: stations
+    by name, genre and country, kept with the heart.
+  - **Podcasts**, by their feeds' addresses. No directory is searched.
+  - **Internet Archive**: its live music archive and its netlabels.
+- A radio station plays as what it is, a broadcast: the player shows
+  *Live* where the length would be, there is nothing to seek to, it
+  plays at normal speed, and nothing follows it by itself. MPRIS says
+  the same (`CanSeek` false, no length).
+- For sources: `StreamDescriptor::live`, and `ProviderError::NotForSaving`
+  for a song a source plays and may not save, which is told and not
+  counted against the source.
 - UPnP/DLNA: the sign-in window looks for media servers on your network
   and lists them to pick from, with *Look again* and a field for the
   address of one that answers no search. It looks only when that window
@@ -41,11 +62,22 @@ From the first tagged release this file is generated from commit messages by
 - A UPnP/DLNA server's folders are called *Folders*, and the radio
   directory's genres and countries *Genres & countries*, where both
   were called *Moods & genres*.
-
+- The Subsonic source was tried against real servers for the first
+  time: Navidrome, Gonic, Koel, Ampache and Funkwhale. The guide has a
+  page on what works with each.
+- With *Add what I play to my history* on, a source nobody signs in to
+  is told of a play too: the radio directory counts its listeners so.
 - Signing out is a small button beside your name in the sidebar, in
   place of a wide one under it.
 - The queue has no entry in the sidebar any more: its button is at the
   right of the player bar, and Ctrl+5 still opens it.
+
+### Fixed
+
+- Subsonic, from the servers tried: Ampache's playlists were taken for
+  ones that cannot be changed, and its downloads of converted songs
+  were named for the wrong format; Funkwhale's answer to a counted play
+  was taken for a failure; Koel's AVIF covers were thrown away.
 
 ## [0.5.0] - 2026-12-26
 

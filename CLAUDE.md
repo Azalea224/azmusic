@@ -214,9 +214,16 @@ choice was made. The shape to keep in mind:
   assumes one service.
 - **There are several sources, and the window shows one.** The binary
   registers YouTube Music, Local files (`azmusic-provider-local`),
-  Jellyfin (`azmusic-provider-jellyfin`) and Subsonic
-  (`azmusic-provider-subsonic`);
-  `--demo` has the made-up service and Local files.
+  Jellyfin and Emby (`azmusic-provider-jellyfin`), Subsonic
+  (`azmusic-provider-subsonic`), Lyrion (`azmusic-provider-lyrion`),
+  UPnP/DLNA (`azmusic-provider-upnp`), internet radio
+  (`azmusic-provider-radio`), podcasts (`azmusic-provider-podcasts`)
+  and the Internet Archive (`azmusic-provider-archive`);
+  `--demo` has the made-up service and Local files. **Making a
+  provider asks nothing and starts nothing**: no request, no name
+  looked up, no folder made, no thread, until its source is on and
+  asked something. Nine are made at every start-up, so one that did
+  would cost every user whatever they have switched on.
   `settings.sources.enabled` says which are on; where it names no provider
   there is, the first registered one is on, and the last one on cannot be
   switched off. **A source that is off is asked nothing**: not who is
@@ -281,8 +288,8 @@ choice was made. The shape to keep in mind:
   with no `..` on purpose: a new field of a model type, a new `Item` or
   a new answer type does not compile there until it is dealt with. Also:
   what is asked about the secret is answered one at a time with the
-  reader waiting, and `ytmusic`, `local`, `jellyfin`, `subsonic` and
-  `offline` are no add-on's id. **A call that runs out of time fails
+  reader waiting, and no built-in source's id is an add-on's
+  (`RESERVED` in `manifest.rs`: add a new built-in source's there). **A call that runs out of time fails
   by itself; the program is ended only when it is stuck**: a call
   waited its whole two minutes and not a line came from the program in
   them (`Pace` in `host.rs`), and no sign-in waits for the user on the
@@ -418,7 +425,30 @@ choice was made. The shape to keep in mind:
   MPRIS field that carries a stream address. The leak test in the
   crate's `tests.rs` reads every value, error and log line at TRACE for
   the token, the salt and the password; a new request goes through it.
-  It has never met a real server (2026-12-24).
+  It met Navidrome, Gonic, Koel, Ampache and Funkwhale on 2026-12-26,
+  each in a container (`tests/real_server.rs`, ignored, is how:
+  `AZMUSIC_TRY_SUBSONIC_URL`, `_USER`, `_PASSWORD`);
+  `docs/src/user/subsonic-servers.md` says what each does differently,
+  and the workarounds for Ampache are there on purpose.
+- **The Internet Archive source is two collections and no more**
+  (`etree`, the live music archive, and `netlabels`): what may be done
+  with the rest of the archive differs item by item. The crate holds
+  both what it asks for and what it is answered to those two, so an id
+  from a link or an old queue that is of neither is refused. A
+  recording the archive gives for listening only plays and answers
+  `ProviderError::NotForSaving`, which the core tells the user and
+  counts against no source (`only_this` in `app/saving.rs`): use it
+  for any song a source can play and may not save.
+- **The radio directory is asked at one of several servers, found by
+  one name lookup** (`all.api.radio-browser.info`, shuffled, the next
+  one on a failure, looked up again after an hour), as its own
+  documentation asks; a station's address is the directory's word and
+  is taken only as `http` or `https` with no user in it and no host on
+  the listener's own network. The stations a listener keeps are whole
+  in `stations.json` under the data folder, so they play with the
+  directory out of reach. The count of listens goes through
+  `report_played`, so `playback.report_plays` governs it. No real
+  station had been played when it was built (2026-12-26).
 - **Discord is sent a cover only for a track with a public link**
   (`Provider::track_url`), or a local or Jellyfin song would publish the
   user's own server's address.
