@@ -140,7 +140,8 @@ fn cover(artwork: &Artwork) -> Result<String, String> {
     let bytes = std::fs::read(path).map_err(|error| error.to_string())?;
     let is_picture = [&b"\xff\xd8\xff"[..], b"\x89PNG", b"RIFF"]
         .iter()
-        .any(|start| bytes.starts_with(start));
+        .any(|start| bytes.starts_with(start))
+        || bytes.get(4..12) == Some(b"ftypavif");
     want(is_picture, format!("a picture of {} bytes", bytes.len()))
 }
 
