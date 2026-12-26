@@ -1396,11 +1396,34 @@ impl App {
                     }
                     Err(broadcast::error::RecvError::Lagged(missed)) => {
                         tracing::warn!(missed, "fell behind on audio events");
+                        app.engine_went_unheard();
                     }
                     Err(broadcast::error::RecvError::Closed) => break,
                 }
             }
         })
+    }
+
+    /// The task that listens to the engine fell behind, and the oldest of
+    /// what the engine said since is gone unheard.
+    ///
+    /// The first word of the stream the engine was handed may be among
+    /// it. Waited for all the same ([`State::unheard`]), it would never
+    /// come: the stream's positions and its end would be dropped, and the
+    /// queue would stop there. So it is taken as said. If it was not
+    /// among what is gone it comes next, and until it has, an end of the
+    /// stream before that is still to be heard counts as this one's and
+    /// a track is passed over. That takes a track that ended just as
+    /// another was chosen, on top of falling this far behind; a queue
+    /// that stops takes only the second.
+    ///
+    /// Nothing else is mended, since an engine cannot be asked where it
+    /// stands. What is shown stays as last heard until the engine next
+    /// says what it is doing: a stream whose first word is gone shows as
+    /// loading, with no position, until then. And an end, a failure or a
+    /// move to the next stream that went unheard is not made up for.
+    fn engine_went_unheard(&self) {
+        self.lock().unheard = false;
     }
 
     /// The ids and display names of the registered providers, in the

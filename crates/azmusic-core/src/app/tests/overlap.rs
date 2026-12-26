@@ -79,6 +79,31 @@ async fn a_slow_search_does_not_hold_up_what_the_engine_says() {
     assert_eq!(fx.asked(), ["t1", "t2", "t3", "t4"]);
 }
 
+#[tokio::test]
+async fn a_listener_that_missed_the_first_word_of_a_stream_still_hears_it_end() {
+    let fx = Fixture::new();
+    fx.app.spawn_engine_listener();
+    let tracks = fx.tracks[..2].to_vec();
+    fx.app
+        .dispatch(Command::PlayTracks { tracks, start: 0 })
+        .await
+        .expect("command succeeds");
+    // The engine says more than is kept for a listener before the task
+    // that listens gets a turn: what it said first of the stream, that
+    // it plays, is gone when it does.
+    for second in 0..100 {
+        fx.engine
+            .seek(Duration::from_secs(second))
+            .expect("a stream is loaded");
+    }
+    quiet().await;
+
+    fx.engine.finish();
+    quiet().await;
+    assert_eq!(shown(&fx), on(PlayerStatus::Playing, "t2"));
+    assert_eq!(fx.engine.loaded_url().as_deref(), Some("fake://t2"));
+}
+
 /// Begins playing the first two tracks, the first of which is slow to
 /// find, and waits until its stream is being asked for.
 async fn finding_the_first() -> (
