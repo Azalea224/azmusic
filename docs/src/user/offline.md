@@ -91,7 +91,9 @@ next lower quality as if nothing were wrong (its
 December 2026). azmusic cannot get around that. It keeps the song, which
 is an `.m4a` file then, and tells you so once for each lot of songs you
 save. A newer streamrip that reads the new form will bring FLAC with no
-change to azmusic.
+change to azmusic, unless Tidal also holds the way streamrip signs in (a
+code typed at Tidal's page) to AAC, as the makers of another client say
+it does; that could not be tried here.
 
 streamrip is not Tidal's program and Tidal has not approved it. It
 contains an application id of its own and can decrypt files Tidal sends

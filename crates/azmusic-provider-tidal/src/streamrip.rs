@@ -122,8 +122,8 @@ const STEPPED_DOWN: &str = "It was asked for without loss, but streamrip could n
      Tidal sent for that and fetched a lower quality instead (AAC, about 320 kbit/s). This is a \
      known fault of streamrip 2.2 that azmusic cannot get around; a newer streamrip may mend it.";
 const NOT_LOSSLESS: &str = "It was asked for without loss, and what streamrip left is not a FLAC \
-     file. Tidal may have this song no better, or streamrip's own configuration converts what it \
-     fetches: \"rip config open\" shows it, under [conversion].";
+     file. Tidal may give the way streamrip signs in nothing better, or streamrip's own \
+     configuration converts what it fetches: \"rip config open\" shows it, under [conversion].";
 
 /// Where streamrip and its configuration are.
 #[derive(Debug, Clone)]
@@ -321,6 +321,13 @@ fn level(quality: AudioQuality) -> &'static str {
 /// well. So a subscriber who asks for FLAC is left an `.m4a` with nothing
 /// to show for it. azmusic cannot mend that: fetching the pieces itself
 /// would take the sign-in it never reads. It can say what happened.
+///
+/// Reading the pieces may not be all that is in the way. streamrip signs
+/// in with a code typed at Tidal's page, and another client for Tidal
+/// (SONE, in its README of December 2026) says Tidal gives a sign-in of
+/// that kind AAC at most, whatever the subscription. Nobody here could
+/// try that. If it is so, a song may also come as AAC with no word of a
+/// step down, which is the other sentence.
 ///
 /// A song that was stepped down is said to be so whatever the file is
 /// called, since streamrip can be set to convert an AAC song into a FLAC

@@ -379,7 +379,13 @@ choice was made. The shape to keep in mind:
   `emit_error`. A note is the provider's own sentences, never a
   program's or a server's words: it is shown and logged. Asking for
   level 3 would step down the same way, and fetching the pieces in
-  azmusic would take the sign-in it never reads: do neither.
+  azmusic would take the sign-in it never reads: do neither. SONE
+  (`lullabyX/sone`) plays Tidal without loss by signing in as one of
+  Tidal's own applications, whose id it carries, and asking Tidal's
+  private API; that is what "never use an application id taken from
+  Tidal's own programs" rules out here, and its README says a sign-in
+  by code, which is streamrip's, is held to AAC. Read on 2026-12-26,
+  not tried.
 - **Jellyfin saves through `Items/<id>/Download`**, which the server
   refuses for an account that may not download, and Subsonic through
   `download`: the file the server has, untouched. Both keep their
