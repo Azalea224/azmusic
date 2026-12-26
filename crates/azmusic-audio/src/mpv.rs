@@ -741,6 +741,7 @@ fn failure(error: &libmpv2::Error) -> AudioError {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
     use std::io::Write;
     use std::path::{Path, PathBuf};
     use std::process::Command;
@@ -912,8 +913,22 @@ mod tests {
         ));
     }
 
-    /// Serves `body` over HTTP on a local port and records the request
-    /// headers it receives, lower-cased.
+    /// What signed addresses are full of: valid percent-escapes, and the
+    /// characters mpv's own lists are cut at. The escapes are in capitals
+    /// because an mpv that fetches with libcurl writes those in a path so.
+    /// There is no `%` without two hex digits behind it, which no valid
+    /// address has: an mpv that fetches with FFmpeg makes `%25` of it.
+    const AWKWARD: &str = "a%2Fb%3D%2C%25,c;d&e=f+g==";
+
+    /// A request's head for a test to look at: its first line as it came,
+    /// the headers lower-cased.
+    fn head_of(lines: &[String]) -> String {
+        let (request, headers) = lines.split_first().expect("a request");
+        format!("{request}\n{}", headers.join("\n").to_lowercase())
+    }
+
+    /// Serves `body` over HTTP on a local port and records the head of
+    /// every request: see [`head_of`].
     fn serve(body: Vec<u8>) -> (String, std::sync::mpsc::Receiver<String>) {
         use std::io::{BufRead, BufReader};
 
@@ -925,17 +940,13 @@ mod tests {
                 let Ok(mut connection) = connection else {
                     break;
                 };
-                let mut head = String::new();
-                let mut reader = BufReader::new(connection.try_clone().unwrap());
-                loop {
-                    let mut line = String::new();
-                    if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
-                        break;
-                    }
-                    head.push_str(&line.to_lowercase());
-                }
+                let head: Vec<String> = BufReader::new(connection.try_clone().unwrap())
+                    .lines()
+                    .map_while(Result::ok)
+                    .take_while(|line| !line.is_empty())
+                    .collect();
                 // The test may have finished and dropped the receiver.
-                if requests.send(head).is_err() {
+                if requests.send(head_of(&head)).is_err() {
                     break;
                 }
                 let _ = write!(
@@ -992,6 +1003,24 @@ mod tests {
         assert!(!head.contains("x-test-token"), "{head}");
         assert!(!head.contains("testagent"), "{head}");
         assert!(!head.contains("example.test"), "{head}");
+    }
+
+    #[test]
+    fn a_whole_stream_is_asked_for_at_its_address_as_it_stands() {
+        let tone = Tone::new("awkward");
+        let (url, requests) = serve(std::fs::read(&tone.0).unwrap());
+        let engine = silent_engine();
+        let mut events = engine.subscribe();
+        let stream = StreamDescriptor::from_url(format!("{url}/{AWKWARD}?s={AWKWARD}"));
+        engine.load(&stream, true).unwrap();
+        collect_until(&mut events, |e| *e == AudioEvent::Finished);
+
+        let wanted = format!("GET /tone.wav/{AWKWARD}?s={AWKWARD} HTTP/1.1");
+        let heads: Vec<String> = requests.try_iter().collect();
+        assert!(!heads.is_empty());
+        for head in heads {
+            assert_eq!(head.lines().next(), Some(wanted.as_str()));
+        }
     }
 
     #[test]
@@ -1282,11 +1311,12 @@ mod tests {
             Some(dash)
         }
 
-        /// The stream, with a query on every address that has all the
-        /// characters mpv's own lists are cut at.
+        /// The stream, with every address awkward in its path and in its
+        /// query.
         fn stream(&self, server: &str) -> StreamDescriptor {
             let folder = self.folder.file_name().unwrap().to_str().unwrap();
-            let at = |file: String| format!("{server}/{folder}/{file}?sig=a,b;c=%2C%&length=9");
+            let at =
+                |file: String| format!("{server}/{folder}/{AWKWARD}/{file}?sig={AWKWARD}&length=9");
             let init = at("init-stream0.m4s".into());
             let mut stream = StreamDescriptor::from_url(init.clone());
             stream.pieces = Some(StreamPieces {
@@ -1314,7 +1344,8 @@ mod tests {
     }
 
     /// Serves the DASH streams' folders on a local port and passes on the
-    /// head of every request, lower-cased. An answer waits for `slowness`.
+    /// head of every request: see [`head_of`]. An answer waits for
+    /// `slowness`.
     fn serve_folders(slowness: Duration) -> (String, mpsc::Receiver<String>) {
         use std::io::{BufRead, BufReader};
 
@@ -1331,15 +1362,19 @@ mod tests {
                         .map_while(Result::ok)
                         .take_while(|line| !line.is_empty())
                         .collect();
+                    // The folder is the first part of the path and the file
+                    // the last; what is between is there to be awkward.
                     let path = head
                         .first()
                         .and_then(|line| line.split([' ', '?']).nth(1))
                         .unwrap_or_default()
-                        .trim_start_matches('/')
-                        .to_owned();
-                    let _ = requests.send(head.join("\n").to_lowercase());
+                        .trim_start_matches('/');
+                    let folder = path.split('/').next().unwrap_or_default();
+                    let file = path.rsplit('/').next().unwrap_or_default();
+                    let path = std::env::temp_dir().join(folder).join(file);
+                    let _ = requests.send(head_of(&head));
                     std::thread::sleep(slowness);
-                    let (status, body) = match std::fs::read(std::env::temp_dir().join(path)) {
+                    let (status, body) = match std::fs::read(path) {
                         Ok(body) => ("200 OK", body),
                         Err(_) => ("404 Not Found", Vec::new()),
                     };
@@ -1416,13 +1451,23 @@ mod tests {
             "{seen:?}"
         );
 
-        // Every piece was asked for, each with the stream's headers.
-        let heads: Vec<String> = requests.try_iter().collect();
-        assert!(heads.len() >= first.parts.len() + second.parts.len() + 2);
-        for head in heads {
+        // Every piece was asked for at its address as it stands, each with
+        // the stream's headers, and nothing else was.
+        let wanted: BTreeSet<String> = [&first, &second]
+            .into_iter()
+            .flat_map(|dash| {
+                let pieces = dash.stream(&server).pieces.unwrap();
+                std::iter::once(pieces.init).chain(pieces.parts.into_iter().map(|part| part.url))
+            })
+            .map(|url| format!("GET {} HTTP/1.1", url.strip_prefix(&server).unwrap()))
+            .collect();
+        assert!(wanted.iter().all(|line| line.matches(AWKWARD).count() == 2));
+        let mut asked = BTreeSet::new();
+        for head in requests.try_iter() {
             assert!(head.contains("x-test-token: a,b"), "{head}");
-            assert!(head.contains("?sig=a,b;c=%2c%&length=9 "), "{head}");
+            asked.insert(head.lines().next().unwrap().to_owned());
         }
+        assert_eq!(asked, wanted);
     }
 
     #[test]
