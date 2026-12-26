@@ -290,7 +290,13 @@ choice was made. The shape to keep in mind:
   keyring waits for the user. Nothing keeps time for any of it: it is
   looked at when a call's own wait runs out, so do not add a watchdog.
   `auth_state` never answers "nobody" while a sign-in is kept for the
-  source: last heard, else asked twice, else `Expired`. **A link taken
+  source: last heard, else asked twice, else `Expired`. **`sign_out`
+  works without the add-on** (`RemoteProvider::forget`): when the
+  trouble is the link's and not an answer of the add-on's, azmusic ends
+  any program that still runs, clears the store under the source's id
+  and notes nobody. Asking the store for a program and clearing it take
+  turns (`store_turn`), or a sign-in on its way would be kept again:
+  ask the store for an add-on nowhere else. **A link taken
   out of the provider's state is always ended**: it is taken only as a
   `Taken`, which closes it when let go of, wherever the future that
   took it was dropped, and which keeps it listed (`LinkState::ending`)

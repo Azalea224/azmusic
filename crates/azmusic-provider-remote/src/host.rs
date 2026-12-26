@@ -17,6 +17,10 @@
 //! azmusic's own store is asked on the program's behalf, which may wait
 //! for the user to unlock a keyring, is nobody's time: see [`Pace`].
 //!
+//! An add-on that cannot be asked to sign out is not needed for it: its
+//! sign-in is in azmusic's store and nowhere else, and is forgotten
+//! there ([`RemoteProvider::forget`]).
+//!
 //! A source that is switched off is still asked what the core asks of
 //! it, which is how a song of it that was queued before plays: so its
 //! program may be started while it is off. Told that its source is off
@@ -78,8 +82,10 @@ use crate::wire::{
 const CALL_LIMIT: Duration = Duration::from_secs(120);
 
 /// The most that azmusic's own store adds to the time a call is waited
-/// for. The desktop's keyring gives the user two minutes to answer a
-/// prompt, and unlocking it and reading from it may each show one.
+/// for, and the longest it is waited for when azmusic itself has it
+/// forget a sign-in. The desktop's keyring gives the user two minutes to
+/// answer a prompt, and unlocking it and reading from it may each show
+/// one.
 const LONGEST_STORE_WAIT: Duration = Duration::from_secs(5 * 60);
 
 /// The longest a sign-in that the user finishes in a web browser is
@@ -157,6 +163,17 @@ enum Trouble {
     Refused(&'static str, Refused),
 }
 
+impl Trouble {
+    /// Whether the add-on could not be asked, or did not say, as
+    /// opposed to having answered something, whatever that was.
+    fn is_the_links(&self) -> bool {
+        match self {
+            Self::NotStarted | Self::Resting | Self::Stopped | Self::Slow => true,
+            Self::Said(_) | Self::TooLong | Self::Unreadable(_) | Self::Refused(..) => false,
+        }
+    }
+}
+
 /// How long a call is waited for, and what it says of the program when
 /// that runs out.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -181,6 +198,10 @@ enum Wait {
 pub struct RemoteProvider {
     manifest: Manifest,
     secrets: Arc<dyn SecretStore>,
+    /// Held while the store is asked for a program, and while azmusic
+    /// itself has it forget the sign-in: what a program asks for then
+    /// is answered after, with nothing.
+    store_turn: Arc<tokio::sync::Mutex<()>>,
     /// What the source is, as last heard.
     said: Arc<Mutex<Description>>,
     /// The number of the next call. Never begun afresh, so that an answer
@@ -336,6 +357,7 @@ impl RemoteProvider {
             said: Arc::new(Mutex::new(links::tidied(manifest.description.clone()))),
             manifest,
             secrets,
+            store_turn: Arc::default(),
             next: AtomicU64::new(1),
             link: Arc::new(Mutex::new(LinkState::default())),
             start,
@@ -492,6 +514,7 @@ impl RemoteProvider {
             &self.manifest.id,
             self.said.clone(),
             self.secrets.clone(),
+            self.store_turn.clone(),
         );
         link.link = Some(open.clone());
         if link.off {
@@ -643,13 +666,19 @@ impl RemoteProvider {
     }
 
     async fn call<T: DeserializeOwned + Answered>(&self, call: Call) -> Result<T> {
-        self.try_call(call).await.map_err(|trouble| {
-            // The core takes this to mean the same.
-            if matches!(trouble, Trouble::Said(ProviderError::AuthExpired)) {
-                *lock(&self.account) = Some(AuthState::Expired);
-            }
-            self.in_words(trouble)
-        })
+        self.try_call(call)
+            .await
+            .map_err(|trouble| self.failed(trouble))
+    }
+
+    /// What a call that came to `trouble` fails with, having noted what
+    /// that says of who is signed in.
+    fn failed(&self, trouble: Trouble) -> ProviderError {
+        // The core takes this to mean the same.
+        if matches!(trouble, Trouble::Said(ProviderError::AuthExpired)) {
+            self.note_account(AuthState::Expired);
+        }
+        self.in_words(trouble)
     }
 
     /// Notes who is signed in, having heard it.
@@ -667,6 +696,58 @@ impl RemoteProvider {
         match self.secrets.load(self.manifest.id.as_str()).await {
             Ok(Some(_)) => AuthState::Expired,
             Ok(None) | Err(_) => AuthState::SignedOut,
+        }
+    }
+
+    /// Forgets the sign-in without the add-on: takes it out of
+    /// azmusic's store, where it is kept under the source's id and
+    /// under no other key (see [`keep_secret`]).
+    ///
+    /// A program that still runs is ended first. It may hold the
+    /// sign-in it once read, would go on as that account, and could
+    /// have it kept again; one started afresh asks the store. That
+    /// holds for a program started while the store is at it too, whose
+    /// question waits for its turn.
+    ///
+    /// Fails in fixed words when the store does.
+    async fn forget(&self) -> Result<()> {
+        self.end_links();
+        let forgotten = tokio::time::timeout(LONGEST_STORE_WAIT, async {
+            let _turn = self.store_turn.lock().await;
+            // One started since may have been given it before the turn
+            // came.
+            self.end_links();
+            self.secrets.clear(self.manifest.id.as_str()).await
+        });
+        match forgotten.await {
+            Ok(Ok(())) => {
+                tracing::info!(
+                    source = %self.manifest.id,
+                    "the add-on could not be asked to sign out: azmusic forgot its sign-in"
+                );
+                Ok(())
+            }
+            Ok(Err(_)) | Err(_) => Err(ProviderError::Other(format!(
+                "The {} add-on could not be asked to sign out, and azmusic could not remove the \
+                 sign-in it keeps for it.",
+                self.manifest.name
+            ))),
+        }
+    }
+
+    /// Ends every program of this source there is, on the spot, the
+    /// ones that are being ended gently included.
+    fn end_links(&self) {
+        let links: Vec<_> = {
+            let mut link = lock(&self.link);
+            let current = link.link.take();
+            current
+                .into_iter()
+                .chain(link.ending.iter().cloned())
+                .collect()
+        };
+        for open in links {
+            open.close();
         }
     }
 
@@ -1002,6 +1083,7 @@ impl Open {
         source: &ProviderId,
         said: Arc<Mutex<Description>>,
         secrets: Arc<dyn SecretStore>,
+        store_turn: Arc<tokio::sync::Mutex<()>>,
     ) -> Arc<Self> {
         let (out, lines) = mpsc::unbounded_channel();
         let (asked, asks) = mpsc::channel(ASKS_WAITING);
@@ -1029,7 +1111,8 @@ impl Open {
         let mut tasks = lock(&open.tasks);
         tasks.push(tokio::spawn(write(open.clone(), started.writer, lines)).abort_handle());
         tasks.push(tokio::spawn(read(open.clone(), started.reader, said, asked)).abort_handle());
-        tasks.push(tokio::spawn(keep_secret(open.clone(), secrets, asks)).abort_handle());
+        let keeping = keep_secret(open.clone(), secrets, store_turn, asks);
+        tasks.push(tokio::spawn(keeping).abort_handle());
         if open.leader().is_some() {
             tasks.push(tokio::spawn(notice_the_end(open.clone())).abort_handle());
         }
@@ -1366,15 +1449,23 @@ async fn read(
 async fn keep_secret(
     open: Arc<Open>,
     secrets: Arc<dyn SecretStore>,
+    store_turn: Arc<tokio::sync::Mutex<()>>,
     mut asks: mpsc::Receiver<(u64, SecretAsk)>,
 ) {
     let key = open.source.to_string();
     while let Some((answer, secret)) = asks.recv().await {
+        let turn = store_turn.lock().await;
+        // Ended while it waited, perhaps so that the sign-in could be
+        // forgotten: nothing more is kept for it.
+        if !open.is_open() {
+            return;
+        }
         let result = match secret {
             SecretAsk::Get(()) => secrets.load(&key).await,
             SecretAsk::Set(secret) => secrets.save(&key, &secret).await.map(|()| None),
             SecretAsk::Delete(()) => secrets.clear(&key).await.map(|()| None),
         };
+        drop(turn);
         let result = result.map_err(|error| error.0);
         match line_of(&ToAddOn::Answer { answer, result }) {
             Some(line) => {
@@ -1538,8 +1629,19 @@ impl Provider for RemoteProvider {
         Ok(account)
     }
 
+    /// Signs out, which the add-on does: it may have more to do than
+    /// forget, such as telling its service. When it cannot be asked, or
+    /// does not say (it cannot be started, rests after ending, ended or
+    /// was late), azmusic forgets the sign-in itself: the user can
+    /// always be rid of one, whatever became of the program. The
+    /// service is then told nothing. An error of the add-on's own is
+    /// passed on, and what is kept is left to it.
     async fn sign_out(&self) -> Result<()> {
-        self.call::<()>(Call::SignOut {}).await?;
+        match self.try_call::<()>(Call::SignOut {}).await {
+            Ok(()) => {}
+            Err(trouble) if trouble.is_the_links() => self.forget().await?,
+            Err(trouble) => return Err(self.failed(trouble)),
+        }
         self.note_account(AuthState::SignedOut);
         Ok(())
     }
@@ -1707,6 +1809,11 @@ impl RemoteProvider {
             })
         };
         Self::with_start(manifest, secrets, Box::new(start))
+    }
+
+    /// Who is signed in, as last heard and with nobody asked.
+    pub(crate) fn last_heard(&self) -> Option<AuthState> {
+        lock(&self.account).clone()
     }
 
     /// A source whose program is started as an add-on's is, says

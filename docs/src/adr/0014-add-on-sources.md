@@ -96,7 +96,9 @@ everything it started:
   source is off is ended once nothing has been asked of it for three
   minutes;
 - when it is stuck (below), does not read what it is sent, or sends a
-  line longer than a line may be.
+  line longer than a line may be;
+- when it was asked to sign out and did not say that it has, so that
+  azmusic forgets the sign-in itself (below).
 
 A program that is being ended is first told that the link has closed
 and given two seconds to end by itself. If whatever was ending it stops
@@ -196,6 +198,18 @@ as serde writes them.
   answer until it asks again, which it does when the source is switched
   on; an answer of its own for "not known yet" would be the better fix
   and is the core's to have.
+- **A sign-in can always be forgotten.** Signing out is the add-on's to
+  do, which may have its service to tell. When it cannot be started,
+  rests, ended before it answered or did not answer in time, azmusic
+  takes the sign-in out of its own store, and nobody is signed in: an
+  add-on keeps it nowhere else, so a program that comes back finds
+  none. One that still runs is ended first, stuck or not, since it may
+  hold the sign-in it read earlier and could have it kept again; what
+  else waited for it fails with it. The service hears nothing of such a
+  sign-out. An add-on that answers with an error, or with anything that
+  is no answer to this, has been asked: the error is passed on and the
+  store is left alone. When the store itself fails, or takes more than
+  five minutes, the user is told so and nobody is taken for signed out.
 
 ## What azmusic believes of an answer
 
