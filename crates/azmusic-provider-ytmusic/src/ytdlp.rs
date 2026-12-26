@@ -505,7 +505,7 @@ fn parse_output(stdout: &[u8]) -> Result<Resolved> {
     let expires_at = expiry_of(&url);
     let available_at = available_at
         .and_then(|seconds| Duration::try_from_secs_f64(seconds).ok())
-        .map(|since_epoch| UNIX_EPOCH + since_epoch);
+        .and_then(|since_epoch| UNIX_EPOCH.checked_add(since_epoch));
     let stream = StreamDescriptor {
         url,
         headers,
@@ -515,8 +515,8 @@ fn parse_output(stdout: &[u8]) -> Result<Resolved> {
             .map(|b| b.round() as u32),
         duration: dump
             .duration
-            .filter(|d| d.is_finite() && *d > 0.0)
-            .map(Duration::from_secs_f64),
+            .filter(|d| *d > 0.0)
+            .and_then(|d| Duration::try_from_secs_f64(d).ok()),
         expires_at,
         pieces: None,
     };
@@ -527,10 +527,11 @@ fn parse_output(stdout: &[u8]) -> Result<Resolved> {
 }
 
 /// Stream URLs carry their expiry as an `expire=<unix seconds>` parameter.
+/// One that is no number, or a time too far off to be told, is none.
 fn expiry_of(stream_url: &str) -> Option<SystemTime> {
     let url = Url::parse(stream_url).ok()?;
     let (_, value) = url.query_pairs().find(|(key, _)| key == "expire")?;
-    Some(UNIX_EPOCH + Duration::from_secs(value.parse().ok()?))
+    UNIX_EPOCH.checked_add(Duration::from_secs(value.parse().ok()?))
 }
 
 #[cfg(test)]
@@ -712,6 +713,40 @@ mod tests {
             at(br#"{ "url": "https://example.googlevideo.com/a", "available_at": null }"#),
             None
         );
+    }
+
+    #[test]
+    fn a_time_or_a_length_past_all_reckoning_is_the_same_as_none() {
+        let read = |expire: &str| {
+            let json = serde_json::json!({
+                "url": format!("https://example.googlevideo.com/a?expire={expire}&itag=251"),
+            });
+            parse_output(json.to_string().as_bytes()).expect("parses")
+        };
+        let most = u64::MAX.to_string();
+        let thirty_digits = "9".repeat(30);
+        for expire in [
+            &*most,
+            "9223372036854775808",
+            "-1",
+            &*thirty_digits,
+            "",
+            "soon",
+        ] {
+            let stream = read(expire).stream;
+            assert_eq!(stream.expires_at, None, "{expire}");
+            assert!(stream.url.contains("itag=251"), "the stream is kept");
+        }
+        assert_eq!(read("0").stream.expires_at, Some(UNIX_EPOCH));
+
+        // The other numbers yt-dlp passes on from the service.
+        let found = parse_output(
+            br#"{ "url": "https://example.googlevideo.com/a", "available_at": 1e19,
+                  "duration": 1e300 }"#,
+        )
+        .expect("parses");
+        assert_eq!(found.available_at, None);
+        assert_eq!(found.stream.duration, None);
     }
 
     #[test]
