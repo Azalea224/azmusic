@@ -14,8 +14,7 @@
 //! The parsing functions are plain functions over JSON, each tested against
 //! a trimmed recording of a real reply in `fixtures/`.
 
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, RwLock, RwLockWriteGuard};
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -209,6 +208,14 @@ struct Session {
     account: Account,
 }
 
+/// Who is signed in, and whether the service has refused the sign-in that
+/// was there before. The two change together.
+#[derive(Default)]
+struct Standing {
+    session: Option<Arc<Session>>,
+    expired: bool,
+}
+
 /// The connection to YouTube Music: signed out, or as an account once
 /// [`CatalogSource::sign_in`] has succeeded.
 ///
@@ -218,8 +225,7 @@ struct Session {
 /// is made as that account, so results are the ones the account would see.
 pub(crate) struct Catalog {
     anonymous: OnceCell<ytmapi_rs::YtMusic<NoAuthToken>>,
-    session: RwLock<Option<Arc<Session>>>,
-    expired: AtomicBool,
+    standing: RwLock<Standing>,
     /// Where the lyrics of the songs lately asked about are.
     lyrics_pages: lyrics::Pages,
     /// How long one request may take: [`WAIT`].
@@ -233,8 +239,7 @@ impl Default for Catalog {
     fn default() -> Self {
         Self {
             anonymous: OnceCell::new(),
-            session: RwLock::default(),
-            expired: AtomicBool::default(),
+            standing: RwLock::default(),
             lyrics_pages: lyrics::Pages::default(),
             wait: WAIT,
             #[cfg(test)]
@@ -335,17 +340,25 @@ impl Catalog {
     }
 
     fn session(&self) -> Option<Arc<Session>> {
-        self.session
+        self.standing
             .read()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .session
             .clone()
     }
 
-    fn set_session(&self, session: Option<Arc<Session>>) {
-        *self
-            .session
+    fn standing_mut(&self) -> RwLockWriteGuard<'_, Standing> {
+        self.standing
             .write()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = session;
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// Signs in as a session, or out with none.
+    fn set_session(&self, session: Option<Arc<Session>>) {
+        *self.standing_mut() = Standing {
+            session,
+            expired: false,
+        };
     }
 
     /// Sends a request, as the account when one is signed in.
@@ -358,8 +371,15 @@ impl Catalog {
     where
         Q: Query<NoAuthToken> + Query<BrowserToken> + Send,
     {
-        let session = self.session();
-        let reply = match &session {
+        self.send_as(self.session().as_ref(), query).await
+    }
+
+    /// Sends a request as `session`, or signed out with none.
+    async fn send_as<Q>(&self, session: Option<&Arc<Session>>, query: Q) -> Result<String>
+    where
+        Q: Query<NoAuthToken> + Query<BrowserToken> + Send,
+    {
+        let reply = match session {
             Some(session) => self.ask(&session.client, query).await,
             None => self.ask(self.anonymous().await?, query).await,
         };
@@ -367,20 +387,41 @@ impl Catalog {
             Some(error) => Err(error),
             None => Ok(reply),
         });
-        self.settle(session.is_some(), result)
+        self.settle(session, result)
     }
 
     /// Turns "sign in to use this" into "the sign-in ran out" when the
-    /// request was made signed in.
-    fn settle<T>(&self, signed_in: bool, result: Result<T>) -> Result<T> {
-        match result {
-            Err(ProviderError::AuthRequired) if signed_in => {
-                tracing::warn!("YouTube Music no longer accepts the saved sign-in");
-                self.set_session(None);
-                self.expired.store(true, Ordering::Relaxed);
-                Err(ProviderError::AuthExpired)
-            }
-            other => other,
+    /// request was made as `session`.
+    fn settle<T>(&self, session: Option<&Arc<Session>>, result: Result<T>) -> Result<T> {
+        match (session, result) {
+            (Some(session), Err(ProviderError::AuthRequired)) => Err(self.refused(session)),
+            (_, result) => result,
+        }
+    }
+
+    /// What it means that the service refused `session`, which is dropped
+    /// if it is still the one signed in. The answer may come after the user
+    /// has signed in afresh or out, and then says nothing about that: the
+    /// error is not [`ProviderError::AuthExpired`] then, which whoever
+    /// asked takes to be about the account signed in now.
+    fn refused(&self, session: &Arc<Session>) -> ProviderError {
+        let mut standing = self.standing_mut();
+        let current = |now: &Arc<Session>| Arc::ptr_eq(now, session);
+        if standing.session.as_ref().is_some_and(current) {
+            tracing::warn!("YouTube Music no longer accepts the saved sign-in");
+            *standing = Standing {
+                session: None,
+                expired: true,
+            };
+        }
+        // Also for the second of two requests refused at once.
+        if standing.expired {
+            ProviderError::AuthExpired
+        } else {
+            tracing::debug!("YouTube Music refused a sign-in that is no longer used");
+            ProviderError::Other(
+                "Your sign-in changed while YouTube Music was being asked. Try again.".into(),
+            )
         }
     }
 
@@ -393,12 +434,15 @@ impl Catalog {
         what: &str,
         parts: usize,
     ) -> Result<Vec<Shelf>> {
-        let signed_in = self.session().is_some();
-        let first = self.send(Post::browse(page)).await?;
+        let session = self.session();
+        let first = self.send_as(session.as_ref(), Post::browse(page)).await?;
         let Listing {
             mut shelves,
             mut more,
-        } = self.settle(signed_in, listing::parse_listing(provider, &first, what))?;
+        } = self.settle(
+            session.as_ref(),
+            listing::parse_listing(provider, &first, what),
+        )?;
         for _ in 0..parts {
             let Some(next) = more.take() else { break };
             let reply = match self.send(more_of(page, &next)).await {
@@ -751,7 +795,7 @@ impl CatalogSource for Catalog {
                 Some(error) => Err(error),
                 None => Ok(reply),
             });
-        let reply = self.settle(true, reply)?;
+        let reply = self.settle(Some(&session), reply)?;
         let ping = played::tracking_address(&reply)?.ping(&played::playback_nonce());
         // Whatever goes wrong is told in these words alone, and not
         // through `ask`, which logs the error the request itself gives:
@@ -801,13 +845,11 @@ impl CatalogSource for Catalog {
             client,
             account: account.clone(),
         })));
-        self.expired.store(false, Ordering::Relaxed);
         Ok(account)
     }
 
     fn sign_out(&self) {
         self.set_session(None);
-        self.expired.store(false, Ordering::Relaxed);
     }
 
     fn account(&self) -> Option<Account> {
@@ -815,7 +857,10 @@ impl CatalogSource for Catalog {
     }
 
     fn expired(&self) -> bool {
-        self.expired.load(Ordering::Relaxed)
+        self.standing
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .expired
     }
 }
 
@@ -1339,6 +1384,49 @@ mod tests {
                 premium: None,
             },
         })
+    }
+
+    #[test]
+    fn a_refusal_ends_only_the_sign_in_it_was_made_with() {
+        let catalog = Catalog::default();
+        let refuse = |session: &Arc<Session>| {
+            catalog
+                .settle::<()>(Some(session), Err(ProviderError::AuthRequired))
+                .unwrap_err()
+        };
+        let name = || catalog.account().map(|account| account.name);
+        // The same account twice is still two sign-ins.
+        let first = made_up_session(&catalog, "A");
+        let second = made_up_session(&catalog, "A");
+
+        // Asked as the first, answered once the second is there.
+        catalog.set_session(Some(first.clone()));
+        catalog.set_session(Some(second.clone()));
+        let late = refuse(&first);
+        assert!(matches!(late, ProviderError::Other(_)), "{late}");
+        assert_eq!(name().as_deref(), Some("A"));
+        assert!(!catalog.expired());
+
+        // The one signed in is refused, by two requests at once.
+        assert_eq!(refuse(&second), ProviderError::AuthExpired);
+        assert_eq!(name(), None);
+        assert!(catalog.expired());
+        assert_eq!(refuse(&second), ProviderError::AuthExpired);
+
+        // Signed in again, and then out: neither is undone.
+        catalog.set_session(Some(first));
+        assert!(!catalog.expired());
+        assert!(matches!(refuse(&second), ProviderError::Other(_)));
+        assert!(catalog.account().is_some());
+        catalog.sign_out();
+        assert!(matches!(refuse(&second), ProviderError::Other(_)));
+        assert!(!catalog.expired(), "signed out, not run out");
+
+        // Nobody signed in is told to sign in, and other failures pass.
+        let asked = catalog.settle::<()>(None, Err(ProviderError::AuthRequired));
+        assert_eq!(asked, Err(ProviderError::AuthRequired));
+        let asked = catalog.settle::<()>(Some(&second), Err(ProviderError::RateLimited));
+        assert_eq!(asked, Err(ProviderError::RateLimited));
     }
 
     /// Every way a request is made, against a service that takes the
