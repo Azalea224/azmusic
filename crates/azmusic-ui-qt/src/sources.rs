@@ -83,6 +83,16 @@ pub mod qobject {
         /// moment.
         ///
         /// `choosing` is set while the desktop's folder chooser is open.
+        ///
+        /// `searchHint` is what the source on show has the search field
+        /// say while it is empty, where it takes something other than
+        /// words to look for; empty for most. They are the source's own
+        /// words: draw them as plain text.
+        ///
+        /// `importers` holds the ids of the sources that are switched on
+        /// and follow the podcasts in a list another program wrote:
+        /// `chooseList` asks for the file and `importList` hands it
+        /// over.
         #[qobject]
         #[qml_element = "Sources"]
         #[qml_singleton]
@@ -100,6 +110,8 @@ pub mod qobject {
         #[qproperty(QStringList, ratable)]
         #[qproperty(QStringList, savable)]
         #[qproperty(bool, choosing)]
+        #[qproperty(QString, search_hint, cxx_name = "searchHint")]
+        #[qproperty(QStringList, importers)]
         type Sources = super::SourcesRust;
 
         /// Switches the source with this id on or off.
@@ -169,6 +181,36 @@ pub mod qobject {
         #[qsignal]
         #[cxx_name = "chooserUnavailable"]
         fn chooser_unavailable(self: Pin<&mut Sources>, id: QString);
+
+        /// Asks the desktop for a list of podcasts (an OPML file), with
+        /// its own chooser, and has the source with this id follow the
+        /// shows in the one picked. The arguments after the id are what
+        /// the chooser shows: its title, and what it calls such lists
+        /// and all files. `listChooserUnavailable` follows with the id
+        /// if this desktop has no chooser to ask, in which case QML
+        /// shows Qt's.
+        #[qinvokable]
+        #[cxx_name = "chooseList"]
+        fn choose_list(
+            self: Pin<&mut Sources>,
+            id: &QString,
+            title: &QString,
+            lists: &QString,
+            all_files: &QString,
+        );
+
+        /// Has the source with this id follow the shows in the list of
+        /// podcasts at `path`. How it went is told by `App.listImported`,
+        /// and a file that is no such list as any other failure is.
+        #[qinvokable]
+        #[cxx_name = "importList"]
+        fn import_list(self: Pin<&mut Sources>, id: &QString, path: &QString);
+
+        /// The desktop has no file chooser to ask for a list of
+        /// podcasts, for this source.
+        #[qsignal]
+        #[cxx_name = "listChooserUnavailable"]
+        fn list_chooser_unavailable(self: Pin<&mut Sources>, id: QString);
     }
 
     impl cxx_qt::Initialize for Sources {}
@@ -192,6 +234,8 @@ pub struct SourcesRust {
     ratable: QStringList,
     savable: QStringList,
     choosing: bool,
+    search_hint: QString,
+    importers: QStringList,
 }
 
 impl Default for SourcesRust {
@@ -211,6 +255,8 @@ impl Default for SourcesRust {
             ratable: QStringList::default(),
             savable: QStringList::default(),
             choosing: false,
+            search_hint: QString::default(),
+            importers: QStringList::default(),
         }
     }
 }
@@ -225,6 +271,8 @@ struct Shown {
     pages: Pages,
     ratable: Vec<String>,
     savable: Vec<String>,
+    search_hint: String,
+    importers: Vec<String>,
 }
 
 /// The pages a source has.
@@ -378,6 +426,14 @@ fn read(app: &App) -> Shown {
             .iter()
             .map(|id| id.as_str().to_owned())
             .collect(),
+        search_hint: current
+            .and_then(|source| app.search_hint(&source.id))
+            .unwrap_or_default(),
+        importers: sources
+            .iter()
+            .filter(|source| source.on && app.can(&source.id, Capability::SubscriptionImport))
+            .map(|source| source.id.as_str().to_owned())
+            .collect(),
     }
 }
 
@@ -420,6 +476,9 @@ impl qobject::Sources {
         self.as_mut().set_count(shown.count as f64);
         self.as_mut().set_ratable(string_list(&shown.ratable));
         self.as_mut().set_savable(string_list(&shown.savable));
+        self.as_mut().set_importers(string_list(&shown.importers));
+        self.as_mut()
+            .set_search_hint(QString::from(shown.search_hint));
         self.as_mut()
             .set_current_name(QString::from(shown.current_name));
         self.as_mut().set_current(QString::from(shown.current));
@@ -546,6 +605,66 @@ impl qobject::Sources {
                 }
             });
         });
+    }
+}
+
+impl qobject::Sources {
+    /// Asks the desktop for a list of podcasts. See the bridge
+    /// declaration.
+    pub fn choose_list(
+        mut self: Pin<&mut Self>,
+        id: &QString,
+        title: &QString,
+        lists: &QString,
+        all_files: &QString,
+    ) {
+        let id = id.clone();
+        let Some(context) = context::get() else {
+            self.list_chooser_unavailable(id);
+            return;
+        };
+        if self.choosing {
+            return;
+        }
+        self.as_mut().set_choosing(true);
+        let title = title.to_string();
+        let filters = [
+            file_chooser::Filter::new(&lists.to_string(), &["*.opml", "*.xml"]),
+            file_chooser::Filter::new(&all_files.to_string(), &["*"]),
+        ];
+        let qt_thread = self.qt_thread();
+        context.runtime.spawn(async move {
+            let chosen = file_chooser::choose_file(&title, &filters).await;
+            let _ = qt_thread.queue(move |mut sources| {
+                sources.as_mut().set_choosing(false);
+                match chosen {
+                    Ok(Some(file)) => {
+                        let path = file.to_string_lossy().into_owned();
+                        sources.as_mut().import_list(&id, &QString::from(path));
+                    }
+                    // Closed without a choice.
+                    Ok(None) => {}
+                    Err(error) => {
+                        tracing::info!(%error, "falling back to Qt's file chooser");
+                        sources.as_mut().list_chooser_unavailable(id);
+                    }
+                }
+            });
+        });
+    }
+
+    /// Hands a source a list of podcasts. See the bridge declaration.
+    pub fn import_list(self: Pin<&mut Self>, id: &QString, path: &QString) {
+        let path = path.to_string();
+        if path.is_empty() {
+            return;
+        }
+        if let Ok(provider) = ProviderId::new(id.to_string()) {
+            crate::items::send(vec![Command::ImportSubscriptions {
+                provider,
+                file: path.into(),
+            }]);
+        }
     }
 }
 

@@ -49,6 +49,10 @@ Item {
     // delete. A playlist nobody said is theirs is left alone.
     // An offline playlist is the user's own with nobody signed in
     // anywhere.
+    // Whether the open page is a podcast that can be followed here. A
+    // show whose page could not be read is still let go of, where the
+    // list that led here said it is followed.
+    readonly property bool followable: PageModel.kind === "podcast" && PageModel.canSubscribe && !PageModel.busy && (PageModel.error.length === 0 || PageModel.subscribed)
     readonly property bool ownPlaylist: PageModel.kind === "playlist" && PageModel.editable && (Account.state === "in" || page.offlinePlaylist)
 
     // Whether the source on show is the one that lists what was saved
@@ -341,10 +345,11 @@ Item {
                     Flow {
                         Layout.fillWidth: true
                         Layout.topMargin: Theme.spacing
-                        visible: PageModel.playable
+                        visible: PageModel.playable || page.followable
                         spacing: Theme.spacing
 
                         PageButton {
+                            visible: PageModel.playable
                             text: qsTr("Play")
                             primary: true
                             onClicked: PageModel.playAll(false)
@@ -358,8 +363,18 @@ Item {
                         }
 
                         PageButton {
+                            visible: PageModel.playable
                             text: qsTr("Add to queue")
                             onClicked: PageModel.enqueueAll()
+                        }
+
+                        // A show is followed at a source that keeps a
+                        // list of them, and let go of from here too.
+                        PageButton {
+                            visible: page.followable
+                            text: PageModel.subscribed ? qsTr("Following") : qsTr("Follow")
+                            Accessible.name: PageModel.subscribed ? qsTr("Stop following this podcast") : qsTr("Follow this podcast")
+                            onClicked: PageModel.follow(!PageModel.subscribed)
                         }
 
                         PageButton {

@@ -453,6 +453,22 @@ ApplicationWindow {
             notice.show(text);
         }
 
+        // A list of podcasts was handed to a source: how it went.
+        function onListImported(added, already, leftOut) {
+            let words = [];
+            if (added > 0)
+                words.push(added === 1 ? qsTr("1 podcast is followed now.") : qsTr("%1 podcasts are followed now.").arg(added));
+            if (already > 0 && added === 0 && leftOut === 0)
+                words.push(qsTr("Every podcast in that list is followed already."));
+            else if (already > 0)
+                words.push(already === 1 ? qsTr("1 was followed already.") : qsTr("%1 were followed already.").arg(already));
+            if (leftOut > 0)
+                words.push(leftOut === 1 ? qsTr("1 was left out: there is no room for more.") : qsTr("%1 were left out: there is no room for more.").arg(leftOut));
+            if (words.length === 0)
+                words.push(qsTr("There is no podcast in that list."));
+            notice.show(words.join(" "));
+        }
+
         // A click on the tray icon: out of the way if the window is what
         // the user is looking at, to the front if it is not.
         function onToggleRequested() {

@@ -87,6 +87,14 @@ pub mod qobject {
         /// Something to show the user for a moment.
         #[qsignal]
         fn said(self: Pin<&mut AppInfo>, text: QString);
+
+        /// A source has followed the podcasts of a list it was handed:
+        /// `added` are followed now that were not, `already` were
+        /// followed before, and `left_out` there was no room for. For
+        /// the window to say in passing.
+        #[qsignal]
+        #[cxx_name = "listImported"]
+        fn list_imported(self: Pin<&mut AppInfo>, added: i32, already: i32, left_out: i32);
     }
 
     impl cxx_qt::Threading for AppInfo {}
@@ -188,6 +196,12 @@ impl cxx_qt::Initialize for qobject::AppInfo {
                     Some(Heard::Event(Event::SettingsChanged)) => {
                         let general = context.app.settings().general;
                         qt_thread.queue(move |app| app.set_close_to_tray(general.minimize_to_tray))
+                    }
+                    Some(Heard::Event(Event::SubscriptionsImported { imported, .. })) => {
+                        let count = |count: u32| i32::try_from(count).unwrap_or(i32::MAX);
+                        let (added, already) = (count(imported.added), count(imported.already));
+                        let left_out = count(imported.left_out);
+                        qt_thread.queue(move |app| app.list_imported(added, already, left_out))
                     }
                     Some(Heard::Event(_)) => Ok(()),
                     // What can be read again is; a request among what was

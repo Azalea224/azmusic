@@ -70,6 +70,25 @@ Item {
             folderChooser.sourceId = id;
             folderChooser.open();
         }
+
+        function onListChooserUnavailable(id) {
+            listChooser.sourceId = id;
+            listChooser.open();
+        }
+    }
+
+    // Only used where the desktop has no file chooser of its own to
+    // ask: see `Sources.chooseList`.
+    FileDialog {
+        id: listChooser
+
+        // The source the list is for.
+        property string sourceId: ""
+
+        title: qsTr("Choose a list of podcasts")
+        nameFilters: [qsTr("Podcast lists (*.opml *.xml)"), qsTr("All files (*)")]
+        // The file comes as an address, with spaces and the like escaped.
+        onAccepted: Sources.importList(listChooser.sourceId, decodeURIComponent(listChooser.selectedFile.toString().replace(/^file:\/\//, "")))
     }
 
     // The plugins there are, from the `Plugins` singleton's JSON.
@@ -376,6 +395,25 @@ Item {
                             text: qsTr("Add a folder...")
                             enabled: !Sources.choosing
                             onClicked: Sources.chooseFolder(source.modelData, qsTr("Choose a folder of music"))
+                        }
+                    }
+
+                    // The shows another podcast program follows, for a
+                    // source that takes a list of them.
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        visible: source.switchedOn && Sources.importers.indexOf(source.modelData) >= 0
+                        spacing: Theme.spacing / 2
+
+                        Hint {
+                            text: qsTr("Follow the podcasts another program follows: have it export them as an OPML file and pick that file here.")
+                        }
+
+                        PageButton {
+                            text: qsTr("Import podcasts from a file...")
+                            enabled: !Sources.choosing
+                            Accessible.name: qsTr("Import podcasts into %1 from an OPML file").arg(source.row.name ?? "")
+                            onClicked: Sources.chooseList(source.modelData, qsTr("Choose a list of podcasts"), qsTr("Podcast lists"), qsTr("All files"))
                         }
                     }
                 }
