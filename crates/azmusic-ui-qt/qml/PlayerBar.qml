@@ -291,8 +291,9 @@ Rectangle {
                     // Follow playback, except while the user is dragging.
                     // An arrow key is a press too: the slider is then
                     // left where it is, not put back at the start.
+                    // A broadcast has got nowhere along anything.
                     Binding {
-                        seek.value: Player.position
+                        seek.value: Player.live ? 0 : Player.position
                         when: !seek.pressed
                         restoreMode: Binding.RestoreNone
                     }
@@ -303,9 +304,11 @@ Rectangle {
                     }
                 }
 
+                // A broadcast has no length: the bar is off, and this
+                // says why.
                 Label {
                     textFormat: Text.PlainText
-                    text: Player.durationText
+                    text: Player.live ? qsTr("Live") : Player.durationText
                     color: Theme.textMuted
                     font.pixelSize: Theme.baseSize * 0.85
                 }
@@ -348,14 +351,15 @@ Rectangle {
                     implicitWidth: Math.max(implicitContentWidth + leftPadding + rightPadding, Theme.baseSize * 2.6)
                     leftPadding: Theme.spacing
                     rightPadding: Theme.spacing
-                    // The service's own player knows no other speed.
-                    enabled: !Player.ownPlayer
+                    // The service's own player knows no other speed, and
+                    // a broadcast cannot be played faster than it is sent.
+                    enabled: !Player.ownPlayer && !Player.live
                     opacity: speed.enabled ? 1 : 0.5
                     text: speedMenu.written(Player.speed)
                     Accessible.name: qsTr("Playback speed: %1").arg(speed.text)
                     ToolTip.visible: hovered && !speedMenu.visible
                     ToolTip.delay: 600
-                    ToolTip.text: speed.enabled ? qsTr("Playback speed") : qsTr("This plays in the service's own player, at normal speed only")
+                    ToolTip.text: speed.enabled ? qsTr("Playback speed") : Player.live ? qsTr("This is a live broadcast, at normal speed only") : qsTr("This plays in the service's own player, at normal speed only")
                     // Whether the menu was opened from the keyboard,
                     // which then shows as being back on the button when
                     // the menu closes.

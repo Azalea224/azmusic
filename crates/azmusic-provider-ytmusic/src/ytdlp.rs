@@ -549,6 +549,7 @@ fn parse_output(stdout: &[u8]) -> Result<Resolved> {
             .and_then(|d| Duration::try_from_secs_f64(d).ok()),
         expires_at,
         pieces: None,
+        live: false,
     };
     Ok(Resolved {
         stream,

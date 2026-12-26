@@ -297,7 +297,7 @@ fn refused(refusal: Refusal) -> ProviderError {
 /// What is said in place of saving from an item that is for listening
 /// only.
 fn stream_only() -> ProviderError {
-    ProviderError::Other(
+    ProviderError::NotForSaving(
         "The Internet Archive offers this recording for listening only, so azmusic does not save \
          it."
         .into(),

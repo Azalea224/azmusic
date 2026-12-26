@@ -202,6 +202,7 @@ pub(crate) fn said(mut error: ProviderError) -> ProviderError {
         | ProviderError::Network(words)
         | ProviderError::Incompatible(words)
         | ProviderError::Unplayable(words)
+        | ProviderError::NotForSaving(words)
         | ProviderError::Other(words) => plain(words, Words::Message),
         ProviderError::Unsupported(_)
         | ProviderError::AuthRequired
@@ -602,6 +603,9 @@ impl Answered for StreamDescriptor {
             duration: _,
             expires_at: _,
             pieces,
+            // An add-on may say that what it plays is a broadcast. It
+            // makes no address any more allowed than it was.
+            live: _,
         } = &self;
         let pieces_are_allowed = pieces.as_ref().is_none_or(|pieces| {
             let StreamPieces { init, parts } = pieces;
@@ -1385,6 +1389,27 @@ mod tests {
             as_a_part.url = url.to_owned();
             assert_eq!(checked(as_a_part).0, Err(Refused::Stream), "{url:?}");
         }
+    }
+
+    #[test]
+    fn a_stream_may_say_it_is_live_and_is_held_to_the_same_addresses() {
+        let mut stream = StreamDescriptor::from_url("https://radio.example/stream");
+        stream.live = true;
+        assert_eq!(checked(stream.clone()).0, Ok(stream));
+        // Being a broadcast lets no address through that was not allowed.
+        let mut elsewhere = StreamDescriptor::from_url("http://radio.example/stream");
+        elsewhere.live = true;
+        assert_eq!(checked(elsewhere).0, Err(Refused::Stream));
+
+        // An add-on built before there were live streams says nothing of
+        // it, and its streams are not live.
+        let old = r#"{"url":"https://cdn.example/a","headers":{},"codec":null,
+            "bitrate_kbps":null,"duration":null,"expires_at":null}"#;
+        let read: StreamDescriptor = serde_json::from_str(old).expect("it is read");
+        assert!(!read.live);
+        let sent =
+            serde_json::to_value(StreamDescriptor { live: true, ..read }).expect("it is written");
+        assert_eq!(sent["live"], true);
     }
 
     #[test]

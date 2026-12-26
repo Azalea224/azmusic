@@ -720,6 +720,18 @@ choice was made. The shape to keep in mind:
   handed a stream, or stopped a moment after the state was changed, with
   its turn held (`engine_turn`, `silence`), never the state: a load may
   take it a second.
+- **A broadcast is a stream that says `live`** (`StreamDescriptor::live`,
+  carried to `PlayerSnapshot::live` as `own_player` is). It has no
+  length whatever the engine reports, a `Seek` is dropped in
+  `App::steer`, and it plays at normal speed, the set speed coming back
+  with the next song. While one plays nothing is found or handed over
+  to follow it, and one that follows a song is found ahead but never
+  given to `queue_next`: what comes after a broadcast is the user's to
+  ask for. Its end is a failure (`broadcast_ended`): playback stops,
+  the queue stays where it is and the user is told once; a play (Space,
+  MPRIS) loads the station again, the bar's button being off while
+  nothing is loaded. The window shows "Live" where the length would be and
+  MPRIS says `CanSeek` false and no `mpris:length`.
 - **A stream in pieces is played as an EDL the engine writes**
   (`StreamDescriptor::pieces`, `pieces.rs` in `azmusic-audio`, mpv's
   `!mp4_dash` header); a provider never writes one, `url` is then only
@@ -755,7 +767,8 @@ choice was made. The shape to keep in mind:
   `ytdlp.rs`; every selector must end in a fallback.
 - **The service is told what was played by the core, once per load that
   reaches "playing"** (`track_started`, `State::play_noted`): behind
-  `Capability::PlayReporting`, only signed in, only with
+  `Capability::PlayReporting`, only signed in (or to a source with no
+  `Capability::Auth`, as the radio directory's count of listens), only with
   `playback.report_plays` on, on a task of its own, and a failure is
   logged at debug and nothing more. It asks the provider nothing about
   streams; keep it out of `stream_for` and `prepare_next`.

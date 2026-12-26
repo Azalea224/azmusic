@@ -517,7 +517,7 @@ async fn what_is_for_listening_only_plays_and_is_never_saved() {
     assert!(stream.url.ends_with("/gd1987-05-03d1t01.mp3"));
     archive.take();
     match save(&provider, &track, &scratch).await {
-        Err(ProviderError::Other(why)) => assert!(why.contains("listening only"), "{why}"),
+        Err(ProviderError::NotForSaving(why)) => assert!(why.contains("listening only"), "{why}"),
         other => panic!("it was saved: {other:?}"),
     }
     assert_eq!(archive.take(), Vec::<String>::new(), "nothing was fetched");

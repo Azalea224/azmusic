@@ -36,7 +36,9 @@ pub mod qobject {
         /// `position` and `duration` are in seconds; `duration` is 0 when
         /// unknown. `repeat` is one of `off`, `all` or `one`. `speed` is 1
         /// at normal speed, which is the only one there is while the track
-        /// plays in the service's own player (`ownPlayer`). `volume` runs from 0 to 1 and `volumePercent`
+        /// plays in the service's own player (`ownPlayer`) or is a broadcast
+        /// (`live`), which has no length either: `duration` is then 0 and
+        /// `durationText` empty. `volume` runs from 0 to 1 and `volumePercent`
         /// is the same as a whole number from 0 to 100. `trackId` is the id of the track, `art` the
         /// address of its picture, and `artistId` and `albumId` the pages
         /// it leads to, each empty when there is none. QML reads these properties and changes them
@@ -56,6 +58,7 @@ pub mod qobject {
         #[qproperty(f64, volume_percent, cxx_name = "volumePercent")]
         #[qproperty(f64, speed)]
         #[qproperty(bool, own_player, cxx_name = "ownPlayer")]
+        #[qproperty(bool, live)]
         #[qproperty(QString, art)]
         #[qproperty(QString, track_id, cxx_name = "trackId")]
         #[qproperty(QString, artist_id, cxx_name = "artistId")]
@@ -140,6 +143,7 @@ pub struct PlayerRust {
     volume_percent: f64,
     speed: f64,
     own_player: bool,
+    live: bool,
     art: QString,
     track_id: QString,
     artist_id: QString,
@@ -170,6 +174,7 @@ impl Default for PlayerRust {
             volume_percent: 100.0,
             speed: 1.0,
             own_player: false,
+            live: false,
             art: QString::default(),
             track_id: QString::default(),
             artist_id: QString::default(),
@@ -325,10 +330,12 @@ impl qobject::Player {
         self.as_mut().set_album_id(QString::from(album));
 
         // Prefer what the engine measured; fall back to what the catalogue
-        // says until the stream has loaded.
+        // says until the stream has loaded. A broadcast has no length,
+        // whatever its catalogue says.
         let duration = snapshot
             .duration
-            .or(snapshot.track.as_ref().and_then(|t| t.duration));
+            .or(snapshot.track.as_ref().and_then(|t| t.duration))
+            .filter(|_| !snapshot.live);
         self.as_mut()
             .set_duration(duration.map_or(0.0, |d| d.as_secs_f64()));
         self.as_mut().set_duration_text(QString::from(
@@ -342,6 +349,7 @@ impl qobject::Player {
         let speed = (f64::from(snapshot.speed) * 100.0).round() / 100.0;
         self.as_mut().set_speed(speed);
         self.as_mut().set_own_player(snapshot.own_player);
+        self.as_mut().set_live(snapshot.live);
         self.as_mut()
             .set_repeat(QString::from(repeat_name(snapshot.repeat)));
         self.as_mut().rust_mut().repeat_mode = snapshot.repeat;

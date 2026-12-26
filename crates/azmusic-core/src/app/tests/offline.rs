@@ -567,6 +567,64 @@ async fn a_saved_track_is_removed_and_plays_from_its_service_again() {
 }
 
 #[tokio::test]
+async fn songs_a_source_does_not_save_are_told_and_not_counted_against_it() {
+    let mut s = Saving::new("refusals");
+    let tracks: Vec<Track> = (0..6).map(|at| s.track(at)).collect();
+    for track in &tracks[..4] {
+        s.fake
+            .set_save_of(&track.id, FakeSave::Refuses("For listening only.".into()));
+    }
+    s.save(tracks.clone()).await;
+
+    // Four in a row, and the two after them are saved all the same.
+    assert_eq!(s.saves_asked(), ["t1", "t2", "t3", "t4", "t5", "g1"]);
+    let saves = s.app().saves();
+    assert_eq!((saves.waiting, saves.done, saves.busy()), (0, 2, false));
+    let failures = failed(&saves);
+    assert_eq!(failures.len(), 4);
+    for (at, (track, reason)) in failures.iter().enumerate() {
+        assert_eq!(track, &short(&tracks[at]));
+        assert_eq!(reason, "For listening only.");
+        assert_eq!(s.state(&tracks[at]), SaveState::Failed(reason.clone()));
+    }
+    assert_eq!(s.state(&tracks[4]), SaveState::Saved);
+    assert_eq!(s.state(&tracks[5]), SaveState::Saved);
+    // The user hears of the first, as of any song that was not saved.
+    let errors: Vec<String> = s
+        .heard()
+        .into_iter()
+        .filter_map(|event| match event {
+            Event::Error(message) => Some(message),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(errors[0].contains("For listening only."), "{}", errors[0]);
+}
+
+#[tokio::test]
+async fn a_song_a_source_does_not_save_does_not_break_a_row_of_failures() {
+    let mut s = Saving::new("refusal-between");
+    let tracks: Vec<Track> = (0..6).map(|at| s.track(at)).collect();
+    s.fake
+        .set_saves(FakeSave::Fails("the service said no".into()));
+    s.fake.set_save_of(
+        &tracks[1].id,
+        FakeSave::Refuses("For listening only.".into()),
+    );
+    s.save(tracks.clone()).await;
+
+    // Two failures, a song that is not for saving, and the third failure
+    // ends it: the source was asked three times and said no each time.
+    assert_eq!(s.saves_asked(), ["t1", "t2", "t3", "t4"]);
+    let failures = failed(&s.app().saves());
+    assert_eq!(failures.len(), 6);
+    assert_eq!(failures[1].1, "For listening only.");
+    assert!(failures[4].1.starts_with("Not tried"), "{}", failures[4].1);
+    assert!(failures[5].1.starts_with("Not tried"), "{}", failures[5].1);
+}
+
+#[tokio::test]
 async fn three_failures_in_a_row_end_the_batch_and_the_first_is_told() {
     let mut s = Saving::new("failures");
     let tracks: Vec<Track> = (0..5).map(|at| s.track(at)).collect();

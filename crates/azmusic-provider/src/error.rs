@@ -42,6 +42,14 @@ pub enum ProviderError {
     /// The track exists but cannot be played here (region, age gate, paid).
     #[error("this track cannot be played: {0}")]
     Unplayable(String),
+    /// The track is not one this provider saves to play offline: its own
+    /// sentence, shown as it is. Only [`Provider::save`](crate::Provider::save)
+    /// answers this, and only of the track itself, having asked the
+    /// service for none of it. It says nothing of how the service takes
+    /// requests, so whoever saves many tracks goes on to the next and
+    /// does not count it against the source.
+    #[error("{0}")]
+    NotForSaving(String),
     /// Anything else.
     #[error("{0}")]
     Other(String),

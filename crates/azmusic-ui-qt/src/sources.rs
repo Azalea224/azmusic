@@ -71,7 +71,7 @@ pub mod qobject {
         ///
         /// `ratable` holds the ids of the sources whose songs can be
         /// liked and disliked right now: switched on, able to, and
-        /// signed in to.
+        /// signed in to if it has accounts.
         ///
         /// `savable` holds the ids of the sources whose songs can be
         /// saved to play offline right now: this azmusic can save at
@@ -324,6 +324,17 @@ fn may_save(source: &Source, saves: bool) -> bool {
         && (source.sign_in.is_empty() || matches!(source.account, AuthState::SignedIn(_)))
 }
 
+/// Whether a source's songs can be liked, going by how the source stands
+/// and whether it is able to (`rates`): as for saving, it has to be
+/// switched on, and signed in to if it is a source with accounts. One
+/// with no way to sign in keeps what is liked by itself, as the internet
+/// radio keeps the stations.
+fn may_rate(source: &Source, rates: bool) -> bool {
+    rates
+        && source.on
+        && (source.sign_in.is_empty() || matches!(source.account, AuthState::SignedIn(_)))
+}
+
 /// The sources whose songs can be saved to play offline right now. None
 /// in a run that has nowhere to keep them.
 pub(crate) fn savable(app: &App, sources: &[Source]) -> Vec<ProviderId> {
@@ -360,11 +371,7 @@ fn read(app: &App) -> Shown {
         pages,
         ratable: sources
             .iter()
-            .filter(|source| {
-                source.on
-                    && matches!(source.account, AuthState::SignedIn(_))
-                    && app.can(&source.id, Capability::Rating)
-            })
+            .filter(|source| may_rate(source, app.can(&source.id, Capability::Rating)))
             .map(|source| source.id.as_str().to_owned())
             .collect(),
         savable: savable(app, &sources)
@@ -705,6 +712,32 @@ mod tests {
         assert!(!may_save(&folders, false));
         folders.on = false;
         assert!(!may_save(&folders, true));
+    }
+
+    #[test]
+    fn a_source_is_rated_when_it_is_on_able_and_signed_in_to_where_it_has_accounts() {
+        let account = AuthState::SignedIn(azmusic_core::Account {
+            name: "Nadia".into(),
+            avatar_url: None,
+            premium: None,
+        });
+        assert!(may_rate(&source("one", true, true, account.clone()), true));
+        assert!(!may_rate(
+            &source("one", true, true, account.clone()),
+            false
+        ));
+        assert!(!may_rate(&source("one", false, false, account), true));
+        assert!(!may_rate(
+            &source("one", true, true, AuthState::SignedOut),
+            true
+        ));
+        // A source with no accounts keeps what is liked by itself.
+        let mut stations = source("two", true, false, AuthState::SignedOut);
+        stations.sign_in.clear();
+        assert!(may_rate(&stations, true));
+        assert!(!may_rate(&stations, false));
+        stations.on = false;
+        assert!(!may_rate(&stations, true));
     }
 
     #[test]
