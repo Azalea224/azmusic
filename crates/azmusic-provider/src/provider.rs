@@ -91,6 +91,7 @@ pub enum Credentials {
 /// offer. A provider lists the ones it takes in
 /// [`Provider::sign_in_methods`], the one to offer first at the front.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum SignInMethod {
     /// A browser on this computer that is signed in:
     /// [`Credentials::Browser`].
