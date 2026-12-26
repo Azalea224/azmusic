@@ -462,7 +462,10 @@ choice was made. The shape to keep in mind:
 - **What plays may be a provider's own player** (`Capability::OwnPlayer`,
   `Playback::Session`). `App::steer` is how a transport command reaches
   the engine or that player: never call the engine directly for the
-  current track. Such a provider is asked only when it is the track's
+  current track. While the track is still being found neither has it: a
+  Play or a Pause is kept (`State::to_play`) and shown at once, a track
+  that is to wait being `Paused` and not `Loading`, which MPRIS takes for
+  playing. Such a provider is asked only when it is the track's
   turn (`plays_by_itself` keeps it out of `prepare_next`), since asking is
   playing. The player is told to stop before the next track is asked for
   (`let_go`, three seconds at most), what it says about an earlier load is
@@ -669,7 +672,12 @@ choice was made. The shape to keep in mind:
   for radio both take seconds, and the user can move on meanwhile. Each
   load bumps `load_generation` and each queue replacement `queue_epoch`;
   an answer for an older number is dropped. Keep that when adding a command
-  that changes what is playing.
+  that changes what is playing. A stop is numbered as a load is, and the
+  end of a track, or a wish to move on when more tracks arrive, counts
+  only while the load it was of is still the last. A load has two halves:
+  `State::begin_load` is done in the same breath as the queue is moved,
+  and `finish_load` asks the service; the task that listens to the engine
+  runs the second on a task of its own and never waits for a service.
 - **Streams are found once and ahead of time.** `streams.rs` keeps the last
   few stream addresses while they are valid; `stream_for` is the only way
   the core asks a provider for one, and `prepare_next` finds the next
@@ -684,8 +692,14 @@ choice was made. The shape to keep in mind:
   load. Every `prepare_next` call takes the handed-over stream back at
   once, so calling it wherever the following track changes is what
   keeps the engine from playing the wrong one. It asks the provider
-  nothing. Engine state events are ignored while the core holds the
-  engine unloaded (`State::unloaded`).
+  nothing. What the engine says of a state, an end or a failure is
+  dropped while the core holds the engine unloaded (`State::unloaded`),
+  and an end or a failure also until the engine has said a first word of
+  the stream it was handed (`State::unheard`): an engine says that it is
+  buffering, playing or paused before it says either. The engine is
+  handed a stream, or stopped a moment after the state was changed, with
+  its turn held (`engine_turn`, `silence`), never the state: a load may
+  take it a second.
 - **A stream in pieces is played as an EDL the engine writes**
   (`StreamDescriptor::pieces`, `pieces.rs` in `azmusic-audio`, mpv's
   `!mp4_dash` header); a provider never writes one, `url` is then only

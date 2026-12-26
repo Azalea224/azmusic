@@ -6,6 +6,7 @@
 
 mod notice;
 mod offline;
+mod overlap;
 mod own_player;
 mod slow;
 
