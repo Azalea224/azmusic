@@ -65,6 +65,17 @@ program = "azmusic-tidal"   # a file in this folder; no '/' in it
 notice = """
 Whole sentences the user agrees to before the source is switched on.
 """
+
+# What the source is before its program has said so itself (see `hello`
+# below, which takes over once it has). All of it may be left out.
+capabilities = ["search", "library"]
+sign_in_methods = ["pasted_link", "link"]
+track_url = "https://tidal.com/browse/track/{id}"
+
+[[links]]
+host = "tidal.com"
+path = "/browse/track/"
+kind = "track"
 ```
 
 The program is started with no arguments, in a process group of its own,
