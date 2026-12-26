@@ -28,6 +28,7 @@ use crate::scratch::Scratch;
 use crate::wire::{Description, LINE_LIMIT, LinkKind, LinkPattern};
 use crate::{About, Link, Manifest, RemoteProvider};
 
+mod account;
 mod believed;
 mod flood;
 mod waits;
@@ -393,7 +394,7 @@ async fn a_call_given_up_is_dropped_at_the_add_ons_end() {
     assert_eq!(joined.remote.sign_out().await, Ok(()));
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn an_add_on_that_ends_in_the_middle_of_a_call_fails_it_in_words() {
     let stuck = Stuck::default();
     let joined = Arc::new(join(stuck.clone()));
@@ -417,9 +418,11 @@ async fn an_add_on_that_ends_in_the_middle_of_a_call_fails_it_in_words() {
             "The Fake Music add-on stopped. azmusic starts it again in a few seconds.".into()
         )
     );
-    // What needs no answer in words has one all the same.
-    assert_eq!(joined.remote.auth_state().await, AuthState::SignedOut);
+    // What needs no answer in words has one all the same. Who is
+    // signed in was never heard, so the add-on is asked once more when
+    // it may be started again; there, it cannot be.
     assert_eq!(joined.remote.requirements().await, []);
+    assert_eq!(joined.remote.auth_state().await, AuthState::SignedOut);
 }
 
 #[tokio::test]
@@ -583,7 +586,7 @@ async fn shutting_down_closes_the_link_and_the_next_call_opens_one() {
     assert!(matches!(second.await, Ok(Ok(()))));
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn an_add_on_that_cannot_be_started_is_what_is_missing() {
     let start = || Err(std::io::ErrorKind::NotFound.into());
     let remote = RemoteProvider::started_by(manifest(), Arc::new(MemorySecrets::new()), start);
@@ -592,12 +595,14 @@ async fn an_add_on_that_cannot_be_started_is_what_is_missing() {
     assert_eq!(requirements.len(), 1);
     assert_eq!(requirements[0].state, RequirementState::Broken);
     assert_eq!(requirements[0].name, "Fake Music add-on");
-    assert_eq!(remote.auth_state().await, AuthState::SignedOut);
 
     // Asked again within the ten seconds it is not tried again, and
     // the error says as much as is known.
     let error = remote.home().await.unwrap_err();
     assert!(words(&error).contains("Fake Music add-on"), "{error}");
+    // Who is signed in was never heard: nobody, once the add-on could
+    // be tried again and could not be started then either.
+    assert_eq!(remote.auth_state().await, AuthState::SignedOut);
 }
 
 /// A provider that keeps its sign-in where it is told to, as a real one

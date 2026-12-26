@@ -148,6 +148,11 @@ pub struct RemoteProvider {
     start: Start,
     /// How long the add-on said its last sign-in link lasts.
     sign_in_lasts: Mutex<Option<Duration>>,
+    /// Who is signed in, as last heard: what the add-on answered when it
+    /// was asked, or what a sign-in or a sign-out that worked made of
+    /// it. `None` until the first of those. It is what is answered when
+    /// the add-on cannot be asked.
+    account: Mutex<Option<AuthState>>,
 }
 
 #[derive(Default)]
@@ -223,6 +228,7 @@ impl RemoteProvider {
             link: Mutex::new(LinkState::default()),
             start,
             sign_in_lasts: Mutex::new(None),
+            account: Mutex::new(None),
         }
     }
 
@@ -412,9 +418,26 @@ impl RemoteProvider {
     }
 
     async fn call<T: DeserializeOwned + Answered>(&self, call: Call) -> Result<T> {
-        self.try_call(call)
-            .await
-            .map_err(|trouble| self.in_words(trouble))
+        self.try_call(call).await.map_err(|trouble| {
+            // The core takes this to mean the same.
+            if matches!(trouble, Trouble::Said(ProviderError::AuthExpired)) {
+                *lock(&self.account) = Some(AuthState::Expired);
+            }
+            self.in_words(trouble)
+        })
+    }
+
+    /// Notes who is signed in, having heard it.
+    fn note_account(&self, state: AuthState) -> AuthState {
+        *lock(&self.account) = Some(state.clone());
+        state
+    }
+
+    /// How long the program still rests before it is started again.
+    fn rest_left(&self) -> Duration {
+        lock(&self.link).begun.map_or(Duration::ZERO, |at| {
+            RESTART_GAP.saturating_sub(at.elapsed())
+        })
     }
 
     /// What the user is told. Fixed words, but for an error the add-on
@@ -954,19 +977,48 @@ impl Provider for RemoteProvider {
         lock(&self.said).save_notice.clone()
     }
 
-    /// Nobody, when the add-on cannot be asked.
+    /// Who is signed in, as the add-on says. This cannot fail, and the
+    /// core asks it once as azmusic starts and believes the answer for
+    /// the whole session, so when the add-on cannot be asked the answer
+    /// is the least wrong one there is:
+    ///
+    /// - what was last heard, if anything was: the add-on's own answer,
+    ///   or what a sign-in or sign-out that worked made of it. A program
+    ///   that ended has not signed anyone out; the sign-in is kept by
+    ///   azmusic.
+    /// - when nothing was ever heard and the program has just ended or
+    ///   rests after ending, the rest is waited out (ten seconds at
+    ///   most) and the add-on asked once more;
+    /// - nobody, when that fails too or the program cannot be started
+    ///   or does not answer. The account then shows as signed out
+    ///   though a sign-in may be kept, until something asks again.
     async fn auth_state(&self) -> AuthState {
-        self.try_call(Call::AuthState {})
-            .await
-            .unwrap_or(AuthState::SignedOut)
+        let trouble = match self.try_call(Call::AuthState {}).await {
+            Ok(state) => return self.note_account(state),
+            Err(trouble) => trouble,
+        };
+        if let Some(last) = lock(&self.account).clone() {
+            return last;
+        }
+        if matches!(trouble, Trouble::Resting | Trouble::Stopped) {
+            tokio::time::sleep(self.rest_left()).await;
+            if let Ok(state) = self.try_call(Call::AuthState {}).await {
+                return self.note_account(state);
+            }
+        }
+        AuthState::SignedOut
     }
 
     async fn sign_in(&self, credentials: Credentials) -> Result<Account> {
-        self.call(Call::SignIn { credentials }).await
+        let account: Account = self.call(Call::SignIn { credentials }).await?;
+        self.note_account(AuthState::SignedIn(account.clone()));
+        Ok(account)
     }
 
     async fn sign_out(&self) -> Result<()> {
-        self.call(Call::SignOut {}).await
+        self.call::<()>(Call::SignOut {}).await?;
+        self.note_account(AuthState::SignedOut);
+        Ok(())
     }
 
     fn sign_in_methods(&self) -> Vec<SignInMethod> {
