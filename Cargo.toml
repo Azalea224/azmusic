@@ -25,6 +25,7 @@ azmusic-provider-podcasts = { path = "crates/azmusic-provider-podcasts" }
 azmusic-provider-radio = { path = "crates/azmusic-provider-radio" }
 azmusic-provider-remote = { path = "crates/azmusic-provider-remote" }
 azmusic-provider-subsonic = { path = "crates/azmusic-provider-subsonic" }
+azmusic-provider-upnp = { path = "crates/azmusic-provider-upnp" }
 azmusic-provider-ytmusic = { path = "crates/azmusic-provider-ytmusic" }
 azmusic-audio = { path = "crates/azmusic-audio" }
 azmusic-core = { path = "crates/azmusic-core" }

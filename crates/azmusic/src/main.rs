@@ -32,6 +32,7 @@ use azmusic_provider_lyrion::LyrionProvider;
 use azmusic_provider_podcasts::PodcastsProvider;
 use azmusic_provider_radio::RadioProvider;
 use azmusic_provider_subsonic::SubsonicProvider;
+use azmusic_provider_upnp::UpnpProvider;
 use azmusic_provider_ytmusic::{YtDlpResolver, YtMusicProvider};
 
 const HELP: &str = "\
@@ -493,6 +494,13 @@ fn backends() -> Backends {
     match LyrionProvider::new(secrets.clone(), covers) {
         Ok(lyrion) => providers.push(Arc::new(lyrion)),
         Err(error) => tracing::warn!(%error, "the Lyrion source could not be set up"),
+    }
+    // A media server on the user's own network. Making it sends nothing:
+    // the network is searched only when the user asks for it.
+    let covers = local::cache_of(azmusic_provider_upnp::PROVIDER_ID);
+    match UpnpProvider::new(secrets.clone(), covers) {
+        Ok(upnp) => providers.push(Arc::new(upnp)),
+        Err(error) => tracing::warn!(%error, "the UPnP/DLNA source could not be set up"),
     }
     // The sources nobody signs in to. The two that keep something (the
     // stations kept, the shows followed) get a folder each; without a

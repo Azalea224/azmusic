@@ -27,6 +27,7 @@ azmusic-provider-podcasts.workspace = true
 azmusic-provider-radio.workspace = true
 azmusic-provider-remote.workspace = true
 azmusic-provider-subsonic.workspace = true
+azmusic-provider-upnp.workspace = true
 azmusic-provider-ytmusic.workspace = true
 azmusic-ui-qt.workspace = true
 async-trait.workspace = true
