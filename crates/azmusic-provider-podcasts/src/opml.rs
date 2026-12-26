@@ -1,0 +1,89 @@
+// SPDX-FileCopyrightText: 2026 Azalea224 and azmusic contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! Reading a list of subscriptions another podcast program wrote (OPML).
+
+use quick_xml::Reader;
+use quick_xml::events::Event;
+use url::Url;
+
+use crate::address::{self, Typed};
+use crate::feed::{LONGEST_TITLE, attribute};
+use crate::text::line;
+
+/// The feeds in a list, each with what the list calls it. `None` when it
+/// is no such list.
+pub(crate) fn read(document: &str) -> Option<Vec<(Url, String)>> {
+    let mut reader = Reader::from_str(document.trim_start_matches('\u{feff}').trim_start());
+    let config = reader.config_mut();
+    config.allow_dangling_amp = true;
+    config.allow_unmatched_ends = true;
+    config.check_end_names = false;
+    let mut feeds = Vec::new();
+    let mut is_list = false;
+    // What comes before a place where the list is broken is of use.
+    while let Ok(event) = reader.read_event() {
+        let (Event::Start(start) | Event::Empty(start)) = event else {
+            if matches!(event, Event::Eof) {
+                break;
+            }
+            continue;
+        };
+        let name = start.name().0;
+        if !is_list {
+            if !name.eq_ignore_ascii_case("opml") {
+                return None;
+            }
+            is_list = true;
+        }
+        if !name.eq_ignore_ascii_case("outline") {
+            continue;
+        }
+        let Some(named) = attribute(&start, "xmlUrl") else {
+            continue;
+        };
+        // The list is the user's own, so it is read as what they type is.
+        if let Typed::Address(readings) = address::read(&named)
+            && let Some(url) = readings.into_iter().next()
+        {
+            let title = attribute(&start, "text")
+                .or_else(|| attribute(&start, "title"))
+                .unwrap_or_default();
+            feeds.push((url, line(&title, LONGEST_TITLE)));
+        }
+    }
+    is_list.then_some(feeds)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_feeds_are_found_wherever_the_folders_put_them() {
+        let list = r#"<?xml version="1.0"?><opml version="2.0"><head><title>Mine</title></head>
+            <body><outline text="Sea"><outline type="rss" text="Lamp &amp; Oil"
+              xmlUrl="https://lamp.example/feed?a=1&b=2"/></outline>
+            <outline title="No address"/><outline xmlUrl="file:///etc/passwd"/>
+            <outline xmlurl="http://tide.example/rss" title="Tide"/></body></opml>"#;
+        let feeds = read(list).expect("a list");
+        let feeds: Vec<(&str, &str)> = feeds
+            .iter()
+            .map(|(url, title)| (url.as_str(), title.as_str()))
+            .collect();
+        assert_eq!(
+            feeds,
+            [
+                ("https://lamp.example/feed?a=1&b=2", "Lamp & Oil"),
+                ("http://tide.example/rss", "Tide"),
+            ]
+        );
+    }
+
+    #[test]
+    fn anything_else_is_no_list() {
+        assert!(read("").is_none());
+        assert!(read("<html><outline xmlUrl='https://a.example/f'/></html>").is_none());
+        assert_eq!(read("<opml><body><outline"), Some(Vec::new()));
+    }
+}
