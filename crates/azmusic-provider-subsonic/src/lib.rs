@@ -31,10 +31,13 @@
 //! - Lists are read a page at a time where the API has pages, and up to a
 //!   limit, since a server can hold any amount of music.
 //!
-//! **None of this has met a real server.** It was written on 2026-12-24
-//! from the published descriptions of the Subsonic API (1.16.1) and of
-//! OpenSubsonic, and from Navidrome's notes on its own side of them, and
-//! is tested against a stand-in that answers in the shapes those give.
+//! It was written on 2026-12-24 from the published descriptions of the
+//! Subsonic API (1.16.1) and of OpenSubsonic, and from Navidrome's notes on
+//! its own side of them. On 2026-12-26 it met real servers, each in a
+//! container with a small made-up library: Navidrome 0.66.0, Gonic 0.23.0,
+//! Koel 10.0.0, Ampache 8.5.0 and Funkwhale 2.0.18. What was found is in
+//! `docs/src/user/subsonic-servers.md`, and `tests/real_server.rs` is how
+//! to do it again. The other tests meet a stand-in.
 //!
 //! azmusic is not affiliated with or endorsed by Subsonic or any of these
 //! projects.
@@ -683,8 +686,6 @@ impl Provider for SubsonicProvider {
     /// It is asked for through `download` and not `stream`: an API with an
     /// endpoint for this lets whoever runs the server say who may use it,
     /// and a refusal there is not to be got around by way of the other.
-    ///
-    /// Like the rest of this crate, this has not met a real server.
     async fn save(
         &self,
         track: &Track,
