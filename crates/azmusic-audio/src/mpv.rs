@@ -750,13 +750,18 @@ mod tests {
 
     use super::*;
 
-    /// A second of quiet 440 Hz tone as a WAV file, deleted on drop.
+    /// A quiet 440 Hz tone as a WAV file, deleted on drop.
     struct Tone(PathBuf);
 
     impl Tone {
+        /// One second of it.
         fn new(name: &str) -> Self {
+            Self::lasting(name, 1)
+        }
+
+        fn lasting(name: &str, seconds: u32) -> Self {
             const RATE: u32 = 8000;
-            let samples: Vec<u8> = (0..RATE)
+            let samples: Vec<u8> = (0..RATE * seconds)
                 .flat_map(|n| {
                     let phase = f64::from(n) * 440.0 * std::f64::consts::TAU / f64::from(RATE);
                     #[allow(clippy::cast_possible_truncation)]
@@ -812,12 +817,12 @@ mod tests {
         assert!(described.contains("output: null"), "{described}");
     }
 
-    /// Collects events until `done` says so, failing after five seconds.
+    /// Collects events until `done` says so, failing after twenty seconds.
     fn collect_until(
         events: &mut broadcast::Receiver<AudioEvent>,
         done: impl Fn(&AudioEvent) -> bool,
     ) -> Vec<AudioEvent> {
-        let deadline = Instant::now() + Duration::from_secs(5);
+        let deadline = Instant::now() + Duration::from_secs(20);
         let mut seen = Vec::new();
         loop {
             match events.try_recv() {
@@ -1633,6 +1638,78 @@ mod tests {
         collect_until(&mut events, |e| matches!(e, AudioEvent::Advanced(_)));
         collect_until(&mut events, playing);
         engine.queue_next(Some(&other)).unwrap();
+    }
+
+    /// The same, but with another stream in pieces read ahead and taken
+    /// back in between, and mpv getting past both without a load.
+    #[test]
+    fn headers_are_let_go_when_mpv_goes_past_one_taken_back_by_itself() {
+        let Some(first) = Dash::new("past-first", 3.0) else {
+            return;
+        };
+        let second = Dash::new("past-second", 40.0).unwrap();
+        let whole = Tone::lasting("past-whole", 3);
+        let last = Tone::new("past-last");
+        let (first_server, first_requests) = serve_folders(Duration::ZERO);
+        // Slow enough that mpv would still be fetching parts of this one
+        // long after everything here has played.
+        let (second_server, second_requests) = serve_folders(Duration::from_millis(500));
+        let (whole_url, whole_requests) = serve(std::fs::read(&whole.0).unwrap());
+        let (last_url, last_requests) = serve(std::fs::read(&last.0).unwrap());
+        let with = |mut stream: StreamDescriptor, name: &str, value: &str| {
+            stream.headers.insert(name.into(), value.into());
+            stream
+        };
+        let first = with(first.stream(&first_server), "X-One", "hunter1");
+        let taken_back = with(second.stream(&second_server), "X-One", "hunter1");
+        let whole = with(StreamDescriptor::from_url(whole_url), "X-One", "hunter1");
+        let last = with(StreamDescriptor::from_url(last_url), "X-Other", "hunter2");
+        let engine = silent_engine();
+        let mut events = engine.subscribe();
+        let playing = |e: &AudioEvent| *e == AudioEvent::State(EngineState::Playing);
+        let advanced = |e: &AudioEvent| matches!(e, AudioEvent::Advanced(_));
+
+        engine.load(&first, true).unwrap();
+        collect_until(&mut events, playing);
+        assert!(engine.queue_next(Some(&last)).is_err());
+
+        // Read ahead of time as far as its first part, and taken back.
+        engine.queue_next(Some(&taken_back)).unwrap();
+        let mut in_pieces = Vec::new();
+        while !in_pieces.iter().any(|head: &String| head.contains("chunk")) {
+            let head = second_requests.recv_timeout(Duration::from_secs(20));
+            in_pieces.push(head.expect("a part read ahead of time"));
+        }
+        engine.queue_next(None).unwrap();
+        assert!(engine.queue_next(Some(&last)).is_err());
+        engine.queue_next(Some(&whole)).unwrap();
+
+        // mpv goes on by itself, and is past both once the next one plays.
+        let seen = collect_until(&mut events, advanced);
+        assert_eq!(seen.last(), Some(&AudioEvent::Advanced(whole.url.clone())));
+        collect_until(&mut events, playing);
+        engine
+            .queue_next(Some(&last))
+            .expect("mpv is past the streams in pieces");
+        let seen = collect_until(&mut events, advanced);
+        assert_eq!(seen.last(), Some(&AudioEvent::Advanced(last.url.clone())));
+        let seen = collect_until(&mut events, |e| *e == AudioEvent::Finished);
+        assert!(seen.iter().any(playing), "{seen:?}");
+
+        in_pieces.extend(second_requests.try_iter());
+        // Or this would not show that mpv stopped fetching it.
+        assert!(in_pieces.len() < second.parts.len(), "read to its end");
+        in_pieces.extend(first_requests.try_iter());
+        for head in in_pieces.into_iter().chain(whole_requests.try_iter()) {
+            assert!(head.contains("x-one: hunter1"), "{head}");
+            assert!(!head.contains("hunter2"), "{head}");
+        }
+        let heads: Vec<String> = last_requests.try_iter().collect();
+        assert!(!heads.is_empty());
+        for head in heads {
+            assert!(head.contains("x-other: hunter2"), "{head}");
+            assert!(!head.contains("hunter1"), "{head}");
+        }
     }
 
     #[test]
