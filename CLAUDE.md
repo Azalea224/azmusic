@@ -825,6 +825,47 @@ choice was made. The shape to keep in mind:
   `playback.report_plays` on, on a task of its own, and a failure is
   logged at debug and nothing more. It asks the provider nothing about
   streams; keep it out of `stream_for` and `prepare_next`.
+- **How far the listener got in an episode is the source's to keep,
+  and the core's to tell** (`app/listening.rs`, `Capability::Positions`,
+  `Listened`). For a track of a source that keeps places, `follow_place`
+  asks `resume_at` beside the load, never in it: no load waits for the
+  answer, and the track is sent there when it starts to play or when the
+  answer comes, whichever is later. The source is told `SoFar` at most
+  every fifteen seconds while the track plays, `LeftAt` when it is
+  paused or left (`State::leave`, called by `begin_load`,
+  `engine_unloaded`, `own_player_over` and `shut_down`, before the
+  position is another track's), and `ToTheEnd` when it ended
+  (`leave_at_the_end`), unless the end came more than half a minute
+  short of its length, which is a stream that broke off. **Nothing is
+  told of a track that never got as far as playing**, of one whose
+  place could not be learned, or of one still on its way to its place
+  (`settling`), so a load that was replaced leaves the kept place
+  alone. Everything goes through one task in order (`keep_places`), the
+  asking included, so a place is never asked before the one the track
+  was just left at was told; `shut_down` waits three seconds for it and
+  then closes it. A track of any other source costs one look at its
+  capabilities a load and nothing while it plays: keep that. A
+  broadcast has no place.
+- **A podcast is followed at its own source** (`Capability::Subscriptions`,
+  `Command::SetSubscribed`, `Event::SubscriptionChanged`), and a page
+  says whether it is in `Podcast::subscribed`, which costs no request.
+  `PageModel` shows the button only where the page's provider has the
+  capability (`canSubscribe`), mends the kept page and drops the lists
+  of what is followed. A show whose page cannot be read is still let go
+  of: `show` takes `subscribed` from the row that led there. A list of
+  shows (`Command::ImportSubscriptions`, `Capability::SubscriptionImport`)
+  is read by the core, two mebibytes at most, and handed over as bytes;
+  the window says how it went through `App.listImported`. What a source
+  has the search field say (`Provider::search_hint`) is drawn by a
+  `Label` of its own in `SearchPage.qml`, since a field's placeholder
+  cannot be held to plain text.
+- **New episodes are looked for by the binary, and only while Podcasts
+  is on show** (`podcasts.rs`, beside `local.rs`): when it comes on
+  show, every half hour while it stays, and once a list was imported.
+  Nothing keeps time while another source is on show. A feed that could
+  not be asked is the source's note, counted from what the provider
+  keeps, never an error. The FakeProvider follows nothing until asked
+  to, and only signed in.
 - **A track that does not say its length is taken for a long one** when
   a kept stream is judged (`UNKNOWN_LENGTH` in `streams.rs`, two hours):
   what says nothing is as a rule a podcast episode. And no track asks for

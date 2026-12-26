@@ -179,6 +179,14 @@ pub(crate) fn notice(words: String) -> Option<String> {
     Some(words).filter(|words| !words.is_empty())
 }
 
+/// What a source has the search field say, as far as it is one line of
+/// plain words, or `None` when nothing is left of it.
+fn hint(words: String) -> Option<String> {
+    let mut words = words.trim().to_owned();
+    plain(&mut words, Words::Name);
+    Some(words.trim().to_owned()).filter(|words| !words.is_empty())
+}
+
 /// A description with everything taken out that an add-on is not
 /// offered or that is not what it should be:
 ///
@@ -194,6 +202,8 @@ pub(crate) fn notice(words: String) -> Option<String> {
 /// - a password said to be kept where none is asked for, a part of the
 ///   library that is listed twice, and anything in what the categories
 ///   are called that is not a few plain words ([`heading`]).
+/// - anything in what the search field says that is not one line of
+///   plain words.
 pub(crate) fn tidied(said: Description) -> Description {
     let mut sign_in_methods = Vec::new();
     for method in said.sign_in_methods {
@@ -231,6 +241,7 @@ pub(crate) fn tidied(said: Description) -> Description {
             once
         }),
         categories_name: said.categories_name.and_then(heading),
+        search_hint: said.search_hint.and_then(hint),
     }
 }
 
@@ -451,6 +462,7 @@ mod tests {
                 LibrarySection::Liked,
             ]),
             categories_name: Some(format!("Folders\u{1b}[31m\n{}", "x".repeat(200))),
+            search_hint: Some(" Paste an\naddress\u{202e} ".into()),
         };
         let tidy = tidied(said);
         assert_eq!(
@@ -498,5 +510,11 @@ mod tests {
         });
         assert_eq!(bare.library_sections, Some(Vec::new()));
         assert_eq!(bare.categories_name, None);
+        assert_eq!(tidy.search_hint.as_deref(), Some("Paste an address"));
+        let blank = Description {
+            search_hint: Some(" \n".into()),
+            ..Description::default()
+        };
+        assert_eq!(tidied(blank).search_hint, None);
     }
 }

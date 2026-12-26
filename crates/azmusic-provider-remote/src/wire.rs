@@ -23,8 +23,8 @@ use azmusic_model::{
     AlbumId, ArtistId, CategoryId, LikeStatus, PlaylistId, PodcastId, SearchQuery, Track, TrackId,
 };
 use azmusic_provider::{
-    Capabilities, Capability, Credentials, LibrarySection, Needed, NewPlaylist, ProviderError,
-    ResolveOptions, SaveTarget, ServerSignIn, SignInMethod,
+    Capabilities, Capability, Credentials, LibrarySection, Listened, Needed, NewPlaylist,
+    ProviderError, ResolveOptions, SaveTarget, ServerSignIn, SignInMethod,
 };
 use serde::de::IntoDeserializer;
 use serde::ser::SerializeMap;
@@ -147,6 +147,22 @@ pub enum Call {
     /// Answered with what there is to pick from. A look may search the
     /// user's network: azmusic sends this when the user asks, only.
     SignInChoices {},
+    SetSubscribed {
+        podcast: PodcastId,
+        on: bool,
+    },
+    /// Answered with how far in to go on from, or `null`.
+    ResumeAt {
+        track: TrackId,
+    },
+    NotePosition {
+        track: TrackId,
+        heard: Listened,
+    },
+    /// The bytes of the list, as they are in its file.
+    ImportSubscriptions {
+        list: Vec<u8>,
+    },
 }
 
 impl Call {
@@ -185,6 +201,10 @@ impl Call {
             Self::Podcast { .. } => "podcast",
             Self::Radio { .. } => "radio",
             Self::SignInChoices {} => "sign_in_choices",
+            Self::SetSubscribed { .. } => "set_subscribed",
+            Self::ResumeAt { .. } => "resume_at",
+            Self::NotePosition { .. } => "note_position",
+            Self::ImportSubscriptions { .. } => "import_subscriptions",
         }
     }
 }
@@ -228,6 +248,9 @@ pub struct Description {
     /// What its categories are, in a word or two: `Folders`. `None` for
     /// moods and genres.
     pub categories_name: Option<String>,
+    /// What the search field says while it is empty, if the source has
+    /// something to say there.
+    pub search_hint: Option<String>,
 }
 
 /// One kind of address of a service's own pages: on this host, with a
@@ -275,6 +298,8 @@ struct RawDescription {
     library_sections: Option<Vec<String>>,
     #[serde(default)]
     categories_name: Option<String>,
+    #[serde(default)]
+    search_hint: Option<String>,
 }
 
 /// A [`ServerSignIn`] as it arrives. What is left out, or is said in a
@@ -350,6 +375,7 @@ impl From<RawDescription> for Description {
                 .library_sections
                 .map(|names| names.iter().filter_map(|name| known(name)).collect()),
             categories_name: raw.categories_name,
+            search_hint: raw.search_hint,
         }
     }
 }
@@ -790,6 +816,32 @@ mod tests {
     }
 
     #[test]
+    fn what_is_told_of_a_place_is_written_in_plain_words() {
+        let call = ToAddOn::Call {
+            id: 9,
+            call: Call::NotePosition {
+                track: track(),
+                heard: Listened::SoFar(std::time::Duration::from_secs(90)),
+            },
+        };
+        assert_eq!(
+            serde_json::to_value(&call).unwrap(),
+            json!({"id": 9, "call": "note_position", "args": {
+                "track": "tidal:1",
+                "heard": {"so_far": {"secs": 90, "nanos": 0}},
+            }})
+        );
+        let ended = Call::NotePosition {
+            track: track(),
+            heard: Listened::ToTheEnd,
+        };
+        assert_eq!(
+            serde_json::to_value(&ended).unwrap()["args"]["heard"],
+            json!("to_the_end")
+        );
+    }
+
+    #[test]
     fn every_message_comes_back_as_it_was_sent() {
         let to_add_on = [
             ToAddOn::Call {
@@ -825,6 +877,37 @@ mod tests {
             ToAddOn::Call {
                 id: 5,
                 call: Call::SignInChoices {},
+            },
+            ToAddOn::Call {
+                id: 9,
+                call: Call::SetSubscribed {
+                    podcast: "tidal:show".parse().unwrap(),
+                    on: true,
+                },
+            },
+            ToAddOn::Call {
+                id: 10,
+                call: Call::ResumeAt { track: track() },
+            },
+            ToAddOn::Call {
+                id: 6,
+                call: Call::NotePosition {
+                    track: track(),
+                    heard: Listened::LeftAt(std::time::Duration::from_secs(754)),
+                },
+            },
+            ToAddOn::Call {
+                id: 7,
+                call: Call::NotePosition {
+                    track: track(),
+                    heard: Listened::ToTheEnd,
+                },
+            },
+            ToAddOn::Call {
+                id: 8,
+                call: Call::ImportSubscriptions {
+                    list: b"<opml/>".to_vec(),
+                },
             },
             ToAddOn::Cancel { cancel: 7 },
             ToAddOn::Answer {
@@ -869,6 +952,7 @@ mod tests {
             },
             library_sections: Some(vec![LibrarySection::Liked, LibrarySection::Albums]),
             categories_name: Some("Folders".into()),
+            search_hint: Some("Paste an address".into()),
         };
         let to_azmusic = [
             ToAzmusic::Hello(description.clone()),
@@ -988,6 +1072,7 @@ mod tests {
             server_sign_in: ServerSignIn::default(),
             library_sections: Some(vec![LibrarySection::Tracks, LibrarySection::Liked]),
             categories_name: None,
+            search_hint: None,
         };
         assert_eq!(
             serde_json::to_value(&description).unwrap(),
@@ -1004,6 +1089,7 @@ mod tests {
                 },
                 "library_sections": ["tracks", "liked"],
                 "categories_name": null,
+                "search_hint": null,
             })
         );
     }
@@ -1044,6 +1130,7 @@ mod tests {
                 },
                 library_sections: Some(vec![LibrarySection::Liked, LibrarySection::Albums]),
                 categories_name: Some("Folders".into()),
+                search_hint: None,
             }
         );
         // An add-on from before any of this says none of it: a server

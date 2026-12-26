@@ -13,6 +13,7 @@ sources**, a switch for each:
 | Lyrion Music Server | The music library of a [Lyrion Music Server](#lyrion-music-server) of yours | The server's address, and a user name and password only if the server asks for them |
 | UPnP/DLNA | The music on a [media server on your network](#upnpdlna-media-servers) | None: you pick the server from the ones found |
 | Internet radio | [Radio stations](#internet-radio) from the Radio Browser directory | None |
+| Podcasts | [Podcasts](#podcasts) by their feeds' addresses | None |
 | Internet Archive | The [live music archive and the netlabels](#internet-archive) of the Internet Archive | None |
 | Offline | The songs [saved on this computer](offline.md) and the offline playlists, which mix songs of every source | None |
 
@@ -320,6 +321,41 @@ as your own.
 > Tried once against the real archive when it was built (2026-12-26):
 > home, a search, an artist and three recordings, each played for a
 > moment.
+
+## Podcasts
+
+The Podcasts source plays shows by the addresses of their feeds. **No
+directory is searched**: azmusic asks the feeds you name and nobody
+else, so no company learns what you look for or listen to.
+
+- **Add a show** by pasting its feed's address into *Search* and
+  pressing Enter. Most shows give the address on their own page as
+  "RSS"; a page that names its feed works too. Words typed there search
+  the shows you follow and their episodes.
+- **Follow** it with the button on its page. The shows you follow are
+  under *Library → Podcasts* and on *Home*, with their newest episodes.
+  The same button, which then reads *Following*, lets go of it. A show
+  whose feed has gone can still be opened from the library to let go
+  of it.
+- **An episode goes on where you left it.** How far you got is kept
+  when you pause, play something else or close azmusic, and a few times
+  a minute while it plays. An episode played to its end is marked played
+  and begins from the start the next time. *Home* lists what you have
+  begun under *Continue listening*.
+- **New episodes** are looked for when Podcasts comes on show, and every
+  half hour while it stays there; never while it is switched off or
+  another source is on show. A feed that could not be reached is said
+  under the source's switch in the settings, not in a notice.
+- **Import the shows another program follows**: have it export them as
+  an OPML file, then use *Import podcasts from a file...* under the
+  source's switch in *Settings*. Nothing is asked of the shows' servers
+  for that; their episodes are fetched when the source is next looked
+  at, which is at once if it is on show.
+
+Everything is kept on this computer, in
+`~/.local/share/azmusic/podcasts`. Following and resuming also work at
+any other source that says it keeps them; YouTube Music's podcasts are
+not followed from azmusic.
 
 ## Tidal
 

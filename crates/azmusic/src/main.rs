@@ -7,6 +7,7 @@
 mod add_ons;
 mod diagnostics;
 mod local;
+mod podcasts;
 mod signals;
 
 use std::path::PathBuf;
@@ -159,6 +160,7 @@ fn main() -> ExitCode {
         engine,
         local,
         add_ons,
+        podcasts,
     } = if demo { demo_backends() } else { backends() };
     // The source the window shows where the settings name none that is
     // there: the first one.
@@ -216,6 +218,11 @@ fn main() -> ExitCode {
     // The folders of local music are the settings' to name and the
     // provider's to read: this joins the two.
     runtime.spawn(local::run(app.clone(), local));
+    // New episodes of the podcasts that are followed are looked for
+    // while that source is on show, and at no other time.
+    if let Some(podcasts) = podcasts {
+        runtime.spawn(podcasts::run(app.clone(), podcasts));
+    }
     // An add-on source's program runs only while its source is on.
     runtime.spawn(add_ons::run(app.clone(), add_ons.clone()));
     if let Some(file) = settings_file.clone() {
@@ -509,8 +516,9 @@ fn backends() -> Backends {
     if let Some(folder) = data_dir("radio") {
         providers.push(Arc::new(RadioProvider::new(folder)));
     }
-    if let Some(folder) = data_dir("podcasts") {
-        providers.push(Arc::new(PodcastsProvider::new(folder)));
+    let podcasts = data_dir("podcasts").map(|folder| Arc::new(PodcastsProvider::new(folder)));
+    if let Some(podcasts) = &podcasts {
+        providers.push(podcasts.clone());
     }
     match ArchiveProvider::new() {
         Ok(archive) => providers.push(Arc::new(archive)),
@@ -527,6 +535,7 @@ fn backends() -> Backends {
         engine: mpv_engine(),
         local,
         add_ons,
+        podcasts,
     }
 }
 
@@ -544,6 +553,10 @@ struct Backends {
     /// None in a demo, which is for trying azmusic with nothing
     /// installed.
     add_ons: Vec<Arc<azmusic_provider_remote::RemoteProvider>>,
+    /// The podcasts source again, for the task that has it look for new
+    /// episodes. None in a demo, and none without a home directory to
+    /// keep the shows in.
+    podcasts: Option<Arc<PodcastsProvider>>,
 }
 
 /// The source that plays the music in folders on this computer. It reads
@@ -638,6 +651,7 @@ fn demo_backends() -> Backends {
         engine,
         local,
         add_ons: Vec::new(),
+        podcasts: None,
     }
 }
 

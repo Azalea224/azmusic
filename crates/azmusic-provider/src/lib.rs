@@ -15,6 +15,7 @@
 
 mod capability;
 mod error;
+mod listening;
 mod playback;
 mod provider;
 mod requirement;
@@ -27,6 +28,7 @@ pub mod testkit;
 
 pub use capability::{Capabilities, Capability};
 pub use error::{ProviderError, Result};
+pub use listening::{Imported, Listened};
 pub use playback::{
     Playback, PlayerSession, SessionCommand, SessionEvent, StreamDescriptor, StreamPiece,
     StreamPieces,

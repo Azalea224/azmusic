@@ -152,6 +152,7 @@ dependencies = [
  "azmusic-audio",
  "azmusic-core",
  "azmusic-integrations",
+ "azmusic-model",
  "azmusic-plugin-host",
  "azmusic-provider",
  "azmusic-provider-archive",

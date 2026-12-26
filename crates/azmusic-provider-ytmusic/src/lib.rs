@@ -1379,6 +1379,7 @@ mod tests {
             author: Some("Vale & Finch".into()),
             description: None,
             artwork: azmusic_model::Artwork::default(),
+            subscribed: false,
         }
     }
 

@@ -48,8 +48,8 @@ use azmusic_model::{
     SearchFilter, SearchQuery, SearchResults, Shelf, Thumbnail, Track, TrackId,
 };
 use azmusic_provider::{
-    Capabilities, Capability, LibrarySection, LinkTarget, Playback, Provider, ProviderError,
-    ResolveOptions, Result, StreamDescriptor,
+    Capabilities, Capability, LibrarySection, LinkTarget, Listened, Playback, Provider,
+    ProviderError, ResolveOptions, Result, StreamDescriptor,
 };
 use tokio::sync::{OnceCell, Semaphore};
 use tokio::task::{JoinHandle, JoinSet, spawn_blocking};
@@ -800,7 +800,7 @@ impl PodcastsProvider {
             .iter()
             .filter_map(|one| {
                 Some(Subscription {
-                    podcast: self.podcast_of(one)?,
+                    podcast: self.podcast_of(one, true)?,
                     episodes: one.show.episodes.len(),
                     trouble: one.entry.trouble.clone(),
                 })
@@ -975,8 +975,14 @@ impl PodcastsProvider {
         shows
     }
 
-    fn podcast_of(&self, one: &One) -> Option<Podcast> {
-        podcast_of(&self.id, one)
+    fn podcast_of(&self, one: &One, followed: bool) -> Option<Podcast> {
+        podcast_of(&self.id, one, followed)
+    }
+
+    /// Whether a show, by the part of its id that is its own, is
+    /// followed.
+    async fn follows(&self, id: &str) -> bool {
+        lock(&self.inner.kept().await.state).follows(id)
     }
 
     /// The newest episodes of the shows that are followed.
@@ -1029,7 +1035,8 @@ impl PodcastsProvider {
             let episodes: Vec<_> = episodes.take(MOST_FOUND).collect();
             shelf("Episodes", items_of(&self.id, &episodes))
         } else {
-            let podcast = self.podcast_of(&one).map(Item::Podcast);
+            let followed = self.follows(&id).await;
+            let podcast = self.podcast_of(&one, followed).map(Item::Podcast);
             shelf("Podcasts", podcast.into_iter().collect())
         };
         Ok(SearchResults {
@@ -1056,7 +1063,8 @@ impl PodcastsProvider {
                 let show = fold(title_of(one));
                 let author = fold(one.show.author.as_deref().unwrap_or_default());
                 if holds(&format!("{show} {author}")) {
-                    podcasts.extend(podcast_of(&id, one).map(Item::Podcast));
+                    // Words are looked for among the followed shows alone.
+                    podcasts.extend(podcast_of(&id, one, true).map(Item::Podcast));
                 }
                 // The show's name helps to find an episode and is not
                 // enough to: it would find all of them.
@@ -1108,13 +1116,14 @@ fn title_of(one: &One) -> &str {
         .unwrap_or("Podcast")
 }
 
-fn podcast_of(provider: &ProviderId, one: &One) -> Option<Podcast> {
+fn podcast_of(provider: &ProviderId, one: &One, followed: bool) -> Option<Podcast> {
     Some(Podcast {
         id: PodcastId::new(provider.clone(), one.entry.id.as_str()).ok()?,
         title: title_of(one).to_owned(),
         author: one.show.author.clone(),
         description: one.show.about.clone(),
         artwork: artwork(one.show.picture.as_deref()),
+        subscribed: followed,
     })
 }
 
@@ -1182,6 +1191,9 @@ impl Provider for PodcastsProvider {
             .with(Capability::TrackInfo)
             .with(Capability::Library)
             .with(Capability::Podcasts)
+            .with(Capability::Subscriptions)
+            .with(Capability::Positions)
+            .with(Capability::SubscriptionImport)
     }
 
     /// Takes a link to a feed: one with a scheme only podcast programs
@@ -1221,7 +1233,7 @@ impl Provider for PodcastsProvider {
     /// from what is kept: nothing is asked for it.
     async fn home(&self) -> Result<Page> {
         let shows = self.by_name().await;
-        let podcasts = shows.iter().filter_map(|one| self.podcast_of(one));
+        let podcasts = shows.iter().filter_map(|one| self.podcast_of(one, true));
         let shelves = [
             shelf("Continue listening", self.begun().await),
             shelf("New episodes", self.newest(MOST_NEW, false).await),
@@ -1269,7 +1281,7 @@ impl Provider for PodcastsProvider {
         let missing = match section {
             LibrarySection::Podcasts => {
                 let shows = self.by_name().await;
-                let podcasts = shows.iter().filter_map(|one| self.podcast_of(one));
+                let podcasts = shows.iter().filter_map(|one| self.podcast_of(one, true));
                 return Ok(podcasts.map(Item::Podcast).collect());
             }
             LibrarySection::Tracks => return Ok(self.newest(MOST_LISTED, true).await),
@@ -1313,7 +1325,58 @@ impl Provider for PodcastsProvider {
         let now = now();
         let episodes = one.show.episodes.iter();
         let episodes = episodes.filter_map(|episode| episode_of(&self.id, &one, episode, now));
-        let podcast = self.podcast_of(&one).ok_or_else(|| not_found(id))?;
+        let followed = self.follows(&raw).await;
+        let podcast = self
+            .podcast_of(&one, followed)
+            .ok_or_else(|| not_found(id))?;
         Ok((podcast, episodes.collect()))
+    }
+
+    async fn set_subscribed(&self, podcast: &PodcastId, on: bool) -> Result<()> {
+        if on {
+            self.subscribe(podcast).await
+        } else {
+            self.unsubscribe(podcast).await
+        }
+    }
+
+    async fn resume_at(&self, track: &TrackId) -> Result<Option<Duration>> {
+        Ok(self.position(track).await)
+    }
+
+    /// While an episode plays its place is written twice a minute at
+    /// most; where playback leaves it, and when it has played to its
+    /// end, at once.
+    async fn note_position(&self, track: &TrackId, heard: Listened) -> Result<()> {
+        match heard {
+            Listened::SoFar(position) => self.set_position(track, position).await,
+            Listened::LeftAt(position) => {
+                self.set_position(track, position).await?;
+                self.keep_positions().await;
+                Ok(())
+            }
+            Listened::ToTheEnd => self.set_played(track, true).await,
+        }
+    }
+
+    async fn import_subscriptions(&self, list: &[u8]) -> Result<azmusic_provider::Imported> {
+        let imported = self.import_opml(list.to_vec()).await?;
+        let count = |shows: usize| u32::try_from(shows).unwrap_or(u32::MAX);
+        Ok(azmusic_provider::Imported {
+            added: count(imported.added),
+            already: count(imported.already),
+            left_out: count(imported.left_out),
+        })
+    }
+
+    /// One part: the shows that are followed. The newest episodes of
+    /// them, which [`Self::library`] also answers as the library's
+    /// tracks, are on the home page.
+    fn library_sections(&self) -> Vec<LibrarySection> {
+        vec![LibrarySection::Podcasts]
+    }
+
+    fn search_hint(&self) -> Option<String> {
+        Some("Search your podcasts, or paste a feed's address".into())
     }
 }

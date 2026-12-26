@@ -216,6 +216,7 @@ impl Serving {
             server_sign_in: self.provider.server_sign_in(),
             library_sections: Some(self.provider.library_sections()),
             categories_name: self.provider.categories_name(),
+            search_hint: self.provider.search_hint(),
         }
     }
 
@@ -454,6 +455,10 @@ async fn answer(provider: &dyn Provider, call: Call) -> Written {
         Call::Podcast { id } => sent(provider.podcast(&id).await),
         Call::Radio { seed } => sent(provider.radio(&seed).await),
         Call::SignInChoices {} => sent(provider.sign_in_choices().await),
+        Call::SetSubscribed { podcast, on } => sent(provider.set_subscribed(&podcast, on).await),
+        Call::ResumeAt { track } => sent(provider.resume_at(&track).await),
+        Call::NotePosition { track, heard } => sent(provider.note_position(&track, heard).await),
+        Call::ImportSubscriptions { list } => sent(provider.import_subscriptions(&list).await),
     }
 }
 

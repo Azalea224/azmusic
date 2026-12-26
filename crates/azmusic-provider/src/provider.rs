@@ -12,8 +12,8 @@ use azmusic_model::{
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Capabilities, Capability, Playback, ProviderError, Requirement, ResolveOptions, Result,
-    SaveTarget, SavedFile,
+    Capabilities, Capability, Imported, Listened, Playback, ProviderError, Requirement,
+    ResolveOptions, Result, SaveTarget, SavedFile,
 };
 
 /// The signed-in user, as far as the service tells us.
@@ -656,6 +656,49 @@ pub trait Provider: Send + Sync {
     /// genres of a music service, which the window has its own words
     /// for.
     fn categories_name(&self) -> Option<String> {
+        None
+    }
+
+    /// Follows a podcast, or stops following it
+    /// ([`Capability::Subscriptions`]). From then on the provider says
+    /// so wherever it lists the show (`Podcast::subscribed`), and a
+    /// library with podcasts lists the ones that are followed. Following
+    /// one that is followed already, or letting go of one that is not,
+    /// is no error.
+    async fn set_subscribed(&self, _podcast: &PodcastId, _on: bool) -> Result<()> {
+        Err(ProviderError::Unsupported(Capability::Subscriptions))
+    }
+
+    /// Where in a track the listener left off, for playback to go on
+    /// from ([`Capability::Positions`]). `None` for a track they have
+    /// not begun or have heard to its end. Asked once each time such a
+    /// track is loaded, so it is answered from what the provider keeps,
+    /// quickly.
+    async fn resume_at(&self, _track: &TrackId) -> Result<Option<std::time::Duration>> {
+        Err(ProviderError::Unsupported(Capability::Positions))
+    }
+
+    /// Notes how far into a track the listener got
+    /// ([`Capability::Positions`]): every quarter of a minute at most
+    /// while it plays, when playback leaves it, and when it has played
+    /// to its end, after which [`Self::resume_at`] has nothing for it.
+    async fn note_position(&self, _track: &TrackId, _heard: Listened) -> Result<()> {
+        Err(ProviderError::Unsupported(Capability::Positions))
+    }
+
+    /// Follows the shows in a list another podcast program wrote, which
+    /// is an OPML file's contents ([`Capability::SubscriptionImport`]).
+    /// The list is a stranger's document. Nothing need be asked of the
+    /// shows' servers for it.
+    async fn import_subscriptions(&self, _list: &[u8]) -> Result<Imported> {
+        Err(ProviderError::Unsupported(Capability::SubscriptionImport))
+    }
+
+    /// What the search field says while it is empty and this source is
+    /// on show, where the source takes something other than words to
+    /// look for: an address, say. One plain sentence. `None`, unless the
+    /// provider says otherwise.
+    fn search_hint(&self) -> Option<String> {
         None
     }
 }

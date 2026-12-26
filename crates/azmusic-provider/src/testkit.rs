@@ -8,7 +8,7 @@
 //! set of rules every provider must follow; each provider crate runs it
 //! against itself in its tests.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
@@ -22,10 +22,11 @@ use azmusic_model::{
 use azmusic_model::{LyricLine, Lyrics, LyricsBody};
 
 use crate::{
-    Account, AudioQuality, AuthState, Browser, Capabilities, Capability, Credentials,
-    LibrarySection, LinkTarget, Needed, NewPlaylist, Playback, PlayerSession, PlaylistPrivacy,
-    Provider, ProviderError, Requirement, RequirementState, ResolveOptions, Result, SaveTarget,
-    SavedFile, SessionCommand, SessionEvent, SignInMethod, StreamDescriptor, StreamResolver,
+    Account, AudioQuality, AuthState, Browser, Capabilities, Capability, Credentials, Imported,
+    LibrarySection, LinkTarget, Listened, Needed, NewPlaylist, Playback, PlayerSession,
+    PlaylistPrivacy, Provider, ProviderError, Requirement, RequirementState, ResolveOptions,
+    Result, SaveTarget, SavedFile, SessionCommand, SessionEvent, SignInMethod, StreamDescriptor,
+    StreamResolver,
 };
 
 /// What the fake service knows about its one listener.
@@ -40,6 +41,16 @@ struct Listener {
     /// The tracks the service was told were played, in the order it was
     /// told.
     played: Vec<TrackId>,
+    /// Whether the listener follows the one podcast.
+    follows: bool,
+    /// How far into each episode the listener got.
+    places: HashMap<TrackId, Duration>,
+    /// The episodes the listener heard to their end.
+    heard_out: HashSet<TrackId>,
+    /// Every place the service was told of, in the order it was told.
+    noted: Vec<(TrackId, Listened)>,
+    /// Every track whose place was asked for, in the order it was asked.
+    resumes_asked: Vec<TrackId>,
 }
 
 /// One of the listener's own playlists.
@@ -57,9 +68,12 @@ struct OwnList {
 /// are on, the artists who made them, one playlist of the service's and
 /// one of the listener's own, who can make more, and one podcast with its
 /// episodes. Two of the tracks have made-up comments under them. Signing
-/// in takes [`FakeProvider::SIGN_IN`]; the listener has saved the podcast
-/// and uploaded two songs. It keeps what it was told was played
-/// ([`FakeProvider::played`]).
+/// in takes [`FakeProvider::SIGN_IN`]; the listener has uploaded two
+/// songs, and follows the podcast once they said so
+/// ([`Provider::set_subscribed`]). It keeps what it was told was played
+/// ([`FakeProvider::played`]), and how far into each episode the listener
+/// got ([`Provider::note_position`]): an episode goes on from where it
+/// was left, a song never does.
 ///
 /// Every track can be saved as a file ([`Provider::save`]): a quarter of
 /// a second of silence and a small square for a cover, written at once
@@ -109,6 +123,8 @@ pub struct FakeProvider {
     /// Whether it is signed in to by an address copied back, and in no
     /// other way.
     pasted_link: bool,
+    /// What it does not say it can do, of the things it can.
+    lacking: Vec<Capability>,
 }
 
 /// How a [`FakeProvider`] answers when asked to save a track.
@@ -439,6 +455,7 @@ impl FakeProvider {
                     .to_owned(),
             ),
             artwork: Artwork::default(),
+            subscribed: false,
         };
         // An episode's artist is whoever makes the show, and its album is
         // the show, by title alone.
@@ -512,6 +529,7 @@ impl FakeProvider {
             save_notice: None,
             notice: Arc::default(),
             pasted_link: false,
+            lacking: Vec::new(),
         }
     }
 
@@ -730,6 +748,46 @@ impl FakeProvider {
             .collect()
     }
 
+    /// The podcast as the listener sees it: followed or not.
+    fn show(&self) -> Podcast {
+        Podcast {
+            subscribed: self.listener().follows,
+            ..self.podcast.clone()
+        }
+    }
+
+    /// Whether a track is an episode of the podcast.
+    fn is_episode(&self, track: &TrackId) -> bool {
+        self.episodes
+            .iter()
+            .any(|episode| &episode.track.id == track)
+    }
+
+    /// Every place the service was told of
+    /// ([`Provider::note_position`]), in the order it was told.
+    pub fn noted(&self) -> Vec<(TrackId, Listened)> {
+        self.listener().noted.clone()
+    }
+
+    /// Every track whose place was asked for ([`Provider::resume_at`]),
+    /// in the order it was asked.
+    pub fn resumes_asked(&self) -> Vec<TrackId> {
+        self.listener().resumes_asked.clone()
+    }
+
+    /// Whether an episode was heard to its end.
+    pub fn heard_out(&self, track: &TrackId) -> bool {
+        self.listener().heard_out.contains(track)
+    }
+
+    /// Makes the provider not say that it can do something it can, as a
+    /// service without it would not.
+    #[must_use]
+    pub fn without(mut self, capability: Capability) -> Self {
+        self.lacking.push(capability);
+        self
+    }
+
     /// Makes every track play `url`, so a real audio engine has something
     /// to play. Without this, tracks resolve to `fake://` addresses that
     /// only a test engine accepts.
@@ -922,8 +980,11 @@ impl Provider for FakeProvider {
 
     fn capabilities(&self) -> Capabilities {
         let plays = self.player.iter().map(|_| Capability::OwnPlayer);
-        plays
+        let all = plays
             .collect::<Capabilities>()
+            .with(Capability::Subscriptions)
+            .with(Capability::Positions)
+            .with(Capability::SubscriptionImport)
             .with(Capability::Auth)
             .with(Capability::Home)
             .with(Capability::Explore)
@@ -942,7 +1003,10 @@ impl Provider for FakeProvider {
             .with(Capability::Comments)
             .with(Capability::Podcasts)
             .with(Capability::Uploads)
-            .with(Capability::Saving)
+            .with(Capability::Saving);
+        all.iter()
+            .filter(|capability| !self.lacking.contains(capability))
+            .collect()
     }
 
     async fn auth_state(&self) -> AuthState {
@@ -1190,7 +1254,13 @@ impl Provider for FakeProvider {
                 }
                 tracks(heard)
             }
-            LibrarySection::Podcasts => vec![Item::Podcast(self.podcast.clone())],
+            LibrarySection::Podcasts => {
+                let show = self.show();
+                show.subscribed
+                    .then_some(Item::Podcast(show))
+                    .into_iter()
+                    .collect()
+            }
             LibrarySection::Uploads => tracks(self.uploads.clone()),
         })
     }
@@ -1448,7 +1518,7 @@ impl Provider for FakeProvider {
                 .filter(|item| matches!(item, Item::Playlist(p) if has(&p.title)))
         };
         let podcasts = || {
-            [self.podcast.clone()]
+            [self.show()]
                 .into_iter()
                 .filter(|p| has(&p.title) || p.author.as_deref().is_some_and(has))
                 .map(Item::Podcast)
@@ -1663,7 +1733,70 @@ impl Provider for FakeProvider {
         if id != &self.podcast.id {
             return Err(ProviderError::NotFound(id.to_string()));
         }
-        Ok((self.podcast.clone(), self.episodes.clone()))
+        Ok((self.show(), self.episodes.clone()))
+    }
+
+    /// Following takes an account, as the library does.
+    async fn set_subscribed(&self, podcast: &PodcastId, on: bool) -> Result<()> {
+        if podcast != &self.podcast.id {
+            return Err(ProviderError::NotFound(podcast.to_string()));
+        }
+        self.account()?.follows = on;
+        Ok(())
+    }
+
+    /// An episode goes on from where it was left. A song has no such
+    /// place, whatever was noted of it.
+    async fn resume_at(&self, track: &TrackId) -> Result<Option<Duration>> {
+        self.track(track).await?;
+        let mut listener = self.listener();
+        listener.resumes_asked.push(track.clone());
+        Ok(listener.places.get(track).copied())
+    }
+
+    async fn note_position(&self, track: &TrackId, heard: Listened) -> Result<()> {
+        self.track(track).await?;
+        let mut listener = self.listener();
+        listener.noted.push((track.clone(), heard));
+        if !self.is_episode(track) {
+            return Ok(());
+        }
+        match heard {
+            Listened::SoFar(place) | Listened::LeftAt(place) if place.is_zero() => {
+                listener.places.remove(track);
+            }
+            Listened::SoFar(place) | Listened::LeftAt(place) => {
+                listener.places.insert(track.clone(), place);
+            }
+            Listened::ToTheEnd => {
+                listener.places.remove(track);
+                listener.heard_out.insert(track.clone());
+            }
+        }
+        Ok(())
+    }
+
+    /// Follows the one podcast for any list that says it is one, however
+    /// many shows the list names: the fake service has no other.
+    async fn import_subscriptions(&self, list: &[u8]) -> Result<Imported> {
+        let mut listener = self.account()?;
+        if !String::from_utf8_lossy(list).contains("<opml") {
+            return Err(ProviderError::Other(
+                "That file is not a list of podcasts (OPML).".into(),
+            ));
+        }
+        let shows = String::from_utf8_lossy(list).matches("xmlUrl").count();
+        let mut imported = Imported::default();
+        if shows > 0 {
+            if listener.follows {
+                imported.already = 1;
+            } else {
+                imported.added = 1;
+            }
+            listener.follows = true;
+            imported.left_out = u32::try_from(shows - 1).unwrap_or(u32::MAX);
+        }
+        Ok(imported)
     }
 
     /// What to hand back for more is the place to carry on from, as a
@@ -1753,6 +1886,19 @@ impl Provider for FakeProvider {
 ///     does not ask for is not one it keeps, no part of the library is
 ///     listed twice, and what it calls its categories is a word or two
 ///     of plain text.
+/// 16. With following advertised, a podcast that a search finds can be
+///     followed and let go of, twice over without an error; it says which
+///     it is wherever it is opened, and a library with podcasts lists it
+///     exactly while it is followed. A provider with accounts may say
+///     `AuthRequired` while nobody is signed in.
+/// 17. With positions advertised, the place in a known track can be
+///     asked for and noted. The place noted in an episode that a search
+///     led to comes back to the second, and is gone once the episode was
+///     heard to its end.
+/// 18. With importing advertised, a document that is no list of shows is
+///     refused in words, and a list of none follows nothing.
+/// 19. What the provider has the search field say
+///     ([`Provider::search_hint`]) is one line of words.
 ///
 /// Nobody must be signed in when this is called. [`check_account`] has the
 /// rules for a provider that can be signed in to, and
@@ -2077,6 +2223,7 @@ async fn check_track_extras(provider: &dyn Provider, known_track: &TrackId) {
         assert_unsupported(provider.lyrics(known_track).await, Capability::Lyrics);
     }
     check_comments(provider, known_track).await;
+    check_listening(provider, known_track).await;
 }
 
 /// The part of [`check_conformance`] about the computer the provider runs
@@ -2406,6 +2553,8 @@ async fn check_moods(provider: &dyn Provider) {
 ///    title once renamed; and it is gone from the library once deleted. A
 ///    title of nothing but spaces makes no playlist.
 /// 6. Saying that a track was played is taken.
+/// 7. With following advertised, a podcast that a search finds is
+///    followed and let go of, as rule 16 of [`check_conformance`] has it.
 pub async fn check_account(
     provider: &dyn Provider,
     credentials: Credentials,
@@ -2638,6 +2787,22 @@ pub async fn check_account(
             .expect("saying what was played is advertised");
     }
 
+    if caps.has(Capability::Subscriptions) && caps.has(Capability::Search) {
+        let shows = SearchQuery {
+            text: "a".into(),
+            filter: Some(SearchFilter::Podcasts),
+        };
+        let found = provider.search(&shows).await.expect("a search");
+        let found = found.shelves.into_iter().flat_map(|shelf| shelf.items);
+        if let Some(Item::Podcast(podcast)) = found
+            .into_iter()
+            .find(|item| matches!(item, Item::Podcast(_)))
+        {
+            // Signed in, following has to work.
+            check_following(provider, &podcast, false).await;
+        }
+    }
+
     provider.sign_out().await.expect("signing out works");
     assert_eq!(provider.auth_state().await, AuthState::SignedOut);
     if caps.has(Capability::Library) {
@@ -2759,7 +2924,151 @@ async fn check_podcasts(provider: &dyn Provider) {
                     episode.track.id
                 );
             }
+            if filter == SearchFilter::Podcasts {
+                check_following(provider, &podcast, true).await;
+                if let Some(episode) = episodes.first() {
+                    check_place_in(provider, &episode.track.id).await;
+                }
+            }
         }
+    }
+}
+
+/// Rule 16 of [`check_conformance`]: following a podcast. With
+/// `may_refuse`, a provider with accounts may say that it needs one.
+async fn check_following(provider: &dyn Provider, podcast: &Podcast, may_refuse: bool) {
+    let caps = provider.capabilities();
+    if !caps.has(Capability::Subscriptions) {
+        assert_unsupported(
+            provider.set_subscribed(&podcast.id, true).await,
+            Capability::Subscriptions,
+        );
+        return;
+    }
+    let listed = || async {
+        let lists = caps.has(Capability::Library);
+        match provider.library(LibrarySection::Podcasts).await {
+            Ok(items) if lists => Some(
+                items
+                    .iter()
+                    .any(|item| matches!(item, Item::Podcast(other) if other.id == podcast.id)),
+            ),
+            _ => None,
+        }
+    };
+    // Away from how it stands and back, so that it is left as it was.
+    for on in [!podcast.subscribed, !podcast.subscribed, podcast.subscribed] {
+        match provider.set_subscribed(&podcast.id, on).await {
+            Ok(()) => {}
+            Err(ProviderError::AuthRequired) if may_refuse && caps.has(Capability::Auth) => return,
+            Err(error) => panic!("following is advertised, but saying {on} failed: {error}"),
+        }
+        let (now, _) = provider.podcast(&podcast.id).await.expect("it still opens");
+        assert_eq!(now.subscribed, on, "the podcast does not say how it stands");
+        if let Some(listed) = listed().await {
+            assert_eq!(listed, on, "the library lists exactly what is followed");
+        }
+    }
+    let foreign: PodcastId = "someone-else:anything".parse().expect("static id is valid");
+    let gone = provider.set_subscribed(&foreign, true).await;
+    assert!(
+        matches!(gone, Err(ProviderError::NotFound(_))),
+        "another provider's podcast cannot be followed here, but it said {gone:?}"
+    );
+}
+
+/// The half of rule 17 of [`check_conformance`] that is about an episode:
+/// its place comes back as it was noted.
+async fn check_place_in(provider: &dyn Provider, episode: &TrackId) {
+    let caps = provider.capabilities();
+    if !caps.has(Capability::Positions) {
+        return;
+    }
+    let needs_account =
+        |error: &ProviderError| caps.has(Capability::Auth) && *error == ProviderError::AuthRequired;
+    let place = Duration::from_secs(90);
+    for heard in [Listened::SoFar(place), Listened::LeftAt(place + place)] {
+        match provider.note_position(episode, heard).await {
+            Ok(()) => {}
+            Err(error) if needs_account(&error) => return,
+            Err(error) => panic!("positions are advertised, but noting one failed: {error}"),
+        }
+        let (Listened::SoFar(wanted) | Listened::LeftAt(wanted)) = heard else {
+            unreachable!("only places are noted here");
+        };
+        let now = provider.resume_at(episode).await.expect("a place");
+        assert_eq!(
+            now.map(|place| place.as_secs()),
+            Some(wanted.as_secs()),
+            "the place noted in an episode is the place it goes on from"
+        );
+    }
+    provider
+        .note_position(episode, Listened::ToTheEnd)
+        .await
+        .expect("an end is noted");
+    let now = provider.resume_at(episode).await.expect("an answer");
+    assert_eq!(now, None, "an episode heard to its end begins again");
+}
+
+/// Rules 17 to 19 of [`check_conformance`], as far as they need no
+/// podcast: the place in a known track, a list of shows to follow, and
+/// what the search field says.
+async fn check_listening(provider: &dyn Provider, known_track: &TrackId) {
+    let caps = provider.capabilities();
+    let needs_account =
+        |error: &ProviderError| caps.has(Capability::Auth) && *error == ProviderError::AuthRequired;
+    if caps.has(Capability::Positions) {
+        match provider.resume_at(known_track).await {
+            Ok(_) => {}
+            Err(error) if needs_account(&error) => {}
+            Err(error) => panic!("positions are advertised, but asking for one failed: {error}"),
+        }
+        let left = Listened::LeftAt(Duration::from_secs(7));
+        match provider.note_position(known_track, left).await {
+            Ok(()) => {}
+            Err(error) if needs_account(&error) => {}
+            Err(error) => panic!("positions are advertised, but noting one failed: {error}"),
+        }
+    } else {
+        assert_unsupported(provider.resume_at(known_track).await, Capability::Positions);
+        assert_unsupported(
+            provider
+                .note_position(known_track, Listened::ToTheEnd)
+                .await,
+            Capability::Positions,
+        );
+    }
+
+    if caps.has(Capability::SubscriptionImport) {
+        match provider.import_subscriptions(b"<html></html>").await {
+            Err(ProviderError::Unsupported(_)) | Ok(_) => {
+                panic!("a document that is no list of shows must be refused in words")
+            }
+            Err(_) => {}
+        }
+        let none = b"<?xml version=\"1.0\"?><opml version=\"2.0\"><body></body></opml>";
+        match provider.import_subscriptions(none).await {
+            Ok(imported) => assert_eq!(imported, Imported::default(), "a list of no shows"),
+            Err(error) if needs_account(&error) => {}
+            Err(error) => panic!("a list of no shows is still a list, but: {error}"),
+        }
+    } else {
+        assert_unsupported(
+            provider.import_subscriptions(b"").await,
+            Capability::SubscriptionImport,
+        );
+    }
+
+    if let Some(hint) = provider.search_hint() {
+        assert!(
+            !hint.trim().is_empty() && hint.chars().count() <= 200,
+            "what the search field says is a few words: {hint:?}"
+        );
+        assert!(
+            !hint.chars().any(char::is_control),
+            "what the search field says is one line: {hint:?}"
+        );
     }
 }
 
@@ -3373,8 +3682,62 @@ mod tests {
             .unwrap();
         let search = provider.search(&SearchQuery::new("kitchen")).await.unwrap();
         assert_eq!(search.tracks().count(), 0);
+        // The podcast is listed once it is followed, and only then.
         let saved = provider.library(LibrarySection::Podcasts).await.unwrap();
-        assert!(matches!(saved.as_slice(), [Item::Podcast(_)]));
+        assert_eq!(saved, []);
+        let show = provider.podcast.id.clone();
+        provider.set_subscribed(&show, true).await.unwrap();
+        let saved = provider.library(LibrarySection::Podcasts).await.unwrap();
+        assert!(matches!(saved.as_slice(), [Item::Podcast(podcast)] if podcast.subscribed));
+        assert!(provider.podcast(&show).await.unwrap().0.subscribed);
+    }
+
+    #[tokio::test]
+    async fn an_episode_goes_on_from_where_it_was_left_and_a_song_does_not() {
+        let provider = FakeProvider::new();
+        let episode = provider.episodes[0].track.id.clone();
+        let song = provider.tracks()[0].id.clone();
+        let at = Duration::from_secs;
+        assert_eq!(provider.resume_at(&episode).await, Ok(None));
+        for track in [&episode, &song] {
+            provider
+                .note_position(track, Listened::LeftAt(at(300)))
+                .await
+                .unwrap();
+        }
+        assert_eq!(provider.resume_at(&episode).await, Ok(Some(at(300))));
+        assert_eq!(provider.resume_at(&song).await, Ok(None));
+        provider
+            .note_position(&episode, Listened::ToTheEnd)
+            .await
+            .unwrap();
+        assert_eq!(provider.resume_at(&episode).await, Ok(None));
+        assert!(provider.heard_out(&episode) && !provider.heard_out(&song));
+        assert_eq!(provider.noted().len(), 3);
+        assert_eq!(provider.resumes_asked().len(), 4);
+
+        // One that does not say it keeps places still would: what it
+        // says is what the core goes by.
+        let silent = FakeProvider::new().without(Capability::Positions);
+        assert!(!silent.capabilities().has(Capability::Positions));
+        assert!(silent.capabilities().has(Capability::Subscriptions));
+    }
+
+    #[tokio::test]
+    async fn a_list_of_shows_follows_the_podcast() {
+        let provider = FakeProvider::new();
+        let list = b"<opml><body><outline xmlUrl='https://a.example/feed'/></body></opml>";
+        assert_eq!(
+            provider.import_subscriptions(list).await,
+            Err(ProviderError::AuthRequired)
+        );
+        provider.sign_in(FakeProvider::credentials()).await.unwrap();
+        let imported = provider.import_subscriptions(list).await.unwrap();
+        assert_eq!((imported.added, imported.already), (1, 0));
+        let imported = provider.import_subscriptions(list).await.unwrap();
+        assert_eq!((imported.added, imported.already), (0, 1));
+        assert!(provider.show().subscribed);
+        assert!(provider.import_subscriptions(b"words").await.is_err());
     }
 
     #[tokio::test]

@@ -15,6 +15,17 @@ From the first tagged release this file is generated from commit messages by
   and lists them to pick from, with *Look again* and a field for the
   address of one that answers no search. It looks only when that window
   opens or you ask.
+- Podcasts can be used from the window: a show is followed and let go
+  of with a button on its page, an episode goes on from where it was
+  left (kept when it is paused, replaced or azmusic closes), new
+  episodes are looked for while the source is on show, and the shows of
+  another podcast program are imported from an OPML file in the
+  settings. The search field says that a feed's address can be pasted.
+- For sources: `Capability::Subscriptions`, `Positions` and
+  `SubscriptionImport` with `Provider::set_subscribed`, `resume_at`,
+  `note_position` and `import_subscriptions`, and `Provider::search_hint`.
+  An add-on source hears of them as four more calls and one more field
+  of its `hello`.
 
 ### Changed
 

@@ -667,6 +667,7 @@ mod tests {
             author: Some("Vale & Finch".into()),
             description: None,
             artwork: Artwork::default(),
+            subscribed: false,
         })
     }
 

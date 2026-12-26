@@ -58,6 +58,20 @@ pub enum Capability {
     /// A track's audio can be saved as a file, to play later with no
     /// network: [`Provider::save`](crate::Provider::save).
     Saving,
+    /// The user can follow a podcast and stop following it:
+    /// [`Provider::set_subscribed`](crate::Provider::set_subscribed).
+    /// The provider says of every podcast it lists whether it is
+    /// followed (`Podcast::subscribed`).
+    Subscriptions,
+    /// The provider keeps how far into a track the listener got, so
+    /// that it goes on from there the next time:
+    /// [`Provider::resume_at`](crate::Provider::resume_at) and
+    /// [`Provider::note_position`](crate::Provider::note_position).
+    Positions,
+    /// The provider follows the shows in a list another podcast program
+    /// wrote (OPML):
+    /// [`Provider::import_subscriptions`](crate::Provider::import_subscriptions).
+    SubscriptionImport,
 }
 
 /// The set of optional features a provider supports.
