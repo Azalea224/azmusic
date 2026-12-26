@@ -61,12 +61,12 @@ From the first tagged release this file is generated from commit messages by
   than one switched on, a list in the sidebar picks the one on show; the
   queue can hold songs from all of them. A source that is off is asked
   nothing.
-- Tidal as a music source, off until switched on: search, pages, your
-  library, likes and playlists through Tidal's own API, with an
-  application you register there. Its songs play in
-  [TIDAL Hi-Fi](https://github.com/Mastermindzh/tidal-hifi), a separate
-  program you install, which azmusic starts and steers. Like yt-dlp it is
-  not downloaded, and a notice says when it is missing or too old.
+- Add-on sources: a music source can be a separate program you install,
+  which azmusic finds, lists beside its own sources and speaks to. One
+  that carries a risk says so, and stays off until you have read that
+  and agreed. The settings name the add-ons there are; azmusic downloads
+  none. Tidal is the first, in a
+  [repository of its own](https://github.com/Azalea224/azmusic-tidal).
 - Dragging a song to another place in the queue, and Alt+Up, Alt+Down and
   Delete for the same from the keyboard.
 - Keyboard shortcuts in the window: play and pause, next and previous,
