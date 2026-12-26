@@ -131,6 +131,16 @@ enum Standing {
     Expired,
 }
 
+impl Standing {
+    fn auth_state(&self) -> AuthState {
+        match self {
+            Self::Unread | Self::SignedOut => AuthState::SignedOut,
+            Self::SignedIn { session, .. } => AuthState::SignedIn(account(session)),
+            Self::Expired => AuthState::Expired,
+        }
+    }
+}
+
 /// The Subsonic provider. See the crate's own words for what it does.
 pub struct SubsonicProvider {
     id: ProviderId,
@@ -204,13 +214,15 @@ impl SubsonicProvider {
     }
 
     /// Changes where the provider stands, unless `session` has been
-    /// replaced since the question that led here was asked.
-    async fn settle(&self, session: &Arc<Session>, to: Standing) {
+    /// replaced since the question that led here was asked. Gives where it
+    /// stands after that.
+    async fn settle(&self, session: &Arc<Session>, to: Standing) -> Standing {
         let mut standing = self.standing().await;
         if matches!(&*standing, Standing::SignedIn { session: now, .. } if Arc::ptr_eq(now, session))
         {
             *standing = to;
         }
+        standing.clone()
     }
 
     /// Asks an endpoint as `session` and gives the answer whatever it is,
@@ -227,6 +239,11 @@ impl SubsonicProvider {
     }
 
     /// Fails for an answer about who is asking and gives back any other.
+    ///
+    /// The answer may come after the user has signed in afresh or out, and
+    /// then says nothing about that: the error is not
+    /// [`ProviderError::AuthExpired`] then, which whoever asked takes to be
+    /// about the account signed in now.
     async fn look_at(
         &self,
         session: &Arc<Session>,
@@ -235,9 +252,24 @@ impl SubsonicProvider {
     ) -> Result<Answer> {
         match answer {
             Answer::Failed(code) if api::refuses_sign_in(code) => {
-                tracing::warn!(code, "the Subsonic server no longer accepts the sign-in");
-                self.settle(session, Standing::Expired).await;
-                Err(ProviderError::AuthExpired)
+                match self.settle(session, Standing::Expired).await {
+                    // Also for the second of two requests refused at once.
+                    Standing::Expired => {
+                        tracing::warn!(code, "the Subsonic server no longer accepts the sign-in");
+                        Err(ProviderError::AuthExpired)
+                    }
+                    _ => {
+                        tracing::debug!(
+                            code,
+                            "the Subsonic server refused a sign-in that is no longer used"
+                        );
+                        Err(ProviderError::Other(
+                            "Your sign-in changed while the Subsonic server was being asked. Try \
+                             again."
+                                .into(),
+                        ))
+                    }
+                }
             }
             answer => {
                 match answer {
@@ -651,17 +683,16 @@ impl Provider for SubsonicProvider {
     /// Answers from what is kept, and asks the server once in a run
     /// whether that still holds. A server that cannot be reached has not
     /// said otherwise, so the user stays signed in and it is asked again
-    /// the next time.
+    /// the next time. If the user signs in or out while it is asked, the
+    /// answer is about that and not about what was kept.
     async fn auth_state(&self) -> AuthState {
         let standing = self.standing().await.clone();
-        let session = match standing {
-            Standing::Unread | Standing::SignedOut => return AuthState::SignedOut,
-            Standing::Expired => return AuthState::Expired,
-            Standing::SignedIn {
-                session,
-                confirmed: true,
-            } => return AuthState::SignedIn(account(&session)),
-            Standing::SignedIn { session, .. } => session,
+        let Standing::SignedIn {
+            session,
+            confirmed: false,
+        } = standing
+        else {
+            return standing.auth_state();
         };
         match self.send(&session, api::PING, &[]).await {
             Ok(Answer::Done(_)) => {
@@ -672,12 +703,13 @@ impl Provider for SubsonicProvider {
                 self.settle(&session, confirmed).await;
             }
             Ok(_) => tracing::warn!("the Subsonic server did not check the saved sign-in"),
-            Err(ProviderError::AuthExpired) => return AuthState::Expired,
+            // Noted already.
+            Err(ProviderError::AuthExpired) => {}
             Err(error) => {
                 tracing::warn!(%error, "could not check the saved Subsonic sign-in yet");
             }
         }
-        AuthState::SignedIn(account(&session))
+        self.standing().await.auth_state()
     }
 
     async fn sign_in(&self, credentials: Credentials) -> Result<Account> {

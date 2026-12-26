@@ -22,6 +22,7 @@ use azmusic_provider::{MemorySecrets, SecretError};
 use serde_json::json;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::Notify;
 
 use super::*;
 
@@ -149,6 +150,15 @@ struct List {
     songs: Vec<String>,
 }
 
+/// An answer the server holds back until it is told to give it.
+#[derive(Default)]
+struct Held {
+    /// The request is there.
+    asked: Notify,
+    /// It may be answered now.
+    answer: Notify,
+}
+
 /// The server's side of things.
 struct World {
     /// Whether it has the OpenSubsonic additions.
@@ -169,6 +179,8 @@ struct World {
     cover_status: u16,
     /// What comes for a song's file.
     sends: Raw,
+    /// The endpoint whose next request waits, and what it waits for.
+    holds: Option<(String, Arc<Held>)>,
     seen: Vec<Seen>,
 }
 
@@ -211,6 +223,7 @@ impl Server {
             played: Vec::new(),
             cover_status: 200,
             sends: Raw::song(),
+            holds: None,
             seen: Vec::new(),
         }));
         let served = world.clone();
@@ -231,6 +244,13 @@ impl Server {
 
     fn credentials(&self) -> Credentials {
         credentials(&self.address, PASSWORD)
+    }
+
+    /// Holds back the answer to the next request to an endpoint.
+    fn hold(&self, endpoint: &str) -> Arc<Held> {
+        let held = Arc::new(Held::default());
+        self.world().holds = Some((endpoint.to_owned(), held.clone()));
+        held
     }
 
     /// The requests for an endpoint since the last time any were taken.
@@ -283,8 +303,18 @@ async fn serve(mut stream: TcpStream, world: &Mutex<World>) -> std::io::Result<(
                 query: url.query_pairs().into_owned().collect(),
                 target,
             };
+            let held = {
+                let mut world = world.lock().expect("no test panicked holding it");
+                world.seen.push(seen.clone());
+                world
+                    .holds
+                    .take_if(|(endpoint, _)| *endpoint == seen.endpoint)
+            };
+            if let Some((_, held)) = held {
+                held.asked.notify_one();
+                held.answer.notified().await;
+            }
             let mut world = world.lock().expect("no test panicked holding it");
-            world.seen.push(seen.clone());
             if seen.endpoint == api::DOWNLOAD && world.check(&seen).is_ok() {
                 raw = Some(world.sends.clone());
             }
@@ -867,6 +897,95 @@ async fn a_changed_password_is_an_expired_sign_in() {
         .await
         .expect("it signs in again");
     next.home().await.expect("it works again");
+}
+
+/// Changes the password and signs in with the new one while the answer to
+/// a request to `endpoint` is held back.
+async fn sign_in_meanwhile<T>(
+    server: &Server,
+    provider: &SubsonicProvider,
+    password: &str,
+    endpoint: &str,
+    asking: impl Future<Output = T>,
+) -> T {
+    let held = server.hold(endpoint);
+    let meanwhile = async {
+        held.asked.notified().await;
+        server.world().password = password.into();
+        let account = provider.sign_in(credentials(&server.address, password));
+        account.await.expect("it signs in again");
+        held.answer.notify_one();
+    };
+    tokio::join!(asking, meanwhile).0
+}
+
+#[tokio::test]
+async fn a_late_refusal_says_nothing_about_a_newer_sign_in() {
+    let server = Server::start().await;
+    let ours = signed_in(&server).await;
+    let asking = ours.library(LibrarySection::Playlists);
+    let error = sign_in_meanwhile(&server, &ours, "another", "getPlaylists", asking)
+        .await
+        .expect_err("refused");
+    // Not that the sign-in has run out: that would be taken to be about
+    // the one there is now.
+    assert!(matches!(error, ProviderError::Other(_)), "{error:?}");
+    assert!(error.to_string().contains("Subsonic server"), "{error}");
+    assert!(matches!(ours.auth_state().await, AuthState::SignedIn(_)));
+    ours.home().await.expect("it is signed in");
+
+    // Nor when the user has signed out meanwhile.
+    let held = server.hold("getPlaylists");
+    let leaving = async {
+        held.asked.notified().await;
+        server.world().password = "a third".into();
+        ours.sign_out().await.expect("it signs out");
+        held.answer.notify_one();
+    };
+    let (answer, ()) = tokio::join!(ours.library(LibrarySection::Playlists), leaving);
+    let error = answer.expect_err("refused");
+    assert!(matches!(error, ProviderError::Other(_)), "{error:?}");
+    assert_eq!(ours.auth_state().await, AuthState::SignedOut);
+}
+
+#[tokio::test]
+async fn two_requests_refused_at_once_both_find_the_sign_in_run_out() {
+    let server = Server::start().await;
+    let ours = signed_in(&server).await;
+    server.world().password = "another".into();
+    let held = server.hold("getPlaylists");
+    let other = async {
+        held.asked.notified().await;
+        let error = ours.library(LibrarySection::Playlists).await;
+        held.answer.notify_one();
+        error
+    };
+    let (late, first) = tokio::join!(ours.library(LibrarySection::Playlists), other);
+    assert!(matches!(first, Err(ProviderError::AuthExpired)));
+    assert!(matches!(late, Err(ProviderError::AuthExpired)));
+}
+
+#[tokio::test]
+async fn a_kept_sign_in_checked_late_gives_way_to_a_newer_one() {
+    let server = Server::start().await;
+    let ours = signed_in(&server).await;
+    let next = SubsonicProvider::new(ours.secrets.clone(), None).expect("a provider");
+    let asking = next.auth_state();
+    let state = sign_in_meanwhile(&server, &next, "another", api::PING, asking).await;
+    assert!(matches!(state, AuthState::SignedIn(_)), "{state:?}");
+    assert!(matches!(next.auth_state().await, AuthState::SignedIn(_)));
+    next.home().await.expect("it is signed in");
+
+    // Signed out meanwhile, it does not answer with who was there.
+    let next = SubsonicProvider::new(ours.secrets.clone(), None).expect("a provider");
+    let held = server.hold(api::PING);
+    let leaving = async {
+        held.asked.notified().await;
+        next.sign_out().await.expect("it signs out");
+        held.answer.notify_one();
+    };
+    let (state, ()) = tokio::join!(next.auth_state(), leaving);
+    assert_eq!(state, AuthState::SignedOut);
 }
 
 #[tokio::test]
@@ -1522,7 +1641,7 @@ async fn nothing_shown_or_logged_holds_the_sign_in() {
     shown.push(format!("{:?}", ours.sign_in(given).await));
     let pair = kept(&ours.secrets).await;
     let text = |name: &str| pair[name].as_str().expect("text").to_owned();
-    let secrets = [text("salt"), text("token"), PASSWORD.to_owned()];
+    let mut secrets = vec![text("salt"), text("token"), PASSWORD.to_owned()];
 
     let session = ours.session().await.expect("signed in");
     shown.push(format!(
@@ -1596,6 +1715,21 @@ async fn nothing_shown_or_logged_holds_the_sign_in() {
     server.world().password = "another".into();
     fail(cannot_save(&ours).await);
     fail(ours.home().await.expect_err("expired"));
+    // Refused when the user has signed in afresh, twice over.
+    let mut also_secret = async || {
+        let pair = kept(&ours.secrets).await;
+        for name in ["salt", "token"] {
+            secrets.push(pair[name].as_str().expect("text").to_owned());
+        }
+    };
+    let given = credentials(&server.address, "another");
+    ours.sign_in(given).await.expect("it signs in again");
+    also_secret().await;
+    let asking = ours.library(LibrarySection::Playlists);
+    let late = sign_in_meanwhile(&server, &ours, "sea glass", "getPlaylists", asking).await;
+    also_secret().await;
+    fail(late.expect_err("refused"));
+    secrets.push("sea glass".into());
     // And by nobody being there.
     let gone = TcpListener::bind("127.0.0.1:0").await.expect("a port");
     let mut away = pair.clone();
@@ -1614,6 +1748,7 @@ async fn nothing_shown_or_logged_holds_the_sign_in() {
         "the endpoint is what is logged"
     );
     assert!(logged.contains("download"), "for a save as well");
+    assert!(logged.contains("no longer used"), "and the late refusal");
     shown.push(logged);
     for text in &shown {
         for secret in &secrets {
