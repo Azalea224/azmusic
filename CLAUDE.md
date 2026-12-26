@@ -830,10 +830,14 @@ choice was made. The shape to keep in mind:
   writes them after `Event::SettingsChanged`. Where the file is a
   symbolic link, as into a dotfiles repository, `SettingsFile::save`
   replaces the file it leads to and the link stays; it makes that file
-  but never its folder. Tests and the headless checks
-  must point `XDG_CONFIG_HOME` at a scratch directory. The settings page
-  keeps nothing: `Preferences` and `Theme` send `Command::SetGeneral`,
-  `SetAppearance` and the rest, and show what comes back.
+  but never its folder. **A file that could not be taken up is never
+  written over without a copy** (`settings.toml.unreadable`): what cannot
+  be copied either is left as it is, the save is refused, and
+  `keep_settings_saved` tells the user once of any save that fails. Tests
+  and the headless checks must point `XDG_CONFIG_HOME` at a scratch
+  directory. The settings page keeps nothing: `Preferences` and `Theme`
+  send `Command::SetGeneral`, `SetAppearance` and the rest, and show what
+  comes back.
 - **The theme is worked out in the interface, from a setting the core
   keeps.** `azmusic-theme` turns the choice into tokens with no Qt and no
   D-Bus in it: `library.rs` has the built-in themes (`themes/*.toml`,

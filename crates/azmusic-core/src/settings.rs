@@ -11,6 +11,8 @@
 use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use azmusic_provider::AudioQuality;
 use serde::{Deserialize, Serialize};
@@ -370,10 +372,14 @@ fn without_repeats(list: &mut Vec<String>) {
     *list = kept;
 }
 
-/// The settings file on disk.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// The settings file on disk. Clones are the same file, and know the same
+/// about it.
+#[derive(Debug, Clone)]
 pub struct SettingsFile {
     path: PathBuf,
+    /// Whether the file held something, or may have, that was not taken up
+    /// and that there is no copy of: writing would destroy it.
+    untaken: Arc<AtomicBool>,
 }
 
 /// How many symbolic links are followed from one to the next, as many as
@@ -433,7 +439,10 @@ fn explained(error: &io::Error, trying: impl std::fmt::Display) -> io::Error {
 impl SettingsFile {
     /// A settings file at `path`.
     pub fn at(path: impl Into<PathBuf>) -> Self {
-        Self { path: path.into() }
+        Self {
+            path: path.into(),
+            untaken: Arc::default(),
+        }
     }
 
     /// `azmusic/settings.toml` in the user's config directory: under
@@ -466,32 +475,54 @@ impl SettingsFile {
     ///
     /// So does one that cannot be read or understood, with a warning in the
     /// log; such a file is first copied to `settings.toml.unreadable`, so
-    /// the next save does not destroy what the user wrote.
+    /// the next save does not destroy what the user wrote. Where it cannot
+    /// be copied either, [`SettingsFile::save`] sees to that.
     pub fn load(&self) -> Settings {
-        let text = match std::fs::read_to_string(&self.path) {
-            Ok(text) => text,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Settings::default(),
-            Err(error) => {
-                tracing::warn!(path = %self.path.display(), %error, "could not read the settings; using the defaults");
+        let taken = match std::fs::read_to_string(&self.path) {
+            Ok(text) => Settings::from_toml(&text).map_err(|error| error.to_string()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                if std::fs::symlink_metadata(&self.path).is_ok() {
+                    // A link that leads nowhere for now. The disk it leads
+                    // to may be connected by the time there is something
+                    // to write.
+                    tracing::warn!(path = %self.path.display(), "the settings file is a link to a file that is not there; using the defaults");
+                    self.untaken.store(true, Ordering::Relaxed);
+                }
                 return Settings::default();
             }
+            Err(error) => Err(error.to_string()),
         };
-        match Settings::from_toml(&text) {
+        match taken {
             Ok(settings) => settings.sanitised(),
             Err(error) => {
-                let kept = self.path.with_extension("toml.unreadable");
                 tracing::warn!(
                     path = %self.path.display(),
-                    kept_as = %kept.display(),
-                    %error,
-                    "the settings file could not be understood; using the defaults"
+                    error,
+                    "the settings file could not be read or understood; using the defaults"
                 );
-                if let Err(error) = std::fs::copy(&self.path, &kept) {
-                    tracing::warn!(%error, "could not keep a copy of the settings file");
+                match self.keep_aside() {
+                    Ok(kept) => tracing::warn!(kept_as = %kept.display(), "kept a copy of it"),
+                    Err(error) => {
+                        tracing::warn!(%error, "could not keep a copy of the settings file");
+                        self.untaken.store(true, Ordering::Relaxed);
+                    }
                 }
                 Settings::default()
             }
         }
+    }
+
+    /// Copies the file, whatever it holds, to `settings.toml.unreadable`
+    /// beside it, or beside the link to it, and says where that is.
+    fn keep_aside(&self) -> io::Result<PathBuf> {
+        let contents = std::fs::read(&self.path)?;
+        let kept = self.path.with_extension("toml.unreadable");
+        // It is copied at every start until something is saved.
+        if std::fs::read(&kept).is_ok_and(|before| before == contents) {
+            return Ok(kept);
+        }
+        replace(&kept, &contents, &self.path)?;
+        Ok(kept)
     }
 
     /// Writes the settings, creating the directory if needed. The file is
@@ -502,8 +533,25 @@ impl SettingsFile {
     /// file is made if it is not there, but not the folder it would be in:
     /// it may be on a disk that is not connected. If the file cannot be
     /// replaced where it is, nothing is written anywhere else.
+    ///
+    /// A file [`SettingsFile::load`] could neither take up nor copy is
+    /// copied first, and while that still fails it is left as it is and
+    /// this is an error.
     pub fn save(&self, settings: &Settings) -> io::Result<()> {
         let text = settings.to_toml().map_err(io::Error::other)?;
+        if self.untaken.load(Ordering::Relaxed)
+            && let Err(error) = self.keep_aside()
+            // With nothing there, there is nothing to lose.
+            && error.kind() != io::ErrorKind::NotFound
+        {
+            return Err(explained(
+                &error,
+                format_args!(
+                    "what is in {} could not be read or copied, so it was left as it is",
+                    self.path.display()
+                ),
+            ));
+        }
         let target = followed(&self.path)
             .map_err(|error| explained(&error, format_args!("{}", self.path.display())))?;
         if target == self.path {
@@ -523,6 +571,7 @@ impl SettingsFile {
                 )
             })?;
         }
+        self.untaken.store(false, Ordering::Relaxed);
         Ok(())
     }
 }
@@ -1066,6 +1115,23 @@ mod tests {
     }
 
     #[test]
+    fn a_file_that_turns_up_behind_a_link_after_the_start_is_copied_first() {
+        use std::os::unix::fs::symlink;
+        let scratch = Scratch::new("turns-up");
+        let file = file_in(&scratch);
+        symlink("disk/azmusic.toml", file.path()).expect("links");
+        assert_eq!(file.load(), Settings::default());
+        // The disk is connected, with the user's settings on it, which
+        // the ones in use were never read from.
+        std::fs::create_dir_all(scratch.0.join("disk")).expect("creates");
+        std::fs::write(file.path(), "[playback]\nvolume = 0.9\n").expect("writes");
+        file.save(&quieter()).expect("saves");
+        let copy = std::fs::read_to_string(scratch.0.join("settings.toml.unreadable"));
+        assert_eq!(copy.expect("kept"), "[playback]\nvolume = 0.9\n");
+        assert_eq!(file.load(), quieter());
+    }
+
+    #[test]
     fn a_link_into_a_folder_nobody_may_write_to_is_left_alone() {
         use std::os::unix::fs::symlink;
         let scratch = Scratch::new("read-only");
@@ -1106,6 +1172,70 @@ mod tests {
         file.save(&quieter()).expect_err("leads nowhere");
         assert_eq!(names(&scratch.0), ["other", "settings.toml"]);
         assert!(is_link(file.path()));
+    }
+
+    #[test]
+    fn a_file_that_is_not_text_is_kept_aside() {
+        let scratch = Scratch::new("not-text");
+        let file = file_in(&scratch);
+        let contents = b"[playback]\nvolume = 0.7 # \xff\xfe\n";
+        std::fs::write(file.path(), contents).expect("writes");
+        assert_eq!(file.load(), Settings::default());
+        file.save(&quieter()).expect("saves");
+        let copy = std::fs::read(scratch.0.join("settings.toml.unreadable"));
+        assert_eq!(copy.expect("kept a copy"), contents);
+        assert_eq!(file.load(), quieter());
+    }
+
+    #[test]
+    fn a_file_that_may_not_be_read_is_not_written_over() {
+        let scratch = Scratch::new("forbidden");
+        let file = file_in(&scratch);
+        std::fs::write(file.path(), "[playback]\nvolume = 0.7\n").expect("writes");
+        allow(file.path(), 0o000);
+        if std::fs::read(file.path()).is_ok() {
+            // Whoever runs this may read anything.
+            return;
+        }
+        assert_eq!(file.load(), Settings::default());
+        // A clone, as the task that saves has.
+        let saver = file.clone();
+        for _ in 0..2 {
+            let error = saver.save(&quieter()).expect_err("no copy can be made");
+            assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+            assert!(error.to_string().contains("left as it is"), "{error}");
+        }
+        assert_eq!(names(&scratch.0), ["settings.toml"]);
+        allow(file.path(), 0o600);
+        let contents = std::fs::read_to_string(file.path()).expect("reads");
+        assert_eq!(contents, "[playback]\nvolume = 0.7\n");
+
+        // Now that it can be read it is copied before it is replaced: the
+        // settings in use were never read from it.
+        saver.save(&quieter()).expect("saves");
+        let copy = std::fs::read_to_string(scratch.0.join("settings.toml.unreadable"));
+        assert_eq!(copy.expect("kept a copy"), contents);
+        assert_eq!(file.load(), quieter());
+    }
+
+    #[test]
+    fn a_file_with_no_room_for_a_copy_beside_it_is_not_written_over() {
+        let scratch = Scratch::new("no-copy");
+        let file = file_in(&scratch);
+        std::fs::write(file.path(), "[playback\nvolume = loud").expect("writes");
+        // Something else has the name of the copy.
+        let taken = scratch.0.join("settings.toml.unreadable");
+        std::fs::create_dir_all(taken.join("inside")).expect("creates");
+        assert_eq!(file.load(), Settings::default());
+        file.save(&quieter()).expect_err("no copy can be made");
+        let contents = std::fs::read_to_string(file.path()).expect("reads");
+        assert_eq!(contents, "[playback\nvolume = loud");
+        std::fs::remove_dir_all(&taken).expect("removes");
+        file.save(&quieter()).expect("saves");
+        assert_eq!(
+            std::fs::read_to_string(&taken).expect("kept a copy"),
+            contents
+        );
     }
 
     #[test]
