@@ -489,7 +489,17 @@ fn is_ours(text: &str) -> bool {
 /// unless what is there is not azmusic's.
 fn apply(file: &Path, text: Option<&str>) -> io::Result<Outcome> {
     let existing = match std::fs::symlink_metadata(file) {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        // A file where one of the folders should be: no entry is there
+        // either, so there is none to remove, and writing one says what
+        // is in the way.
+        Err(error)
+            if matches!(
+                error.kind(),
+                io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+            ) =>
+        {
+            None
+        }
         Err(error) => return Err(error),
         // A link (to the launcher's entry, say) or anything else that is
         // not a plain file was put there by someone else.
@@ -1102,6 +1112,19 @@ mod tests {
         tokio::time::timeout(Duration::from_secs(5), next)
             .await
             .expect("the user is told")
+    }
+
+    /// With the setting off there is nothing to do where no entry can
+    /// be, and nothing to tell: azmusic said at every start that launch
+    /// at login "could not be switched off".
+    #[test]
+    fn a_file_where_the_folder_should_be_holds_no_entry_to_remove() {
+        let scratch = Scratch::new("in-the-way");
+        std::fs::write(scratch.0.join("autostart"), b"in the way").expect("written");
+        let entry = scratch.0.join("autostart").join("entry.desktop");
+
+        assert!(matches!(apply(&entry, None), Ok(Outcome::Unchanged)));
+        assert!(apply(&entry, Some("[Desktop Entry]\n")).is_err());
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
