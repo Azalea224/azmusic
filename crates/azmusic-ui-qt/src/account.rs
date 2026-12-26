@@ -324,6 +324,7 @@ pub(crate) fn method_name(method: SignInMethod) -> &'static str {
         SignInMethod::Cookies => "cookies",
         SignInMethod::Server => "server",
         SignInMethod::Link => "link",
+        SignInMethod::PastedLink => "pasted-link",
     }
 }
 

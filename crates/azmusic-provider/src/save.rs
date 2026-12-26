@@ -23,8 +23,10 @@
 
 use std::path::{Path, PathBuf};
 
+use serde::{Deserialize, Serialize};
+
 /// Where a provider is to put a track it saves, and under which name.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SaveTarget {
     /// The folder the files go into. It is there, and absolute.
     pub folder: PathBuf,
@@ -35,7 +37,7 @@ pub struct SaveTarget {
 }
 
 /// What a provider wrote for one track.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SavedFile {
     /// The audio: [`SaveTarget::audio`] with the extension of what it is.
     pub audio: PathBuf,
