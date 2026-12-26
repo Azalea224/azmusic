@@ -14,7 +14,7 @@ Rectangle {
     id: sidebar
 
     // The page on show: "home", "explore", "search", "library", "queue"
-    // or "settings".
+    // or "settings". The queue has no entry of its own here.
     property string page: "home"
 
     // What the page a plugin fills is called ("Lyrics", or the plugin's
@@ -251,10 +251,8 @@ Rectangle {
             visible: Sources.hasLibrary
         }
 
-        PageEntry {
-            name: "queue"
-            text: qsTr("Queue")
-        }
+        // The queue has no entry here: its button is in the player bar,
+        // beside what plays.
 
         // The page of what a plugin shows over the others, lyrics for
         // one, while it shows anything: the way to it from any page.
@@ -331,29 +329,49 @@ Rectangle {
             }
         }
 
-        // Who is signed in. Left out for a service without accounts.
-        ColumnLayout {
+        // Who is signed in, and beside it the way out. Left out for a
+        // service without accounts.
+        RowLayout {
             Layout.fillWidth: true
-            visible: Account.available
+            visible: Account.available && Account.state !== "out"
             spacing: Theme.spacing / 2
 
-            Label {
-                textFormat: Text.PlainText
+            ColumnLayout {
                 Layout.fillWidth: true
-                visible: Account.state !== "out"
-                text: Account.state === "expired" ? qsTr("Your sign-in is no longer accepted") : qsTr("Signed in as")
-                color: Account.state === "expired" ? Theme.danger : Theme.textMuted
-                font.pixelSize: Theme.baseSize * 0.85
-                wrapMode: Text.WordWrap
+                spacing: Theme.spacing / 2
+
+                Label {
+                    textFormat: Text.PlainText
+                    Layout.fillWidth: true
+                    text: Account.state === "expired" ? qsTr("Your sign-in is no longer accepted") : qsTr("Signed in as")
+                    color: Account.state === "expired" ? Theme.danger : Theme.textMuted
+                    font.pixelSize: Theme.baseSize * 0.85
+                    wrapMode: Text.WordWrap
+                }
+
+                Label {
+                    textFormat: Text.PlainText
+                    Layout.fillWidth: true
+                    visible: Account.state === "in"
+                    text: Account.name
+                    color: Theme.text
+                    elide: Text.ElideRight
+                }
             }
 
-            Label {
-                textFormat: Text.PlainText
-                Layout.fillWidth: true
-                visible: Account.state === "in"
-                text: Account.name
-                color: Theme.text
-                elide: Text.ElideRight
+            TransportButton {
+                id: signOut
+
+                readonly property string says: Account.state === "expired" ? qsTr("Forget the sign-in") : qsTr("Sign out")
+
+                Layout.alignment: Qt.AlignVCenter
+                glyph: "sign-out"
+                subtle: true
+                Accessible.name: signOut.says
+                ToolTip.visible: signOut.hovered || signOut.visualFocus
+                ToolTip.delay: 600
+                ToolTip.text: signOut.says
+                onClicked: Account.signOut()
             }
         }
 
@@ -361,12 +379,6 @@ Rectangle {
             visible: Account.available && Account.state !== "in"
             text: Account.state === "expired" ? qsTr("Sign in again") : qsTr("Sign in")
             onClicked: sidebar.signInRequested()
-        }
-
-        WideButton {
-            visible: Account.available && Account.state !== "out"
-            text: Account.state === "expired" ? qsTr("Forget the sign-in") : qsTr("Sign out")
-            onClicked: Account.signOut()
         }
 
         PageEntry {

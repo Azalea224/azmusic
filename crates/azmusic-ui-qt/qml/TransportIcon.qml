@@ -9,7 +9,8 @@ Item {
     id: icon
 
     // One of "play", "pause", "next", "previous", "repeat", "repeat-one",
-    // "shuffle", "queue", "volume", "more", "remove", "back", "heart" (an
+    // "shuffle", "queue", "volume", "more", "remove", "back", "sign-out"
+    // (an arrow leaving a doorway), "heart" (an
     // outline), "heart-filled", "thumb-down" (an outline),
     // "thumb-down-filled", "mini" (a small window in the corner of a
     // large one), "window", "comments" (a speech bubble), "saved" (an
@@ -112,6 +113,23 @@ Item {
                 context.stroke();
                 shape.triangle(context, 0.74, 0.04, 1, 0.24, 0.74, 0.44);
                 shape.triangle(context, 0.74, 0.56, 1, 0.76, 0.74, 0.96);
+                break;
+            case "sign-out":
+                // A doorway, open to the right, and an arrow leaving it.
+                context.lineWidth = width * 0.11;
+                context.lineCap = "round";
+                context.lineJoin = "round";
+                context.beginPath();
+                context.moveTo(width * 0.42, height * 0.08);
+                context.lineTo(width * 0.08, height * 0.08);
+                context.lineTo(width * 0.08, height * 0.92);
+                context.lineTo(width * 0.42, height * 0.92);
+                context.moveTo(width * 0.4, height / 2);
+                context.lineTo(width * 0.94, height / 2);
+                context.moveTo(width * 0.7, height * 0.26);
+                context.lineTo(width * 0.94, height / 2);
+                context.lineTo(width * 0.7, height * 0.74);
+                context.stroke();
                 break;
             case "back":
                 // An arrow pointing left.

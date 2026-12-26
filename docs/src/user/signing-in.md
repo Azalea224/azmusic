@@ -100,7 +100,8 @@ again is one press.
 - They are **not** given to yt-dlp, the program that finds each song's
   audio, unless you switch that on: see
   [fetching audio with your sign-in](#fetching-audio-with-your-sign-in).
-- **Sign out**, in the sidebar, deletes them.
+- **Sign out**, the small button beside your name in the sidebar,
+  deletes them.
 
 Cookies expire, and logging out in the browser ends them at once. azmusic
 then says your sign-in is no longer accepted; sign in again with a fresh

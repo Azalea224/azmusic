@@ -9,6 +9,13 @@ From the first tagged release this file is generated from commit messages by
 
 ## [Unreleased]
 
+### Changed
+
+- Signing out is a small button beside your name in the sidebar, in
+  place of a wide one under it.
+- The queue has no entry in the sidebar any more: its button is at the
+  right of the player bar, and Ctrl+5 still opens it.
+
 ## [0.5.0] - 2026-12-26
 
 The first release. The number is the owner's: the base is about half

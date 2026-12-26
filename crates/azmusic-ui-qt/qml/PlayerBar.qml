@@ -445,6 +445,9 @@ Rectangle {
                     active: bar.queueOpen
                     onClicked: bar.queueToggled()
                     Accessible.name: bar.queueOpen ? qsTr("Hide the queue") : qsTr("Show the queue")
+                    ToolTip.visible: hovered
+                    ToolTip.delay: 600
+                    ToolTip.text: qsTr("Queue")
                 }
             }
         }

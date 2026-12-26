@@ -133,7 +133,8 @@ Item {
         onActivated: keys.searchRequested()
     }
 
-    // The sidebar's pages, in its order.
+    // The pages by number: the sidebar's, in its order, and then the
+    // queue, whose button is in the player bar.
     Repeater {
         model: ["home", "explore", "search", "library", "queue"]
 
