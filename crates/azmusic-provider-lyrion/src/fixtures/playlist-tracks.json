@@ -1,0 +1,46 @@
+{
+  "playlisttracks_loop": [
+    {
+      "playlist index": "0",
+      "id": 7,
+      "title": "Salt & Rope",
+      "url": "file:///music/The%20Paper%20Boats/Low%20Tide/03.flac",
+      "artist": "The Paper Boats",
+      "artist_ids": "5",
+      "album": "Low Tide",
+      "album_id": "3",
+      "duration": 11,
+      "remote": "0",
+      "coverid": "4b64740f",
+      "type": "flc",
+      "bitrate": "131kbps VBR"
+    },
+    {
+      "playlist index": 1,
+      "id": 3,
+      "title": "Harbour Lights",
+      "url": "file:///music/The%20Paper%20Boats/High%20Water/01.mp3",
+      "artist": "The Paper Boats",
+      "artist_ids": "5",
+      "album": "High Water",
+      "album_id": "2",
+      "duration": 7.026,
+      "remote": "0",
+      "type": "mp3",
+      "bitrate": "192kbps CBR"
+    },
+    {
+      "playlist index": 2,
+      "id": "-94132566072320",
+      "title": null,
+      "url": "http://radio.invalid/x",
+      "duration": "0",
+      "remote": 1,
+      "coverid": "-94132566072320",
+      "type": " Radio",
+      "bitrate": "0"
+    }
+  ],
+  "count": 3,
+  "__playlistTitle": "Gaps3"
+}

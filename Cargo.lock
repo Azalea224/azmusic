@@ -306,6 +306,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "azmusic-provider-lyrion"
+version = "0.2.0-rc.1"
+dependencies = [
+ "async-trait",
+ "azmusic-model",
+ "azmusic-provider",
+ "openssl",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "url",
+]
+
+[[package]]
 name = "azmusic-provider-remote"
 version = "0.2.0-rc.1"
 dependencies = [

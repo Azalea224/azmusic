@@ -1,0 +1,40 @@
+{
+  "title": "Favorites",
+  "loop_loop": [
+    {
+      "id": "833ea117.0",
+      "name": "Folder",
+      "image": "html/images/favorites.png",
+      "isaudio": 0,
+      "hasitems": 1
+    },
+    {
+      "id": "833ea117.1",
+      "name": "Duets",
+      "type": "playlist",
+      "image": "html/images/albums.png",
+      "url": "db:album.title=Duets&contributor.name=Nell%20Orr",
+      "isaudio": 1,
+      "hasitems": 1
+    },
+    {
+      "id": "833ea117.2",
+      "name": "Radio",
+      "type": "audio",
+      "image": "html/images/radio.png",
+      "url": "http://radio.invalid/stream",
+      "isaudio": 1,
+      "hasitems": 0
+    },
+    {
+      "id": "833ea117.3",
+      "name": "Kelp Garden",
+      "type": "audio",
+      "image": "music/5/cover.png",
+      "url": "file:///music/The%20Paper%20Boats/Low%20Tide/01.flac",
+      "isaudio": 1,
+      "hasitems": 0
+    }
+  ],
+  "count": 4
+}
