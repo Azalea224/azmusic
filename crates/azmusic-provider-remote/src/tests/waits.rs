@@ -387,3 +387,59 @@ async fn never_told_who_is_signed_in_azmusic_goes_by_what_it_keeps_for_the_sourc
     // And nothing of the secret is in what is answered.
     assert_eq!(kept.load("fake").await, Ok(None));
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_sign_in_the_user_never_finished_in_the_browser_ends_nothing() {
+    let (remote, mut add_on) = by_hand();
+    let remote = Arc::new(remote);
+    let ask = |remote: Arc<crate::RemoteProvider>| {
+        tokio::spawn(async move { remote.sign_in_link().await })
+    };
+    let asking = ask(remote.clone());
+    let id = add_on.called("sign_in_link").await;
+    let link = json!({
+        "url": "https://fake.example/link", "code": "ABCD",
+        "expires_in": {"secs": 600, "nanos": 0}
+    });
+    add_on.say(&json!({"id": id, "ok": link}).to_string()).await;
+    asking.await.unwrap().expect("a link to sign in at");
+
+    // The user is sent to the browser, and something else is under
+    // way meanwhile: a save, which the program is working on.
+    let began = Instant::now();
+    let signing_in = {
+        let remote = remote.clone();
+        tokio::spawn(async move { remote.sign_in(azmusic_provider::Credentials::Link).await })
+    };
+    let sign_in = add_on.called("sign_in").await;
+    let saving = {
+        let remote = remote.clone();
+        tokio::spawn(async move {
+            let track = azmusic_provider::testkit::FakeProvider::new().tracks()[0].clone();
+            let target = SaveTarget::new("/nowhere", "abc").unwrap();
+            remote
+                .save(&track, &target, &ResolveOptions::default())
+                .await
+        })
+    };
+    add_on.called("save").await;
+
+    // They never finish. The program has said nothing in the ten
+    // minutes, having nothing to say, and that is no fault of its own:
+    // the sign-in fails by itself, and the add-on is told.
+    assert_eq!(signing_in.await.unwrap(), Err(late()));
+    assert_eq!(began.elapsed(), 10 * MINUTE);
+    assert_eq!(add_on.hear().await, json!({"cancel": sign_in}));
+    settle().await;
+    assert!(!saving.is_finished(), "the save went with it");
+
+    // And the program is there for what is asked next.
+    let asking = {
+        let remote = remote.clone();
+        tokio::spawn(async move { remote.sign_out().await })
+    };
+    let id = add_on.called("sign_out").await;
+    add_on.say(&json!({"id": id, "ok": null}).to_string()).await;
+    assert_eq!(asking.await.unwrap(), Ok(()));
+    assert!(!saving.is_finished());
+}

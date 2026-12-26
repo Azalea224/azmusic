@@ -174,7 +174,9 @@ as serde writes them.
   not a line. Whatever else waited for it fails with it, a save
   included, so an add-on must not let its whole program wait on one
   thing. Nothing keeps time for this: it is looked at when a call's
-  own wait runs out.
+  own wait runs out. The sign-in the user finishes in a browser is
+  left out of it: that one waits for the user, and a user who never
+  finished says nothing of the program.
 - A program that ends, or was ended so, is started again the next time
   something is asked, at most once every ten seconds; what was waiting
   for it fails with words that say so.

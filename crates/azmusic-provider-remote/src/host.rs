@@ -157,6 +157,21 @@ enum Trouble {
     Refused(&'static str, Refused),
 }
 
+/// How long a call is waited for, and what it says of the program when
+/// that runs out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Wait {
+    /// For as long as whoever asked cares to wait.
+    Unlimited,
+    /// This long for the program, which has only to answer: one that
+    /// says nothing at all in that time is stuck.
+    For(Duration),
+    /// This long for the user, who has something to do elsewhere before
+    /// the program can answer. That they did not do it says nothing of
+    /// the program, which is right to be silent meanwhile.
+    ForTheUser(Duration),
+}
+
 /// An add-on source: a [`Provider`] whose every method that can be
 /// waited for is answered by the add-on's program, over the link.
 ///
@@ -416,7 +431,7 @@ impl RemoteProvider {
 
     /// Asks the add-on one thing and waits for what it answers: the
     /// text of it, as it came.
-    async fn ask(&self, call: Call, limit: Option<Duration>) -> Result<Box<RawValue>, Trouble> {
+    async fn ask(&self, call: Call, wait: Wait) -> Result<Box<RawValue>, Trouble> {
         let method = call.name();
         let open = self.open_link()?;
         let id = self.next.fetch_add(1, Ordering::Relaxed);
@@ -434,12 +449,17 @@ impl RemoteProvider {
         if !open.send(line) {
             return Err(Trouble::Stopped);
         }
+        let (limit, for_the_program) = match wait {
+            Wait::Unlimited => (None, false),
+            Wait::For(limit) => (Some(limit), true),
+            Wait::ForTheUser(limit) => (Some(limit), false),
+        };
         let heard = match limit {
             Some(limit) => match open.in_time(limit, &mut answer).await {
                 Ok(heard) => heard,
                 // It had the whole of its time and said nothing at all
                 // in it, to this call or to any other.
-                Err(Late::Program) if open.lines_heard() == lines => {
+                Err(Late::Program) if for_the_program && open.lines_heard() == lines => {
                     tracing::warn!(
                         source = %self.manifest.id,
                         id,
@@ -452,8 +472,9 @@ impl RemoteProvider {
                     self.give_up_on(&open.0);
                     return Err(Trouble::Slow);
                 }
-                // Late with this, and alive: the call fails by itself,
-                // and the add-on is told as the wait is dropped.
+                // Late with this and alive, or waiting for the user as
+                // it should: the call fails by itself, and the add-on
+                // is told as the wait is dropped.
                 Err(late) => {
                     tracing::warn!(
                         source = %self.manifest.id,
@@ -497,18 +518,19 @@ impl RemoteProvider {
     }
 
     /// How long a call is waited for.
-    fn limit_of(&self, call: &Call) -> Option<Duration> {
+    fn wait_of(&self, call: &Call) -> Wait {
         match call {
-            Call::Save { .. } => None,
+            Call::Save { .. } => Wait::Unlimited,
             // This one waits for the user, for as long as the add-on
-            // said they have.
+            // said they have. A user who never finished in the browser
+            // is no program that is stuck.
             Call::SignIn {
                 credentials: Credentials::Link,
             } => {
                 let lasts = lock(&self.sign_in_lasts).unwrap_or(CALL_LIMIT);
-                Some(lasts.clamp(CALL_LIMIT, LONGEST_SIGN_IN))
+                Wait::ForTheUser(lasts.clamp(CALL_LIMIT, LONGEST_SIGN_IN))
             }
-            _ => Some(CALL_LIMIT),
+            _ => Wait::For(CALL_LIMIT),
         }
     }
 
@@ -516,8 +538,8 @@ impl RemoteProvider {
     /// than azmusic believes: see [`crate::answers`].
     async fn try_call<T: DeserializeOwned + Answered>(&self, call: Call) -> Result<T, Trouble> {
         let method = call.name();
-        let limit = self.limit_of(&call);
-        let answer = self.ask(call, limit).await?;
+        let wait = self.wait_of(&call);
+        let answer = self.ask(call, wait).await?;
         // Straight into what the method answers: a tree of JSON values
         // between the two would be several times the size of a long
         // answer.
