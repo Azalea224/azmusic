@@ -9,6 +9,8 @@ sources**, a switch for each:
 | Local files | Music in folders on this computer | None |
 | Jellyfin | The music on a Jellyfin server of yours | The server's address, your user name and password |
 | Subsonic | The music on a server that speaks the Subsonic API, such as Navidrome or Gonic | The server's address, your user name and password |
+| Lyrion Music Server | The music library of a [Lyrion Music Server](#lyrion-music-server) of yours | The server's address, and a user name and password only if the server asks for them |
+| UPnP/DLNA | The music on a [media server on your network](#upnpdlna-media-servers) | None: you pick the server from the ones found |
 | Offline | The songs [saved on this computer](offline.md) and the offline playlists, which mix songs of every source | None |
 
 YouTube Music is on to begin with and the others are off; Offline
@@ -159,6 +161,86 @@ Things worth knowing:
 > The Subsonic source was written from the published descriptions of the
 > Subsonic API and OpenSubsonic and tried against a stand-in server. It
 > **had not met a real server** when it was built (2026-12-24).
+
+## Lyrion Music Server
+
+*Lyrion Music Server* is for the server that was Logitech Media Server
+and SqueezeCenter before. azmusic uses it as a place music comes from; it
+controls none of the server's players. Switch it on and press **Sign
+in**. The window asks for:
+
+- **The server's address**, such as `192.168.1.20:9000`, with the same
+  rule for addresses as [Jellyfin](#jellyfin) has: plain `http` is tried
+  unasked only for this computer, an address in a private range or a
+  `.local` name.
+- **A user name and a password, only if the server asks for them.** Most
+  servers ask nobody who they are: leave both empty, and what is typed
+  there anyway is neither sent nor kept. A server whose owner has set a
+  password says so when you try without one.
+
+**A password is kept as it is.** Lyrion has no other kind of sign-in: no
+key the server gives out to keep in the password's place. So for a
+server that asks for one, azmusic keeps the address, the user name and
+the password itself, in your desktop keyring or in a file only you can
+read where there is no keyring, until you sign out, and sends the
+password to that server with every request, the audio's included. The
+sign-in window says so before you type it. A password goes over plain
+`http` only to this computer, an address in a private range or a
+`.local` name; to a server anywhere else it goes over `https` or not at
+all, whatever is typed in front of the address.
+
+Signed in, you have the server's music: recently added and other albums
+on the home page, search, playlists, songs, albums and artists in the
+library, favourites as likes under *Liked*, making and changing
+playlists, lyrics the server has, and [saving](offline.md). A song is
+played as the file the server has. A song that is a part of a longer
+file, as a cue sheet has it, is played as an MP3 the server makes of
+that part, and cannot be saved.
+
+It has no radio and no list of what was played, and there is no dislike:
+it only takes a favourite back.
+
+> The Lyrion source was written against Lyrion Music Server 9.1.1, whose
+> replies its tests read, and tried with that one server. It **has met
+> no other version and no other server** (2026-12-26).
+
+## UPnP/DLNA media servers
+
+*UPnP/DLNA* plays the music of a media server on your own network: a
+NAS, a router with a disk, MiniDLNA and the like. Such a server has no
+accounts, so there is no user name and no password; "signing in" is
+picking the server. Switch *UPnP/DLNA* on and press **Sign in**:
+
+- azmusic **looks for media servers on your network** and lists the ones
+  that answered, each with its name and the address it answered from.
+  Press one to use it. **Look again** searches once more.
+- A server that answers no search can be **given by its address** in the
+  field under the list: a computer's address, such as `192.168.1.20`,
+  or the whole address of the server's description.
+
+A look is a question sent to every device on your network, so azmusic
+sends one only when the sign-in window opens and when you press *Look
+again*: never as it starts, and never while the source is switched off.
+Which server you picked is kept until you sign out, and if the server
+has moved to another address when azmusic next needs it, it is searched
+for by its own id, once.
+
+The home page is the server's top folders, and a folder opens to what is
+in it, down to the songs. The library has *Albums*, *Artists*,
+*Playlists* and *Songs*, and there is search; all of those are the
+server's own search, so a server that cannot search has folders only.
+Only sound is listed, whatever else the server holds.
+
+There are no likes, no playlists of your own, no radio and no saving
+here. Everything is asked of the server at the address it was found at
+and nowhere else: an address a server names on another machine is
+dropped, a song's audio and a cover included.
+
+> The UPnP/DLNA source was written from the UPnP Device Architecture and
+> the ContentDirectory service description. It **has met one real
+> server**: MiniDLNA 1.3.3, in a container on the computer it was
+> written on (2026-12-26), and no device on a real network. The window's
+> list of servers was tried only against stand-ins on that computer.
 
 ## Tidal
 
