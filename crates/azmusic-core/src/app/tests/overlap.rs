@@ -7,6 +7,13 @@
 
 use super::*;
 
+/// Lets every task that can run do so, the engine listener included.
+async fn quiet() {
+    for _ in 0..50 {
+        tokio::task::yield_now().await;
+    }
+}
+
 /// What the player shows: its status and the track it is on.
 fn shown(fx: &Fixture) -> (PlayerStatus, Option<String>) {
     (fx.app.snapshot().status, fx.playing())
@@ -14,6 +21,48 @@ fn shown(fx: &Fixture) -> (PlayerStatus, Option<String>) {
 
 fn on(status: PlayerStatus, track: &str) -> (PlayerStatus, Option<String>) {
     (status, Some(track.to_owned()))
+}
+
+#[tokio::test]
+async fn a_slow_search_does_not_hold_up_what_the_engine_says() {
+    // The second track's stream takes its time. The engine is listened
+    // to by the task that does so in the application.
+    let (fx, gate) = Fixture::awkward(Some(1), false);
+    fx.app.spawn_engine_listener();
+    let tracks = fx.tracks[..4].to_vec();
+    fx.app
+        .dispatch(Command::PlayTracks { tracks, start: 0 })
+        .await
+        .expect("command succeeds");
+    quiet().await;
+    assert_eq!(shown(&fx), on(PlayerStatus::Playing, "t1"));
+
+    // The first track ends, and the one that follows is being found.
+    fx.engine.finish();
+    quiet().await;
+    assert_eq!(shown(&fx), on(PlayerStatus::Loading, "t2"));
+
+    // Another is chosen meanwhile. It plays, and is shown to.
+    fx.app
+        .dispatch(Command::JumpTo(2))
+        .await
+        .expect("command succeeds");
+    quiet().await;
+    assert_eq!(fx.engine.loaded_url().as_deref(), Some("fake://t3"));
+    assert_eq!(shown(&fx), on(PlayerStatus::Playing, "t3"));
+
+    // And when it ends, the queue moves on.
+    fx.engine.finish();
+    quiet().await;
+    assert_eq!(shown(&fx), on(PlayerStatus::Playing, "t4"));
+    assert_eq!(fx.engine.loaded_url().as_deref(), Some("fake://t4"));
+
+    // The answer nobody waits for any more changes nothing.
+    gate.notify_one();
+    quiet().await;
+    assert_eq!(shown(&fx), on(PlayerStatus::Playing, "t4"));
+    assert_eq!(fx.engine.loaded_url().as_deref(), Some("fake://t4"));
+    assert_eq!(fx.asked(), ["t1", "t2", "t3", "t4"]);
 }
 
 #[tokio::test]
