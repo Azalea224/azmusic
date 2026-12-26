@@ -205,7 +205,7 @@ mod tests {
         assert!(is_stem(&stem_of(&odd)));
         assert_ne!(stem_of(&odd), stem);
         // The provider is part of what is hashed.
-        let twin: TrackId = "tidal:dQw4w9WgXcQ".parse().unwrap();
+        let twin: TrackId = "other:dQw4w9WgXcQ".parse().unwrap();
         assert_ne!(stem_of(&twin), stem);
     }
 

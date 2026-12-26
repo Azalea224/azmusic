@@ -731,9 +731,9 @@ mod tests {
         assert_eq!(Settings::from_toml(&text).expect("parses"), s);
 
         // A list edited by hand is tidied as the others are.
-        let text = "[offline]\nagreed = [\" ytmusic \", \"ytmusic\", \"\", \"tidal\"]\n";
+        let text = "[offline]\nagreed = [\" ytmusic \", \"ytmusic\", \"\", \"other\"]\n";
         let s = Settings::from_toml(text).expect("parses").sanitised();
-        assert_eq!(s.offline.agreed, ["ytmusic", "tidal"]);
+        assert_eq!(s.offline.agreed, ["ytmusic", "other"]);
         assert_eq!(s.offline.quality, AudioQuality::High);
     }
 
@@ -767,11 +767,11 @@ mod tests {
 
     #[test]
     fn the_id_of_an_application_is_kept_and_nothing_else_in_its_place() {
-        let text = "[sources.applications]\ntidal = \" aB3-x_y.z~4= \"\nblank = \" \"\n\
+        let text = "[sources.applications]\nother = \" aB3-x_y.z~4= \"\nblank = \" \"\n\
                     odd = \"one two\"\naddress = \"https://example.org/?a=b\"\n";
         let s = Settings::from_toml(text).expect("parses").sanitised();
         assert_eq!(s.sources.applications.len(), 1);
-        assert_eq!(s.sources.applications["tidal"], "aB3-x_y.z~4=");
+        assert_eq!(s.sources.applications["other"], "aB3-x_y.z~4=");
         let again = Settings::from_toml(&s.to_toml().expect("writes")).expect("parses");
         assert_eq!(again, s);
         assert!(!is_application_id(&"a".repeat(129)));
