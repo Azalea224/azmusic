@@ -24,10 +24,13 @@ use azmusic_provider::{
 use tokio::sync::{broadcast, watch};
 
 use crate::activation::ActivationToken;
+use crate::add_ons::{AddOn, KNOWN};
 use crate::extras::{
-    DiscordState, PluginInfo, PluginSlot, PluginWidget, Source, SourceApplication, UpdateState,
+    DiscordState, PluginInfo, PluginSlot, PluginWidget, Source, SourceApplication, SourceNotice,
+    UpdateState,
 };
 use crate::offline::SaveState;
+use crate::offline::names::digest;
 use crate::offline::source::{OfflineSource, off_the_workers};
 use crate::offline::store::{OpenError, Store};
 use crate::settings::{Appearance, Discord, General, is_application_id};
@@ -47,6 +50,13 @@ pub enum CoreError {
     /// No provider with this id is registered.
     #[error("unknown provider {0}")]
     UnknownProvider(ProviderId),
+    /// The source has something the user is to agree to before it is
+    /// switched on ([`Provider::notice`]), and they have not. Holds its
+    /// name.
+    #[error(
+        "{0} stays off until you have read what it says about itself and agreed to it: switch it on in the settings."
+    )]
+    NotAgreed(String),
     /// The provider reported a failure.
     #[error(transparent)]
     Provider(#[from] ProviderError),
@@ -311,12 +321,26 @@ pub enum Command {
     /// is asked nothing; what is already in the queue from it still
     /// plays. The last source that is on stays on. Listeners hear
     /// [`Event::SettingsChanged`], and [`Event::SourceChanged`] if the
-    /// window's source was the one switched off.
+    /// window's source was the one switched off. One with a notice the
+    /// user has not agreed to is not switched on, which is told in words:
+    /// see [`Command::AgreeToSource`].
     SetSourceEnabled {
         /// The provider.
         provider: ProviderId,
         /// On or off.
         on: bool,
+    },
+    /// The user has read what a source says about itself
+    /// ([`Source::notice`]) and agrees to it: it is remembered and the
+    /// source is switched on, as by [`Command::SetSourceEnabled`]. Taken
+    /// only for the words the source has now; any others change nothing,
+    /// which is told in words. Switching the source off later does not
+    /// take the agreement back.
+    AgreeToSource {
+        /// The provider.
+        provider: ProviderId,
+        /// The words the user was shown, unchanged.
+        notice: String,
     },
     /// Show another source in the window: its home, search and library.
     /// It has to be switched on. Listeners hear
@@ -807,6 +831,11 @@ pub struct App {
     offline: Option<Arc<Store>>,
 }
 
+/// What the settings keep of a notice the user agreed to.
+fn notice_digest(words: &str) -> String {
+    digest("source notice", words)
+}
+
 /// How many failures are kept for the window to show when it opens. The
 /// first few are the ones that say what went wrong.
 const EARLY_ERRORS: usize = 8;
@@ -1122,31 +1151,61 @@ impl App {
     /// settings name them; where they name none that is registered, the
     /// first registered one is on, so that there is always a source (as
     /// under `--demo`, whose made-up service no settings file names).
+    ///
+    /// One with a notice the user has not agreed to is off whatever the
+    /// settings name, and never the one that stands in.
     fn on(&self) -> Vec<ProviderId> {
-        let enabled = self.lock().settings.sources.enabled.clone();
-        let on: Vec<ProviderId> = self
+        let (enabled, agreed) = {
+            let state = self.lock();
+            let sources = &state.settings.sources;
+            (sources.enabled.clone(), sources.agreed.clone())
+        };
+        let mut may_be_on = self
             .listed
             .iter()
+            .filter(|id| !self.held_back(id, &agreed))
+            .cloned();
+        let on: Vec<ProviderId> = may_be_on
+            .clone()
             .filter(|id| enabled.iter().any(|name| name == id.as_str()))
-            .cloned()
             .collect();
         if on.is_empty() {
-            self.listed.first().cloned().into_iter().collect()
+            may_be_on.next().into_iter().collect()
         } else {
             on
         }
+    }
+
+    /// Whether a source has something to agree to that the user has not
+    /// agreed to in the words it has now, going by the digests in
+    /// `agreed`. Such a source is off and is asked nothing. Asks the
+    /// provider, so the state must not be locked.
+    fn held_back(&self, id: &ProviderId, agreed: &BTreeMap<String, String>) -> bool {
+        self.providers
+            .get(id)
+            .and_then(|provider| provider.notice())
+            .is_some_and(|words| agreed.get(id.as_str()) != Some(&notice_digest(&words)))
     }
 
     /// Writes which of this run's sources are switched on into the
     /// settings, in the order the sources are listed in. A name there
     /// that is no provider here stays as it is: it is one of another
     /// kind of run (the demo's, or an ordinary one's) and not this run's
-    /// to switch off.
+    /// to switch off. So does one that is only off because the user has
+    /// yet to agree to its notice.
     fn set_on(&self, now_on: &[ProviderId]) {
+        let (enabled, agreed) = {
+            let state = self.lock();
+            let sources = &state.settings.sources;
+            (sources.enabled.clone(), sources.agreed.clone())
+        };
+        let waits = |id: &ProviderId| {
+            enabled.iter().any(|name| name == id.as_str()) && self.held_back(id, &agreed)
+        };
         let here: Vec<String> = self
             .listed
             .iter()
-            .filter(|id| now_on.contains(id))
+            .filter(|id| now_on.contains(id) || waits(id))
             .map(|id| id.as_str().to_owned())
             .collect();
         self.change_settings(|settings| {
@@ -1154,6 +1213,26 @@ impl App {
             enabled.retain(|name| !self.listed.iter().any(|id| id.as_str() == name));
             enabled.extend(here);
         });
+    }
+
+    /// Makes these the sources that are on, and does what follows from
+    /// it. `before` is the source that was on show, and `new` the one
+    /// that was just switched on, if one was.
+    async fn switch_sources(
+        &self,
+        now_on: &[ProviderId],
+        before: Option<ProviderId>,
+        new: Option<&ProviderId>,
+    ) {
+        self.set_on(now_on);
+        if self.source() != before {
+            self.emit(Event::SourceChanged);
+        }
+        if let Some(new) = new {
+            // A sign-in kept from before it was switched off.
+            self.refresh_account(new).await;
+        }
+        self.check_requirements().await;
     }
 
     /// The music source the window is showing: the one the settings
@@ -1172,12 +1251,13 @@ impl App {
     pub fn sources(&self) -> Vec<Source> {
         let on = self.on();
         let current = self.source();
-        let (notes, folders, applications) = {
+        let (notes, folders, applications, agreed) = {
             let state = self.lock();
             (
                 state.source_notes.clone(),
                 state.settings.sources.folders.clone(),
                 state.settings.sources.applications.clone(),
+                state.settings.sources.agreed.clone(),
             )
         };
         self.listed
@@ -1198,9 +1278,23 @@ impl App {
                         id: applications.get(id.as_str()).cloned().unwrap_or_default(),
                         about,
                     }),
+                    notice: provider.notice().map(|words| SourceNotice {
+                        agreed: agreed.get(id.as_str()) == Some(&notice_digest(&words)),
+                        words,
+                    }),
                     note: notes.get(id).cloned().unwrap_or_default(),
                 })
             })
+            .collect()
+    }
+
+    /// The music sources that can be installed beside azmusic and are
+    /// not: the ones it knows of whose id no registered provider has.
+    /// Something to show; azmusic installs none of them.
+    pub fn add_ons(&self) -> Vec<AddOn> {
+        KNOWN
+            .into_iter()
+            .filter(|add_on| !self.listed.iter().any(|id| id.as_str() == add_on.id))
             .collect()
     }
 
@@ -1209,6 +1303,13 @@ impl App {
     /// [`Credentials::Link`] then waits for them.
     pub async fn sign_in_link(&self, provider: &ProviderId) -> Result<LinkSignIn, CoreError> {
         Ok(self.provider(provider)?.sign_in_link().await?)
+    }
+
+    /// Begins a sign-in whose page ends at an address the user copies
+    /// back, and says the page: [`Provider::sign_in_page`]. Signing in
+    /// with [`Credentials::Address`] finishes it.
+    pub async fn sign_in_page(&self, provider: &ProviderId) -> Result<String, CoreError> {
+        Ok(self.provider(provider)?.sign_in_page().await?)
     }
 
     /// A new receiver of core events.
@@ -1264,11 +1365,12 @@ impl App {
     /// The browsers on this computer a provider could read a sign-in out
     /// of, to be given back as [`Credentials::Browser`] in
     /// [`Command::SignIn`]. None for a provider that is not registered or
-    /// that reads no browsers. Nothing is read to find this out.
+    /// that reads no browsers, and none for one the user has yet to
+    /// agree to. Nothing is read to find this out.
     pub async fn sign_in_browsers(&self, provider: &ProviderId) -> Vec<Browser> {
-        match self.providers.get(provider) {
-            Some(provider) => provider.sign_in_browsers().await,
-            None => Vec::new(),
+        match self.provider(provider) {
+            Ok(provider) => provider.sign_in_browsers().await,
+            Err(_) => Vec::new(),
         }
     }
 
@@ -1672,7 +1774,22 @@ impl App {
                 Ok(())
             }
             Command::SetSourceEnabled { provider, on } => {
-                self.provider(&provider)?;
+                self.known(&provider)?;
+                let agreed = self.lock().settings.sources.agreed.clone();
+                if self.held_back(&provider, &agreed) {
+                    if on {
+                        let name = self.known(&provider)?.display_name().to_owned();
+                        self.emit_error(CoreError::NotAgreed(name).to_string());
+                    } else {
+                        // It is off already. This is so that agreeing to
+                        // it is all that would switch it on again.
+                        self.change_settings(|settings| {
+                            let enabled = &mut settings.sources.enabled;
+                            enabled.retain(|name| name != provider.as_str());
+                        });
+                    }
+                    return Ok(());
+                }
                 let before = self.source();
                 let mut now_on = self.on();
                 now_on.retain(|id| id != &provider);
@@ -1682,19 +1799,38 @@ impl App {
                     self.emit_error("One music source has to stay switched on.".to_owned());
                     return Ok(());
                 }
-                self.set_on(&now_on);
-                if self.source() != before {
-                    self.emit(Event::SourceChanged);
+                self.switch_sources(&now_on, before, on.then_some(&provider))
+                    .await;
+                Ok(())
+            }
+            Command::AgreeToSource { provider, notice } => {
+                let source = self.known(&provider)?;
+                if source.notice().as_ref() != Some(&notice) {
+                    self.emit_error(format!(
+                        "What {} says about itself has changed, so nothing was switched on. Read \
+                         it again in the settings.",
+                        source.display_name()
+                    ));
+                    return Ok(());
                 }
-                if on {
-                    // A sign-in kept from before it was switched off.
-                    self.refresh_account(&provider).await;
+                // What is on before the agreement is kept: a source the
+                // settings name already is on from that moment.
+                let before = self.source();
+                let mut now_on = self.on();
+                self.change_settings(|settings| {
+                    settings
+                        .sources
+                        .agreed
+                        .insert(provider.as_str().to_owned(), notice_digest(&notice));
+                });
+                if !now_on.contains(&provider) {
+                    now_on.push(provider.clone());
                 }
-                self.check_requirements().await;
+                self.switch_sources(&now_on, before, Some(&provider)).await;
                 Ok(())
             }
             Command::SetCurrentSource(provider) => {
-                self.provider(&provider)?;
+                self.known(&provider)?;
                 if !self.on().contains(&provider) {
                     return Ok(());
                 }
@@ -1708,7 +1844,7 @@ impl App {
                 Ok(())
             }
             Command::SetSourceFolders { provider, folders } => {
-                if !self.provider(&provider)?.plays_folders() {
+                if !self.known(&provider)?.plays_folders() {
                     return Ok(());
                 }
                 self.change_settings(|settings| {
@@ -1720,7 +1856,7 @@ impl App {
                 Ok(())
             }
             Command::SetSourceApplication { provider, id } => {
-                if self.provider(&provider)?.application().is_none() {
+                if self.known(&provider)?.application().is_none() {
                     return Ok(());
                 }
                 let id = id.trim().to_owned();
@@ -1742,7 +1878,7 @@ impl App {
                 Ok(())
             }
             Command::SetSourceNote { provider, note } => {
-                self.provider(&provider)?;
+                self.known(&provider)?;
                 let note = note.trim().to_owned();
                 let changed = {
                     let mut state = self.lock();
@@ -1759,7 +1895,7 @@ impl App {
                 Ok(())
             }
             Command::NoteSourceRefreshed(provider) => {
-                self.provider(&provider)?;
+                self.known(&provider)?;
                 self.emit(Event::SourceRefreshed(provider));
                 Ok(())
             }
@@ -2106,7 +2242,7 @@ impl App {
             }
             track
         };
-        let Some(provider) = self.providers.get(track.provider()) else {
+        let Ok(provider) = self.provider(track.provider()) else {
             return;
         };
         if !provider.capabilities().has(Capability::PlayReporting) {
@@ -3083,7 +3219,21 @@ impl App {
         }
     }
 
+    /// A provider to ask something of. One the user has yet to agree to
+    /// is asked nothing, so it is not to be had here; `known` is for what
+    /// a provider says of itself.
     fn provider(&self, id: &ProviderId) -> Result<&Arc<dyn Provider>, CoreError> {
+        let provider = self.known(id)?;
+        let agreed = self.lock().settings.sources.agreed.clone();
+        if self.held_back(id, &agreed) {
+            return Err(CoreError::NotAgreed(provider.display_name().to_owned()));
+        }
+        Ok(provider)
+    }
+
+    /// A registered provider, for what it answers without being asked
+    /// anything: its name, what it can do.
+    fn known(&self, id: &ProviderId) -> Result<&Arc<dyn Provider>, CoreError> {
         self.providers
             .get(id)
             .ok_or_else(|| CoreError::UnknownProvider(id.clone()))

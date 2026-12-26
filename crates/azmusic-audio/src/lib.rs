@@ -20,6 +20,8 @@ pub use null::NullEngine;
 #[cfg(feature = "mpv")]
 mod mpv;
 #[cfg(feature = "mpv")]
+mod pieces;
+#[cfg(feature = "mpv")]
 pub use mpv::{MpvEngine, MpvOptions};
 
 /// Why the engine could not do what was asked.

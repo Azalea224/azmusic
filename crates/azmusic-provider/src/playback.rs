@@ -28,6 +28,51 @@ pub struct StreamDescriptor {
     /// When the URL stops working. Streaming services sign URLs for a few
     /// hours; the core re-resolves instead of playing an expired one.
     pub expires_at: Option<SystemTime>,
+    /// Set for a stream that is handed out in pieces instead of at one
+    /// address. `url` is then the address of the beginning
+    /// ([`StreamPieces::init`]), for whoever only wants to know where
+    /// the stream is from; an engine plays the pieces.
+    #[serde(default)]
+    pub pieces: Option<StreamPieces>,
+}
+
+/// One audio file cut into a beginning and numbered parts, each at an
+/// address of its own: fragmented MP4, as a DASH manifest lists it. The
+/// `headers` of the [`StreamDescriptor`] go with every request.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StreamPieces {
+    /// The address of the beginning, which says what the audio is and
+    /// has no sound in it.
+    pub init: String,
+    /// The parts, in the order they play.
+    pub parts: Vec<StreamPiece>,
+}
+
+/// One part of a [`StreamPieces`].
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StreamPiece {
+    /// Where it is.
+    pub url: String,
+    /// How long it plays.
+    pub duration: Duration,
+}
+
+impl fmt::Debug for StreamPieces {
+    /// How many parts, and nothing of where they are: an address can
+    /// carry a token.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("StreamPieces")
+            .field("parts", &self.parts.len())
+            .finish_non_exhaustive()
+    }
+}
+
+impl fmt::Debug for StreamPiece {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("StreamPiece")
+            .field("duration", &self.duration)
+            .finish_non_exhaustive()
+    }
 }
 
 impl fmt::Debug for StreamDescriptor {
@@ -51,6 +96,7 @@ impl fmt::Debug for StreamDescriptor {
             .field("bitrate_kbps", &self.bitrate_kbps)
             .field("duration", &self.duration)
             .field("expires_at", &self.expires_at)
+            .field("pieces", &self.pieces)
             .finish()
     }
 }
@@ -65,6 +111,7 @@ impl StreamDescriptor {
             bitrate_kbps: None,
             duration: None,
             expires_at: None,
+            pieces: None,
         }
     }
 

@@ -94,7 +94,8 @@ nothing else.
 
    Say how you are signed in to with `sign_in_methods`: a browser's
    cookies, a cookies file, a server's address with a name and password,
-   or a link the user finishes in a web browser (`sign_in_link`). The
+   a link the user finishes in a web browser (`sign_in_link`), or a page
+   whose last address they copy back (`sign_in_page`). The
    sign-in window draws its form from that. If you play from folders the
    user names, answer `plays_folders` and let the executable tell you
    which.
@@ -127,10 +128,10 @@ nothing else.
   song is, when it has ended and what went wrong (`next_event`). You are
   asked for one only when it is the song's turn. Nothing may sound before
   it is told to play, nor after it is told to stop or is dropped. The
-  Tidal provider (`hifi.rs`) is the one to look at.
+  made-up service in `azmusic_provider::testkit` has one to look at.
 
-A program your provider leans on, as those two lean on yt-dlp and TIDAL
-Hi-Fi, is one the user installs. Say what it is and how to get it in
+A program your provider leans on, as the YouTube Music provider leans on
+yt-dlp, is one the user installs. Say what it is and how to get it in
 `requirements`; the window shows that when it is missing.
 `azmusic_provider::find_program` looks along the `PATH`.
 

@@ -156,8 +156,8 @@ dependencies = [
  "azmusic-provider",
  "azmusic-provider-jellyfin",
  "azmusic-provider-local",
+ "azmusic-provider-remote",
  "azmusic-provider-subsonic",
- "azmusic-provider-tidal",
  "azmusic-provider-ytmusic",
  "azmusic-ui-qt",
  "cxx-qt",
@@ -306,6 +306,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "azmusic-provider-remote"
+version = "0.2.0-rc.1"
+dependencies = [
+ "async-trait",
+ "azmusic-model",
+ "azmusic-provider",
+ "azmusic-provider-remote",
+ "rustix",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "toml",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
 name = "azmusic-provider-subsonic"
 version = "0.2.0-rc.1"
 dependencies = [
@@ -317,25 +335,6 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
- "tracing",
- "tracing-subscriber",
- "url",
-]
-
-[[package]]
-name = "azmusic-provider-tidal"
-version = "0.2.0-rc.1"
-dependencies = [
- "async-trait",
- "azmusic-model",
- "azmusic-provider",
- "openssl",
- "reqwest",
- "rustix",
- "serde",
- "serde_json",
- "tokio",
- "toml",
  "tracing",
  "tracing-subscriber",
  "url",

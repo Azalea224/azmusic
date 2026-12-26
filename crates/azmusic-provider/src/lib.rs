@@ -27,7 +27,10 @@ pub mod testkit;
 
 pub use capability::{Capabilities, Capability};
 pub use error::{ProviderError, Result};
-pub use playback::{Playback, PlayerSession, SessionCommand, SessionEvent, StreamDescriptor};
+pub use playback::{
+    Playback, PlayerSession, SessionCommand, SessionEvent, StreamDescriptor, StreamPiece,
+    StreamPieces,
+};
 pub use provider::{
     Account, Application, AuthState, Browser, Credentials, LibrarySection, LinkSignIn, LinkTarget,
     NewPlaylist, PlaylistPrivacy, Provider, SignInMethod,

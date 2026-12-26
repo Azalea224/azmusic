@@ -23,8 +23,10 @@
 
 use std::path::{Path, PathBuf};
 
+use serde::{Deserialize, Serialize};
+
 /// Where a provider is to put a track it saves, and under which name.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SaveTarget {
     /// The folder the files go into. It is there, and absolute.
     pub folder: PathBuf,
@@ -35,13 +37,19 @@ pub struct SaveTarget {
 }
 
 /// What a provider wrote for one track.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SavedFile {
     /// The audio: [`SaveTarget::audio`] with the extension of what it is.
     pub audio: PathBuf,
     /// The track's cover: [`SaveTarget::cover`]. `None` when there is none
     /// or it could not be fetched, which is no reason for a save to fail.
     pub cover: Option<PathBuf>,
+    /// What the user is to hear about a save that worked: that the song
+    /// came at less than was wished for, say. Whole sentences of the
+    /// provider's own, never a server's or a program's words, and nothing
+    /// about an account: the core shows them and writes them to the log.
+    /// It says the first of a batch, so an album is one message.
+    pub note: Option<String>,
 }
 
 impl SaveTarget {

@@ -35,7 +35,7 @@ pub enum AudioQuality {
 }
 
 /// Preferences for one resolve call.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ResolveOptions {
     /// Requested quality.
     pub quality: AudioQuality,

@@ -32,12 +32,10 @@ wherever it was listed.
 | YouTube Music | yt-dlp, which playback needs anyway | To be [signed in](signing-in.md) |
 | Jellyfin | The server's own download | To be signed in, and an account the server lets download |
 | Subsonic | The server's own download | To be signed in, and an account the server lets download |
-| Tidal | [streamrip](https://github.com/nathom/streamrip), a separate program | streamrip 2.2 or newer, signed in to Tidal by you |
 | Local files | Nothing: they are files already | |
 
 Saving is only offered for a song whose source can save right now. A
-YouTube Music song has no **Save for offline** while nobody is signed in,
-and a Tidal song has none until streamrip is installed.
+YouTube Music song has no **Save for offline** while nobody is signed in.
 
 ### YouTube Music
 
@@ -54,35 +52,11 @@ nearly always a block that passes. azmusic saves one song at a time for
 that reason. The decision is yours.
 
 What is saved is the audio as YouTube sends it, usually Opus in a `.webm`
-file, at the quality chosen in the settings.
-
-### Tidal and streamrip
-
-azmusic does not save from Tidal itself. It starts
-[streamrip](https://github.com/nathom/streamrip), which you install,
-update and sign in to Tidal yourself:
-
-1. Install streamrip 2.2 or newer, from your distribution or with
-   `pipx install streamrip`.
-2. Run `rip search tidal track hello` once in a terminal and open the
-   address it gives. That signs streamrip in; it keeps the sign-in in its
-   own settings.
-
-azmusic hands streamrip the song's number, a folder and a quality, and
-nothing about your account. It never downloads streamrip and looks for it
-only to know whether to offer saving. The Tidal application you
-registered for azmusic plays no part in it, and TIDAL Hi-Fi is not
-needed.
-
-A Tidal song that is saved plays in azmusic itself, from the file, and
-not in TIDAL Hi-Fi: it is gapless and can be played at any speed.
-
-streamrip is not Tidal's program and Tidal has not approved it. It
-contains an application id of its own and can decrypt files Tidal sends
-encrypted; azmusic does neither. Tidal's terms do not allow keeping
-copies of its catalogue. Whether to use it is yours to decide. Nothing of
-this has met the real streamrip or Tidal yet: if a save fails, running
-`rip url` with the song's Tidal address in a terminal shows why.
+file, at the quality chosen in the settings. *High*, which is what
+azmusic starts with, asks for the best stream there is. Without a
+Premium membership that is Opus at about 130 kbit/s, which yt-dlp's own
+lists call "medium": nothing better is given out, whatever is asked for.
+With one it is 256 kbit/s.
 
 ### Jellyfin and Subsonic
 

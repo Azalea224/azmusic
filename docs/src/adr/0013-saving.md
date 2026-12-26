@@ -1,6 +1,7 @@
 # 13. Songs are saved by programs the user installs, and kept by azmusic
 
-**Status:** Accepted, 25 December 2026. Asked for by the project owner
+**Status:** [Record 14](0014-add-on-sources.md) replaced the part on streamrip on 26 December 2026.
+Accepted, 25 December 2026. Asked for by the project owner
 ([issue 1](https://github.com/Azalea224/azmusic/issues/1), then the
 roadmap, then in so many words on this day), who named yt-dlp and
 streamrip as the programs to save with. It amends
@@ -120,3 +121,19 @@ Tidal provider) and a capability.
   yt-dlp is given did meet yt-dlp itself (2026.12.12, on 2026-12-25),
   saving a made-up song from a local file with no network, also under
   a configuration of the kind that would spoil a save.
+- **What has met the real thing since (2026-12-26).** The owner saved a
+  song from YouTube Music the day before: Opus at 132 kbit/s, the best
+  there is without a Premium membership. streamrip 2.2.0 was installed
+  and given azmusic's command line with no network and no account: it
+  took every option and went on to ask Tidal's sign-in host. A
+  subscriber's save from Tidal was reported to have come as an `.m4a`
+  file. That run was not seen; what fits it is a fault of streamrip's
+  that azmusic cannot get around (its issue 974: Tidal now lists a
+  lossless song's pieces in XML, streamrip reads JSON only and steps
+  down a quality without failing, which its source bears out).
+- **A save that worked may still have something to say.** A provider
+  hands back a note with the file (`SavedFile::note`), in words of its
+  own, and the core passes on the first of a batch, as it does with
+  failures. Tidal's saver says when a song asked for without loss came
+  otherwise. The song is kept: the quality is a wish, and refusing it
+  would count as a failure and end the batch.

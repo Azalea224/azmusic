@@ -906,7 +906,11 @@ impl Provider for YtMusicProvider {
         let mut unkept = Unkept(Some(audio.clone()));
         let cover = cover::save(&track.artwork, target).await;
         unkept.0 = None;
-        Ok(SavedFile { audio, cover })
+        Ok(SavedFile {
+            audio,
+            cover,
+            note: None,
+        })
     }
 }
 

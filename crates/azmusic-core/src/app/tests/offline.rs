@@ -612,6 +612,47 @@ async fn three_failures_in_a_row_end_the_batch_and_the_first_is_told() {
 }
 
 #[tokio::test]
+async fn what_a_source_says_of_a_saved_song_is_passed_on_once_a_batch() {
+    let mut s = Saving::new("noted");
+    let tracks: Vec<Track> = (0..3).map(|at| s.track(at)).collect();
+    s.fake
+        .set_saves(FakeSave::Noted("It came at less than asked.".into()));
+    s.save(tracks.clone()).await;
+
+    // Saved all the same: it is no failure.
+    let saves = s.app().saves();
+    assert_eq!((saves.waiting, saves.done, saves.busy()), (0, 3, false));
+    assert!(failed(&saves).is_empty());
+    for track in &tracks {
+        assert_eq!(s.state(track), SaveState::Saved);
+    }
+    // One message for the lot, about the first.
+    let said = |s: &mut Saving| -> Vec<String> {
+        s.heard()
+            .into_iter()
+            .filter_map(|event| match event {
+                Event::Error(message) => Some(message),
+                _ => None,
+            })
+            .collect()
+    };
+    let messages = said(&mut s);
+    assert_eq!(messages.len(), 1, "{messages:?}");
+    assert!(messages[0].contains(&tracks[0].title), "{}", messages[0]);
+    assert!(messages[0].contains("was saved for offline"));
+    assert!(messages[0].ends_with("It came at less than asked."));
+
+    // The next batch says its own, and a song with nothing to say about
+    // it says nothing.
+    let more: Vec<Track> = (3..5).map(|at| s.track(at)).collect();
+    s.fake.set_save_of(&more[0].id, FakeSave::Works);
+    s.save(more.clone()).await;
+    let messages = said(&mut s);
+    assert_eq!(messages.len(), 1, "{messages:?}");
+    assert!(messages[0].contains(&more[1].title), "{}", messages[0]);
+}
+
+#[tokio::test]
 async fn failures_that_are_not_in_a_row_do_not_end_the_batch() {
     let mut s = Saving::new("apart");
     let tracks: Vec<Track> = (0..7).map(|at| s.track(at)).collect();

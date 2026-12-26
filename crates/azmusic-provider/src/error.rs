@@ -3,6 +3,8 @@
 
 //! Errors a provider can report.
 
+use serde::{Deserialize, Serialize};
+
 use crate::Capability;
 
 /// Shorthand for results from provider calls.
@@ -12,7 +14,7 @@ pub type Result<T, E = ProviderError> = std::result::Result<T, E>;
 ///
 /// The variants are what the UI needs to react differently: prompt for
 /// sign-in, offer a retry, or tell the user the resolver needs updating.
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, Serialize, Deserialize)]
 pub enum ProviderError {
     /// The provider does not implement this feature at all.
     #[error("this provider does not support {0:?}")]

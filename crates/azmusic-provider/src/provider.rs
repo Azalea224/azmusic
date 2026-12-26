@@ -28,7 +28,7 @@ pub struct Account {
 }
 
 /// Whether anyone is signed in.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum AuthState {
     /// Nobody is signed in. Public browsing and playback may still work.
     SignedOut,
@@ -43,7 +43,7 @@ pub enum AuthState {
 /// azmusic has no embedded browser, so sign-in is by material the user brings
 /// from one: a cookie header copied or imported from their browser, or a
 /// token for services that issue them.
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Credentials {
     /// The cookies of a browser that is signed in to the service: the
     /// value of its `Cookie` request header, or the contents of a
@@ -79,12 +79,19 @@ pub enum Credentials {
     /// which the user finishes in a web browser. Signing in with this
     /// waits until they have, or until the link runs out.
     Link,
+    /// The address the user's browser ended at after the page from
+    /// [`Provider::sign_in_page`], copied back by hand: for a service
+    /// whose sign-in ends at an address of its own that no program here
+    /// can listen at. It carries the code the sign-in is finished with,
+    /// so it is as secret as a password until then.
+    Address(String),
 }
 
 /// One of the ways a provider can be signed in to, for the window to
 /// offer. A provider lists the ones it takes in
 /// [`Provider::sign_in_methods`], the one to offer first at the front.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum SignInMethod {
     /// A browser on this computer that is signed in:
     /// [`Credentials::Browser`].
@@ -98,10 +105,13 @@ pub enum SignInMethod {
     /// A page to open and, as a rule, a short code to type there:
     /// [`Provider::sign_in_link`], then [`Credentials::Link`].
     Link,
+    /// A page to open, and the address it ends at to copy back:
+    /// [`Provider::sign_in_page`], then [`Credentials::Address`].
+    PastedLink,
 }
 
 /// A sign-in the user finishes in a web browser, on any device.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LinkSignIn {
     /// The page to open. Always `https`.
     pub url: String,
@@ -117,7 +127,7 @@ pub struct LinkSignIn {
 /// Its id is no secret: the service prints it in the address of its own
 /// sign-in page. It names who is asking, so a provider never uses one
 /// that was given to somebody else's program.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Application {
     /// Whether azmusic came with the id of one. An id the user names is
     /// used in its place.
@@ -131,7 +141,7 @@ pub struct Application {
 
 /// A web browser on this computer that a provider can read its service's
 /// cookies out of, so that the user exports nothing by hand.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Browser {
     /// What to give back as [`Credentials::Browser`]. A provider takes
     /// only the ids it gave out itself, whatever it is handed.
@@ -161,6 +171,7 @@ impl std::fmt::Debug for Credentials {
                 "Credentials::Server {{ address: {address:?}, username: {username:?}, password: <redacted> }}"
             ),
             Self::Link => f.write_str("Credentials::Link"),
+            Self::Address(_) => f.write_str("Credentials::Address(<redacted>)"),
         }
     }
 }
@@ -203,7 +214,7 @@ pub enum PlaylistPrivacy {
 }
 
 /// What a playlist is made with.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NewPlaylist {
     /// Its title.
     pub title: String,
@@ -216,7 +227,7 @@ pub struct NewPlaylist {
 }
 
 /// What one of a service's web addresses points at.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum LinkTarget {
     /// One track.
     Track(TrackId),
@@ -261,6 +272,17 @@ pub trait Provider: Send + Sync {
     /// Nothing, unless the provider says otherwise.
     async fn requirements(&self) -> Vec<Requirement> {
         Vec::new()
+    }
+
+    /// What the user is to read and agree to before this source is
+    /// switched on at all: a risk it carries that they should hear of
+    /// first. Whole sentences in the provider's own words. The core keeps
+    /// the source off, and asks it nothing, until the user has agreed to
+    /// these very words; a provider that changes them is agreed to
+    /// afresh. `None`, the default, for a source that needs no such
+    /// thing.
+    fn notice(&self) -> Option<String> {
+        None
     }
 
     /// The web address of a track's own page at the service, for a link
@@ -352,8 +374,17 @@ pub trait Provider: Send + Sync {
     /// Begins a sign-in that the user finishes in a web browser
     /// ([`SignInMethod::Link`]) and says where. Signing in with
     /// [`Credentials::Link`] then waits for them. Beginning another
-    /// gives up on the one before.
+    /// sign-in, of either kind, gives up on the one before.
     async fn sign_in_link(&self) -> Result<LinkSignIn> {
+        Err(ProviderError::Unsupported(Capability::Auth))
+    }
+
+    /// Begins a sign-in whose page ends at an address the user copies
+    /// back ([`SignInMethod::PastedLink`]) and says the page to open,
+    /// always `https`. Signing in with [`Credentials::Address`] then
+    /// finishes it. Apart from [`Provider::sign_in_link`], because a
+    /// provider may offer both and the two begin differently.
+    async fn sign_in_page(&self) -> Result<String> {
         Err(ProviderError::Unsupported(Capability::Auth))
     }
 

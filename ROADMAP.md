@@ -584,18 +584,22 @@ part of what 1.0 is measured by.
   because their addresses carry the sign-in. Seen signing in, searching,
   showing covers and playing in a headless window against a stand-in
   server. It has **never met a real server**.
-- 🟨 **Tidal**
-  ([requested](https://github.com/Azalea224/azmusic/issues/1)): search,
-  pages, the library, likes and playlists through Tidal's own API, with
-  an application the user registers there, and the songs in
-  [TIDAL Hi-Fi](https://github.com/Mastermindzh/tidal-hifi), a separate
-  program that shows Tidal's web player. azmusic finds, starts and steers
-  that one and says when it is missing, as with yt-dlp. Seen signing in,
-  playing, seeking and going on to the next song in a headless window
-  against stand-ins for both. It has **never met Tidal or the real TIDAL
-  Hi-Fi**. Tidal's terms for developers do not allow its catalogue beside
-  another service's without written approval, which azmusic does not
-  have; see [decision record 12](docs/src/adr/0012-tidal.md).
+- **Tidal** was built in on 24 December 2026, playing in TIDAL Hi-Fi and
+  saved through streamrip, and **left this repository on 26 December
+  2026**. It is now an add-on source with a repository of its own,
+  [azmusic-tidal](https://github.com/Azalea224/azmusic-tidal); see
+  [decision record 14](docs/src/adr/0014-add-on-sources.md).
+- **Add-on sources** (26 December 2026): a source can be a program
+  installed apart from azmusic, found by its `source.toml`, started when
+  its source is switched on and spoken to over its standard input and
+  output. One with a risk to tell of stays off until the user has read
+  it and agreed; the settings name the add-ons there are and download
+  none. A song handed out in pieces (DASH) plays in the engine. Seen in
+  a headless window with the Tidal add-on's program and no network:
+  found, its notice shown and agreed to, its program started, asked who
+  is signed in and for its sign-in page, and ended when switched off.
+  It has **not run from an AppImage**, and no add-on has played a song
+  from a real service.
 
 ### Sources to come, in waves
 
@@ -664,8 +668,8 @@ Roughly in this order. Each will get its own milestone when it starts.
    permission prompt of its own. An unsigned plugin that asks for no files
    does not need the setting, only the usual permission prompt
 2. Freeze the plugin API at 1.0
-3. More providers, in the waves set out above. Local files, Jellyfin,
-   Subsonic and Tidal are built. Whether a provider can be a plugin is a
+3. More providers, in the waves set out above. Local files, Jellyfin and
+   Subsonic are built. Whether a provider can be a plugin is a
    question for the plugin API
 4. Music videos
 5. A built-in stream resolver alongside yt-dlp
@@ -684,8 +688,6 @@ Roughly in this order. Each will get its own milestone when it starts.
      report, the risk to the account is low short of saving hundreds of
      songs an hour for days on end, and what follows is nearly always a
      temporary block, very rarely a permanent ban
-   - [streamrip](https://github.com/nathom/streamrip) for Tidal. The
-     other services it covers are not sources of azmusic
    - a Jellyfin or Subsonic server's own download
 
    It differs from the first sketch in one thing: a saved song is not
@@ -693,8 +695,9 @@ Roughly in this order. Each will get its own milestone when it starts.
    was, with its likes, radio and pages, and plays from the file; the
    saved songs and the offline playlists are shown as a source of their
    own, *Offline*. The files are still ordinary audio files, named after
-   artist and title. None of it has met the real YouTube, Tidal,
-   streamrip or a real server: the savers were tried against stand-ins
+   artist and title. None of it has met the real YouTube or a real
+   server: the savers were tried against stand-ins. Saving from Tidal
+   through streamrip was part of it until 26 December 2026
 8. Translations
 9. AUR package, Flatpak, then Windows
 

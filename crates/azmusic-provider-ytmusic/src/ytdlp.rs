@@ -518,6 +518,7 @@ fn parse_output(stdout: &[u8]) -> Result<Resolved> {
             .filter(|d| d.is_finite() && *d > 0.0)
             .map(Duration::from_secs_f64),
         expires_at,
+        pieces: None,
     };
     Ok(Resolved {
         stream,

@@ -8,16 +8,18 @@
 //! events into [`AudioEvent`]s. See `docs/src/adr/0004-audio-engine.md` for
 //! why mpv.
 
+use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use azmusic_provider::StreamDescriptor;
 use libmpv2::events::{Event, PropertyData};
 use libmpv2::{Format, Mpv, mpv_end_file_reason, mpv_error};
 use tokio::sync::broadcast;
 
+use crate::pieces::address_of;
 use crate::{AudioEngine, AudioError, AudioEvent, EngineState};
 
 /// How long the event thread waits for mpv before checking whether it
@@ -36,6 +38,15 @@ const OWN_SCRIPTS: [&str; 8] = [
     "load-commands",
     "load-context-menu",
 ];
+
+/// How long mpv may take to let go of what it has open.
+const LET_GO_LIMIT: Duration = Duration::from_secs(2);
+
+/// Messages the engine sends its own event thread by way of mpv, so that
+/// they arrive in order among mpv's events: what mpv reports between the
+/// two is the engine clearing up, and no stream's.
+const CLEARING: &str = "azmusic-clearing";
+const CLEARED: &str = "azmusic-cleared";
 
 /// How to set mpv up.
 #[derive(Debug, Clone, Default)]
@@ -64,6 +75,12 @@ pub struct MpvEngine {
     /// The stream appended to mpv's playlist to follow the loaded one, if
     /// there is one. The event thread takes it when it says mpv moved on.
     queued: Arc<Mutex<Option<Queued>>>,
+    /// The headers of a stream in pieces that mpv may still be fetching:
+    /// the one loaded, the one queued, or one taken back that it was
+    /// already reading ahead of time. mpv opens each part when it gets to
+    /// it, with the headers that are set at that moment, so while this is
+    /// here no others may be set.
+    held_headers: Mutex<Option<BTreeMap<String, String>>>,
     thread: Mutex<Option<JoinHandle<()>>>,
     /// The output mpv was told to use, if it was told.
     asked_output: Option<String>,
@@ -161,6 +178,7 @@ impl MpvEngine {
             loaded,
             stopping,
             queued,
+            held_headers: Mutex::new(None),
             thread: Mutex::new(Some(thread)),
             asked_output: options.audio_output.clone(),
         })
@@ -178,12 +196,72 @@ impl MpvEngine {
         lock(&self.queued)
     }
 
+    /// Whether these headers would go out with the parts of another
+    /// stream, should they be set now.
+    fn would_mix_headers(&self, stream: &StreamDescriptor) -> bool {
+        lock(&self.held_headers)
+            .as_ref()
+            .is_some_and(|held| *held != stream.headers)
+    }
+
+    /// Notes the headers of a stream mpv was handed, if it is in pieces.
+    fn hold_headers(&self, stream: &StreamDescriptor) {
+        if stream.pieces.is_some() {
+            *lock(&self.held_headers) = Some(stream.headers.clone());
+        }
+    }
+
+    /// Has mpv close everything it has open, what it reads ahead of time
+    /// included, and waits until it has.
+    fn let_go(&self) -> Result<(), AudioError> {
+        let stream_error = |error: libmpv2::Error| AudioError::Stream(describe(&error));
+        self.mpv.command("stop", &[]).map_err(stream_error)?;
+        self.wait_until_closed()?;
+        // Stopping leaves alone what mpv opened ahead of time. It lets go
+        // of that when it opens something else, so it is given something
+        // with nothing in it.
+        self.mpv
+            .command("script-message", &[CLEARING])
+            .map_err(stream_error)?;
+        let closed = self
+            .mpv
+            .command("loadfile", &["memory://", "replace"])
+            .map_err(stream_error)
+            .and_then(|()| self.wait_until_closed());
+        self.mpv
+            .command("script-message", &[CLEARED])
+            .map_err(stream_error)?;
+        closed?;
+        *lock(&self.held_headers) = None;
+        Ok(())
+    }
+
+    /// Waits until mpv has nothing loaded and nothing to load.
+    fn wait_until_closed(&self) -> Result<(), AudioError> {
+        let deadline = Instant::now() + LET_GO_LIMIT;
+        loop {
+            // mpv calls itself idle as soon as it is told to stop, and has
+            // no path once the file is closed.
+            let idle = self.mpv.get_property::<bool>("idle-active");
+            if idle.unwrap_or(false) && self.mpv.get_property::<String>("path").is_err() {
+                return Ok(());
+            }
+            if Instant::now() > deadline {
+                return Err(AudioError::Stream(
+                    "the stream before could not be closed".into(),
+                ));
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
     /// Makes the next file mpv opens send this stream's headers, and no
     /// other stream's.
     ///
     /// These are mpv's global options, read when a file is opened. mpv
     /// has options for one playlist entry too, but opening an entry ahead
-    /// of time does not use them.
+    /// of time does not use them. A stream in pieces has a file opened
+    /// for each: see `held_headers`.
     fn set_headers(&self, stream: &StreamDescriptor) -> Result<(), libmpv2::Error> {
         self.mpv
             .command("change-list", &["http-header-fields", "clr", ""])?;
@@ -209,8 +287,8 @@ impl MpvEngine {
 }
 
 /// The guarded value is plain data, so a poisoned lock is still usable.
-fn lock(queued: &Mutex<Option<Queued>>) -> MutexGuard<'_, Option<Queued>> {
-    queued
+fn lock<T>(guarded: &Mutex<T>) -> MutexGuard<'_, T> {
+    guarded
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
@@ -235,17 +313,23 @@ impl AudioEngine for MpvEngine {
     fn load(&self, stream: &StreamDescriptor, autoplay: bool) -> Result<(), AudioError> {
         let stream_error = |error: libmpv2::Error| AudioError::Stream(describe(&error));
 
-        // Headers apply to the next file opened, so set them first.
-        self.set_headers(stream).map_err(stream_error)?;
+        let address = address_of(stream)?;
 
         // Replacing the file empties mpv's playlist, the queued stream
         // with it.
         *self.queued() = None;
+        if self.would_mix_headers(stream) {
+            self.loaded.store(false, Ordering::Release);
+            self.let_go()?;
+        }
+        // Headers apply to the next file opened, so set them first.
+        self.set_headers(stream).map_err(stream_error)?;
+        self.hold_headers(stream);
         self.mpv
             .set_property("pause", !autoplay)
             .map_err(stream_error)?;
         self.mpv
-            .command("loadfile", &[&stream.url, "replace"])
+            .command("loadfile", &[&address, "replace"])
             .map_err(stream_error)?;
         self.loaded.store(true, Ordering::Release);
         Ok(())
@@ -335,11 +419,18 @@ impl AudioEngine for MpvEngine {
             return Ok(());
         };
         self.require_loaded()?;
+        let address = address_of(stream)?;
+        if self.would_mix_headers(stream) {
+            return Err(AudioError::Stream(
+                "it needs other headers than the stream in pieces before it".into(),
+            ));
+        }
         // The loaded stream is open and keeps the headers it was opened
         // with; these are for the one mpv opens next.
         self.set_headers(stream).map_err(stream_error)?;
+        self.hold_headers(stream);
         self.mpv
-            .command("loadfile", &[&stream.url, "append"])
+            .command("loadfile", &[&address, "append"])
             .map_err(stream_error)?;
         // With nothing current, the loaded stream ended before the new
         // one was behind it, and mpv will not go on to it.
@@ -447,12 +538,20 @@ fn event_loop(
         reported: Some(EngineState::Idle),
         ..Tracker::default()
     };
+    let mut clearing = false;
 
     while !stopping.load(Ordering::Acquire) {
         let Some(event) = mpv.wait_event(EVENT_WAIT_SECONDS) else {
             continue;
         };
         match event {
+            Ok(Event::ClientMessage(words)) => match words.as_slice() {
+                [CLEARING] => clearing = true,
+                [CLEARED] => clearing = false,
+                _ => {}
+            },
+            // See `MpvEngine::let_go`.
+            Ok(Event::StartFile | Event::EndFile(_)) | Err(_) if clearing => {}
             Ok(Event::StartFile) => {
                 tracker.idle = false;
                 tracker.started = false;
@@ -537,7 +636,9 @@ fn event_loop(
                 emit(events, AudioEvent::Failed(failure(&error)));
             }
         }
-        tracker.report(events);
+        if !clearing {
+            tracker.report(events);
+        }
     }
 }
 
@@ -572,7 +673,10 @@ fn failure(error: &libmpv2::Error) -> AudioError {
 mod tests {
     use std::io::Write;
     use std::path::{Path, PathBuf};
-    use std::time::Instant;
+    use std::process::Command;
+    use std::sync::mpsc;
+
+    use azmusic_provider::{StreamPiece, StreamPieces};
 
     use super::*;
 
@@ -1051,5 +1155,354 @@ mod tests {
             Err(AudioError::NothingLoaded)
         );
         engine.queue_next(None).unwrap();
+    }
+
+    /// A tone as a DASH stream: FLAC in fragmented MP4, cut into parts of
+    /// about a second, in a folder that is deleted on drop.
+    struct Dash {
+        folder: PathBuf,
+        parts: Vec<Duration>,
+    }
+
+    impl Dash {
+        /// `None`, saying so, where there is no ffmpeg to make one.
+        fn new(name: &str, seconds: f64) -> Option<Self> {
+            let folder =
+                std::env::temp_dir().join(format!("azmusic-dash-{}-{name}", std::process::id()));
+            std::fs::create_dir_all(&folder).unwrap();
+            let made = Command::new("ffmpeg")
+                .current_dir(&folder)
+                .args(["-v", "error", "-nostdin", "-f", "lavfi", "-i"])
+                .arg(format!("sine=440:r=44100:d={seconds}"))
+                .args(["-c:a", "flac", "-strict", "experimental"])
+                .args(["-seg_duration", "1", "-f", "dash", "song.mpd"])
+                .status();
+            let mut dash = Self {
+                folder,
+                parts: Vec::new(),
+            };
+            match made {
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    eprintln!("skipped: ffmpeg is not installed");
+                    return None;
+                }
+                made => assert!(made.unwrap().success(), "ffmpeg made no DASH stream"),
+            }
+            // `<S t="0" d="45056" r="2" />`: a length, and how many more
+            // parts have it.
+            let manifest = std::fs::read_to_string(dash.folder.join("song.mpd")).unwrap();
+            let number = |text: &str, name: &str| {
+                let (_, rest) = text.split_once(&format!(" {name}=\""))?;
+                rest.split('"').next()?.parse::<u32>().ok()
+            };
+            let scale = number(&manifest, "timescale").expect("a timescale");
+            for entry in manifest.split("<S ").skip(1) {
+                let entry = format!(" {}", entry.split('>').next().unwrap());
+                let length = f64::from(number(&entry, "d").unwrap()) / f64::from(scale);
+                for _ in 0..=number(&entry, "r").unwrap_or(0) {
+                    dash.parts.push(Duration::from_secs_f64(length));
+                }
+            }
+            assert!(dash.parts.len() > 1, "{manifest}");
+            Some(dash)
+        }
+
+        /// The stream, with a query on every address that has all the
+        /// characters mpv's own lists are cut at.
+        fn stream(&self, server: &str) -> StreamDescriptor {
+            let folder = self.folder.file_name().unwrap().to_str().unwrap();
+            let at = |file: String| format!("{server}/{folder}/{file}?sig=a,b;c=%2C%&length=9");
+            let init = at("init-stream0.m4s".into());
+            let mut stream = StreamDescriptor::from_url(init.clone());
+            stream.pieces = Some(StreamPieces {
+                init,
+                parts: (1..)
+                    .zip(&self.parts)
+                    .map(|(number, duration)| StreamPiece {
+                        url: at(format!("chunk-stream0-{number:05}.m4s")),
+                        duration: *duration,
+                    })
+                    .collect(),
+            });
+            stream
+        }
+
+        fn length(&self) -> f64 {
+            self.parts.iter().sum::<Duration>().as_secs_f64()
+        }
+    }
+
+    impl Drop for Dash {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.folder);
+        }
+    }
+
+    /// Serves the DASH streams' folders on a local port and passes on the
+    /// head of every request, lower-cased. An answer waits for `slowness`.
+    fn serve_folders(slowness: Duration) -> (String, mpsc::Receiver<String>) {
+        use std::io::{BufRead, BufReader};
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let server = format!("http://{}", listener.local_addr().unwrap());
+        let (requests, received) = mpsc::channel();
+        std::thread::spawn(move || {
+            for mut connection in listener.incoming().map_while(Result::ok) {
+                let requests = requests.clone();
+                std::thread::spawn(move || {
+                    let reader = BufReader::new(connection.try_clone().unwrap());
+                    let head: Vec<String> = reader
+                        .lines()
+                        .map_while(Result::ok)
+                        .take_while(|line| !line.is_empty())
+                        .collect();
+                    let path = head
+                        .first()
+                        .and_then(|line| line.split([' ', '?']).nth(1))
+                        .unwrap_or_default()
+                        .trim_start_matches('/')
+                        .to_owned();
+                    let _ = requests.send(head.join("\n").to_lowercase());
+                    std::thread::sleep(slowness);
+                    let (status, body) = match std::fs::read(std::env::temp_dir().join(path)) {
+                        Ok(body) => ("200 OK", body),
+                        Err(_) => ("404 Not Found", Vec::new()),
+                    };
+                    let _ = write!(
+                        connection,
+                        "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        body.len()
+                    );
+                    let _ = connection.write_all(&body);
+                });
+            }
+        });
+        (server, received)
+    }
+
+    fn lengths(seen: &[AudioEvent]) -> Vec<f64> {
+        seen.iter()
+            .filter_map(|event| match event {
+                AudioEvent::Duration(length) => Some(length.as_secs_f64()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn last_position(seen: &[AudioEvent]) -> f64 {
+        seen.iter()
+            .rev()
+            .find_map(|event| match event {
+                AudioEvent::Position(position) => Some(position.as_secs_f64()),
+                _ => None,
+            })
+            .expect("a position")
+    }
+
+    #[test]
+    fn plays_a_stream_in_pieces_and_goes_on_to_another() {
+        let Some(first) = Dash::new("first", 2.5) else {
+            return;
+        };
+        let second = Dash::new("second", 1.8).unwrap();
+        let (server, requests) = serve_folders(Duration::ZERO);
+        let engine = silent_engine();
+        let mut events = engine.subscribe();
+        let with_headers = |dash: &Dash| {
+            let mut stream = dash.stream(&server);
+            stream.headers.insert("X-Test-Token".into(), "a,b".into());
+            stream
+        };
+
+        engine.load(&with_headers(&first), true).unwrap();
+        collect_until(&mut events, |e| {
+            *e == AudioEvent::State(EngineState::Playing)
+        });
+        let next = with_headers(&second);
+        engine.queue_next(Some(&next)).unwrap();
+
+        let advanced = AudioEvent::Advanced(next.url.clone());
+        let seen = collect_until(&mut events, |e| *e == advanced);
+        assert!(
+            (last_position(&seen) - first.length()).abs() < 1.0,
+            "{seen:?}"
+        );
+        assert!(!seen.contains(&AudioEvent::Finished), "{seen:?}");
+
+        let seen = collect_until(&mut events, |e| *e == AudioEvent::Finished);
+        let length = *lengths(&seen).last().expect("a length");
+        assert!((length - second.length()).abs() < 0.05, "{seen:?}");
+        assert!(
+            (last_position(&seen) - second.length()).abs() < 1.0,
+            "{seen:?}"
+        );
+        assert!(
+            !seen.contains(&AudioEvent::State(EngineState::Idle)),
+            "{seen:?}"
+        );
+
+        // Every piece was asked for, each with the stream's headers.
+        let heads: Vec<String> = requests.try_iter().collect();
+        assert!(heads.len() >= first.parts.len() + second.parts.len() + 2);
+        for head in heads {
+            assert!(head.contains("x-test-token: a,b"), "{head}");
+            assert!(head.contains("?sig=a,b;c=%2c%&length=9 "), "{head}");
+        }
+    }
+
+    #[test]
+    fn seeks_in_a_stream_in_pieces() {
+        let Some(song) = Dash::new("seeks", 6.0) else {
+            return;
+        };
+        let (server, _requests) = serve_folders(Duration::ZERO);
+        let engine = silent_engine();
+        let mut events = engine.subscribe();
+        engine.load(&song.stream(&server), false).unwrap();
+        let seen = collect_until(&mut events, |e| {
+            *e == AudioEvent::State(EngineState::Paused)
+        });
+        assert!((lengths(&seen)[0] - song.length()).abs() < 0.05, "{seen:?}");
+
+        for wanted in [4.6, 0.7, 5.2] {
+            engine.seek(Duration::from_secs_f64(wanted)).unwrap();
+            collect_until(
+                &mut events,
+                |e| matches!(e, AudioEvent::Position(p) if (p.as_secs_f64() - wanted).abs() < 0.1),
+            );
+        }
+        engine.play().unwrap();
+        let seen = collect_until(&mut events, |e| *e == AudioEvent::Finished);
+        assert!((last_position(&seen) - song.length()).abs() < 1.0);
+    }
+
+    /// Everything mpv puts out for two streams in pieces, one behind the
+    /// other, written to a file and compared with what ffmpeg reads.
+    #[test]
+    fn no_sound_is_lost_or_added_between_pieces_or_streams() {
+        let Some(first) = Dash::new("gapless-first", 2.5) else {
+            return;
+        };
+        let second = Dash::new("gapless-second", 1.8).unwrap();
+        let (server, _requests) = serve_folders(Duration::ZERO);
+        let engine = MpvEngine::new(&MpvOptions {
+            audio_output: Some("pcm".into()),
+        })
+        .unwrap();
+        let heard = first.folder.join("heard.raw");
+        engine
+            .mpv
+            .set_property("ao-pcm-file", heard.to_str().unwrap().to_owned())
+            .unwrap();
+        engine.mpv.set_property("ao-pcm-waveheader", false).unwrap();
+        engine
+            .mpv
+            .set_property("audio-format", "s16".to_owned())
+            .unwrap();
+        let mut events = engine.subscribe();
+        engine.load(&first.stream(&server), false).unwrap();
+        collect_until(&mut events, |e| {
+            *e == AudioEvent::State(EngineState::Paused)
+        });
+        engine.queue_next(Some(&second.stream(&server))).unwrap();
+        engine.play().unwrap();
+        collect_until(&mut events, |e| *e == AudioEvent::Finished);
+        drop(engine);
+
+        let mut wanted = Vec::new();
+        for dash in [&first, &second] {
+            let read = Command::new("ffmpeg")
+                .current_dir(&dash.folder)
+                .args(["-v", "error", "-nostdin", "-i", "song.mpd"])
+                .args(["-f", "s16le", "-"])
+                .output()
+                .unwrap();
+            assert!(read.status.success());
+            wanted.extend(read.stdout);
+        }
+        let heard = std::fs::read(&heard).unwrap();
+        assert_eq!(heard.len(), wanted.len(), "bytes of sound");
+        assert!(heard == wanted, "the same length, but not the same sound");
+    }
+
+    #[test]
+    fn one_stream_s_headers_never_go_out_with_the_pieces_of_another() {
+        let Some(song) = Dash::new("headers", 12.0) else {
+            return;
+        };
+        let tone = Tone::new("headers-after");
+        let (url, tone_requests) = serve(std::fs::read(&tone.0).unwrap());
+        let mut secret = StreamDescriptor::from_url(url);
+        secret
+            .headers
+            .insert("Authorization".into(), "hunter2".into());
+        // Slow enough that mpv is still fetching parts throughout.
+        let (server, requests) = serve_folders(Duration::from_millis(60));
+        let engine = silent_engine();
+        let mut events = engine.subscribe();
+
+        // Not behind the stream in pieces, nor in place of it.
+        engine.load(&song.stream(&server), true).unwrap();
+        collect_until(&mut events, |e| {
+            *e == AudioEvent::State(EngineState::Playing)
+        });
+        assert!(engine.queue_next(Some(&secret)).is_err());
+        engine.load(&secret, true).unwrap();
+        let seen = collect_until(&mut events, |e| *e == AudioEvent::Finished);
+        assert!(
+            !seen.iter().any(|e| matches!(e, AudioEvent::Failed(_))),
+            "{seen:?}"
+        );
+
+        // Nor while mpv reads one ahead of time that was taken back.
+        let mut heads: Vec<String> = requests.try_iter().collect();
+        engine.load(&tone.stream(), true).unwrap();
+        collect_until(&mut events, |e| {
+            *e == AudioEvent::State(EngineState::Playing)
+        });
+        engine.queue_next(Some(&song.stream(&server))).unwrap();
+        heads.push(requests.recv_timeout(Duration::from_secs(5)).unwrap());
+        assert!(engine.queue_next(Some(&secret)).is_err());
+        engine.load(&secret, true).unwrap();
+        let seen = collect_until(&mut events, |e| *e == AudioEvent::Finished);
+        assert!(
+            !seen.iter().any(|e| matches!(e, AudioEvent::Failed(_))),
+            "{seen:?}"
+        );
+        heads.extend(requests.try_iter());
+        assert!(!heads.iter().any(|head| head.contains("hunter2")));
+        assert!(
+            tone_requests
+                .try_iter()
+                .all(|head| head.contains("authorization: hunter2"))
+        );
+
+        // All of it closed, others may be queued ahead again.
+        engine.load(&tone.stream(), true).unwrap();
+        engine.queue_next(Some(&secret)).unwrap();
+    }
+
+    #[test]
+    fn a_stream_in_pieces_that_is_refused_is_not_loaded() {
+        let tone = Tone::new("refused");
+        let engine = silent_engine();
+        let mut refused = StreamDescriptor::from_url("https://a.example/init");
+        refused.pieces = Some(StreamPieces {
+            init: refused.url.clone(),
+            parts: vec![StreamPiece {
+                url: "file:///etc/passwd".into(),
+                duration: Duration::from_secs(1),
+            }],
+        });
+        assert!(matches!(
+            engine.load(&refused, true),
+            Err(AudioError::Stream(_))
+        ));
+        assert_eq!(engine.play(), Err(AudioError::NothingLoaded));
+        engine.load(&tone.stream(), false).unwrap();
+        assert!(matches!(
+            engine.queue_next(Some(&refused)),
+            Err(AudioError::Stream(_))
+        ));
     }
 }

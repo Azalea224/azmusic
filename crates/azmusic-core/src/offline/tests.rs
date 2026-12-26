@@ -112,6 +112,7 @@ fn save(store: &Store, track: &Track) -> Result<bool, Refused> {
     let file = SavedFile {
         audio: target.audio("wav").expect("a name"),
         cover: target.cover("png"),
+        note: None,
     };
     fs::write(&file.audio, b"sound").expect("writes");
     fs::write(file.cover.as_ref().expect("a name"), b"picture").expect("writes");
@@ -487,7 +488,11 @@ fn what_a_provider_says_it_saved_is_checked_before_it_counts() {
     let outside = scratch.folder().join("outside.wav");
     fs::write(&outside, b"sound").unwrap();
     let take = |file: &SavedFile| store.take_in(song.clone(), &target, file);
-    let only = |audio: PathBuf| SavedFile { audio, cover: None };
+    let only = |audio: PathBuf| SavedFile {
+        audio,
+        cover: None,
+        note: None,
+    };
 
     // A file that is somewhere else, however it is spelt.
     for elsewhere in [
@@ -526,6 +531,7 @@ fn what_a_provider_says_it_saved_is_checked_before_it_counts() {
     let with_cover = SavedFile {
         audio: audio.clone(),
         cover: Some(outside.clone()),
+        note: None,
     };
     assert_eq!(take(&with_cover), Err(Refused::Elsewhere));
     assert!(scratch.names().is_empty());
@@ -548,6 +554,7 @@ fn what_a_provider_says_it_saved_is_checked_before_it_counts() {
     let file = SavedFile {
         audio,
         cover: Some(cover),
+        note: None,
     };
     assert_eq!(take(&file), Ok(true));
     assert_eq!(

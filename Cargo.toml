@@ -19,8 +19,8 @@ azmusic-model = { path = "crates/azmusic-model" }
 azmusic-provider = { path = "crates/azmusic-provider" }
 azmusic-provider-jellyfin = { path = "crates/azmusic-provider-jellyfin" }
 azmusic-provider-local = { path = "crates/azmusic-provider-local" }
+azmusic-provider-remote = { path = "crates/azmusic-provider-remote" }
 azmusic-provider-subsonic = { path = "crates/azmusic-provider-subsonic" }
-azmusic-provider-tidal = { path = "crates/azmusic-provider-tidal" }
 azmusic-provider-ytmusic = { path = "crates/azmusic-provider-ytmusic" }
 azmusic-audio = { path = "crates/azmusic-audio" }
 azmusic-core = { path = "crates/azmusic-core" }

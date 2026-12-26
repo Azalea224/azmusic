@@ -23,6 +23,9 @@ Item {
     signal diagnosticsRequested
     // Asked for by a music source's "Sign in": the source's id.
     signal signInRequested(string sourceId)
+    // Sent when a music source is to be switched on that the user has yet
+    // to agree to something for: the source's id, its name and its words.
+    signal noticeRequested(string sourceId, string name, string words)
 
     // The music sources there are, from the `Sources` singleton's JSON.
     readonly property var sources: {
@@ -37,6 +40,15 @@ Item {
     // keyboard while what it shows changes.
     readonly property string sourceIdText: page.sources.map(source => source.id).join(" ")
     readonly property var sourceIds: page.sourceIdText.length > 0 ? page.sourceIdText.split(" ") : []
+
+    // The music sources that can be installed beside azmusic and are not.
+    readonly property var addOns: {
+        try {
+            return JSON.parse(Sources.addOns);
+        } catch (error) {
+            return [];
+        }
+    }
 
     // Only used where the desktop has no folder chooser of its own to
     // ask: see `Sources.chooseFolder`.
@@ -167,6 +179,9 @@ Item {
                     // The application it is asked in the name of, for one
                     // whose service wants an application registered.
                     readonly property var application: source.row.application ?? null
+                    // What there is to agree to before it is switched on.
+                    readonly property var notice: source.row.notice ?? null
+                    readonly property bool needsAgreeing: source.notice !== null && !source.notice.agreed
                     // The one source that is on cannot be switched off.
                     readonly property bool onlyOne: source.switchedOn && Sources.count <= 1
 
@@ -181,7 +196,18 @@ Item {
                         leftPadding: 0
                         text: source.row.name ?? ""
                         enabled: !source.onlyOne
-                        onToggled: Sources.setEnabled(source.modelData, checked)
+                        onToggled: {
+                            if (!checked || !source.needsAgreeing) {
+                                Sources.setEnabled(source.modelData, checked);
+                                return;
+                            }
+                            // It comes on once the user has agreed, and
+                            // until then does not look as if it were.
+                            // Not by setting `checked`, which would end
+                            // the binding below.
+                            sourceSwitch.toggle();
+                            page.noticeRequested(source.modelData, source.row.name, source.notice.words);
+                        }
 
                         Binding {
                             sourceSwitch.checked: source.switchedOn
@@ -191,6 +217,11 @@ Item {
                     Hint {
                         visible: source.onlyOne && page.sourceIds.length > 1
                         text: qsTr("This is the only source switched on. Switch another on to switch this one off.")
+                    }
+
+                    Hint {
+                        visible: source.needsAgreeing
+                        text: qsTr("There is something to read and agree to before it is switched on.")
                     }
 
                     Hint {
@@ -346,6 +377,52 @@ Item {
                             enabled: !Sources.choosing
                             onClicked: Sources.chooseFolder(source.modelData, qsTr("Choose a folder of music"))
                         }
+                    }
+                }
+            }
+
+            // Sources that are programs of their own. azmusic says where
+            // they are and fetches nothing.
+            Heading {
+                visible: page.addOns.length > 0
+                text: qsTr("More sources")
+            }
+
+            Hint {
+                visible: page.addOns.length > 0
+                text: qsTr("Programs that add a source to %1. %1 does not download them: you install the ones you want, and they are listed above once %1 is started again.").arg(App.name)
+            }
+
+            Repeater {
+                model: page.addOns
+
+                ColumnLayout {
+                    id: addOn
+
+                    required property var modelData
+
+                    Layout.fillWidth: true
+                    Layout.topMargin: Theme.spacing
+                    spacing: Theme.spacing / 2
+
+                    Name {
+                        Layout.topMargin: 0
+                        text: addOn.modelData.name
+                    }
+
+                    Hint {
+                        text: addOn.modelData.about
+                    }
+
+                    Hint {
+                        text: addOn.modelData.risk
+                    }
+
+                    PageButton {
+                        text: qsTr("How to get it")
+                        Accessible.name: qsTr("How to get %1").arg(addOn.modelData.name)
+                        Accessible.description: qsTr("Opens a page in your web browser")
+                        onClicked: Qt.openUrlExternally(addOn.modelData.page)
                     }
                 }
             }

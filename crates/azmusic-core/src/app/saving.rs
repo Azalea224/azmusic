@@ -75,6 +75,10 @@ pub(super) struct SaveQueue {
     /// empty. The first is; an album that cannot be saved is one
     /// message, not twelve.
     told: bool,
+    /// Whether what a source had to say about a song it saved was
+    /// passed on since the queue was last empty. The first is, for the
+    /// same reason.
+    noted: bool,
     /// Whether the task that saves is at work.
     running: bool,
     /// That task, to be waited for when the application closes.
@@ -98,6 +102,7 @@ impl Default for SaveQueue {
             done: 0,
             failures_in_a_row: HashMap::new(),
             told: false,
+            noted: false,
             running: false,
             task: None,
             jobs: 0,
@@ -122,8 +127,8 @@ struct Current {
 /// How one save ended.
 enum Outcome {
     /// The track is saved. Whether it is the first thing the library
-    /// holds.
-    Saved { first: bool },
+    /// holds, and what its source had to say about the file.
+    Saved { first: bool, note: Option<String> },
     /// It could not be saved, and why. Whether the provider was asked.
     Failed { reason: String, asked: bool },
     /// It was given up: someone took it out of the queue.
@@ -167,6 +172,7 @@ impl SaveQueue {
         self.done = 0;
         self.failures_in_a_row.clear();
         self.told = false;
+        self.noted = false;
     }
 
     fn is_current(&self, job: u64) -> bool {
@@ -642,7 +648,7 @@ impl App {
         provider: &ProviderId,
         agreed: bool,
     ) -> Result<(), CoreError> {
-        let has_notice = self.provider(provider)?.save_notice().is_some();
+        let has_notice = self.known(provider)?.save_notice().is_some();
         if agreed {
             if has_notice {
                 self.change_settings(|settings| {
@@ -836,12 +842,13 @@ impl App {
                 failed(error.to_string(), true)
             }
             Some(Ok(Ok(file))) => {
+                let note = file.note.clone();
                 let taken = {
                     let (store, track) = (store.clone(), track.clone());
                     off_the_workers(move || store.take_in(track, &target, &file)).await
                 };
                 match taken {
-                    Ok(Ok(first)) => Outcome::Saved { first },
+                    Ok(Ok(first)) => Outcome::Saved { first, note },
                     Ok(Err(Refused::Elsewhere)) => failed(
                         format!("{name} did not leave the song where it was told to."),
                         true,
@@ -862,17 +869,19 @@ impl App {
     async fn save_ended(&self, store: &Arc<Store>, job: u64, track: &Track, outcome: Outcome) {
         match outcome {
             Outcome::GivenUp => {}
-            Outcome::Saved { first } => {
-                let wanted = {
+            Outcome::Saved { first, note } => {
+                let (wanted, tell) = {
                     let mut state = self.lock();
                     let saves = &mut state.saves;
                     let wanted = saves.is_current(job);
+                    let mut tell = false;
                     if wanted {
                         saves.current = None;
                         saves.done += 1;
                         saves.failures_in_a_row.remove(track.id.provider());
+                        tell = note.is_some() && !std::mem::replace(&mut saves.noted, true);
                     }
-                    wanted
+                    (wanted, tell)
                 };
                 if !wanted {
                     // Given up as it was being written down: it is not
@@ -886,6 +895,19 @@ impl App {
                     return;
                 }
                 tracing::info!(track = %track.id, "saved a song for offline");
+                if let Some(note) = note {
+                    // The source's own words, which say nothing of an
+                    // account: see `SavedFile::note`.
+                    tracing::warn!(track = %track.id, note, "the song was saved, but not as asked");
+                    // It is saved, and still the user is to hear this:
+                    // it is why the file is not what was asked for.
+                    if tell {
+                        self.emit_error(format!(
+                            "\u{201c}{}\u{201d} was saved for offline. {note}",
+                            track.title
+                        ));
+                    }
+                }
                 self.save_changed(&track.id, SaveState::Saved);
                 self.saves_changed();
                 self.saved_set_changed(std::slice::from_ref(&track.id));

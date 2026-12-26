@@ -139,3 +139,10 @@ Decided on 2026-12-23, beside the rows above that already say "after 1.0"
 | A title bar drawn by azmusic, with menus | The system's title bar |
 | YouTube's captions as a source for the lyrics layer | NetEase and LRCLIB in the plugin, and the service's own lyrics |
 | azmusic downloading and updating yt-dlp | A check that says what is missing and how to get it |
+
+## Tidal
+
+The Electron app had no Tidal. The source azmusic had built in was taken
+out on 2026-12-26 and is now an add-on in
+[its own repository](https://github.com/Azalea224/azmusic-tidal)
+([decision record 14](../adr/0014-add-on-sources.md)).

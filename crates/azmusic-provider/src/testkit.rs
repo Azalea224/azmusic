@@ -66,7 +66,9 @@ struct OwnList {
 /// and without a network. [`FakeProvider::set_saves`] makes saving go
 /// wrong in the ways a real one can, and
 /// [`FakeProvider::with_save_notice`] gives it something to tell the user
-/// first.
+/// first. [`FakeProvider::with_notice`] gives it something to agree to
+/// before it is switched on at all, and
+/// [`FakeProvider::with_pasted_link`] another way to sign in.
 #[derive(Debug, Clone)]
 pub struct FakeProvider {
     id: ProviderId,
@@ -101,6 +103,12 @@ pub struct FakeProvider {
     save_gate: Arc<tokio::sync::Notify>,
     /// When set, what the user is to be told before the first save.
     save_notice: Option<String>,
+    /// When set, what the user is to agree to before the source is
+    /// switched on. Shared by every copy of the provider.
+    notice: Arc<Mutex<Option<String>>>,
+    /// Whether it is signed in to by an address copied back, and in no
+    /// other way.
+    pasted_link: bool,
 }
 
 /// How a [`FakeProvider`] answers when asked to save a track.
@@ -109,6 +117,9 @@ pub enum FakeSave {
     /// It writes the audio and a cover where it was told to.
     #[default]
     Works,
+    /// It saves as [`FakeSave::Works`] does, and has this to say about
+    /// what it saved.
+    Noted(String),
     /// It fails with these words and writes nothing.
     Fails(String),
     /// It waits until [`FakeProvider::let_a_save_go`] is called, then
@@ -496,11 +507,21 @@ impl FakeProvider {
             saving: Arc::default(),
             save_gate: Arc::default(),
             save_notice: None,
+            notice: Arc::default(),
+            pasted_link: false,
         }
     }
 
     /// What to sign in with: `Credentials::CookieHeader` holding this word.
     pub const SIGN_IN: &'static str = "demo";
+
+    /// The page the sign-in of [`FakeProvider::with_pasted_link`] begins
+    /// on. It exists nowhere.
+    pub const SIGN_IN_PAGE: &'static str = "https://fake-music.invalid/sign-in";
+
+    /// The address that sign-in ends at, which signs in when it is given
+    /// back as [`Credentials::Address`].
+    pub const SIGNED_IN_ADDRESS: &'static str = "https://fake-music.invalid/signed-in?code=demo";
 
     /// The name of the account that signs in.
     pub const LISTENER: &'static str = "Demo Listener";
@@ -732,6 +753,33 @@ impl FakeProvider {
         self
     }
 
+    /// Gives the provider something the user is to agree to before it is
+    /// switched on at all ([`Provider::notice`]). Without this it has
+    /// nothing to say.
+    #[must_use]
+    pub fn with_notice(self, words: impl Into<String>) -> Self {
+        self.set_notice(Some(words.into()));
+        self
+    }
+
+    /// Changes what the user is to agree to, as a newer version of an
+    /// add-on may; `None` for nothing any more.
+    pub fn set_notice(&self, words: Option<String>) {
+        *self
+            .notice
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = words;
+    }
+
+    /// Makes [`SignInMethod::PastedLink`] the one way to sign in: a page
+    /// to open ([`FakeProvider::SIGN_IN_PAGE`]) and the address it ends
+    /// at to copy back ([`FakeProvider::SIGNED_IN_ADDRESS`]).
+    #[must_use]
+    pub fn with_pasted_link(mut self) -> Self {
+        self.pasted_link = true;
+        self
+    }
+
     /// Makes the provider report what `resolver` needs from the computer
     /// as its own requirements, though it goes on playing without it. The
     /// fake provider needs nothing; this is how the notice about a missing
@@ -908,6 +956,20 @@ impl Provider for FakeProvider {
 
     async fn sign_in(&self, credentials: Credentials) -> Result<Account> {
         match credentials {
+            // What was given is in no error: a real one is a secret.
+            Credentials::Address(address) if self.pasted_link => {
+                if address.trim() != Self::SIGNED_IN_ADDRESS {
+                    return Err(ProviderError::Other(
+                        "That is not the address Fake Music's sign-in page ends at.".into(),
+                    ));
+                }
+                self.listener().signed_in = true;
+                Ok(Account {
+                    name: Self::LISTENER.to_owned(),
+                    avatar_url: None,
+                    premium: Some(false),
+                })
+            }
             Credentials::CookieHeader(word) if word.trim() == Self::SIGN_IN => {
                 self.listener().signed_in = true;
                 Ok(Account {
@@ -942,7 +1004,26 @@ impl Provider for FakeProvider {
     }
 
     fn sign_in_methods(&self) -> Vec<SignInMethod> {
-        vec![SignInMethod::Browser, SignInMethod::Cookies]
+        if self.pasted_link {
+            vec![SignInMethod::PastedLink]
+        } else {
+            vec![SignInMethod::Browser, SignInMethod::Cookies]
+        }
+    }
+
+    fn notice(&self) -> Option<String> {
+        self.notice
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
+    }
+
+    async fn sign_in_page(&self) -> Result<String> {
+        if self.pasted_link {
+            Ok(Self::SIGN_IN_PAGE.to_owned())
+        } else {
+            Err(ProviderError::Unsupported(Capability::Auth))
+        }
     }
 
     /// Two made-up browsers, whatever the computer has: one that is
@@ -1287,33 +1368,46 @@ impl Provider for FakeProvider {
             let folder = target.folder.parent().ok_or_else(unusable)?;
             Ok::<_, ProviderError>(folder.join(format!("{}.{ending}", target.stem)))
         };
-        match how {
+        match &how {
             FakeSave::Outside => {
                 let beside = beside()?;
                 std::fs::write(&beside, &bytes).map_err(not_written)?;
                 return Ok(SavedFile {
                     audio: beside,
                     cover: None,
+                    note: None,
                 });
             }
             FakeSave::Link => {
                 let beside = beside()?;
                 std::fs::write(&beside, &bytes).map_err(not_written)?;
                 std::os::unix::fs::symlink(&beside, &audio).map_err(not_written)?;
-                return Ok(SavedFile { audio, cover: None });
+                return Ok(SavedFile {
+                    audio,
+                    cover: None,
+                    note: None,
+                });
             }
             FakeSave::Empty => {
                 std::fs::write(&audio, b"").map_err(not_written)?;
-                return Ok(SavedFile { audio, cover: None });
+                return Ok(SavedFile {
+                    audio,
+                    cover: None,
+                    note: None,
+                });
             }
-            FakeSave::Works | FakeSave::Waits | FakeSave::Fails(_) => {}
+            FakeSave::Works | FakeSave::Noted(_) | FakeSave::Waits | FakeSave::Fails(_) => {}
         }
         std::fs::write(&audio, &bytes).map_err(not_written)?;
         // A cover that cannot be written is no reason for a save to fail.
         let cover = target
             .cover("png")
             .filter(|cover| std::fs::write(cover, COVER_PNG).is_ok());
-        Ok(SavedFile { audio, cover })
+        let note = match how {
+            FakeSave::Noted(note) => Some(note),
+            _ => None,
+        };
+        Ok(SavedFile { audio, cover, note })
     }
 
     async fn search(&self, query: &SearchQuery) -> Result<SearchResults> {
@@ -2688,6 +2782,30 @@ mod tests {
         let copy = provider.clone();
         provider.sign_in(FakeProvider::credentials()).await.unwrap();
         assert!(matches!(copy.auth_state().await, AuthState::SignedIn(_)));
+    }
+
+    #[tokio::test]
+    async fn an_address_copied_back_signs_in_where_that_is_the_way() {
+        let provider = FakeProvider::new().with_pasted_link();
+        assert_eq!(provider.sign_in_methods(), [SignInMethod::PastedLink]);
+        let page = provider.sign_in_page().await.unwrap();
+        assert_eq!(page, FakeProvider::SIGN_IN_PAGE);
+        assert!(provider.sign_in_link().await.is_err());
+
+        let wrong = "https://fake-music.invalid/signed-in?code=s3cret";
+        let error = provider
+            .sign_in(Credentials::Address(wrong.to_owned()))
+            .await
+            .unwrap_err();
+        assert!(!error.to_string().contains("s3cret"), "{error}");
+        let right = Credentials::Address(format!(" {}\n", FakeProvider::SIGNED_IN_ADDRESS));
+        let account = provider.sign_in(right.clone()).await.unwrap();
+        assert_eq!(account.name, FakeProvider::LISTENER);
+
+        // The ordinary made-up service has no such page and takes none.
+        let ordinary = FakeProvider::new();
+        assert!(ordinary.sign_in_page().await.is_err());
+        assert!(ordinary.sign_in(right).await.is_err());
     }
 
     #[tokio::test]

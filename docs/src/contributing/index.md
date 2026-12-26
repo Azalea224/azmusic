@@ -14,7 +14,6 @@ at the top of the repository. This chapter adds detail.
 | A C++ compiler | Any recent GCC or Clang; whichever `c++` is | Compiling the generated Qt glue |
 | OpenSSL, with headers | 3.x | Talking to services over TLS |
 | yt-dlp, with a JavaScript runtime such as Deno | Recent | Finding streams when you run the app against YouTube Music |
-| [TIDAL Hi-Fi](https://github.com/Mastermindzh/tidal-hifi) | 9 or newer | Playing Tidal, only if you switch that source on |
 | `just` | Any | Optional task shortcuts |
 
 Packages for common distributions are listed in the

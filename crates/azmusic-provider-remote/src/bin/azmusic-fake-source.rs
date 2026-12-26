@@ -1,0 +1,68 @@
+// SPDX-FileCopyrightText: 2026 Azalea224 and azmusic contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! The made-up service as an add-on's program, for this crate's tests:
+//! what an add-on's `main` looks like, and nothing that ships.
+//!
+//! With a file called `with-helper` beside it, it first starts a program
+//! of its own that outlives it unless its process group is ended, which
+//! is what a test of that needs. If that file says `holds-output`, the
+//! helper also keeps this program's output open, so that nobody reading
+//! it learns that this program has ended.
+
+use std::process::{ExitCode, Stdio};
+use std::sync::Arc;
+
+use azmusic_provider::testkit::FakeProvider;
+use azmusic_provider_remote::{About, Link, LinkKind, LinkPattern};
+
+#[tokio::main(flavor = "current_thread")]
+async fn main() -> ExitCode {
+    let beside = std::env::current_exe()
+        .ok()
+        .and_then(|program| Some(program.parent()?.join("with-helper")));
+    if let Some(how) = beside.and_then(|marker| std::fs::read_to_string(marker).ok()) {
+        let output = || match how.trim() {
+            "holds-output" => Stdio::inherit(),
+            _ => Stdio::null(),
+        };
+        // In the group it inherits.
+        let helper = std::process::Command::new("sleep")
+            .arg("600")
+            .stdin(Stdio::null())
+            .stdout(output())
+            .stderr(output())
+            .spawn();
+        if helper.is_err() {
+            eprintln!("the helper could not be started");
+            return ExitCode::FAILURE;
+        }
+    }
+
+    let link = Link::stdio();
+    // A provider that kept a sign-in would be handed this.
+    let _secrets = link.secrets();
+    let provider = FakeProvider::new();
+    let page = |path: &str, kind| LinkPattern {
+        host: "fake.example".into(),
+        path: path.into(),
+        kind,
+    };
+    let about = About {
+        track_url: Some("https://fake.example/track/{id}".into()),
+        links: vec![
+            page("/track/", LinkKind::Track),
+            page("/album/", LinkKind::Album),
+            page("/artist/", LinkKind::Artist),
+            page("/playlist/", LinkKind::Playlist),
+        ],
+    };
+    eprintln!("the made-up source is serving");
+    match link.serve(Arc::new(provider), about).await {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("the link broke: {}", error.kind());
+            ExitCode::FAILURE
+        }
+    }
+}

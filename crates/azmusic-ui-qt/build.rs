@@ -38,6 +38,7 @@ fn main() {
         "qml/Shortcuts.qml",
         "qml/Sidebar.qml",
         "qml/SignInDialog.qml",
+        "qml/SourceNoticeDialog.qml",
         "qml/SpeedMenu.qml",
         "qml/ThemedMenu.qml",
         "qml/ThemedMenuItem.qml",
