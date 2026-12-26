@@ -1,0 +1,13 @@
+{
+ "result": {
+  "identifier": "ActCasual",
+  "mediatype": "collection",
+  "collection": [
+   "etree",
+   "audio"
+  ],
+  "creator": "Act Casual",
+  "title": "Act Casual ",
+  "uploader": "robin@example.org"
+ }
+}

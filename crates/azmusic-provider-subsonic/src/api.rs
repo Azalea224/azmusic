@@ -11,6 +11,7 @@
 
 use std::collections::BTreeSet;
 use std::fmt;
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use azmusic_provider::{ProviderError, Result};
@@ -75,6 +76,11 @@ pub(crate) struct Session {
     pub(crate) token: String,
     /// The OpenSubsonic extensions the server has, once it has been asked.
     pub(crate) extensions: OnceCell<BTreeSet<String>>,
+    /// Whether the server is an Ampache, once one of its answers has said.
+    /// It departs from the API in three things about playlists, which
+    /// [`crate::SubsonicProvider::update_playlist`] and
+    /// [`crate::items::Reader::playlist`] see to.
+    is_ampache: OnceLock<bool>,
 }
 
 impl fmt::Debug for Session {
@@ -92,7 +98,13 @@ impl Session {
             salt,
             token,
             extensions: OnceCell::new(),
+            is_ampache: OnceLock::new(),
         }
+    }
+
+    /// Whether the server is an Ampache. `None` before its first answer.
+    pub(crate) fn is_ampache(&self) -> Option<bool> {
+        self.is_ampache.get().copied()
     }
 
     /// The address of an endpoint with the sign-in in it. See the module's
@@ -157,6 +169,10 @@ pub(crate) enum Answer {
     /// It did as it was asked. This is what was inside
     /// `subsonic-response`.
     Done(Value),
+    /// `{}` and nothing else, with the HTTP status of a success. It is not
+    /// the API's answer to anything, but all a Funkwhale (2.0.18) says to
+    /// a play it has counted.
+    Empty,
     /// It did not, with the API's number for why. This comes with the
     /// HTTP status of a success.
     Failed(u64),
@@ -175,9 +191,13 @@ struct Reply {
 
 impl Reply {
     fn read(self) -> Result<Answer> {
-        let envelope = serde_json::from_slice::<Value>(&self.body)
-            .ok()
-            .and_then(|mut whole| whole.get_mut("subsonic-response").map(Value::take));
+        let mut whole = serde_json::from_slice::<Value>(&self.body).ok();
+        if self.status.is_success() && whole.as_ref().is_some_and(is_empty) {
+            return Ok(Answer::Empty);
+        }
+        let envelope = whole
+            .as_mut()
+            .and_then(|whole| whole.get_mut("subsonic-response").map(Value::take));
         // Some servers do use the HTTP status as well; what the API says
         // is the more exact.
         if let Some(envelope) = envelope {
@@ -203,6 +223,10 @@ impl Reply {
             _ => Ok(Answer::Strange(self.status)),
         }
     }
+}
+
+fn is_empty(value: &Value) -> bool {
+    value.as_object().is_some_and(serde_json::Map::is_empty)
 }
 
 /// A reply that is read as it comes in, for what is too large to hold.
@@ -303,9 +327,17 @@ impl Http {
         endpoint: &str,
         query: &[(&str, &str)],
     ) -> Result<Answer> {
-        self.fetch(session.signed(endpoint, query), MOST_READ)
+        let answer = self
+            .fetch(session.signed(endpoint, query), MOST_READ)
             .await?
-            .read()
+            .read()?;
+        if let Answer::Done(envelope) = &answer {
+            // OpenSubsonic servers say in every answer what they are.
+            session
+                .is_ampache
+                .get_or_init(|| text(envelope, "type").as_deref() == Some("ampache"));
+        }
+        Ok(answer)
     }
 
     /// A cover. `None` when the server has none by that id.

@@ -58,12 +58,25 @@ jobs:
           cargo cyclonedx --format json --manifest-path crates/azmusic/Cargo.toml
           cp crates/azmusic/azmusic.cdx.json "dist/azmusic-${TAG#v}.cdx.json"
 
+      # Both Arch packages go out with the release. The tagged one
+      # downloads GitHub's own archive of the tag, whose checksum nobody
+      # knows before the tag is pushed, so it is filled in here.
+      - name: Arch PKGBUILDs
+        env:
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          curl --fail --silent --show-error --location --retry 3 \
+            --output "${RUNNER_TEMP}/source.tar.gz" \
+            "https://github.com/${REPOSITORY}/archive/refs/tags/${TAG}.tar.gz"
+          sum=$(sha256sum "${RUNNER_TEMP}/source.tar.gz" | cut -d' ' -f1)
+          packaging/arch/release-files.sh "${TAG#v}" "${sum}" "$(git rev-parse HEAD)" dist
+
       # The AppImage's own updater reads this file and looks for the line
       # naming `azmusic-<version>-<arch>.AppImage`; keep both as they are.
       # See crates/azmusic-integrations/src/updater.rs.
       - name: Checksums
         working-directory: dist
-        run: sha256sum -- *.AppImage *.AppImage.zsync *.cdx.json > SHA256SUMS
+        run: sha256sum -- *.AppImage *.AppImage.zsync *.cdx.json *-archlinux.tar.gz > SHA256SUMS
 
       # Attestations for private repositories need a GitHub Enterprise plan.
       - name: Build provenance
@@ -81,4 +94,4 @@ jobs:
           case "${TAG}" in
             *-*) flags+=(--prerelease) ;;
           esac
-          gh release create "${TAG}" "${flags[@]}" -- dist/*.AppImage dist/*.AppImage.zsync dist/*.cdx.json dist/SHA256SUMS
+          gh release create "${TAG}" "${flags[@]}" -- dist/*.AppImage dist/*.AppImage.zsync dist/*.cdx.json dist/*-archlinux.tar.gz dist/SHA256SUMS
