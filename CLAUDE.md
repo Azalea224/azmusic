@@ -451,7 +451,12 @@ choice was made. The shape to keep in mind:
   one on a failure, looked up again after an hour), as its own
   documentation asks; a station's address is the directory's word and
   is taken only as `http` or `https` with no user in it and no host on
-  the listener's own network. The stations a listener keeps are whole
+  the listener's own network. **That rule is held on the address handed
+  to the engine and no further**: mpv follows a redirect and opens the
+  entries of a playlist it is served, so a station, or the UPnP server
+  the user chose, can still have it ask another machine for something
+  (unheard, as a page in a browser can); nothing that works on both
+  mpv 0.37 and 0.42 holds it back, and the docs must not promise it. The stations a listener keeps are whole
   in `stations.json` under the data folder, so they play with the
   directory out of reach. The count of listens goes through
   `report_played`, so `playback.report_plays` governs it. No real

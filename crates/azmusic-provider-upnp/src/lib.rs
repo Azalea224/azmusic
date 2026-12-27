@@ -45,9 +45,14 @@
 //!   number it was found at (`address`), with a time limit, a size limit
 //!   and no redirect (`http`); what it sends is read with limits (`xml`,
 //!   `didl`); an address it names elsewhere is dropped, a track's audio
-//!   and a cover included, so nothing it says makes azmusic or the audio
-//!   engine ask another machine; and the ids that go out are this
-//!   provider's own (`known`).
+//!   and a cover included, so nothing it says makes azmusic ask another
+//!   machine; and the ids that go out are this provider's own (`known`).
+//!   The audio engine is handed an address at the device and then goes
+//!   where the device sends it: it follows a redirect and opens the
+//!   entries of a playlist, and nothing that works on every mpv azmusic
+//!   runs with holds it to the device (measured with mpv 0.42,
+//!   2026-12-27). The server the user chose can so have the player ask
+//!   another machine for something, without hearing the answer.
 //! - **Only sound is listed**: audio items, and containers by their
 //!   class. An album, an artist and a playlist open as such; any other
 //!   container is a folder, which the model calls a category: a name that

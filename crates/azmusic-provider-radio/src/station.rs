@@ -13,6 +13,17 @@
 //!
 //! What is kept in the favourites file goes through the same door when it
 //! is read back: a file can be changed by anything.
+//!
+//! **The rule about a stream's address is held on the address handed to
+//! the player, and no further.** The player then goes where that address
+//! sends it: it follows a redirect, and opens the entries of a playlist
+//! it is served, and nothing that works on every mpv azmusic runs with
+//! lets the rule be asked again first (measured with mpv 0.42,
+//! 2026-12-27). So a station can still have the player ask an address on
+//! the listener's own network for something, as a name that leads home
+//! can. It hears nothing of the answer, and it is what any page does in
+//! a browser; a `file:` entry of a playlist is not opened. Do not write
+//! that a station cannot reach the listener's network.
 
 use std::net::{Ipv4Addr, Ipv6Addr};
 
@@ -434,7 +445,8 @@ fn is_hidden(c: char) -> bool {
 /// An address the player may be sent to for a station: `http` or `https`,
 /// at a named host or an address, with no sign-in in it. Most stations
 /// send over plain `http`, so that is let through. Handed on as the
-/// address library writes it, not as it came.
+/// address library writes it, not as it came. Where the player is sent
+/// on from there is not looked at: see the top of this file.
 pub(crate) fn stream_address(text: &str, nearby: bool) -> Option<String> {
     let url = address(text)?;
     if !matches!(url.scheme(), "http" | "https") {
