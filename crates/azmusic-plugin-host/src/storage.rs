@@ -27,7 +27,9 @@ pub(crate) enum StorageError {
 
 /// The storage of one plugin, shared by all its runs there are: one that
 /// was told to stop and is slow about it may still be there when the next
-/// begins, and what the one stores must not undo what the other did. Empty
+/// begins. Both change the same values, so that what the one stores leaves
+/// alone every key it did not touch itself. A key that both store has what
+/// was stored last, and that may be the older run's, from its `stop`. Empty
 /// until the first of them has read the file.
 pub(crate) type Shared = OnceLock<Mutex<Storage>>;
 
