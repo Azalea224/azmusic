@@ -177,7 +177,8 @@ ThemedMenu {
 
     ThemedMenuItem {
         visible: menu.signedIn
-        enabled: menu.signedIn && Account.playlistNames.length > 0
+        // Also with no playlist yet: a new one can be made there.
+        enabled: menu.signedIn
         text: qsTr("Add to playlist...")
         // The first menu closes as this is picked; the list of playlists
         // opens where it was.
