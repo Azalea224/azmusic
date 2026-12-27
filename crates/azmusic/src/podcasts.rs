@@ -192,6 +192,7 @@ async fn told(app: &App, source: &ProviderId, refreshed: Refreshed, troubled: us
         asked,
         new_episodes,
         failed,
+        ..
     } = refreshed;
     if asked == 0 {
         // Nothing was due, so nothing is known that was not before.
@@ -284,6 +285,7 @@ mod tests {
                 asked: 2,
                 new_episodes: 1,
                 failed: 1,
+                ..Refreshed::default()
             }
         }
 

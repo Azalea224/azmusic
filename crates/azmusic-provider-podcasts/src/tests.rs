@@ -528,7 +528,7 @@ async fn a_feed_is_asked_again_only_when_it_is_due_and_only_for_what_is_new() {
     let wanted = Refreshed {
         asked: 1,
         new_episodes: 2,
-        failed: 0,
+        ..Refreshed::default()
     };
     assert_eq!(refreshed, wanted);
     assert_eq!(provider.episodes(&id).await.len(), 5);
@@ -589,10 +589,13 @@ async fn feeds_are_asked_a_few_at_a_time() {
     let refreshed = provider.refresh().await;
     let wanted = Refreshed {
         asked: 12,
-        new_episodes: 0,
-        failed: 0,
+        first_heard: 12,
+        ..Refreshed::default()
     };
-    assert_eq!(refreshed, wanted, "a show heard of first has no news");
+    assert_eq!(
+        refreshed, wanted,
+        "none of it is new, and all of it is news"
+    );
     let most = lock(&server.world).most_asking;
     assert!((2..=AT_ONCE).contains(&most), "{most} at a time");
     let shows = provider.subscriptions().await;
@@ -608,6 +611,25 @@ async fn feeds_are_asked_a_few_at_a_time() {
     assert_eq!((again.added, again.already), (0, 13));
     let error = provider.import_opml(b"<html></html>".to_vec()).await;
     assert!(error.is_err());
+}
+
+#[tokio::test]
+async fn a_show_that_has_moved_is_known_in_a_list_by_either_address() {
+    let (server, folder) = (Server::start().await, Scratch::new());
+    server.put("/old", Has::body(show("The Lamp", 1..=2)));
+    server.put("/new", Has::body(show("The Lamp", 1..=2)));
+    let provider = provider(&folder);
+    provider.follow(&server.at("/old")).await;
+    server.put("/old", Has::redirect(301, "/new"));
+    provider.let_time_pass().await;
+    provider.refresh().await;
+    let mut list = String::from("<opml><body>");
+    for path in ["/old", "/new", "/other", "/other"] {
+        let _ = write!(list, "<outline xmlUrl='{}'/>", server.at(path));
+    }
+    let imported = provider.import_opml(list.into_bytes()).await;
+    let imported = imported.expect("a list");
+    assert_eq!((imported.added, imported.already), (1, 3));
 }
 
 #[tokio::test]
@@ -695,6 +717,118 @@ async fn a_server_that_never_answers_is_given_up_on() {
     let error = provider(&folder).found(&server.at("/feed")).await;
     let error = error.expect_err("no show");
     assert!(matches!(error, ProviderError::Network(_)), "{error:?}");
+}
+
+#[tokio::test]
+async fn what_a_stranger_names_does_not_lead_home_by_a_name() {
+    let (server, folder) = (Server::start().await, Scratch::new());
+    // Two public names that somebody pointed at this computer.
+    let port = server.address.rsplit(':').next().expect("a port");
+    let typed = |path: &str| format!("http://shows.at-home.example:{port}{path}");
+    let other = |path: &str| format!("http://router.at-home.example:{port}{path}");
+    let page = format!(
+        "<html><link rel='alternate' type='application/rss+xml' href='{}'></html>",
+        other("/stolen")
+    );
+    let moving = format!(
+        "<itunes:new-feed-url>{}</itunes:new-feed-url>{}",
+        other("/stolen"),
+        item(1)
+    );
+    server.put("/stolen", Has::body(show("Stolen", 1..=1)));
+    server.put("/feed", Has::redirect(301, "/there"));
+    server.put("/there", Has::body(show("The Lamp", 1..=2)));
+    server.put("/away", Has::redirect(302, &other("/stolen")));
+    server.put("/page", Has::body(page));
+    server.put("/moving", Has::body(wrapped("The Tide", &moving)));
+    let provider = provider(&folder);
+
+    // What the user typed may be on their own network, and may lead on
+    // to where it is on the same host.
+    let id = provider.follow(&typed("/feed")).await;
+    assert_eq!(server.paths(), ["/feed", "/there"]);
+    for (path, asked) in [("/away", "/away"), ("/page", "/page")] {
+        let error = provider.found(&typed(path)).await.expect_err("no show");
+        assert!(error.to_string().contains("does not follow"), "{error}");
+        assert_eq!(server.paths(), [asked]);
+    }
+    let moving = provider.found(&typed("/moving")).await.expect("a show");
+    assert_eq!(moving.title, "The Tide");
+    assert_eq!(server.paths(), ["/moving"]);
+
+    // A link is anyone's word, from the first step on.
+    let link = format!("feed://shows.at-home.example:{port}/linked");
+    let Some(LinkTarget::Podcast(linked)) = provider.link_target(&link) else {
+        panic!("a link to a feed");
+    };
+    assert!(provider.podcast(&linked).await.is_err());
+    let plain = Place::strangers(Url::parse(&typed("/there")).expect("an address"));
+    let look = provider.inner.look(&[plain], &Marks::default(), true).await;
+    let error = look.err().expect("it is not asked").error;
+    assert!(error.to_string().contains("does not follow"), "{error}");
+    assert_eq!(server.paths(), [""; 0]);
+
+    // So is an address a followed show was moved to, in the next run too.
+    provider.let_time_pass().await;
+    assert_eq!(provider.refresh().await.failed, 0);
+    server.take();
+    lock(&provider.inner.kept().await.state).followed[0]
+        .entry
+        .strangers = true;
+    provider.inner.write(write_standing).await;
+    drop(provider);
+    let provider = self::provider(&folder);
+    provider.let_time_pass().await;
+    assert_eq!(provider.refresh().await.failed, 1);
+    assert_eq!(server.paths(), [""; 0]);
+    assert_eq!(provider.episodes(&id).await.len(), 2);
+}
+
+#[tokio::test]
+async fn an_address_goes_out_in_the_clear_only_where_no_connection_is_taken() {
+    let (server, folder) = (Server::start().await, Scratch::new());
+    server.put("/feed?token=7", Has::body(show("The Lamp", 1..=2)));
+    let plain = server.at("/feed?token=7");
+    let limits = Limits {
+        connect: Duration::from_millis(300),
+        ..quick()
+    };
+    let provider = PodcastsProvider::with(folder.path().into(), limits, PATIENCE);
+    let look = async |encrypted: &str| {
+        let places = [encrypted, &plain].map(|url| Place::own(Url::parse(url).expect("one")));
+        let look = provider.inner.look(&places, &Marks::default(), true).await;
+        look.map(|_| ())
+            .map_err(|failure| failure.error.to_string())
+    };
+
+    // Nobody listens there: a port that was free a moment ago.
+    let free = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
+    let nobody = free.local_addr().expect("an address");
+    drop(free);
+    assert_eq!(
+        look(&format!("https://{nobody}/feed?token=7")).await,
+        Ok(())
+    );
+    assert_eq!(server.take().len(), 1);
+
+    // The connection is taken, and the encryption fails or never comes.
+    let silent = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
+    let silent = (silent.local_addr().expect("an address"), silent);
+    for encrypted in [
+        plain.replace("http://", "https://"),
+        format!("https://{}/feed?token=7", silent.0),
+    ] {
+        let error = look(&encrypted).await.expect_err("it is not asked");
+        assert!(error.contains("put http:// in front"), "{error}");
+        assert!(!error.contains("token"), "{error}");
+        assert_eq!(server.take(), [""; 0], "nothing in the clear");
+    }
+
+    // And so it goes for what is typed.
+    let typed = plain.replace("http://", "feed://");
+    assert!(provider.found(&typed).await.is_err());
+    assert_eq!(server.take(), [""; 0]);
+    assert!(provider.found(&plain).await.is_ok(), "asked for as it is");
 }
 
 #[tokio::test]
@@ -1163,12 +1297,12 @@ async fn the_core_follows_and_keeps_places_through_the_trait() {
     heard(Listened::SoFar(at(75))).await.expect("noted");
     let written = std::fs::read_to_string(folder.file("marks.json")).expect("it is there");
     assert!(
-        written.contains("60") && !written.contains("75"),
+        written.contains("\"seconds\":60") && !written.contains("\"seconds\":75"),
         "{written}"
     );
     heard(Listened::LeftAt(at(90))).await.expect("noted");
     let written = std::fs::read_to_string(folder.file("marks.json")).expect("it is there");
-    assert!(written.contains("90"), "{written}");
+    assert!(written.contains("\"seconds\":90"), "{written}");
     let place = source.resume_at(&ids[0]).await.expect("an answer");
     assert_eq!(place, Some(at(90)));
     let left = Listened::LeftAt(at(30));
@@ -1209,6 +1343,63 @@ async fn the_core_follows_and_keeps_places_through_the_trait() {
         error.to_string().contains("not a list of podcasts"),
         "{error}"
     );
+}
+
+#[tokio::test]
+async fn a_show_whose_episode_is_in_use_is_not_forgotten_for_others_looked_at() {
+    let (server, folder) = (Server::start().await, Scratch::new());
+    let provider = provider(&folder);
+    let mut first = Vec::new();
+    for number in 0..MOST_LOOKED_AT + 3 {
+        let path = format!("/{number}");
+        server.put(&path, Has::body(show(&format!("Show {number}"), 1..=1)));
+        let podcast = provider.found(&server.at(&path)).await.expect("a show");
+        if number < 4 {
+            let episodes = provider.episodes(&podcast.id).await;
+            first.push(episodes[0].track.id.clone());
+        }
+        // Played, noted and looked up while the others are opened.
+        if number >= 4 {
+            provider.audio(&first[0]).await.expect("it plays");
+            let heard = Listened::SoFar(Duration::from_secs(5));
+            provider.note_position(&first[1], heard).await.expect("ok");
+            provider.track(&first[2]).await.expect("it is known");
+        }
+    }
+    for used in &first[..3] {
+        provider.audio(used).await.expect("it plays");
+    }
+    assert!(provider.audio(&first[3]).await.is_err(), "it went instead");
+}
+
+#[tokio::test]
+async fn a_first_look_that_is_let_go_of_leaves_the_folder_to_the_next() {
+    let folder = Scratch::new();
+    std::fs::create_dir_all(folder.path()).expect("a folder");
+    // Reading this waits until something is written to it.
+    let list = folder.file("subscriptions.json");
+    let made = std::process::Command::new("mkfifo").arg(&list).status();
+    assert!(made.expect("mkfifo runs").success());
+    let provider = provider(&folder);
+    let let_go = tokio::time::timeout(Duration::from_millis(100), provider.refresh()).await;
+    assert!(let_go.is_err(), "it waits for the folder");
+
+    let next = async {
+        tokio::time::timeout(Duration::from_secs(10), provider.inner.kept())
+            .await
+            .expect("the folder is read")
+            .store
+            .takes_changes()
+    };
+    let write = async {
+        // Time enough for the next to begin afresh, if it does.
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let text = r#"{"version": 1, "shows": []}"#;
+        let written = spawn_blocking(move || std::fs::write(list, text)).await;
+        written.expect("it ends").expect("written");
+    };
+    let (taken, ()) = tokio::join!(next, write);
+    assert_eq!(taken, Ok(()));
 }
 
 #[test]

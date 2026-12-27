@@ -11,8 +11,20 @@
 //! What the user types may be on their own network. What a stranger
 //! names, be it a redirect, a page, a feed or another program, may not:
 //! a feed out in the world has no business making azmusic knock on the
-//! router. That goes by the name or the number in the address alone; a
-//! public name that somebody pointed at a private number is not noticed.
+//! router. That goes first by the name or the number in the address
+//! ([`led_to`]), and then, for what this crate asks itself, by where the
+//! name leads ([`Place`], and `http`, which looks it up). A name the user
+//! typed may lead home. Behind a proxy it is the proxy that looks names
+//! up, and only the first of the two holds.
+//!
+//! **An episode's audio is opened by the player and not by this crate**,
+//! so for that only the address itself is looked at. The player goes
+//! where it leads: it follows a redirect, and a public name may stand for
+//! a number on the listener's own network. A feed can so have the player
+//! ask an address there for something, of whose answer it hears nothing.
+//! Do not write that an episode cannot reach the listener's network.
+
+use std::net::{IpAddr, Ipv4Addr};
 
 use url::{Host, Url};
 
@@ -25,6 +37,47 @@ pub(crate) const LONGEST: usize = 4096;
 /// The schemes podcast programs invented for links to feeds. What follows
 /// is a feed's address, with or without a scheme of its own.
 const FEED_SCHEMES: [&str; 4] = ["feed:", "podcast:", "pcast:", "itpc:"];
+
+/// How the names end that only this computer or a network of the user's
+/// own knows. Many systems call themselves `localhost.localdomain`.
+const CLOSE_BY: [&str; 7] = [
+    ".localhost",
+    ".localdomain",
+    ".localdomain6",
+    ".local",
+    ".lan",
+    ".internal",
+    ".home.arpa",
+];
+
+/// An address to ask, and on whose word.
+#[derive(Clone)]
+pub(crate) struct Place {
+    pub(crate) url: Url,
+    /// Whether the user named it. Its name may then lead to a number on
+    /// their own network; one a stranger named may not.
+    pub(crate) own: bool,
+}
+
+impl Place {
+    /// An address the user named.
+    pub(crate) fn own(url: Url) -> Self {
+        Self { url, own: true }
+    }
+
+    /// An address that was named by anyone else.
+    pub(crate) fn strangers(url: Url) -> Self {
+        Self { url, own: false }
+    }
+
+    /// Where this one leads. It is as good as the user's own word while it
+    /// stays on the host they named, or when that host is itself on their
+    /// network; from there on it is a stranger's.
+    pub(crate) fn leads_to(&self, to: Url) -> Self {
+        let own = self.own && (is_close_by(&self.url) || self.url.host() == to.host());
+        Self { url: to, own }
+    }
+}
 
 /// What the user typed into the search.
 #[derive(Debug, PartialEq, Eq)]
@@ -50,8 +103,8 @@ pub(crate) fn read(typed: &str) -> Typed {
     let schemes: &[&str] = match typed.split_once("://") {
         Some((scheme, _)) if is_web(scheme) => &[""],
         Some(_) => return Typed::Refused("A podcast's address starts with https:// or http://."),
-        // Encrypted first. Asking without is no loss here: nothing secret
-        // is sent that the feed's owner did not put in the address.
+        // Encrypted first, and without only where nobody takes an
+        // encrypted connection: see `Failure::nobody_there`.
         None if meant || looks_like_address(typed) => &["https://", "http://"],
         None => return Typed::Words,
     };
@@ -113,26 +166,31 @@ fn tidy(mut url: Url) -> Url {
 /// or a name only such a network knows.
 fn is_close_by(url: &Url) -> bool {
     match url.host() {
-        Some(Host::Ipv4(ip)) => is_close_by_number(ip),
-        Some(Host::Ipv6(ip)) => {
-            ip.is_loopback()
-                || ip.is_unspecified()
-                || ip.is_unique_local()
-                || ip.is_unicast_link_local()
-                || ip.to_ipv4().is_some_and(is_close_by_number)
-        }
+        Some(Host::Ipv4(ip)) => is_close_by_number(ip.into()),
+        Some(Host::Ipv6(ip)) => is_close_by_number(ip.into()),
         Some(Host::Domain(name)) => {
             let name = name.trim_end_matches('.').to_ascii_lowercase();
-            !name.contains('.')
-                || [".localhost", ".local", ".lan", ".internal", ".home.arpa"]
-                    .iter()
-                    .any(|end| name.ends_with(end))
+            !name.contains('.') || CLOSE_BY.iter().any(|end| name.ends_with(end))
         }
         None => true,
     }
 }
 
-fn is_close_by_number(ip: std::net::Ipv4Addr) -> bool {
+/// The same of a number, which may be what a name was found to stand for.
+pub(crate) fn is_close_by_number(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(ip) => is_close_by_v4(ip),
+        IpAddr::V6(ip) => {
+            ip.is_loopback()
+                || ip.is_unspecified()
+                || ip.is_unique_local()
+                || ip.is_unicast_link_local()
+                || ip.to_ipv4().is_some_and(is_close_by_v4)
+        }
+    }
+}
+
+fn is_close_by_v4(ip: Ipv4Addr) -> bool {
     let [first, second, ..] = ip.octets();
     ip.is_loopback()
         || ip.is_private()
@@ -312,6 +370,8 @@ mod tests {
             "data:text/xml,<rss/>",
             "http://localhost/",
             "http://localhost.:80/",
+            "http://localhost.localdomain/",
+            "http://LocalHost.LocalDomain./",
             "http://127.0.0.1:631/",
             "http://2130706433/",
             "http://0x7f.1/",
@@ -335,6 +395,22 @@ mod tests {
         assert!(led_to(&own, "/a.mp3").is_some());
         assert!(led_to(&own, "http://nas.local/a.mp3").is_some());
         assert!(led_to(&own, "file:///etc/passwd").is_none());
+    }
+
+    #[test]
+    fn the_users_word_holds_for_the_host_they_named_and_no_further() {
+        let typed = Place::own(url("http://shows.example/feed"));
+        let same = typed.leads_to(url("https://shows.example/new"));
+        assert!(same.own);
+        let other = same.leads_to(url("https://cdn.example/feed"));
+        assert!(!other.own);
+        assert!(!other.leads_to(url("https://shows.example/feed")).own);
+        assert!(!other.leads_to(url("https://cdn.example/new")).own);
+        // What is on their own network is theirs, and so is its word.
+        let home = Place::own(url("http://192.168.1.4/feed"));
+        assert!(home.leads_to(url("http://nas.example/feed")).own);
+        let linked = Place::strangers(url("https://shows.example/feed"));
+        assert!(!linked.leads_to(url("https://shows.example/new")).own);
     }
 
     #[test]

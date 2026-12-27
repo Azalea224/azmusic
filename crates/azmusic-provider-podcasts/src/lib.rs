@@ -29,6 +29,7 @@ mod address;
 mod dates;
 mod feed;
 mod http;
+mod known;
 mod opml;
 mod page;
 mod store;
@@ -55,19 +56,26 @@ use tokio::sync::{OnceCell, Semaphore};
 use tokio::task::{JoinHandle, JoinSet, spawn_blocking};
 use url::Url;
 
-use address::Typed;
+use address::{Place, Typed};
 use dates::Moment;
 use feed::{Episode, Feed, Show};
 use http::{Body, Came, FLOOR, Failure, Http, Limits, Marks};
+use known::Known;
 use store::{Entry, MOST_MARKS, MOST_SHOWS, Mark, Store};
 use text::fold;
 
 /// The provider id that prefixes every podcast's and every episode's id.
 pub const PROVIDER_ID: &str = "podcasts";
 
+/// How long a feed is left alone once its server has answered: a
+/// [`PodcastsProvider::refresh`] sooner than that passes over it.
+pub const LEFT_ALONE: Duration = FLOOR;
+
 /// How many shows that were only looked at are remembered, so that their
-/// pages open and their episodes play. In memory alone.
-const MOST_LOOKED_AT: usize = 20;
+/// pages open and their episodes play: the ones last opened, played or
+/// asked about. In memory alone, where the largest take half a megabyte
+/// each.
+const MOST_LOOKED_AT: usize = 50;
 
 /// How many feeds [`PodcastsProvider::refresh`] asks at a time.
 const AT_ONCE: usize = 3;
@@ -94,8 +102,12 @@ const MOST_FOUND: usize = 100;
 pub struct Refreshed {
     /// How many feeds were asked. The others had been a short while ago.
     pub asked: usize,
-    /// How many episodes there are that there were not before.
+    /// How many episodes there are that there were not before, in shows
+    /// that had some.
     pub new_episodes: usize,
+    /// How many shows were heard of for the first time: they were nothing
+    /// but an address, as an imported one is, and are no longer.
+    pub first_heard: usize,
     /// How many of the feeds gave nothing.
     pub failed: usize,
 }
@@ -178,7 +190,15 @@ struct State {
 #[derive(Clone)]
 struct One {
     entry: Entry,
-    show: Arc<Show>,
+    show: Arc<Known>,
+}
+
+/// What there is of a show that there was not before.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct News {
+    episodes: usize,
+    /// Whether nothing was known of it but its address.
+    first: bool,
 }
 
 impl State {
@@ -212,10 +232,24 @@ impl State {
     }
 
     fn episode(&self, id: &str) -> Option<(&One, &Episode)> {
-        self.all().find_map(|one| {
-            let episode = one.show.episodes.iter().find(|episode| episode.id == id)?;
-            Some((one, episode))
-        })
+        self.all()
+            .find_map(|one| Some((one, one.show.episode(id)?)))
+    }
+
+    /// The same for an episode that is wanted now, which keeps its show
+    /// from being the next that is forgotten.
+    fn use_episode(&mut self, id: &str) -> Option<(&One, &Episode)> {
+        let show = self.episode(id)?.0.entry.id.clone();
+        self.touch(&show);
+        self.episode(id)
+    }
+
+    /// Puts a show that was only looked at before the others.
+    fn touch(&mut self, id: &str) {
+        let at = self.looked_at.iter().position(|one| one.entry.id == id);
+        if let Some(one) = at.and_then(|at| self.looked_at.remove(at)) {
+            self.looked_at.push_front(one);
+        }
     }
 
     fn look_at(&mut self, one: One) {
@@ -258,7 +292,9 @@ enum Look {
 }
 
 struct New {
-    address: Url,
+    /// Where it came from in the end, and where to ask from now on.
+    from: Place,
+    address: Place,
     marks: Marks,
     feed: Feed,
 }
@@ -267,7 +303,7 @@ struct New {
 enum Document {
     Feed(Box<New>),
     /// No feed, but perhaps a page that names one.
-    Page(Option<Url>),
+    Page(Option<Place>),
 }
 
 impl Inner {
@@ -279,25 +315,41 @@ impl Inner {
     }
 
     /// What is kept, read from the folder the first time.
-    async fn kept(&self) -> &Kept {
-        self.kept
-            .get_or_init(|| async {
-                let folder = self.folder.clone();
-                let (store, loaded) = finished(spawn_blocking(move || Store::open(folder))).await;
-                let followed = loaded.shows.into_iter().map(|(entry, show)| One {
-                    entry,
-                    show: Arc::new(show),
-                });
-                Kept {
-                    store,
-                    state: Mutex::new(State {
-                        followed: followed.collect(),
-                        marks: loaded.marks,
-                        ..State::default()
-                    }),
-                }
-            })
-            .await
+    ///
+    /// The reading goes on to its end whoever stops waiting for it. Given
+    /// up half way, it would still hold the folder's lock on its thread
+    /// while the next that asks begins afresh, and that one would find
+    /// the folder taken, by this very azmusic and for the whole run.
+    async fn kept(self: &Arc<Self>) -> &Kept {
+        if self.kept.get().is_none() {
+            let inner = Arc::clone(self);
+            finished(tokio::spawn(async move {
+                inner.kept.get_or_init(|| inner.read_kept()).await;
+            }))
+            .await;
+        }
+        self.kept.get().expect("it was read above")
+    }
+
+    async fn read_kept(&self) -> Kept {
+        let folder = self.folder.clone();
+        finished(spawn_blocking(move || {
+            let (store, loaded) = Store::open(folder);
+            let followed = loaded.shows.into_iter().map(|(entry, show)| One {
+                entry,
+                show: Arc::new(show.into()),
+            });
+            let state = State {
+                followed: followed.collect(),
+                marks: loaded.marks,
+                ..State::default()
+            };
+            Kept {
+                store,
+                state: Mutex::new(state),
+            }
+        }))
+        .await
     }
 
     /// Does something that writes to the folder: off the runtime's own
@@ -344,21 +396,27 @@ impl Inner {
         .await;
     }
 
-    /// Asks the first of these addresses that answers for a feed. An
-    /// address the user `typed` may be that of a page that names one.
+    /// Asks an address for a feed: the first of its readings, and the
+    /// next only where nobody takes a connection at the one before. An
+    /// address that was `typed` may be that of a page that names one.
     async fn look(
         &self,
-        addresses: &[Url],
+        addresses: &[Place],
         marks: &Marks,
         typed: bool,
     ) -> std::result::Result<Look, Failure> {
-        let http = self
-            .http()
-            .map_err(|error| Failure { error, wait: FLOOR })?;
+        let http = self.http()?;
         let mut came = Err(Failure::answered(NO_PODCAST));
-        for address in addresses {
+        for (at, address) in addresses.iter().enumerate() {
             came = http.get(address, marks).await;
-            if !matches!(&came, Err(failure) if failure.is_silence()) {
+            let Err(failure) = &mut came else { break };
+            if !failure.nobody_there {
+                if failure.is_silence()
+                    && at + 1 < addresses.len()
+                    && let ProviderError::Network(why) = &mut failure.error
+                {
+                    why.push_str(UNENCRYPTED);
+                }
                 break;
             }
         }
@@ -378,8 +436,8 @@ impl Inner {
         // A feed says where it has gone in words of its own as well. That
         // is believed once there is a feed there.
         let moved = new.feed.moved.as_ref();
-        if let Some(moved) = moved.filter(|moved| !address::same(moved, &new.address))
-            && let Ok(Document::Feed(there)) = fresh(http, moved).await
+        if let Some(moved) = moved.filter(|moved| !address::same(moved, &new.address.url))
+            && let Ok(Document::Feed(there)) = fresh(http, &new.from.leads_to(moved.clone())).await
             && there.feed.has_episodes()
         {
             return Ok(Look::New(there));
@@ -392,9 +450,10 @@ impl Inner {
         Ok(Look::New(new))
     }
 
-    /// Finds the show whose feed is at an address the user gave, asking
-    /// for it if it is not known, and answers its id.
-    async fn find(&self, addresses: &[Url]) -> Result<String> {
+    /// Finds the show whose feed is at an address, in the readings to try,
+    /// asking for it if it is not known, and answers its id. The address
+    /// is the user's `own` word, or one that a link of anyone's led to.
+    async fn find(self: &Arc<Self>, addresses: &[Url], own: bool) -> Result<String> {
         let kept = self.kept().await;
         let known = |addresses: &[Url]| {
             let state = lock(&kept.state);
@@ -408,25 +467,27 @@ impl Inner {
         if let Some(id) = known(addresses) {
             return Ok(id);
         }
-        let new = match self.look(addresses, &Marks::default(), true).await {
+        let place = if own { Place::own } else { Place::strangers };
+        let places: Vec<Place> = addresses.iter().cloned().map(place).collect();
+        let new = match self.look(&places, &Marks::default(), true).await {
             Ok(Look::New(new)) => *new,
             Ok(Look::Same) => return Err(no_podcast()),
             Err(failure) => return Err(failure.error),
         };
         // A page, or an address from before the feed moved, can lead to a
         // show that is known by another.
-        if let Some(id) = known(std::slice::from_ref(&new.address)) {
+        if let Some(id) = known(std::slice::from_ref(&new.address.url)) {
             return Ok(id);
         }
-        let id = address::show_id(&new.address);
+        let id = address::show_id(&new.address.url);
         let mut show = new.feed.into_show(&id);
-        name(&mut show, &new.address);
+        name(&mut show, &new.address.url);
         let mut entry = Entry::new(id.clone(), new.address, show.title.clone());
         entry.marks = new.marks;
         entry.heard(now(), FLOOR, None);
         lock(&kept.state).look_at(One {
             entry,
-            show: Arc::new(show),
+            show: Arc::new(show.into()),
         });
         Ok(id)
     }
@@ -437,17 +498,17 @@ impl Inner {
     }
 
     /// Asks a show's feed for what is new, unless that was done a short
-    /// while ago, and answers how many episodes there are that there were
-    /// not. How the feed stands is written down if `standing` is set;
+    /// while ago, and answers what there is of it that there was not. How
+    /// the feed stands is written down if `standing` is set;
     /// whoever asks many does that once, at the end.
-    async fn renew(self: Arc<Self>, id: String, standing: bool) -> Result<usize> {
+    async fn renew(self: Arc<Self>, id: String, standing: bool) -> Result<News> {
         let kept = self.kept().await;
         let turn = self.turn(&id).lock().await;
         let (address, marks) = {
             let state = lock(&kept.state);
             let one = state.find(&id).ok_or_else(|| not_found(&id))?;
             if !one.entry.is_due(now()) {
-                return Ok(0);
+                return Ok(News::default());
             }
             // With no episodes at hand there is nothing for them to be
             // newer than.
@@ -456,7 +517,7 @@ impl Inner {
             } else {
                 one.entry.marks.clone()
             };
-            (one.entry.address.clone(), marks)
+            (one.entry.place(), marks)
         };
         let look = self.look(&[address], &marks, false).await;
         let (answer, changed) = {
@@ -468,7 +529,7 @@ impl Inner {
                 .map(|(id, _)| id.clone())
                 .collect();
             let Some(one) = state.find_mut(&id) else {
-                return Ok(0);
+                return Ok(News::default());
             };
             let entry = &mut one.entry;
             match look {
@@ -479,28 +540,29 @@ impl Inner {
                 }
                 Ok(Look::Same) => {
                     entry.heard(now(), FLOOR, None);
-                    (Ok(0), false)
+                    (Ok(News::default()), false)
                 }
                 Ok(Look::New(new)) => {
                     let New {
                         address,
                         marks,
                         feed,
+                        ..
                     } = *new;
                     let trouble = (!feed.has_episodes())
                         .then(|| "The podcast's feed has no episodes in it.".to_owned());
                     let whole = feed.whole;
                     let mut show = feed.into_show(&id);
-                    name(&mut show, &address);
+                    name(&mut show, &address.url);
                     let show = joined(&one.show, show, whole, &begun);
-                    let fresh = new_in(&one.show, &show);
-                    let changed = *one.show != show;
+                    let news = new_in(&one.show, &show);
+                    let changed = **one.show != show;
                     entry.title.clone_from(&show.title);
-                    entry.address = address;
+                    entry.moved_to(address);
                     entry.marks = marks;
                     entry.heard(now(), FLOOR, trouble);
-                    one.show = Arc::new(show);
-                    (Ok(fresh), changed)
+                    one.show = Arc::new(show.into());
+                    (Ok(news), changed)
                 }
             }
         };
@@ -514,7 +576,11 @@ impl Inner {
     /// A show, its feed asked for what is new first if that is due.
     async fn open(self: &Arc<Self>, id: &str) -> Result<One> {
         let kept = self.kept().await;
-        let find = || lock(&kept.state).find(id).cloned();
+        let find = || {
+            let mut state = lock(&kept.state);
+            state.touch(id);
+            state.find(id).cloned()
+        };
         let one = find().ok_or_else(|| not_found(id))?;
         let has_episodes = !one.show.episodes.is_empty();
         if one.entry.is_due(now()) {
@@ -575,7 +641,7 @@ fn write_marks(kept: &Kept) {
 }
 
 /// Asks an address nothing is known of.
-async fn fresh(http: &Http, address: &Url) -> std::result::Result<Document, Failure> {
+async fn fresh(http: &Http, address: &Place) -> std::result::Result<Document, Failure> {
     match http.get(address, &Marks::default()).await? {
         Came::Body(body) => Ok(open(body, false).await),
         Came::Same => Ok(Document::Page(None)),
@@ -588,16 +654,18 @@ async fn fresh(http: &Http, address: &Url) -> std::result::Result<Document, Fail
 async fn open(body: Box<Body>, typed: bool) -> Document {
     spawn_blocking(move || {
         let document = feed::decode(body.bytes, body.charset.as_deref(), body.cut);
-        match feed::read(&document, &body.from) {
+        match feed::read(&document, &body.from.url) {
             Some(feed) => Document::Feed(Box::new(New {
+                from: body.from,
                 address: body.address,
                 marks: body.marks,
                 feed,
             })),
             None => Document::Page(
                 typed
-                    .then(|| page::feed_of(&document, &body.from))
-                    .flatten(),
+                    .then(|| page::feed_of(&document, &body.from.url))
+                    .flatten()
+                    .map(|feed| body.from.leads_to(feed)),
             ),
         }
     })
@@ -623,17 +691,22 @@ fn joined(before: &Show, mut now: Show, whole: bool, begun: &HashSet<String>) ->
     now
 }
 
-/// How many episodes there are that there were not, in a show that was
-/// known before.
-fn new_in(before: &Show, now: &Show) -> usize {
+/// What there is of a show that there was not. The episodes of one that
+/// had none are not counted as new: they are all there ever were.
+fn new_in(before: &Known, now: &Show) -> News {
     if before.episodes.is_empty() {
-        return 0;
+        return News {
+            episodes: 0,
+            first: **before != *now,
+        };
     }
-    let known: HashSet<&str> = before.episodes.iter().map(|one| one.id.as_str()).collect();
-    now.episodes
-        .iter()
-        .filter(|one| !known.contains(one.id.as_str()))
-        .count()
+    let fresh = now.episodes.iter();
+    News {
+        episodes: fresh
+            .filter(|one| before.episode(&one.id).is_none())
+            .count(),
+        first: false,
+    }
 }
 
 /// Gives a show whose feed does not name it the name of its host.
@@ -659,6 +732,11 @@ fn now() -> i64 {
 }
 
 const NO_PODCAST: &str = "There is no podcast at that address.";
+
+/// Added to why an address that was given without a scheme cannot be had,
+/// where it was asked with encryption and is not asked without.
+const UNENCRYPTED: &str = ". If the podcast is only to be had without encryption, \
+                           put http:// in front of its address";
 
 fn no_podcast() -> ProviderError {
     ProviderError::Other(NO_PODCAST.into())
@@ -835,7 +913,10 @@ impl PodcastsProvider {
         }
         while let Some(answer) = asking.join_next().await {
             match answer {
-                Ok(Ok(new)) => refreshed.new_episodes += new,
+                Ok(Ok(news)) => {
+                    refreshed.new_episodes += news.episodes;
+                    refreshed.first_heard += usize::from(news.first);
+                }
                 _ => refreshed.failed += 1,
             }
         }
@@ -851,24 +932,33 @@ impl PodcastsProvider {
             .write(move |kept| {
                 kept.store.takes_changes().map_err(refused)?;
                 let list = feed::decode(list, None, false);
-                let feeds = opml::read(&list)
+                let list = opml::read(&list)
                     .ok_or_else(|| refused("That file is not a list of podcasts (OPML)."))?;
-                let mut imported = Imported::default();
+                let mut imported = Imported {
+                    left_out: list.left_out,
+                    ..Imported::default()
+                };
                 let (mut entries, mut added) = {
                     let state = lock(&kept.state);
                     (state.entries(), Vec::new())
                 };
-                for (address, title) in feeds {
+                // A show is known by the id it has and by the one its
+                // feed's address would give it now, which is another once
+                // the feed has moved.
+                let mut known: HashSet<String> = entries
+                    .iter()
+                    .flat_map(|entry| [entry.id.clone(), address::show_id(&entry.address)])
+                    .collect();
+                for (address, title) in list.feeds {
                     let id = address::show_id(&address);
-                    let known = entries
-                        .iter()
-                        .any(|entry| entry.id == id || address::same(&entry.address, &address));
-                    if known {
+                    if known.contains(&id) {
                         imported.already += 1;
                     } else if entries.len() >= MOST_SHOWS {
                         imported.left_out += 1;
                     } else {
-                        let entry = Entry::new(id, address, title);
+                        known.insert(id.clone());
+                        // The list is the user's own.
+                        let entry = Entry::new(id, Place::own(address), title);
                         entries.push(entry.clone());
                         added.push(entry);
                         imported.added += 1;
@@ -940,7 +1030,7 @@ impl PodcastsProvider {
         let id = self.own(episode.provider(), episode.raw(), episode)?;
         let due = {
             let mut state = lock(&self.inner.kept().await.state);
-            if state.episode(&id).is_none() {
+            if state.use_episode(&id).is_none() {
                 return Err(not_found(episode));
             }
             state.mark(&id, change);
@@ -993,33 +1083,52 @@ impl PodcastsProvider {
             let played: HashSet<String> = marks.map(|(id, _)| id.clone()).collect();
             (state.followed.clone(), played)
         };
-        let mut episodes: Vec<(&One, &Episode)> = shows
-            .iter()
-            .flat_map(|one| one.show.episodes.iter().map(move |episode| (one, episode)))
-            // Without a date there is no saying how new it is.
-            .filter(|(_, episode)| episode.at.is_some())
-            .filter(|(_, episode)| with_played || !played.contains(&episode.id))
-            .collect();
-        episodes.sort_by_key(|(_, episode)| std::cmp::Reverse(episode.at));
-        episodes.truncate(most);
-        items_of(&self.id, &episodes)
+        let id = self.id.clone();
+        // A few hundred shows can have half a million episodes.
+        let newest = spawn_blocking(move || {
+            let mut episodes: Vec<(&One, &Episode)> = shows
+                .iter()
+                .flat_map(|one| one.show.episodes.iter().map(move |episode| (one, episode)))
+                // Without a date there is no saying how new it is.
+                .filter(|(_, episode)| episode.at.is_some())
+                .filter(|(_, episode)| with_played || !played.contains(&episode.id))
+                .collect();
+            episodes.sort_by_key(|(_, episode)| std::cmp::Reverse(episode.at));
+            episodes.truncate(most);
+            items_of(&id, &episodes)
+        });
+        newest.await.unwrap_or_default()
     }
 
     /// The episodes the listener is in the middle of, the last one first.
     async fn begun(&self) -> Vec<Item> {
-        let state = lock(&self.inner.kept().await.state);
-        let mut begun: Vec<(&String, &Mark)> = state
-            .marks
-            .iter()
-            .filter(|(_, mark)| mark.seconds > 0 && !mark.played)
-            .collect();
-        begun.sort_by_key(|(id, mark)| (std::cmp::Reverse(mark.at), id.as_str()));
-        let episodes: Vec<(&One, &Episode)> = begun
-            .into_iter()
-            .filter_map(|(id, _)| state.episode(id))
-            .take(MOST_CONTINUED)
-            .collect();
-        items_of(&self.id, &episodes)
+        let (shows, mut begun) = {
+            let state = lock(&self.inner.kept().await.state);
+            let marks = state.marks.iter();
+            let begun: Vec<(String, i64)> = marks
+                .filter(|(_, mark)| mark.seconds > 0 && !mark.played)
+                .map(|(id, mark)| (id.clone(), mark.at))
+                .collect();
+            (state.all().cloned().collect::<Vec<One>>(), begun)
+        };
+        let id = self.id.clone();
+        // Of a show that is gone a mark can be left, which is looked for in
+        // every other.
+        let begun = spawn_blocking(move || {
+            begun.sort_by(|(id, at), (other, then)| (then, id).cmp(&(at, other)));
+            let find = |id: &str| {
+                shows
+                    .iter()
+                    .find_map(|one| Some((one, one.show.episode(id)?)))
+            };
+            let episodes: Vec<(&One, &Episode)> = begun
+                .iter()
+                .filter_map(|(id, _)| find(id))
+                .take(MOST_CONTINUED)
+                .collect();
+            items_of(&id, &episodes)
+        });
+        begun.await.unwrap_or_default()
     }
 
     /// The show at an address the user typed, or its episodes.
@@ -1028,7 +1137,7 @@ impl PodcastsProvider {
         addresses: &[Url],
         filter: Option<SearchFilter>,
     ) -> Result<SearchResults> {
-        let id = self.inner.find(addresses).await?;
+        let id = self.inner.find(addresses, true).await?;
         let one = self.inner.open(&id).await?;
         let shelf = if filter == Some(SearchFilter::Episodes) {
             let episodes = one.show.episodes.iter().map(|episode| (&one, episode));
@@ -1212,8 +1321,8 @@ impl Provider for PodcastsProvider {
 
     async fn playback(&self, track: &TrackId, _options: &ResolveOptions) -> Result<Playback> {
         let id = self.own(track.provider(), track.raw(), track)?;
-        let state = lock(&self.inner.kept().await.state);
-        let (_, episode) = state.episode(&id).ok_or_else(|| not_found(track))?;
+        let mut state = lock(&self.inner.kept().await.state);
+        let (_, episode) = state.use_episode(&id).ok_or_else(|| not_found(track))?;
         // Looked at when the feed was read, and again as it may have come
         // from the disk since.
         let audio = address::kept(&episode.audio)
@@ -1265,9 +1374,9 @@ impl Provider for PodcastsProvider {
 
     async fn track(&self, id: &TrackId) -> Result<Track> {
         let raw = self.own(id.provider(), id.raw(), id)?;
-        let state = lock(&self.inner.kept().await.state);
+        let mut state = lock(&self.inner.kept().await.state);
         state
-            .episode(&raw)
+            .use_episode(&raw)
             .and_then(|(one, episode)| episode_of(&self.id, one, episode, now()))
             .map(|episode| episode.track)
             .ok_or_else(|| not_found(id))
@@ -1306,7 +1415,7 @@ impl Provider for PodcastsProvider {
                 .find(|(linked, _)| *linked == raw)
                 .map(|(_, addresses)| addresses.clone())
                 .ok_or_else(|| not_found(id))?;
-            let found = self.inner.find(&linked).await?;
+            let found = self.inner.find(&linked, false).await?;
             if found != raw {
                 // The link led on to a feed at another address. That is
                 // where it leads from now on, without asking again.
