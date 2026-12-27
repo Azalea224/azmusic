@@ -65,6 +65,10 @@ const BEHIND_A_BROADCAST: i64 = 1 << 20;
 const CLEARING: &str = "azmusic-clearing";
 const CLEARED: &str = "azmusic-cleared";
 
+/// Another such message, with the number of a load: the next stream that
+/// mpv begins is that load's. mpv names none in what it says of a stream.
+const LOADING: &str = "azmusic-loading";
+
 /// How to set mpv up.
 #[derive(Debug, Clone, Default)]
 pub struct MpvOptions {
@@ -144,6 +148,9 @@ struct Told {
     taken_back: Option<Arc<Ticket>>,
     /// Until when that one is kept though nothing is loaded.
     kept_until: Option<Instant>,
+    /// How many streams mpv was told to load, which is the number of the
+    /// last.
+    loads: u64,
 }
 
 /// How long that is after a stop. Asked for the next track, the core stops
@@ -485,6 +492,15 @@ impl MpvEngine {
         Ok(())
     }
 
+    /// Has mpv load this in place of all it has, and the event thread know
+    /// the stream for this load's.
+    fn load_file(&self, told: &mut Told, address: &str) -> Result<(), libmpv2::Error> {
+        told.loads += 1;
+        self.mpv
+            .command("script-message", &[LOADING, &told.loads.to_string()])?;
+        self.mpv.command("loadfile", &[address, "replace"])
+    }
+
     /// Notes which playlist entry a stream in pieces became.
     fn note_entry(&self, told: &mut Told, stream: &StreamDescriptor, entry: Option<i64>) {
         if stream.pieces.is_some() {
@@ -606,9 +622,7 @@ impl AudioEngine for MpvEngine {
         self.mpv
             .set_property("pause", !autoplay)
             .map_err(stream_error)?;
-        self.mpv
-            .command("loadfile", &[&address, "replace"])
-            .map_err(stream_error)?;
+        self.load_file(&mut told, &address).map_err(stream_error)?;
         self.note_entry(&mut told, stream, self.entry_id(0));
         // mpv is done with whatever it had.
         told.loaded = ticket;
@@ -800,6 +814,11 @@ struct Tracker {
     /// yet to be said. mpv only reports a length that differs from the
     /// last, and two tracks can be as long as each other.
     length_owed: bool,
+    /// The number of the last load heard of.
+    announced: u64,
+    /// The number of the load that the stream mpv is on, or was on last,
+    /// came with. One queued behind another came with that one's.
+    load: u64,
 }
 
 impl Tracker {
@@ -857,6 +876,9 @@ fn event_loop(
             Ok(Event::ClientMessage(words)) => match words.as_slice() {
                 [CLEARING] => clearing = true,
                 [CLEARED] => clearing = false,
+                [LOADING, number] => {
+                    tracker.announced = number.parse().unwrap_or(tracker.announced);
+                }
                 _ => {}
             },
             // See `MpvEngine::let_go`.
@@ -865,6 +887,7 @@ fn event_loop(
                 tracker.idle = false;
                 tracker.started = false;
                 tracker.position_bucket = None;
+                tracker.load = tracker.announced;
                 // Every stream that is loaded is said to be buffering
                 // before anything else is said of it, also when that was
                 // the last thing said of the stream before: mpv may leave
@@ -917,7 +940,7 @@ fn event_loop(
                     // a track loading.
                     tracker.idle = true;
                     if reason == mpv_end_file_reason::Eof {
-                        note_the_end(mpv, loaded, told);
+                        note_the_end(tracker.load, loaded, told);
                         emit(events, AudioEvent::Finished);
                     }
                 }
@@ -968,7 +991,7 @@ fn event_loop(
                     let _ = mpv.command("stop", &[]);
                 }
                 drop(queued);
-                note_the_end(mpv, loaded, told);
+                note_the_end(tracker.load, loaded, told);
                 emit(events, AudioEvent::Failed(failure(&error)));
             }
         }
@@ -978,20 +1001,20 @@ fn event_loop(
     }
 }
 
-/// Notes that nothing is loaded any more, unless mpv is on something else by
-/// now: a stream loaded before this thread got to the end of the last, or
-/// the next song of a list, which mpv goes on to by itself.
+/// Notes that nothing is loaded any more, unless the stream that ended or
+/// failed is of an earlier load than the last: another was loaded before
+/// this thread got to the end of that one.
 ///
-/// It is asked with the lock held that a load holds from before mpv has the
-/// stream until the load is noted. A load may keep this waiting for as long
-/// as [`LET_GO_LIMIT`], and never waits for this thread itself; nor does
-/// mpv, which only puts its events in a row.
-fn note_the_end(mpv: &Mpv, loaded: &AtomicBool, told: &Mutex<Told>) {
-    let _told = lock(told);
-    let is_on_another = mpv
-        .get_property::<i64>("playlist-pos")
-        .is_ok_and(|at| at >= 0);
-    if !is_on_another {
+/// mpv is not asked. It answers nothing until it has played out the sound it
+/// holds, close to half a second, and whoever waits to hear of the end may
+/// have the next song to look for.
+///
+/// The lock is the one a load holds until it is noted, so none is half done
+/// here. A load may keep this waiting for as long as [`LET_GO_LIMIT`], and
+/// never waits for this thread itself.
+fn note_the_end(load: u64, loaded: &AtomicBool, told: &Mutex<Told>) {
+    let told = lock(told);
+    if load == told.loads {
         loaded.store(false, Ordering::Release);
     }
 }
@@ -1463,7 +1486,7 @@ mod tests {
         let queued = engine.queued();
         std::thread::sleep(Duration::from_millis(100));
         closed();
-        let load = |address: &str| engine.mpv.command("loadfile", &[address, "replace"]);
+        let load = |address: &str| engine.load_file(&mut lock(&engine.told), address);
         load("/nonexistent/azmusic.wav").unwrap();
         std::thread::sleep(Duration::from_millis(100));
         closed();
@@ -1492,12 +1515,13 @@ mod tests {
             std::thread::sleep(Duration::from_millis(4));
             let on = engine.mpv.get_property::<i64>("playlist-pos");
             assert_eq!(on.ok(), Some(0), "turn {turn}");
+            assert!(engine.require_loaded().is_ok(), "turn {turn}");
         }
     }
 
     /// Whoever hears of the end or the failure of a song loaded by itself
     /// finds nothing loaded: mpv must have let go of it by then. Of a list
-    /// of songs mpv is on the next one.
+    /// of songs mpv goes on to the next one, until it is told otherwise.
     #[test]
     fn nothing_is_loaded_once_the_end_of_a_single_song_is_heard_of() {
         let song = Tone::new("ends");
@@ -1520,6 +1544,24 @@ mod tests {
             });
             assert!(engine.pause().is_err(), "turn {turn}");
         }
+    }
+
+    /// mpv still holds some of a song's sound when it says that the song has
+    /// ended, and answers no question until that is played out. Whoever
+    /// hears of the end may have the next song to look for, and is told at
+    /// once.
+    #[test]
+    fn an_end_is_told_before_the_last_sound_is_out() {
+        let song = Tone::lasting("told-early", 2);
+        let engine = silent_engine();
+        let mut events = engine.subscribe();
+        engine.load(&song.stream(), true).unwrap();
+        collect_until(&mut events, |event| *event == AudioEvent::Finished);
+        // This waits for the rest of the sound.
+        let asked = Instant::now();
+        let _ = engine.mpv.get_property::<i64>("playlist-pos");
+        let left = asked.elapsed();
+        assert!(left > Duration::from_millis(100), "{left:?} were left");
     }
 
     #[test]
