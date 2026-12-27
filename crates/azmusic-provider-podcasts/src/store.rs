@@ -129,7 +129,17 @@ pub(crate) struct Mark {
     pub(crate) at: i64,
     /// How far they got, in seconds.
     pub(crate) seconds: u64,
+    /// Whether they once got to its end. It stays so while they listen to
+    /// it again, which is when there is a place in it as well.
     pub(crate) played: bool,
+}
+
+impl Mark {
+    /// Whether they are in the middle of it, for the first time or again:
+    /// at its end the place is taken back to the beginning.
+    pub(crate) fn is_begun(&self) -> bool {
+        self.seconds > 0
+    }
 }
 
 #[derive(Serialize, Deserialize)]

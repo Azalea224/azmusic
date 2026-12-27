@@ -525,7 +525,7 @@ impl Inner {
             let begun: HashSet<String> = state
                 .marks
                 .iter()
-                .filter(|(_, mark)| mark.seconds > 0 && !mark.played)
+                .filter(|(_, mark)| mark.is_begun())
                 .map(|(id, _)| id.clone())
                 .collect();
             let Some(one) = state.find_mut(&id) else {
@@ -979,10 +979,10 @@ impl PodcastsProvider {
     }
 
     /// How far into an episode the listener got. `None` for one they have
-    /// not begun, or have played to its end.
+    /// not begun, or have played to its end and not begun again.
     pub async fn position(&self, episode: &TrackId) -> Option<Duration> {
         let mark = self.mark(episode).await?;
-        (mark.seconds > 0).then(|| Duration::from_secs(mark.seconds))
+        mark.is_begun().then(|| Duration::from_secs(mark.seconds))
     }
 
     /// Notes how far into an episode the listener got. This may be called
@@ -1106,7 +1106,7 @@ impl PodcastsProvider {
             let state = lock(&self.inner.kept().await.state);
             let marks = state.marks.iter();
             let begun: Vec<(String, i64)> = marks
-                .filter(|(_, mark)| mark.seconds > 0 && !mark.played)
+                .filter(|(_, mark)| mark.is_begun())
                 .map(|(id, mark)| (id.clone(), mark.at))
                 .collect();
             (state.all().cloned().collect::<Vec<One>>(), begun)

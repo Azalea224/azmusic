@@ -1245,6 +1245,47 @@ async fn positions_and_played_marks_are_kept() {
 }
 
 #[tokio::test]
+async fn an_episode_begun_again_after_its_end_is_one_to_continue() {
+    let (server, folder) = (Server::start().await, Scratch::new());
+    server.put("/feed", Has::body(show("The Lamp", 1..=2)));
+    let first = provider(&folder);
+    let id = first.follow(&server.at("/feed")).await;
+    let episode = first.episodes(&id).await[1].track.id.clone();
+    let shelf = async |provider: &PodcastsProvider, title: &str| {
+        let home = provider.home().await.expect("a page");
+        let shelf = home.shelves.into_iter().find(|shelf| shelf.title == title);
+        let items = shelf.map(|shelf| shelf.items).unwrap_or_default();
+        titles(&items).join(", ")
+    };
+    let ended = Listened::ToTheEnd;
+    first.note_position(&episode, ended).await.expect("noted");
+    assert_eq!(shelf(&first, "Continue listening").await, "");
+
+    let place = Duration::from_secs(700);
+    let left = Listened::LeftAt(place);
+    first.note_position(&episode, left).await.expect("noted");
+    assert_eq!(shelf(&first, "Continue listening").await, "Night 1");
+    // It was played all the same, and is not new again.
+    assert!(first.is_played(&episode).await);
+    assert_eq!(shelf(&first, "New episodes").await, "Night 2");
+    drop(first);
+
+    // As after any first time: the next run lists it, and a feed that
+    // drops it does not take it away.
+    let second = provider(&folder);
+    assert_eq!(shelf(&second, "Continue listening").await, "Night 1");
+    server.put("/feed", Has::body(show("The Lamp", 2..=3)));
+    second.let_time_pass().await;
+    assert_eq!(second.refresh().await.new_episodes, 1);
+    assert_eq!(shelf(&second, "Continue listening").await, "Night 1");
+    assert_eq!(second.position(&episode).await, Some(place));
+
+    // Heard to its end again, there is nothing to go on with.
+    second.note_position(&episode, ended).await.expect("noted");
+    assert_eq!(shelf(&second, "Continue listening").await, "");
+}
+
+#[tokio::test]
 async fn the_core_follows_and_keeps_places_through_the_trait() {
     let (server, folder) = (Server::start().await, Scratch::new());
     server.put("/feed", Has::body(show("The Lamp", 1..=3)));
