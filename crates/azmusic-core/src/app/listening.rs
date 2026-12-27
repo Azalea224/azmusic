@@ -68,6 +68,11 @@ const NEAR_THE_END: Duration = Duration::from_secs(30);
 /// itself and count as there.
 const NEARLY_THERE: Duration = Duration::from_secs(2);
 
+/// How long a track may play on from somewhere else than the place it
+/// was sent to before it is taken to be where it says it is: a server
+/// that sends no part of a file leaves it playing from its start.
+const ASTRAY_LIMIT: Duration = Duration::from_secs(5);
+
 /// The most bytes of a list of shows to follow that are read from a
 /// file. A list of five hundred shows is a tenth of this.
 const LIST_LIMIT: u64 = 2 * 1024 * 1024;
@@ -85,6 +90,11 @@ pub(super) struct Listening {
     /// The place it was sent to and has yet to report itself at. Until
     /// then where it says it is, is where it was before.
     settling: Option<Duration>,
+    /// Where it first said it was while on its way there.
+    astray_from: Option<Duration>,
+    /// The place it was last told to be left at by a pause, which is not
+    /// told again while it has not moved.
+    told: Option<Duration>,
     /// Whether it has begun to play. Nothing is noted of one that has
     /// not.
     begun: bool,
@@ -137,6 +147,12 @@ async fn keep_places(
                 }
             }
             Word::Ask(track, answer) => {
+                // Whoever asked has given up waiting, as when the notes
+                // before this one took their time: the answer would be
+                // heard by nobody.
+                if answer.is_closed() {
+                    continue;
+                }
                 let place = match providers.get(track.provider()).filter(|_| open) {
                     Some(provider) => {
                         let asking = provider.resume_at(&track);
@@ -190,6 +206,7 @@ impl State {
             .take()
             .filter(|place| length.is_none_or(|length| *place + NEAR_THE_END < length));
         listening.settling = place;
+        listening.astray_from = None;
         if let Some(place) = place {
             self.position = place;
         }
@@ -207,9 +224,15 @@ impl State {
         }
         if let Some(place) = listening.settling {
             if position + NEARLY_THERE < place {
-                return;
+                // One that goes on playing from somewhere else was not
+                // taken there, and never will be: it is where it says.
+                let from = *listening.astray_from.get_or_insert(position);
+                if position < from + ASTRAY_LIMIT {
+                    return;
+                }
             }
             listening.settling = None;
+            listening.astray_from = None;
         }
         if self.status != PlayerStatus::Playing || listening.noted.elapsed() < BETWEEN_NOTES {
             return;
@@ -231,6 +254,7 @@ impl State {
             return;
         }
         listening.noted = Instant::now();
+        listening.told = Some(self.position);
         let track = listening.track.clone();
         self.note(track, Listened::LeftAt(self.position));
     }
@@ -238,9 +262,13 @@ impl State {
     /// The user chose a place in the track: it no longer goes anywhere
     /// by itself.
     pub(super) fn sought(&mut self) {
+        // Also for a track whose source has yet to say where it goes on
+        // from: the answer then comes too late to be gone by.
+        self.chose_a_place = Some(self.load_generation);
         if let Some(listening) = self.listening.as_mut() {
             listening.resume = None;
             listening.settling = None;
+            listening.astray_from = None;
         }
     }
 
@@ -250,7 +278,10 @@ impl State {
         let Some(listening) = self.listening.take() else {
             return;
         };
-        if listening.begun && listening.settling.is_none() {
+        // A place a pause told, and that has not moved since, is not
+        // told again: for an add-on that would start its program anew.
+        if listening.begun && listening.settling.is_none() && listening.told != Some(self.position)
+        {
             self.note(listening.track, Listened::LeftAt(self.position));
         }
     }
@@ -332,11 +363,15 @@ impl App {
                 if state.load_generation != generation || state.closing {
                     return;
                 }
+                // A place the user picked meanwhile is the place to be.
+                let resume = resume.filter(|_| state.chose_a_place != Some(generation));
                 state.listening = Some(Listening {
                     track,
                     generation,
                     resume,
                     settling: None,
+                    astray_from: None,
+                    told: None,
                     begun: false,
                     noted: Instant::now(),
                 });
@@ -439,6 +474,11 @@ fn read_list(file: &Path) -> Result<Vec<u8>, &'static str> {
     use std::io::Read;
 
     const UNREADABLE: &str = "That file could not be read.";
+    // Asked of the path before it is opened: opening a pipe waits for
+    // whoever writes to it, for good where nobody does.
+    if !std::fs::metadata(file).map_err(|_| UNREADABLE)?.is_file() {
+        return Err(UNREADABLE);
+    }
     let opened = std::fs::File::open(file).map_err(|_| UNREADABLE)?;
     let about = opened.metadata().map_err(|_| UNREADABLE)?;
     if !about.is_file() {
@@ -453,4 +493,28 @@ fn read_list(file: &Path) -> Result<Vec<u8>, &'static str> {
         return Err("That file is too big to be a list of podcasts.");
     }
     Ok(list)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_pipe_is_not_waited_at_for_a_list() {
+        let folder = std::env::temp_dir().join(format!("azmusic-list-pipe-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).expect("a scratch folder");
+        let pipe = folder.join("list.opml");
+        let made = std::process::Command::new("mkfifo")
+            .arg(&pipe)
+            .status()
+            .expect("mkfifo runs");
+        assert!(made.success());
+        // Nobody writes to it: opening it would never come back.
+        assert_eq!(read_list(&pipe), Err("That file could not be read."));
+        assert!(read_list(&folder).is_err());
+        assert!(read_list(&folder.join("nothing")).is_err());
+        std::fs::write(folder.join("a.opml"), "<opml/>").expect("written");
+        assert_eq!(read_list(&folder.join("a.opml")), Ok(b"<opml/>".to_vec()));
+        std::fs::remove_dir_all(&folder).expect("removed");
+    }
 }

@@ -323,6 +323,92 @@ async fn a_place_the_user_picks_is_not_gone_back_from() {
 }
 
 #[tokio::test]
+async fn a_place_picked_before_the_source_has_answered_is_kept_too() {
+    let mut shelf = Shelf::new().await;
+    shelf.left_before(0, 300).await;
+    let tracks = shelf.episodes[..1].to_vec();
+    let play = Command::PlayTracks { tracks, start: 0 };
+    shelf.fx.app.dispatch(play).await.expect("it loads");
+    // In the same breath: the source has not been asked yet.
+    assert!(shelf.fake.resumes_asked().is_empty());
+    let seek = Command::Seek(Duration::from_secs(40));
+    shelf.fx.app.dispatch(seek).await.expect("it seeks");
+    shelf.fx.settle().await;
+    assert_eq!(shelf.fake.resumes_asked().len(), 1);
+    assert_eq!(shelf.position(), 40);
+    // And it is noted from there on, as any place is.
+    shelf.at(55).await;
+    shelf.fx.send(Command::Pause).await;
+    assert_eq!(shelf.told().await.last(), Some(&left("e6", 55)));
+}
+
+#[tokio::test]
+async fn an_episode_that_cannot_be_sent_to_its_place_is_noted_where_it_is() {
+    let mut shelf = Shelf::new().await;
+    shelf.left_before(0, 300).await;
+    let tracks = shelf.episodes[..1].to_vec();
+    let play = Command::PlayTracks { tracks, start: 0 };
+    shelf.fx.app.dispatch(play).await.expect("it loads");
+    // The server sends the file from its start whatever is asked for:
+    // the engine is sent to the place and never says that it is there.
+    for _ in 0..4 {
+        for _ in 0..8 {
+            tokio::task::yield_now().await;
+        }
+        while let Ok(event) = shelf.fx.audio.try_recv() {
+            if !matches!(event, AudioEvent::Position(_)) {
+                shelf.fx.app.on_audio_event(event).await;
+            }
+        }
+    }
+    assert_eq!(shelf.fx.app.snapshot().status, PlayerStatus::Playing);
+    shelf.at(1).await;
+    shelf.at(3).await;
+    shelf
+        .fx
+        .app
+        .on_audio_event(AudioEvent::State(EngineState::Paused))
+        .await;
+    assert_eq!(shelf.told().await.len(), 1, "still taken to be on its way");
+    shelf
+        .fx
+        .app
+        .on_audio_event(AudioEvent::State(EngineState::Playing))
+        .await;
+    // It plays on from there, so there is where it is.
+    shelf.at(7).await;
+    shelf.at(20).await;
+    shelf
+        .fx
+        .app
+        .on_audio_event(AudioEvent::State(EngineState::Paused))
+        .await;
+    assert_eq!(shelf.told().await.last(), Some(&left("e6", 20)));
+}
+
+#[tokio::test]
+async fn a_place_told_at_a_pause_is_not_told_again_as_azmusic_closes() {
+    let mut shelf = Shelf::new().await;
+    let episode = shelf.episodes[..1].to_vec();
+    shelf.play(&episode).await;
+    shelf.at(250).await;
+    shelf.fx.send(Command::Pause).await;
+    assert_eq!(shelf.told().await, [left("e6", 250)]);
+    shelf.fx.app.shut_down().await;
+    assert_eq!(shelf.fake.noted().len(), 1);
+
+    // One that moved after the pause is told where it is.
+    let mut shelf = Shelf::new().await;
+    shelf.play(&episode).await;
+    shelf.at(250).await;
+    shelf.fx.send(Command::Pause).await;
+    shelf.fx.send(Command::Play).await;
+    shelf.at(260).await;
+    shelf.fx.app.shut_down().await;
+    assert_eq!(shelf.told().await, [left("e6", 250), left("e6", 260)]);
+}
+
+#[tokio::test]
 async fn closing_notes_the_place_and_nothing_is_told_after() {
     let mut shelf = Shelf::new().await;
     let episode = shelf.episodes[..1].to_vec();

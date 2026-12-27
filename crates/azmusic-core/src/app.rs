@@ -1039,6 +1039,10 @@ struct State {
     /// other track. Whatever makes another load the last, or lets go of
     /// what plays, takes it in the same breath ([`State::leave`]).
     listening: Option<listening::Listening>,
+    /// The load ([`State::load_generation`]) in which the user last
+    /// picked a place by themself. A place its source names after that
+    /// is not gone to.
+    chose_a_place: Option<u64>,
     /// The line to the task that tells sources of places. `None` until
     /// a track was loaded whose source keeps them.
     places: Option<listening::Places>,
@@ -1182,6 +1186,7 @@ impl App {
             saves: saving::SaveQueue::default(),
             closing: false,
             listening: None,
+            chose_a_place: None,
             places: None,
         };
         Self {
