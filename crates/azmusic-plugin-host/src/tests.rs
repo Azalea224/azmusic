@@ -712,6 +712,66 @@ async fn a_plugin_that_waits_for_ever_is_switched_off_and_only_it() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_plugin_switched_off_in_the_middle_of_a_call_sees_and_sends_nothing_more() {
+    let Some(wasm) = guest() else { return };
+    let mut fx = Fixture::new();
+    let asks = Asks {
+        player: true,
+        network: &["nobody.invalid"],
+        ..Asks::default()
+    };
+    fx.install(wasm, "lingerer", asks);
+    fx.start();
+    fx.enable("lingerer").await;
+    fx.act("lingerer", "late", "https://nobody.invalid/").await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    fx.disable("lingerer").await;
+
+    // A song that begins after the user switched the plugin off.
+    fx.send(Command::PlayTracks {
+        tracks: vec![fx.tracks[0].clone()],
+        start: 0,
+    })
+    .await;
+    // Its `stop` keeps what it learned.
+    let late = eventually("stop to be called", || {
+        let kept: std::collections::BTreeMap<String, String> =
+            serde_json::from_str(&fx.stored("lingerer")).ok()?;
+        kept.get("late").cloned()
+    })
+    .await;
+    assert!(late.starts_with("stopped|-|"), "it saw the song: {late}");
+    assert!(
+        late.ends_with("failed:the plugin is being stopped"),
+        "it reached for the network: {late}"
+    );
+    assert!(!fx.stored("lingerer").contains("written-late"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_a_plugin_keeps_is_not_undone_by_its_run_before() {
+    let Some(wasm) = guest() else { return };
+    let mut fx = Fixture::new();
+    fx.install(wasm, "twice", Asks::default());
+    fx.start();
+    fx.enable("twice").await;
+    fx.act("twice", "wait", "2").await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    fx.disable("twice").await;
+    fx.enable("twice").await;
+    fx.ask("twice", "set", "colour=blue").await;
+    eventually("the first run to stop", || {
+        fx.stored("twice").contains("stopped").then_some(())
+    })
+    .await;
+    assert!(
+        fx.stored("twice").contains("blue"),
+        "{}",
+        fx.stored("twice")
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_crash_or_too_much_memory_stops_the_plugin() {
     let Some(wasm) = guest() else { return };
     let mut fx = Fixture::new();

@@ -205,6 +205,12 @@ azmusic and may change.
   followed, ten seconds at most, and a reply of at most 4 MiB. The call
   returns when the reply is in, and the plugin is not called with anything
   else until then; azmusic itself carries on.
+- **Nothing after it is switched off.** `stop` is the last call, and the
+  time to put things into `storage`. Requests fail in it, nothing is said
+  to be playing and widgets are not drawn, so a plugin that has something
+  to tell a server does it as it happens. A plugin that is switched off in
+  the middle of another call is refused the same for the rest of it, and
+  stores nothing there.
 - **Widgets:** at most 64 in a slot, 2000 lines in a list, and long texts
   are cut.
 - **No files, no environment variables, no sockets.** Clocks and random

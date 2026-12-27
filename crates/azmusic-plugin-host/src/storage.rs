@@ -7,6 +7,7 @@
 use std::collections::BTreeMap;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
 
 /// The most a plugin may keep, counted as the bytes of its keys and values.
 pub(crate) const MAX_TOTAL_BYTES: usize = 256 * 1024;
@@ -23,6 +24,12 @@ pub(crate) enum StorageError {
     #[error("the storage file could not be written: {0}")]
     Write(#[from] std::io::Error),
 }
+
+/// The storage of one plugin, shared by all its runs there are: one that
+/// was told to stop and is slow about it may still be there when the next
+/// begins, and what the one stores must not undo what the other did. Empty
+/// until the first of them has read the file.
+pub(crate) type Shared = OnceLock<Mutex<Storage>>;
 
 #[derive(Debug)]
 pub(crate) struct Storage {

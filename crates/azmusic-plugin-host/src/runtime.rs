@@ -29,7 +29,7 @@ use wasmtime_wasi::{WasiCtx, WasiCtxBuilder, WasiCtxView, WasiView};
 
 use crate::http;
 use crate::manifest::Permissions;
-use crate::storage::Storage;
+use crate::storage::{Shared, Storage};
 
 /// The Rust side of the plugin API, generated from the same WIT file
 /// plugins are built against.
@@ -175,10 +175,12 @@ pub(crate) struct Launch {
     pub(crate) permissions: Permissions,
     /// The folder that holds this plugin's storage.
     pub(crate) state: PathBuf,
+    /// That storage, opened by the first run that gets to it.
+    pub(crate) storage: Arc<Shared>,
     pub(crate) app: App,
     pub(crate) handle: Handle,
     /// Cleared when the plugin is told to stop; from then on it can change
-    /// nothing in the application.
+    /// nothing in the application, and reads and fetches nothing.
     pub(crate) alive: Arc<AtomicBool>,
     pub(crate) inbox: Arc<Inbox>,
     pub(crate) busy: Arc<Busy>,
@@ -215,6 +217,7 @@ fn run(launch: Launch) -> Result<(), String> {
         component,
         permissions,
         state,
+        storage,
         app,
         handle,
         alive,
@@ -223,6 +226,8 @@ fn run(launch: Launch) -> Result<(), String> {
         calls,
         reports,
     } = launch;
+
+    storage.get_or_init(|| Mutex::new(Storage::open(&state)));
 
     // WASI's synchronous functions and the host functions below wait on
     // the application's runtime rather than one of their own.
@@ -238,10 +243,11 @@ fn run(launch: Launch) -> Result<(), String> {
     let host = HostCtx {
         allowed_hosts: permissions.network.clone(),
         permissions,
-        storage: Storage::open(&state),
+        storage,
         app,
         handle: handle.clone(),
         alive,
+        stopping: false,
         warned: Warned::default(),
         lyrics: VecDeque::new(),
         id: id.clone(),
@@ -287,6 +293,7 @@ fn run(launch: Launch) -> Result<(), String> {
         if !stopping && !store.data().host.alive.load(Ordering::Relaxed) {
             continue;
         }
+        store.data_mut().host.stopping = stopping;
         busy.begin();
         let result = match call {
             Call::Player => match lock(&inbox.player).take() {
@@ -464,10 +471,15 @@ struct HostCtx {
     id: String,
     permissions: Permissions,
     allowed_hosts: Vec<String>,
-    storage: Storage,
+    storage: Arc<Shared>,
     app: App,
     handle: Handle,
+    /// Cleared when the plugin is told to stop, which may be in the middle
+    /// of a call: from then on it learns nothing, reaches nobody and keeps
+    /// nothing, but for what its `stop` stores.
     alive: Arc<AtomicBool>,
+    /// Whether the call it is in is `stop`.
+    stopping: bool,
     warned: Warned,
     /// What the service said about the lyrics of the tracks last asked
     /// about, oldest first, and when it said so.
@@ -486,11 +498,28 @@ struct Warned {
     lyrics: bool,
 }
 
+/// Why a plugin that has been told to stop is refused something.
+const BEING_STOPPED: &str = "the plugin is being stopped";
+
 impl HostCtx {
+    /// Whether the plugin is still switched on.
+    fn is_alive(&self) -> bool {
+        self.alive.load(Ordering::Relaxed)
+    }
+
+    /// The plugin's storage, for it to change. `None` once it has been told
+    /// to stop, except in its `stop`: that one is for storing what it wants
+    /// to find again.
+    fn storage_to_change(&self) -> Option<std::sync::MutexGuard<'_, Storage>> {
+        (self.is_alive() || self.stopping)
+            .then(|| self.storage.get().map(lock))
+            .flatten()
+    }
+
     /// Sends a command to the core and waits for it, unless the plugin has
     /// been told to stop.
     fn tell(&self, command: Command) {
-        if !self.alive.load(Ordering::Relaxed) {
+        if !self.is_alive() {
             return;
         }
         if let Err(error) = self.handle.block_on(self.app.dispatch(command)) {
@@ -521,9 +550,7 @@ impl HostCtx {
         {
             return answer.clone();
         }
-        let answer = if !self.alive.load(Ordering::Relaxed) {
-            Err("the plugin is being stopped".to_owned())
-        } else if !self.app.can(track.provider(), Capability::Lyrics) {
+        let answer = if !self.app.can(track.provider(), Capability::Lyrics) {
             // A service that keeps no lyrics has none for this track.
             Ok(None)
         } else {
@@ -575,10 +602,10 @@ impl types::Host for PluginState {}
 impl player::Host for PluginState {
     fn state(&mut self) -> types::PlayerState {
         let host = &mut self.host;
-        if host.permissions.player {
+        if host.permissions.player && host.is_alive() {
             player_state(&host.app.snapshot())
         } else {
-            if !std::mem::replace(&mut host.warned.state, true) {
+            if !host.permissions.player && !std::mem::replace(&mut host.warned.state, true) {
                 tracing::warn!(
                     plugin = %host.id,
                     "the plugin asked what is playing without the player permission; telling it nothing"
@@ -636,6 +663,9 @@ impl player::Host for PluginState {
 impl wit_http::Host for PluginState {
     fn fetch(&mut self, req: wit_http::Request) -> Result<wit_http::Response, wit_http::HttpError> {
         let host = &self.host;
+        if !host.is_alive() {
+            return Err(wit_http::HttpError::Failed(BEING_STOPPED.to_owned()));
+        }
         let request = http::Request {
             method: req.method,
             url: req.url,
@@ -676,6 +706,9 @@ impl wit_lyrics::Host for PluginState {
             }
             return Err(wit_lyrics::LyricsError::NotAllowed);
         }
+        if !host.is_alive() {
+            return Err(wit_lyrics::LyricsError::Failed(BEING_STOPPED.to_owned()));
+        }
         // Only for the track that is loaded: a plugin is not to go through
         // the catalogue asking the service about one song after another.
         let Some(loaded) = host
@@ -695,12 +728,15 @@ impl wit_lyrics::Host for PluginState {
 
 impl storage::Host for PluginState {
     fn get(&mut self, key: String) -> Option<String> {
-        self.host.storage.get(&key)
+        lock(self.host.storage.get()?).get(&key)
     }
 
     fn set(&mut self, key: String, value: String) {
         let host = &mut self.host;
-        if let Err(error) = host.storage.set(&key, &value)
+        let Some(stored) = host.storage_to_change().map(|mut to| to.set(&key, &value)) else {
+            return;
+        };
+        if let Err(error) = stored
             && !std::mem::replace(&mut host.warned.storage, true)
         {
             tracing::warn!(plugin = %host.id, %error, "a plugin's value was not stored");
@@ -708,8 +744,9 @@ impl storage::Host for PluginState {
     }
 
     fn remove(&mut self, key: String) {
-        let host = &mut self.host;
-        if let Err(error) = host.storage.remove(&key) {
+        let host = &self.host;
+        let removed = host.storage_to_change().map(|mut from| from.remove(&key));
+        if let Some(Err(error)) = removed {
             tracing::warn!(plugin = %host.id, %error, "a plugin's value was not removed");
         }
     }

@@ -8,7 +8,11 @@
 //! the listed hosts, redirects are not followed, a request that takes more
 //! than ten seconds is given up, and a reply's body is cut off at 4 MiB.
 //! The call does not return until the reply is in, and the plugin answers
-//! nothing else meanwhile, so ask rarely and never in a loop.
+//! nothing else meanwhile, so ask rarely and never in a loop. A plugin
+//! that is being switched off is refused: in [`Plugin::stop`] every request
+//! fails.
+//!
+//! [`Plugin::stop`]: crate::Plugin::stop
 //!
 //! ```no_run
 //! use azmusic_plugin_sdk::http;

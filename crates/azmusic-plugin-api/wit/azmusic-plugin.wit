@@ -73,7 +73,8 @@ interface player {
 }
 
 /// HTTPS requests to the hosts listed under `network` in plugin.toml.
-/// Requests to any other host fail with `not-allowed`.
+/// Requests to any other host fail with `not-allowed`, and every request
+/// fails with `failed` once the plugin has been told to stop.
 interface http {
     record request {
         method: string,
@@ -206,7 +207,12 @@ interface events {
     on-position: func(position-ms: u64);
     /// Called when the user uses a widget the plugin rendered.
     on-ui-action: func(widget-id: string, value: option<string>);
-    /// Called before the plugin is disabled or the app quits.
+    /// Called when the plugin has been disabled or the app quits. This is
+    /// the time to store what is to be found again: `storage` works, but
+    /// nothing is said to be playing, no request is made and nothing the
+    /// plugin renders or asks of the player counts. The same holds for the
+    /// rest of a call the plugin was in when it was disabled, and there
+    /// nothing is stored either.
     stop: func();
 }
 

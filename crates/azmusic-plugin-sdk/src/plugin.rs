@@ -41,8 +41,16 @@ pub trait Plugin: Default + 'static {
         let _ = (id, value);
     }
 
-    /// Called before the plugin is switched off or azmusic quits. Widgets
-    /// are taken down by the host; there is no need to clear them here.
+    /// Called when the plugin has been switched off or azmusic quits.
+    /// Widgets are taken down by the host; there is no need to clear them
+    /// here.
+    ///
+    /// The place to write what is to be found again to
+    /// [`storage`](crate::storage), and only that: nothing is said to be
+    /// playing any more, every request fails, and the player takes no
+    /// orders. A plugin that was in another call when it was switched off
+    /// is refused the same for the rest of it, and there it stores nothing
+    /// either.
     fn stop(&mut self) {}
 }
 

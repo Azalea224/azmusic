@@ -19,6 +19,10 @@ use azmusic::plugin::{http, log, lyrics, player, storage, ui};
 
 struct Guest;
 
+/// What `late` learned after its wait, for `stop` to keep: by then
+/// nothing else of this plugin's is heard.
+static LATE: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
 export!(Guest);
 
 fn answer(text: String) {
@@ -176,6 +180,26 @@ impl exports::azmusic::plugin::events::Guest for Guest {
                 let seconds = value.parse().unwrap_or(1);
                 std::thread::sleep(std::time::Duration::from_secs(seconds));
             }
+            // Waits, and then looks about: what is playing, whether a
+            // request gets as far as the network, and what is kept.
+            "late" => {
+                std::thread::sleep(std::time::Duration::from_secs(2));
+                let reply = http::fetch(&http::Request {
+                    method: "GET".into(),
+                    url: value,
+                    headers: Vec::new(),
+                    body: None,
+                });
+                let fetched = match reply {
+                    Ok(_) => "ok".to_owned(),
+                    Err(http::HttpError::NotAllowed(why)) => format!("not-allowed:{why}"),
+                    Err(http::HttpError::Timeout) => "timeout".into(),
+                    Err(http::HttpError::Failed(why)) => format!("failed:{why}"),
+                };
+                storage::set("written-late", "yes");
+                *LATE.lock().unwrap() =
+                    Some(format!("{} / {fetched}", describe(&player::state())));
+            }
             "panic" => panic!("the test guest was told to panic"),
             "hoard" => {
                 // More memory than the host allows a plugin.
@@ -198,5 +222,8 @@ impl exports::azmusic::plugin::events::Guest for Guest {
 
     fn stop() {
         storage::set("stopped", "yes");
+        if let Some(late) = LATE.lock().unwrap().take() {
+            storage::set("late", &late);
+        }
     }
 }

@@ -10,9 +10,9 @@
 //! plugin is doing.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{SyncSender, sync_channel};
+use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 
 use azmusic_core::{App, Command, Event, PlayerSnapshot, PlayerStatus, PluginInfo};
@@ -22,6 +22,7 @@ use tokio::sync::{broadcast, mpsc, oneshot};
 
 use crate::discover::{Found, PluginDirs, scan};
 use crate::runtime::{Busy, Call, Inbox, Launch, Report, spawn};
+use crate::storage::Shared;
 
 /// How many calls may wait for a plugin that is busy. Player states and
 /// positions take one place each however many there were; the rest are
@@ -92,6 +93,7 @@ impl PluginHost {
             found: Vec::new(),
             running: BTreeMap::new(),
             stopping: BTreeSet::new(),
+            storages: BTreeMap::new(),
             failed: BTreeMap::new(),
             published: None,
             reports_in,
@@ -171,6 +173,8 @@ struct Manager {
     running: BTreeMap<String, Running>,
     /// Runs that were told to stop and have not reported back.
     stopping: BTreeSet<u64>,
+    /// Each plugin's storage, for as long as a run of it has it.
+    storages: BTreeMap<String, Weak<Shared>>,
     /// Plugins that stopped by themselves, and why. One is tried again
     /// when the user switches it off and on, or after a rescan.
     failed: BTreeMap<String, String>,
@@ -285,12 +289,20 @@ impl Manager {
         let inbox = Arc::new(Inbox::default());
         let busy = Arc::new(Busy::default());
         let alive = Arc::new(AtomicBool::new(true));
+        let storage = self
+            .storages
+            .get(&plugin.id)
+            .and_then(Weak::upgrade)
+            .unwrap_or_default();
+        self.storages
+            .insert(plugin.id.clone(), Arc::downgrade(&storage));
         let launch = Launch {
             id: plugin.id.clone(),
             instance,
             component,
             permissions: plugin.permissions.clone(),
             state: self.dirs.state.join(&plugin.id),
+            storage,
             app: self.app.clone(),
             handle: self.handle.clone(),
             alive: alive.clone(),
@@ -326,7 +338,8 @@ impl Manager {
     }
 
     /// Tells a plugin to stop, if it runs. Its thread ends by itself; from
-    /// here on the plugin can change nothing.
+    /// here on the plugin can change nothing but what it stores in its
+    /// `stop`, and is told and fetched nothing.
     fn stop(&mut self, id: &str) {
         let Some(running) = self.running.remove(id) else {
             return;
