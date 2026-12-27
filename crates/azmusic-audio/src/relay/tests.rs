@@ -174,6 +174,49 @@ fn a_playlist_that_never_ends_is_given_up() {
     assert!(answer_to(&ticket, "").starts_with("HTTP/1.1 502 "));
 }
 
+/// Each short name in a playlist means the whole of the address the
+/// playlist is at, so a hundred kilobytes of them were a gigabyte.
+#[test]
+fn a_small_playlist_does_not_become_an_enormous_one() {
+    let at = format!("/{}/list", "a".repeat(30_000));
+    let different: String = (0..20_000).map(|n| format!("{n:x}\n")).collect();
+    for names in [different, "a\n".repeat(20_000)] {
+        let (list, to) = (format!("#EXTM3U\n{names}"), at.clone());
+        let home = StandIn::http(HOME, move |asked| match asked.path.as_str() {
+            "/" => Reply::To(to.clone()),
+            _ => Reply::File("audio/mpegurl", list.clone().into()),
+        });
+        let relay = relay();
+        let ticket = relay.stand_in(&signed(home.url("/"))).unwrap();
+        let answer = answer_to(&ticket, "");
+        let room = Arc::clone(&lock(&ticket.door.rooms)[&ticket.token]);
+        let places = lock(&room.places);
+        let kept: usize = places.all.iter().map(|at| at.url.as_str().len()).sum();
+        assert!(kept <= MOST_OF_PLACES, "{} MB are kept", kept >> 20);
+        assert!(
+            answer.starts_with("HTTP/1.1 502 "),
+            "{} bytes",
+            answer.len()
+        );
+    }
+}
+
+/// Ten hours of it, at addresses as long as they get.
+#[test]
+fn a_long_playlist_is_passed_on_whole() {
+    let query = "k".repeat(500);
+    let names: String = (0..12_000).map(|n| format!("{n}.ts?{query}\n")).collect();
+    let home = StandIn::http(HOME, move |_| {
+        Reply::File("audio/mpegurl", format!("#EXTM3U\n{names}").into())
+    });
+    let relay = relay();
+    let ticket = relay
+        .stand_in(&signed(home.url(&format!("/list?{}", "q".repeat(1_000)))))
+        .unwrap();
+    let answer = answer_to(&ticket, "");
+    assert!(answer.ends_with("/12000.ts\n"), "{} bytes", answer.len());
+}
+
 #[test]
 fn a_playlist_from_elsewhere_gets_the_sign_in_sent_nowhere() {
     let song = |_: &_| Reply::File("video/mp2t", b"part".to_vec());

@@ -74,6 +74,12 @@ const MOST_OF_LIST: usize = 8 * 1024 * 1024;
 /// it plays names new ones for as long as it does; this is days of it.
 const MOST_PLACES: usize = 65_536;
 
+/// The most bytes these may have together, and the most that may be gone
+/// through to put addresses of the relay into one playlist. A name of one
+/// letter in it means the whole of the address the playlist is at.
+const MOST_OF_PLACES: usize = 32 * 1024 * 1024;
+const MOST_TO_REWRITE: usize = 8 * MOST_OF_LIST;
+
 /// What the playlist mpv is handed says it is.
 const LIST_TYPE: &str = "application/vnd.apple.mpegurl";
 
@@ -155,6 +161,8 @@ struct Room {
 struct Places {
     all: Vec<Place>,
     numbers: HashMap<Place, usize>,
+    /// The length of all of them.
+    bytes: usize,
 }
 
 /// The right to a stream by way of the relay. Whatever is under way for it
@@ -364,12 +372,16 @@ impl Room {
             })
             .map(|ending| format!(".{ending}"))
             .unwrap_or_default();
+        let long = place.url.as_str().len();
         let mut places = lock(&self.places);
         let number = match places.numbers.get(&place) {
             Some(number) => *number,
-            None if places.all.len() >= MOST_PLACES => return None,
+            None if places.all.len() >= MOST_PLACES || places.bytes + long > MOST_OF_PLACES => {
+                return None;
+            }
             None => {
                 let number = places.all.len();
+                places.bytes += long;
                 places.all.push(place.clone());
                 places.numbers.insert(place, number);
                 number
@@ -487,9 +499,18 @@ impl Room {
             Some(own) if !playlist::is_hls(&list) => own.to_str().unwrap_or(LIST_TYPE),
             _ => LIST_TYPE,
         };
+        let each = road.at().as_str().len() + base.len();
+        let mut left = MOST_TO_REWRITE;
         let list = playlist::rewritten(&list, |address| {
+            left = left.saturating_sub(each + address.len());
+            if left == 0 {
+                return None;
+            }
             self.address_of(road.lead_to(address)?, base)
         });
+        if left == 0 {
+            return refuse(to, StatusCode::BAD_GATEWAY).await;
+        }
         let answer = format!(
             "HTTP/1.1 200 OK\r\nContent-Type: {list_type}\r\nContent-Length: {}\r\n\
              Connection: close\r\n\r\n{list}",
