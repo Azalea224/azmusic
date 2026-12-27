@@ -27,7 +27,8 @@ pub(super) fn is_hls(list: &str) -> bool {
 pub(super) fn rewritten(list: &str, mut stand_in: impl FnMut(&str) -> Option<String>) -> String {
     let mut stand_in = |address: &str| stand_in(address).unwrap_or_else(|| REFUSED.to_owned());
     let mut out = String::with_capacity(list.len() * 2);
-    for line in list.lines().map(str::trim) {
+    // FFmpeg takes any of these for the end of a line.
+    for line in list.split(['\n', '\r', '\0']).map(str::trim) {
         if line.is_empty() {
             continue;
         }
@@ -36,8 +37,15 @@ pub(super) fn rewritten(list: &str, mut stand_in: impl FnMut(&str) -> Option<Str
         } else if line.starts_with("#EXT") {
             // Keys, beginnings and other languages are named in a tag.
             let mut rest = line;
-            while let Some((before, from)) = rest.split_once("URI=\"") {
-                let (address, after) = from.split_once('"').unwrap_or((from, ""));
+            while let Some((before, from)) = rest.split_once("URI=") {
+                let (address, after) = match from.strip_prefix('"') {
+                    Some(quoted) => quoted.split_once('"').unwrap_or((quoted, "")),
+                    // The quotes may be missing, and are put in.
+                    None => {
+                        let ends = |c: char| c == ',' || c.is_ascii_whitespace();
+                        from.split_at(from.find(ends).unwrap_or(from.len()))
+                    }
+                };
                 out.push_str(before);
                 out.push_str("URI=\"");
                 out.push_str(&stand_in(address));
@@ -96,6 +104,34 @@ mod tests {
              refused\n\
              #EXT-X-ENDLIST\n"
         );
+    }
+
+    /// FFmpeg takes an address with no quotes about it, up to a comma or a
+    /// space, and ends a line at a lone return or a zero byte as well.
+    #[test]
+    fn an_address_written_carelessly_is_replaced_too() {
+        for (list, made) in [
+            (
+                "#EXT-X-KEY:METHOD=AES-128,URI=http://a.example/k,IV=0x1",
+                "#EXT-X-KEY:METHOD=AES-128,URI=\"1\",IV=0x1\n",
+            ),
+            (
+                "#EXT-X-KEY:URI=http://a.example/k IV=0x1",
+                "#EXT-X-KEY:URI=\"1\" IV=0x1\n",
+            ),
+            (
+                "#EXT-X-MAP:URI=http://a.example/k",
+                "#EXT-X-MAP:URI=\"1\"\n",
+            ),
+            ("#EXTINF:3,\rhttp://a.example/1.ts", "#EXTINF:3,\n1\n"),
+            ("#EXTINF:3,\0http://a.example/1.ts", "#EXTINF:3,\n1\n"),
+        ] {
+            let stand_in = |address: &str| {
+                assert!(["http://a.example/k", "http://a.example/1.ts"].contains(&address));
+                Some("1".into())
+            };
+            assert_eq!(rewritten(list, stand_in), made, "{list:?}");
+        }
     }
 
     #[test]
