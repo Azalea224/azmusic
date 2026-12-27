@@ -1086,7 +1086,10 @@ choice was made. The shape to keep in mind:
   what the core last heard; `Command::SignIn` and `SignOut`, a provider
   answering `AuthExpired`, and `App::refresh_accounts` (spawned once at
   start-up, which is when a kept sign-in is taken up) change it and send
-  `Event::AccountChanged`. `Command::Rate` and the playlist commands send
+  `Event::AccountChanged`. A source that named nobody, or could not be
+  reached while nobody was signed in, is asked once more after the next
+  thing it answers (`App::heard`), since a sign-in may be kept that had
+  no network at start-up; never at every answer. `Command::Rate` and the playlist commands send
   `Event::Rated` and `Event::PlaylistChanged`, which is how every list
   showing the track or the playlist catches up; their failures are sent as
   `Event::Error` too. In the interface the `Account` singleton

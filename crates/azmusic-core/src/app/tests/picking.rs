@@ -364,3 +364,169 @@ async fn a_sign_in_a_source_finds_good_again_is_shown_as_good_again() {
         "and not at every answer"
     );
 }
+
+/// A source with a sign-in that is kept, as YouTube Music has: asked who
+/// is signed in while there is no network it says nobody, and it takes
+/// the sign-in up the next time it is asked. With none `kept` it goes on
+/// saying nobody.
+struct NotYet {
+    network: Arc<std::sync::atomic::AtomicBool>,
+    kept: bool,
+    asked_who: Arc<AtomicUsize>,
+}
+
+#[async_trait::async_trait]
+impl Provider for NotYet {
+    fn id(&self) -> &ProviderId {
+        static ID: std::sync::OnceLock<ProviderId> = std::sync::OnceLock::new();
+        ID.get_or_init(|| ProviderId::new("notyet").expect("an id"))
+    }
+
+    fn display_name(&self) -> &str {
+        "Not yet"
+    }
+
+    fn capabilities(&self) -> azmusic_provider::Capabilities {
+        azmusic_provider::Capabilities::none()
+            .with(Capability::Auth)
+            .with(Capability::Home)
+    }
+
+    async fn playback(
+        &self,
+        _track: &TrackId,
+        _options: &ResolveOptions,
+    ) -> Result<Playback, ProviderError> {
+        Err(ProviderError::Unplayable("nothing plays here".into()))
+    }
+
+    async fn auth_state(&self) -> AuthState {
+        self.asked_who.fetch_add(1, Ordering::SeqCst);
+        if self.kept && self.network.load(Ordering::SeqCst) {
+            AuthState::SignedIn(Account {
+                name: "Attic".into(),
+                avatar_url: None,
+                premium: None,
+            })
+        } else {
+            AuthState::SignedOut
+        }
+    }
+
+    async fn home(&self) -> Result<azmusic_model::Page, ProviderError> {
+        if self.network.load(Ordering::SeqCst) {
+            Ok(azmusic_model::Page::default())
+        } else {
+            Err(ProviderError::Network("no network".into()))
+        }
+    }
+}
+
+/// That source on show beside the made-up one, started with no network,
+/// with what brings the network and what counts how often it was asked
+/// who is signed in.
+async fn started_too_early(
+    kept: bool,
+) -> (App, Arc<std::sync::atomic::AtomicBool>, Arc<AtomicUsize>) {
+    let network = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let asked_who = Arc::new(AtomicUsize::new(0));
+    let provider = NotYet {
+        network: network.clone(),
+        kept,
+        asked_who: asked_who.clone(),
+    };
+    let app = App::new(
+        [
+            Arc::new(provider) as Arc<dyn Provider>,
+            Arc::new(FakeProvider::new()),
+        ],
+        Arc::new(NullEngine::new()),
+    );
+    app.refresh_accounts().await;
+    assert_eq!(app.account(&id("notyet")), AuthState::SignedOut);
+    assert_eq!(asked_who.load(Ordering::SeqCst), 1);
+    (app, network, asked_who)
+}
+
+async fn let_tasks_run() {
+    for _ in 0..16 {
+        tokio::task::yield_now().await;
+    }
+}
+
+#[tokio::test]
+async fn a_kept_sign_in_is_taken_up_once_there_is_a_network() {
+    let source = id("notyet");
+    // With a page asked for in vain first, and without one: the network
+    // may be there by then, or the source not be opened until later.
+    for in_vain in [true, false] {
+        let (app, network, asked_who) = started_too_early(true).await;
+        if in_vain {
+            app.home(&source).await.expect_err("no network");
+            let_tasks_run().await;
+            assert_eq!(asked_who.load(Ordering::SeqCst), 1);
+        }
+        network.store(true, Ordering::SeqCst);
+        let mut events = app.subscribe();
+        app.home(&source).await.expect("a page");
+        let_tasks_run().await;
+        assert!(
+            matches!(app.account(&source), AuthState::SignedIn(_)),
+            "the sign-in that is kept was never asked about again (in vain first: {in_vain})"
+        );
+        let heard: Vec<Event> = std::iter::from_fn(|| events.try_recv().ok()).collect();
+        assert_eq!(heard, [Event::AccountChanged(source.clone())]);
+
+        // Signed in, it is asked no more, whatever the network does.
+        for there in [true, false, true] {
+            network.store(there, Ordering::SeqCst);
+            let _ = app.home(&source).await;
+            let_tasks_run().await;
+        }
+        assert_eq!(asked_who.load(Ordering::SeqCst), 2);
+    }
+}
+
+#[tokio::test]
+async fn a_source_with_nobody_signed_in_is_not_asked_who_is_at_every_answer() {
+    let source = id("notyet");
+    let (app, network, asked_who) = started_too_early(false).await;
+    network.store(true, Ordering::SeqCst);
+    for _ in 0..3 {
+        app.home(&source).await.expect("a page");
+        let_tasks_run().await;
+    }
+    assert_eq!(
+        asked_who.load(Ordering::SeqCst),
+        2,
+        "once more, and no more"
+    );
+
+    // Out of reach for a while, a sign-in may be what was missed.
+    network.store(false, Ordering::SeqCst);
+    for _ in 0..2 {
+        app.home(&source).await.expect_err("no network");
+    }
+    network.store(true, Ordering::SeqCst);
+    for _ in 0..3 {
+        app.home(&source).await.expect("a page");
+        let_tasks_run().await;
+    }
+    assert_eq!(asked_who.load(Ordering::SeqCst), 3);
+
+    // An answer that comes once the source is off is no reason to ask.
+    network.store(false, Ordering::SeqCst);
+    app.home(&source).await.expect_err("no network");
+    network.store(true, Ordering::SeqCst);
+    for (name, on) in [("fake", true), ("notyet", false)] {
+        app.dispatch(Command::SetSourceEnabled {
+            provider: id(name),
+            on,
+        })
+        .await
+        .unwrap();
+    }
+    app.home(&source).await.expect("a page");
+    let_tasks_run().await;
+    assert_eq!(asked_who.load(Ordering::SeqCst), 3);
+}

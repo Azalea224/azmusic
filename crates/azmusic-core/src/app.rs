@@ -828,6 +828,11 @@ impl State {
         *turn
     }
 
+    /// Whether somebody is signed in to a source, as last heard.
+    fn somebody_in(&self, provider: &ProviderId) -> bool {
+        matches!(self.accounts.get(provider), Some(AuthState::SignedIn(_)))
+    }
+
     /// Notes that the engine is being stopped, or has stopped by itself:
     /// it has nothing loaded and nothing queued.
     fn engine_unloaded(&mut self) {
@@ -948,10 +953,10 @@ struct State {
     /// moot by switching the source off. An answer takes a moment, and
     /// one from before the last of those is dropped.
     account_turns: HashMap<ProviderId, u64>,
-    /// The providers that said their sign-in is over and have answered
-    /// nothing since. The first answer one of them gives after that has
-    /// it asked once who is signed in: see [`App::heard`].
-    said_over: HashSet<ProviderId>,
+    /// The providers with nobody signed in as far as they last said, and
+    /// a reason to ask once more: the next answer one of them gives has
+    /// it asked who is signed in. See [`App::heard`].
+    ask_again: HashSet<ProviderId>,
     /// What is said about each source: [`Command::SetSourceNote`].
     source_notes: HashMap<ProviderId, String>,
     /// Counts replacements of the whole queue, so tracks fetched for one
@@ -1166,7 +1171,7 @@ impl App {
             discord: DiscordState::default(),
             accounts: HashMap::new(),
             account_turns: HashMap::new(),
-            said_over: HashSet::new(),
+            ask_again: HashSet::new(),
             source_notes: HashMap::new(),
             queue_epoch: 0,
             load_generation: 0,
@@ -1860,24 +1865,36 @@ impl App {
     /// the source asks in the name of. One that is switched off is asked
     /// nothing, and its answer is dropped if it was switched off, or who
     /// is signed in was heard or asked again, while it was on its way.
+    ///
+    /// One that names nobody may have a sign-in kept and not have been
+    /// able to take it up, as when azmusic starts before there is a
+    /// network. It is asked once more when it has answered something:
+    /// see [`App::heard`].
     pub async fn refresh_account(&self, id: &ProviderId) {
+        if self.ask_account(id).await {
+            self.lock().ask_again.insert(id.clone());
+        }
+    }
+
+    /// Does what [`App::refresh_account`] says, and answers whether the
+    /// source was asked and named nobody.
+    async fn ask_account(&self, id: &ProviderId) -> bool {
         let Some(provider) = self.providers.get(id) else {
-            return;
+            return false;
         };
         if !provider.capabilities().has(Capability::Auth) {
-            return;
+            return false;
         }
         // The turn is taken before looking whether the source is on: one
         // switched off after the look has then ended this turn.
         let turn = self.lock().account_turn(id);
         if !self.on().contains(id) {
-            return;
+            return false;
         }
         let account = provider.auth_state().await;
+        let nobody = !matches!(account, AuthState::SignedIn(_));
         // Its notice may have changed, which switches it off as well.
-        if self.on().contains(id) {
-            self.set_account_if(id, account, Some(turn));
-        }
+        self.on().contains(id) && self.set_account_if(id, account, Some(turn)) && nobody
     }
 
     fn set_account(&self, provider: &ProviderId, account: AuthState) {
@@ -1886,12 +1903,12 @@ impl App {
 
     /// Keeps who is signed in to a provider. An answer to a question
     /// asked at `turn` ([`State::account_turn`]) counts only if nothing
-    /// has been asked or heard since.
-    fn set_account_if(&self, provider: &ProviderId, account: AuthState, turn: Option<u64>) {
+    /// has been asked or heard since. Says whether it counted.
+    fn set_account_if(&self, provider: &ProviderId, account: AuthState, turn: Option<u64>) -> bool {
         let changed = {
             let mut state = self.lock();
             if turn.is_some_and(|turn| state.account_turns.get(provider) != Some(&turn)) {
-                return;
+                return false;
             }
             state.account_turn(provider);
             let before = state.accounts.insert(provider.clone(), account.clone());
@@ -1900,17 +1917,20 @@ impl App {
         if changed {
             self.emit(Event::AccountChanged(provider.clone()));
         }
+        true
     }
 
     /// Passes a provider's answer on, taking note when it says the sign-in
     /// has run out: the account is then shown as expired everywhere.
     ///
     /// A provider may find its sign-in good again by itself, as a media
-    /// server does that was away for a moment. So the first thing one
-    /// answers after it said that is taken as a reason to ask it, once
-    /// and on a task of its own, who is signed in. Once for each time it
-    /// said so, and not at every answer: asking an add-on is a call to
-    /// its program.
+    /// server does that was away for a moment, or take a kept one up only
+    /// now that there is a network. So the first thing one answers after
+    /// it said that, after it could not be reached or after it was asked
+    /// who is signed in and named nobody is taken as a reason to ask it
+    /// again, once and on a task of its own. Once for each of those, and
+    /// not at every answer: asking an add-on is a call to its program.
+    /// What it says then gives no reason to ask a third time.
     fn heard<T>(
         &self,
         provider: &ProviderId,
@@ -1919,19 +1939,25 @@ impl App {
         match &answer {
             Err(ProviderError::AuthExpired) => {
                 self.set_account(provider, AuthState::Expired);
-                self.lock().said_over.insert(provider.clone());
+                self.lock().ask_again.insert(provider.clone());
             }
             Ok(_) => {
                 let look = {
                     let mut state = self.lock();
-                    !state.said_over.is_empty()
-                        && state.said_over.remove(provider)
-                        && state.accounts.get(provider) == Some(&AuthState::Expired)
+                    !state.ask_again.is_empty()
+                        && state.ask_again.remove(provider)
+                        && !state.somebody_in(provider)
                         && !state.closing
                 };
                 if look && let Ok(runtime) = tokio::runtime::Handle::try_current() {
                     let (app, provider) = (self.clone(), provider.clone());
-                    runtime.spawn(async move { app.refresh_account(&provider).await });
+                    runtime.spawn(async move { app.ask_account(&provider).await });
+                }
+            }
+            Err(ProviderError::Network(_)) => {
+                let mut state = self.lock();
+                if !state.somebody_in(provider) {
+                    state.ask_again.insert(provider.clone());
                 }
             }
             Err(_) => {}
