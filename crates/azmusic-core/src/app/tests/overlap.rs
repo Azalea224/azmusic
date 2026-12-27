@@ -5,6 +5,7 @@
 //! track is still being found, a track that ends as another is chosen,
 //! and an engine that takes its time.
 
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::task::{Context, Poll, Wake, Waker};
 use std::time::Instant;
@@ -1017,4 +1018,222 @@ async fn a_play_as_the_engine_is_told_of_a_pause_made_while_it_loaded_holds() {
     assert_eq!(app.snapshot().status, PlayerStatus::Playing);
     // The engine and the core hold one another.
     engine.app.lock().expect("not poisoned").take();
+}
+
+/// An engine that at the end of a song plays out the sound it still
+/// holds, and answers a stop only when that is over, as mpv does.
+struct PlayedOut {
+    inner: NullEngine,
+    /// Told when a stop has come to wait for the sound.
+    waits: Mutex<mpsc::Sender<()>>,
+    /// The sound is over at the first word.
+    over: Mutex<mpsc::Receiver<()>>,
+    /// Whether there is sound to play out, at the next stop.
+    sounds: AtomicBool,
+    /// The tracks the source was asked for so far.
+    asked: Arc<Mutex<Vec<String>>>,
+    /// How many of them that were when the sound was over.
+    asked_by_then: AtomicUsize,
+}
+
+impl AudioEngine for PlayedOut {
+    fn load(&self, stream: &StreamDescriptor, autoplay: bool) -> Result<(), AudioError> {
+        self.inner.load(stream, autoplay)
+    }
+
+    fn play(&self) -> Result<(), AudioError> {
+        self.inner.play()
+    }
+
+    fn pause(&self) -> Result<(), AudioError> {
+        self.inner.pause()
+    }
+
+    fn stop(&self) -> Result<(), AudioError> {
+        if self.sounds.load(Ordering::SeqCst) {
+            let waits = self.waits.lock().expect("not poisoned");
+            waits.send(()).expect("the test listens");
+            let over = self.over.lock().expect("not poisoned");
+            over.recv_timeout(PATIENCE).expect("the sound ends");
+            self.sounds.store(false, Ordering::SeqCst);
+            let asked = self.asked.lock().expect("not poisoned").len();
+            self.asked_by_then.store(asked, Ordering::SeqCst);
+        }
+        self.inner.stop()
+    }
+
+    fn seek(&self, position: Duration) -> Result<(), AudioError> {
+        self.inner.seek(position)
+    }
+
+    fn set_volume(&self, volume: f32) -> Result<(), AudioError> {
+        self.inner.set_volume(volume)
+    }
+
+    fn set_speed(&self, speed: f32) -> Result<(), AudioError> {
+        self.inner.set_speed(speed)
+    }
+
+    fn queue_next(&self, stream: Option<&StreamDescriptor>) -> Result<(), AudioError> {
+        self.inner.queue_next(stream)
+    }
+
+    fn subscribe(&self) -> broadcast::Receiver<AudioEvent> {
+        self.inner.subscribe()
+    }
+}
+
+/// The wait before a stream is asked for and the last sound of the song
+/// before pass at the same time. One after the other they are a silence
+/// that long again.
+#[tokio::test]
+async fn the_last_sound_of_a_song_does_not_hold_up_finding_the_next() {
+    const WAIT: Duration = Duration::from_secs(1);
+    let inner = FakeProvider::new();
+    let tracks = inner.tracks()[..2].to_vec();
+    let asked = Arc::<Mutex<Vec<String>>>::default();
+    let provider = Awkward {
+        inner,
+        slow: None,
+        gate: Arc::default(),
+        radio_fails: false,
+        asked: asked.clone(),
+    };
+    let (waits, has_come) = mpsc::channel();
+    let (end_the_sound, over) = mpsc::channel();
+    let engine = Arc::new(PlayedOut {
+        inner: NullEngine::new(),
+        waits: Mutex::new(waits),
+        over: Mutex::new(over),
+        sounds: AtomicBool::new(false),
+        asked: asked.clone(),
+        asked_by_then: AtomicUsize::new(0),
+    });
+    let app = App::new([Arc::new(provider) as Arc<dyn Provider>], engine.clone());
+    // The second song is not found ahead of time.
+    app.set_delays(Duration::ZERO, 10 * PATIENCE);
+    app.spawn_engine_listener();
+    app.dispatch(Command::PlayTracks { tracks, start: 0 })
+        .await
+        .expect("command succeeds");
+    quiet().await;
+    app.set_delays(WAIT, 10 * PATIENCE);
+
+    // On a thread of its own, since the core may keep this one waiting.
+    let sound = std::thread::spawn(move || {
+        has_come
+            .recv_timeout(PATIENCE)
+            .expect("the engine is stopped");
+        std::thread::sleep(WAIT + WAIT / 10);
+        end_the_sound.send(()).expect("the engine waits");
+        Instant::now()
+    });
+    engine.sounds.store(true, Ordering::SeqCst);
+    engine.inner.finish();
+    let ended = Instant::now();
+    while engine.inner.loaded_url().as_deref() != Some("fake://t2") {
+        assert!(ended.elapsed() < PATIENCE, "the next song is loaded");
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    let loaded = Instant::now();
+    let silent = loaded.duration_since(sound.join().expect("the sound ended"));
+    assert!(silent < WAIT / 2, "{silent:?} of silence");
+    // For a source with a player of its own, being asked is playing.
+    assert_eq!(*asked.lock().expect("not poisoned"), ["t1", "t2"]);
+    assert_eq!(
+        engine.asked_by_then.load(Ordering::SeqCst),
+        1,
+        "nothing is asked for until the last sound is over"
+    );
+    quiet().await;
+    assert_eq!(app.snapshot().status, PlayerStatus::Playing);
+    assert_eq!(engine.inner.state(), EngineState::Playing);
+}
+
+/// Of a list of several songs the engine goes on to the next by itself,
+/// whether or not there is a wait before the track that follows is asked
+/// for.
+#[tokio::test]
+async fn what_the_engine_goes_on_to_after_a_song_is_silenced_while_the_next_is_found() {
+    for wait in [Duration::ZERO, 10 * PATIENCE] {
+        let (fx, _gate) = Fixture::awkward(Some(1), false);
+        fx.app.set_delays(Duration::ZERO, 10 * PATIENCE);
+        fx.app.spawn_engine_listener();
+        let tracks = fx.tracks[..2].to_vec();
+        fx.app
+            .dispatch(Command::PlayTracks { tracks, start: 0 })
+            .await
+            .expect("command succeeds");
+        quiet().await;
+        fx.app.set_delays(wait, 10 * PATIENCE);
+
+        fx.engine.finish();
+        fx.engine
+            .load(&StreamDescriptor::from_url("fake://of-the-list"), true)
+            .expect("it plays");
+        let ended = Instant::now();
+        while fx.engine.loaded_url().is_some() {
+            assert!(ended.elapsed() < PATIENCE, "it is silenced, {wait:?}");
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+        quiet().await;
+        assert_eq!(shown(&fx), on(PlayerStatus::Loading, "t2"));
+    }
+}
+
+/// The threads for what blocks are few, and a name that is looked up on a
+/// network that does not answer keeps one for as long as that takes. With
+/// all of them kept, the end of a song is still seen to.
+#[test]
+fn a_song_that_ends_is_silenced_and_followed_while_every_blocking_thread_is_busy() {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .max_blocking_threads(1)
+        .enable_all()
+        .build()
+        .expect("a runtime");
+    let (let_go, held) = mpsc::channel::<()>();
+    runtime.block_on(async {
+        let (fx, _gate) = Fixture::awkward(None, false);
+        fx.app.set_delays(Duration::ZERO, 10 * PATIENCE);
+        fx.app.spawn_engine_listener();
+        let tracks = fx.tracks[..2].to_vec();
+        fx.app
+            .dispatch(Command::PlayTracks { tracks, start: 0 })
+            .await
+            .expect("command succeeds");
+        quiet().await;
+        fx.app.set_delays(Duration::from_millis(20), 10 * PATIENCE);
+        tokio::task::spawn_blocking(move || held.recv());
+
+        // It is the first of a list, and the engine goes on to the second.
+        fx.engine.finish();
+        fx.engine
+            .load(&StreamDescriptor::from_url("fake://of-the-list"), true)
+            .expect("it plays");
+        let ended = Instant::now();
+        while fx.engine.loaded_url().as_deref() != Some("fake://t2") {
+            assert!(ended.elapsed() < PATIENCE, "the next song is loaded");
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    });
+    drop(let_go);
+}
+
+/// A stop that was a long time coming is for the song it was asked after,
+/// not for one that was loaded since.
+#[tokio::test]
+async fn a_stop_come_late_leaves_the_song_loaded_since() {
+    let (fx, _gate) = Fixture::awkward(None, false);
+    let tracks = fx.tracks[..2].to_vec();
+    fx.app
+        .dispatch(Command::PlayTracks { tracks, start: 0 })
+        .await
+        .expect("command succeeds");
+    let before = fx.app.lock().load_generation;
+    fx.app
+        .dispatch(Command::JumpTo(1))
+        .await
+        .expect("command succeeds");
+    fx.app.silence(before).expect("nothing is told");
+    assert_eq!(fx.engine.loaded_url().as_deref(), Some("fake://t2"));
 }

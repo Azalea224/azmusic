@@ -762,6 +762,9 @@ struct Begun {
     /// The provider's own player the track before played in, still to be
     /// told to stop.
     own_player: Option<Arc<dyn PlayerSession>>,
+    /// Whether the engine is still to be stopped, the track before having
+    /// played to its end ([`App::track_ended`]).
+    to_silence: bool,
 }
 
 /// Lets go of a provider's own player: tells it to stop, which is the last
@@ -906,6 +909,7 @@ impl State {
             track,
             generation: self.load_generation,
             own_player: self.own_player_over(),
+            to_silence: false,
         })
     }
 
@@ -3193,7 +3197,7 @@ impl App {
     /// stopped since, the queue was moved on by whoever did that, and is
     /// not moved again.
     fn track_ended(&self, generation: u64) -> Option<Begun> {
-        let begun = {
+        let mut begun = {
             let mut state = self.lock();
             // Nor is it moved once azmusic is closing: nothing follows.
             if state.load_generation != generation || state.closing {
@@ -3211,9 +3215,12 @@ impl App {
             }
             if moved { state.begin_load(true) } else { None }
         };
-        if let Some(begun) = &begun {
+        if let Some(begun) = &mut begun {
             self.emit(Event::QueueChanged);
-            self.load_begun(begun);
+            self.emit_player();
+            // Left to `finish_load`: an engine may play out the sound it
+            // still holds, close to half a second of it, before it answers.
+            begun.to_silence = true;
         } else if self.request_extension(false, Then::AdvanceAndWait) {
             // More tracks are on their way; "loading" is shown until they
             // arrive.
@@ -3379,6 +3386,7 @@ impl App {
             track,
             generation,
             own_player,
+            to_silence,
         } = begun;
         let_go(own_player).await;
         // If this is the last track, find what follows while it loads.
@@ -3392,8 +3400,22 @@ impl App {
             let at_hand = state.streams.has(&track.id, track.duration);
             (!at_hand && !state.load_delay.is_zero()).then_some(state.load_delay)
         };
-        if let Some(wait) = wait {
-            tokio::time::sleep(wait).await;
+        // A track that ended has no more to say, yet the engine is stopped
+        // all the same: of a list of several songs it goes on to the next.
+        // It may take as long over that as the last sound lasts, which is
+        // time the wait can pass in too. Nothing is asked for before both
+        // are over: asking a provider with a player of its own is playing.
+        //
+        // Stopped here and not on a thread for what blocks: there are few
+        // of those, and while others hold them all the list would play on
+        // and the next song stand still.
+        let over = wait.map(|wait| tokio::time::Instant::now() + wait);
+        if to_silence {
+            // As in `load_begun`, a failure changes nothing.
+            let _ = self.silence(generation);
+        }
+        if let Some(over) = over {
+            tokio::time::sleep_until(over).await;
             if self.lock().load_generation != generation {
                 return Ok(());
             }

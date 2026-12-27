@@ -1016,6 +1016,11 @@ choice was made. The shape to keep in mind:
   ever about the one track that follows. A failed load stops playback and
   does not move on to the next track. Keep all three, and do not add
   anything that asks about more of the queue.
+  After a track that ended the engine is stopped within that first wait
+  (`Begun::to_silence`), since mpv answers a stop only once it has played
+  out the sound it holds, some 0.4 s. Keep the stop: of a list of several
+  songs mpv goes on to the next. And keep it over before anything is
+  asked: asking a source with its own player is playing.
 - **Catalogue pages are read through the App, and shown by the interface.**
   `App::album`, `App::artist` and `App::playlist` pass through to the
   provider. A link to one makes the core send `Event::OpenPageRequested`;
