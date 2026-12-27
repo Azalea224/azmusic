@@ -329,10 +329,19 @@ fn no_more_is_fetched_than_is_taken() {
     )
     .unwrap();
     connection.read_exact(&mut [0; 1024]).unwrap();
-    std::thread::sleep(Duration::from_millis(700));
-    let begun = sent.load(Ordering::SeqCst);
-    std::thread::sleep(Duration::from_millis(300));
-    assert_eq!(sent.load(Ordering::SeqCst), begun, "it goes on");
+    // Until the buffers on the way are full, which takes a busy machine
+    // longer.
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    let mut begun = 0;
+    loop {
+        std::thread::sleep(Duration::from_millis(300));
+        let now = sent.load(Ordering::SeqCst);
+        if now == begun && now > 0 {
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "it goes on");
+        begun = now;
+    }
     // Read again, it goes on, and ends when nobody reads any more.
     let mut read = vec![0; 1 << 20];
     let deadline = std::time::Instant::now() + Duration::from_secs(10);
