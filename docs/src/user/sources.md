@@ -331,7 +331,9 @@ else, so no company learns what you look for or listen to.
 - **Add a show** by pasting its feed's address into *Search* and
   pressing Enter. Most shows give the address on their own page as
   "RSS"; a page that names its feed works too. Words typed there search
-  the shows you follow and their episodes.
+  the shows you follow and their episodes. An address typed without
+  `https://` is asked with encryption; if the show is only to be had
+  without, put `http://` in front of it yourself.
 - **Follow** it with the button on its page. The shows you follow are
   under *Library → Podcasts* and on *Home*, with their newest episodes.
   The same button, which then reads *Following*, lets go of it. A show
@@ -342,8 +344,8 @@ else, so no company learns what you look for or listen to.
   a minute while it plays. An episode played to its end is marked played
   and begins from the start the next time. *Home* lists what you have
   begun under *Continue listening*.
-- **New episodes** are looked for when Podcasts comes on show, and every
-  half hour while it stays there; never while it is switched off or
+- **New episodes** are looked for when Podcasts comes on show, and about
+  every half hour while it stays there; never while it is switched off or
   another source is on show. A feed that could not be reached is said
   under the source's switch in the settings, not in a notice.
 - **Import the shows another program follows**: have it export them as

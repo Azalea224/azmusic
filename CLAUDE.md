@@ -904,9 +904,19 @@ choice was made. The shape to keep in mind:
   has the search field say (`Provider::search_hint`) is drawn by a
   `Label` of its own in `SearchPage.qml`, since a field's placeholder
   cannot be held to plain text.
+  **What a stranger names (a redirect, a page, a feed's new address, a
+  link) is asked as `Place::strangers`**, by a client whose name lookup
+  drops numbers on the user's own network; only the host the user typed,
+  or a list they imported, may lead there, and behind a proxy only the
+  spelling of the address is judged. An address typed without a scheme
+  goes out over plain `http` only when no connection was taken at all
+  (`no_connection` in `http.rs`), never after a failed handshake or
+  certificate. An episode's audio is opened by the player, which goes
+  wherever it is led: the docs must not promise otherwise.
 - **New episodes are looked for by the binary, and only while Podcasts
   is on show** (`podcasts.rs`, beside `local.rs`): when it comes on
-  show, every half hour while it stays, and once a list was imported.
+  show, a little over half an hour after each look has ended while it
+  stays, and once a list was imported.
   Nothing keeps time while another source is on show. A feed that could
   not be asked is the source's note, counted from what the provider
   keeps, never an error. The FakeProvider follows nothing until asked
