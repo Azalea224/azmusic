@@ -1075,6 +1075,9 @@ pub struct App {
     /// What was reported before anyone was there to show it: see
     /// [`App::subscribe_from_the_start`]. `None` once that was called.
     early_errors: Arc<Mutex<Option<Vec<String>>>>,
+    /// The page last asked for before anyone was there to open it: see
+    /// [`App::listen_for_pages`].
+    early_page: Arc<Mutex<EarlyPage>>,
     /// The saved songs and the offline playlists. `None` in a run that
     /// has no folder for them: [`App::new`].
     offline: Option<Arc<Store>>,
@@ -1125,6 +1128,18 @@ async fn all_heard(mut asked: JoinSet<()>) {
 /// How many failures are kept for the window to show when it opens. The
 /// first few are the ones that say what went wrong.
 const EARLY_ERRORS: usize = 8;
+
+/// What became of the pages asked for before the window listened.
+#[derive(Debug, Default)]
+enum EarlyPage {
+    /// Nobody asked for one yet.
+    #[default]
+    None,
+    /// The last one asked for.
+    Kept(PageRef),
+    /// The window listens, and hears of each as it is asked for.
+    Heard,
+}
 
 impl std::fmt::Debug for App {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -1207,6 +1222,7 @@ impl App {
             engine_turn: Arc::default(),
             events: Events::new(256),
             early_errors: Arc::new(Mutex::new(Some(Vec::new()))),
+            early_page: Arc::default(),
             offline: None,
             notices: Arc::default(),
         }
@@ -1796,6 +1812,29 @@ impl App {
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         let events = self.listen();
         (events, early.take().unwrap_or_default())
+    }
+
+    /// A new receiver, and the page last asked for before this was first
+    /// called, for the one client that opens pages: the window.
+    ///
+    /// A link that starts azmusic is followed before there is a window,
+    /// and so is that of a second launch while the first is starting.
+    /// [`Event::OpenPageRequested`] is then heard by nobody. No request
+    /// is both given here and still to come on the receiver.
+    pub fn listen_for_pages(&self) -> (Listener, Option<PageRef>) {
+        let mut early = self.early_page();
+        let events = self.listen();
+        let page = match std::mem::replace(&mut *early, EarlyPage::Heard) {
+            EarlyPage::Kept(page) => Some(page),
+            EarlyPage::None | EarlyPage::Heard => None,
+        };
+        (events, page)
+    }
+
+    fn early_page(&self) -> MutexGuard<'_, EarlyPage> {
+        self.early_page
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
     /// The player's current state.
@@ -3216,7 +3255,15 @@ impl App {
         }
     }
 
+    /// Asks the window to open a page, and keeps the request for it while
+    /// there is no window yet.
     fn show_page(&self, page: PageRef) -> Result<(), CoreError> {
+        // Held while the event is sent, so that the window's receiver
+        // either is given this page with it or hears it, not both.
+        let mut early = self.early_page();
+        if !matches!(*early, EarlyPage::Heard) {
+            *early = EarlyPage::Kept(page.clone());
+        }
         self.emit(Event::OpenPageRequested(page));
         Ok(())
     }

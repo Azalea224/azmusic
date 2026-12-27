@@ -2060,6 +2060,35 @@ async fn a_link_to_a_page_asks_the_interface_to_show_it() {
 }
 
 #[tokio::test]
+async fn a_link_from_before_the_window_opens_its_page_once_there_is_one() {
+    let mut fx = Fixture::new();
+    // Another client was listening all along; the window was not. Of two
+    // links the last is the one that would be on show.
+    let mut other = fx.app.subscribe();
+    for link in ["artist/ar1", "album/al2"] {
+        fx.send(Command::OpenLink(format!("https://fake.example/{link}")))
+            .await;
+        assert!(matches!(other.try_recv(), Ok(Event::OpenPageRequested(_))));
+    }
+
+    let (mut window, early) = fx.app.listen_for_pages();
+    assert!(
+        matches!(&early, Some(PageRef::Album(id)) if id.to_string() == "fake:al2"),
+        "{early:?}"
+    );
+    assert_eq!(window.try_recv(), None, "and it is not heard twice");
+
+    // From then on a link is an event and nothing is kept.
+    fx.send(Command::OpenLink("https://fake.example/artist/ar1".into()))
+        .await;
+    assert!(matches!(
+        window.try_recv(),
+        Some(Heard::Event(Event::OpenPageRequested(PageRef::Artist(_))))
+    ));
+    assert_eq!(fx.app.listen_for_pages().1, None);
+}
+
+#[tokio::test]
 async fn a_podcast_is_a_page_and_its_episodes_play_as_tracks_do() {
     let mut fx = Fixture::new();
     let mut events = fx.app.subscribe();

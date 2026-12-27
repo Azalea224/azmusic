@@ -1006,7 +1006,10 @@ choice was made. The shape to keep in mind:
 - **Catalogue pages are read through the App, and shown by the interface.**
   `App::album`, `App::artist` and `App::playlist` pass through to the
   provider. A link to one makes the core send `Event::OpenPageRequested`;
-  nothing plays. In the interface `PageModel` (`pages.rs`) holds the open
+  nothing plays. The last one asked for before there was a window, as by
+  a link that starts azmusic, is kept and given once to who calls
+  `App::listen_for_pages`, which is `App` in the interface and nobody
+  else. In the interface `PageModel` (`pages.rs`) holds the open
   page and the ones before it, and `items.rs` holds what it shares with
   `SearchModel`: rows that are a track, an album, an artist or a playlist,
   with one set of roles. Playing a row queues the tracks under the same

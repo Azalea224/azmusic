@@ -144,6 +144,17 @@ impl qobject::AppInfo {
     pub fn say(self: Pin<&mut Self>, text: &QString) {
         self.said(text.clone());
     }
+
+    /// Asks the window to open a page.
+    fn open_page(self: Pin<&mut Self>, page: &PageRef) {
+        let (kind, id) = match page {
+            PageRef::Album(id) => ("album", id.to_string()),
+            PageRef::Artist(id) => ("artist", id.to_string()),
+            PageRef::Playlist(id) => ("playlist", id.to_string()),
+            PageRef::Podcast(id) => ("podcast", id.to_string()),
+        };
+        self.page_requested(QString::from(kind), QString::from(id));
+    }
 }
 
 impl cxx_qt::Initialize for qobject::AppInfo {
@@ -154,7 +165,15 @@ impl cxx_qt::Initialize for qobject::AppInfo {
             return;
         };
         let qt_thread = self.qt_thread();
-        let mut events = context.app.listen();
+        // This is what has the window open a page, so it is what takes the
+        // one a link asked for before there was a window.
+        let (mut events, early) = context.app.listen_for_pages();
+        if let Some(page) = early {
+            // Queued, and so done once the window is up: it opens its
+            // first page as it is completed, which would take the place of
+            // this one. Fails only once the object is destroyed.
+            let _ = qt_thread.queue(move |app| app.open_page(&page));
+        }
         // The tray may have appeared between the object being made and the
         // subscription.
         self.as_mut().set_tray_present(context.app.tray_present());
@@ -180,15 +199,7 @@ impl cxx_qt::Initialize for qobject::AppInfo {
                         qt_thread.queue(|app| app.quit_requested())
                     }
                     Some(Heard::Event(Event::OpenPageRequested(page))) => {
-                        let (kind, id) = match page {
-                            PageRef::Album(id) => ("album", id.to_string()),
-                            PageRef::Artist(id) => ("artist", id.to_string()),
-                            PageRef::Playlist(id) => ("playlist", id.to_string()),
-                            PageRef::Podcast(id) => ("podcast", id.to_string()),
-                        };
-                        qt_thread.queue(move |app| {
-                            app.page_requested(QString::from(kind), QString::from(id));
-                        })
+                        qt_thread.queue(move |app| app.open_page(&page))
                     }
                     Some(Heard::Event(Event::TrayChanged(present))) => {
                         qt_thread.queue(move |app| app.set_tray_present(present))
