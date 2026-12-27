@@ -760,7 +760,18 @@ async fn follow_the_account(context: &Context, mut events: Listener, show: impl 
                 biased;
                 heard = events.recv() => {
                     let event = match heard {
-                        Some(Heard::Event(Event::SourceChanged)) => break,
+                        // After a lapse, everything this follows is said
+                        // once and still comes: the service, whose own
+                        // lists lag behind a change, need not be asked.
+                        // Only so much of it is kept, though, so whether
+                        // the source is another is looked at. Its event,
+                        // if it does come later, then says nothing new.
+                        Some(Heard::Event(Event::SourceChanged) | Heard::Missed) => {
+                            if context.source() != source {
+                                break;
+                            }
+                            continue;
+                        }
                         // Another source's account is not shown here, and
                         // the playlists of the one on show are the same.
                         Some(Heard::Event(Event::AccountChanged(changed))) => {
@@ -770,10 +781,6 @@ async fn follow_the_account(context: &Context, mut events: Listener, show: impl 
                             continue;
                         }
                         Some(Heard::Event(event)) => event,
-                        // Everything this follows is said once and still
-                        // comes: the service, whose own lists lag behind
-                        // a change, need not be asked.
-                        Some(Heard::Missed) => continue,
                         None => return,
                     };
                     // The offline playlists are `Offline`'s to list, also
@@ -2161,6 +2168,28 @@ mod tests {
         window.servers[0].nobody.store(false, Ordering::Relaxed);
         window.app.refresh_accounts().await;
         assert_eq!(window.told().await, ["one: in, listener at one", "Of one"]);
+    }
+
+    #[tokio::test]
+    async fn a_switch_of_source_that_went_unheard_is_made_up_for() {
+        // What is said once is kept for who falls behind, but only the
+        // last of it: a switch comes late here, and not at all there.
+        let failure = Command::ReportError("one of many".into());
+        for said_after in [Command::SetVolume(0.5), failure] {
+            let mut window = Window::open().await;
+            window.told().await;
+            window.show("two").await;
+            for _ in 0..300 {
+                let command = said_after.clone();
+                window.app.dispatch(command).await.expect("done");
+            }
+            assert_eq!(
+                window.told().await,
+                ["two: in, listener at two"],
+                "after 300 times {said_after:?}"
+            );
+            assert_eq!(window.servers[1].asked.load(Ordering::Relaxed), 1);
+        }
     }
 
     #[tokio::test]
