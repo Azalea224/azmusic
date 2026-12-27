@@ -535,8 +535,7 @@ impl Room {
         base: &str,
     ) -> io::Result<()> {
         // Of one that is packed nothing can be read, nor replaced.
-        let packed = response.headers().get(CONTENT_ENCODING);
-        if packed.is_some_and(|how| !how.as_bytes().eq_ignore_ascii_case(b"identity")) {
+        if is_packed(&response) {
             return refuse(to, StatusCode::BAD_GATEWAY).await;
         }
         loop {
@@ -613,6 +612,27 @@ fn is_typed_as_playlist(response: &Response) -> bool {
         .get(CONTENT_TYPE)
         .and_then(|kind| kind.to_str().ok())
         .is_some_and(playlist::is_its_type)
+}
+
+/// Whether a server says that it packed what it sends, which it was asked
+/// not to. Some put a word there that is no way to pack, as `utf-8` or
+/// `none`, so only the known ways count.
+fn is_packed(response: &Response) -> bool {
+    let is_a_way = |word: &str| {
+        let ways = [
+            "gzip",
+            "x-gzip",
+            "deflate",
+            "compress",
+            "x-compress",
+            "br",
+            "zstd",
+        ];
+        ways.iter().any(|way| word.trim().eq_ignore_ascii_case(way))
+    };
+    let said = response.headers().get_all(CONTENT_ENCODING).iter();
+    said.filter_map(|how| how.to_str().ok())
+        .any(|how| how.split(',').any(is_a_way))
 }
 
 /// The next of a body, or `None` at its end. One that ends before its

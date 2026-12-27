@@ -198,20 +198,31 @@ fn a_playlist_that_never_ends_is_given_up() {
 /// The relay unpacks nothing, and cannot replace the addresses in what is
 /// packed. Taken for text, a list of songs had mpv load for ever.
 #[test]
-fn a_packed_playlist_is_refused_at_once() {
+fn a_packed_playlist_is_refused_and_a_plain_one_is_not() {
     let relay = relay();
-    let answer = |packed: &str| {
+    let answer = |how: &str, list: &str| {
         let bytes = format!(
-            "HTTP/1.1 200 OK\r\nContent-Type: audio/mpegurl\r\nContent-Encoding: {packed}\r\n\
-             Content-Length: 8\r\n\r\n#EXTM3U\n"
+            "HTTP/1.1 200 OK\r\nContent-Type: audio/mpegurl\r\nContent-Encoding: {how}\r\n\
+             Content-Length: {}\r\n\r\n{list}",
+            list.len()
         );
         let home = StandIn::http(HOME, move |_| Reply::Raw(bytes.clone().into()));
         let ticket = relay.stand_in(&signed(home.url("/"))).unwrap();
         answer_to(&ticket, "")
     };
-    assert!(answer("gzip").starts_with("HTTP/1.1 502 "));
-    // What it is asked for as, and some say so.
-    assert!(answer("Identity").ends_with("\r\n\r\n#EXTM3U\n"));
+    for how in ["gzip", "X-GZip", "deflate", "br", "zstd", "identity, gzip"] {
+        let packed = answer(how, "\x1f\x08\0packed");
+        assert!(packed.starts_with("HTTP/1.1 502 "), "{how:?}: {packed}");
+    }
+    // Some say what it was asked for as, and some a word that is no way to
+    // pack. A list of songs need not begin as one of HLS does.
+    for how in ["Identity", "utf-8", "none", ""] {
+        for list in ["#EXTM3U\n", "\r\n#EXTM3U\n", "#EXTINF:1,a\n"] {
+            let plain = answer(how, list);
+            assert!(plain.starts_with("HTTP/1.1 200 "), "{how:?}: {plain}");
+            assert!(plain.contains("\r\n\r\n#EXT"), "{how:?}: {plain}");
+        }
+    }
 }
 
 /// Each short name in a playlist means the whole of the address the
