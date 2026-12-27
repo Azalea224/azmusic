@@ -6,8 +6,29 @@
 //! Whoever plays one asks for each address in it, so an address left as it
 //! stands would be asked for past the relay. Every one is replaced.
 
-/// How a playlist begins.
-pub(super) const BEGINS: &[u8] = b"#EXTM3U";
+/// The first word of a playlist.
+const BEGINS: &[u8] = b"#EXTM3U";
+
+/// The byte order mark, which some programs begin a text with.
+const MARK: &[u8] = "\u{feff}".as_bytes();
+
+/// How much is read of a file that has only blanks so far.
+const MOST_BLANKS: usize = 1024;
+
+/// Whether a file that begins like this is a playlist, or `None` where more
+/// of it has to be seen. mpv takes one for a playlist behind a byte order
+/// mark too, and behind empty lines if its address ends in `.m3u`.
+///
+/// A song is known for one by its first byte or two: it is neither held
+/// back nor read any further for this.
+pub(super) fn is_one(begun: &[u8]) -> Option<bool> {
+    let text = begun.strip_prefix(MARK).unwrap_or(begun).trim_ascii_start();
+    if text.starts_with(BEGINS) {
+        return Some(true);
+    }
+    let may_be = BEGINS.starts_with(text) || MARK.starts_with(begun);
+    (!may_be || begun.len() > MOST_BLANKS).then_some(false)
+}
 
 /// In place of an address that is not to be asked: a name nothing goes by.
 const REFUSED: &str = "refused";
@@ -106,6 +127,23 @@ mod tests {
              refused\n\
              #EXT-X-ENDLIST\n"
         );
+    }
+
+    #[test]
+    fn a_playlist_is_told_from_a_song_by_as_little_as_it_takes() {
+        // However few bytes come at a time.
+        for list in ["#EXTM3U", "\u{feff}#EXTM3U", "\u{feff}\r\n \n#EXTM3U"] {
+            let list = list.as_bytes();
+            for seen in 0..list.len() {
+                assert_eq!(is_one(&list[..seen]), None, "{seen} of {list:?}");
+            }
+            assert_eq!(is_one(list), Some(true), "{list:?}");
+        }
+        let songs: [&[u8]; 8] = [b"R", b"I", b"f", b"O", b"\0", b"\x1a", b"\xff", b"\xef\xbc"];
+        for song in songs {
+            assert_eq!(is_one(song), Some(false), "{song:?}");
+        }
+        assert_eq!(is_one(&[b'\n'; MOST_BLANKS + 1]), Some(false));
     }
 
     /// Some programs begin a text with a mark, which is no part of it. Taken

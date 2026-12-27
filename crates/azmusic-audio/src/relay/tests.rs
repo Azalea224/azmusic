@@ -225,6 +225,38 @@ fn a_packed_playlist_is_refused_and_a_plain_one_is_not() {
     }
 }
 
+/// Not every server says that a playlist is one, and mpv may know it for one
+/// all the same. Taken for a song, it went to mpv with the addresses as they
+/// were, which mpv cannot ask for.
+#[test]
+fn a_playlist_is_known_by_its_first_word_whatever_stands_before_it() {
+    let relay = relay();
+    let song = "#EXTINF:1,a\nsong.mp3\n";
+    for before in ["", "\u{feff}", "\r\n", "\u{feff}\r\n"] {
+        let list = format!("{before}#EXTM3U\n{song}");
+        let home = StandIn::http(HOME, move |_| {
+            Reply::File("text/plain", list.clone().into_bytes())
+        });
+        let ticket = relay.stand_in(&signed(home.url("/list"))).unwrap();
+        let answer = answer_to(&ticket, "");
+        assert!(answer.contains("\r\n\r\n#EXTM3U\n"), "{before:?}: {answer}");
+        assert!(!answer.contains("song.mp3"), "{before:?}: {answer}");
+    }
+    // What is no playlist goes on as it is, however it begins.
+    for other in [
+        "\u{feff}",
+        "\u{feff}#EXT",
+        "\r\n\r\n",
+        "\u{feff}a#EXTM3U\nb\n",
+        "",
+    ] {
+        let home = StandIn::http(HOME, move |_| Reply::File("text/plain", other.into()));
+        let ticket = relay.stand_in(&signed(home.url("/song"))).unwrap();
+        let answer = answer_to(&ticket, "");
+        assert!(answer.ends_with(&format!("\r\n\r\n{other}")), "{answer}");
+    }
+}
+
 /// Each short name in a playlist means the whole of the address the
 /// playlist is at, so a hundred kilobytes of them were a gigabyte.
 #[test]

@@ -500,14 +500,14 @@ impl Room {
         let mut body = Vec::new();
         if may_be_a_playlist(&response) {
             // The first of it tells.
-            while body.len() < playlist::BEGINS.len() && playlist::BEGINS.starts_with(&body) {
+            while playlist::is_one(&body).is_none() {
                 match next_of(&mut response).await {
                     Ok(Some(bytes)) => body.extend_from_slice(&bytes),
                     Ok(None) => break,
                     Err(error) => return Nothing::from(error).end(to).await,
                 }
             }
-            if body.starts_with(playlist::BEGINS) || is_typed_as_playlist(&response) {
+            if playlist::is_one(&body) == Some(true) || is_typed_as_playlist(&response) {
                 if response.status() == StatusCode::PARTIAL_CONTENT {
                     // It gets longer or shorter as it is rewritten, so a
                     // part of it is a part of nothing.
