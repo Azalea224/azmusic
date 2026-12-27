@@ -65,7 +65,8 @@ Environment notes:
   every core at once (`cc1plus` is killed); `CARGO_BUILD_JOBS=10` gets
   through.
 - **`just measure` says what a build costs while a song plays**
-  (`scripts/measure.sh`: memory, threads, processor and wake-ups from
+  (`scripts/measure.sh`, with `--here` in a headless sway, since without it
+  the script starts Xvfb: memory, threads, processor and wake-ups from
   `/proc`, headless and in scratch folders). Its OpenGL is Mesa's
   software renderer, whose own heaps grow at every song: to ask whether
   azmusic grows, add `--set QT_QUICK_BACKEND=software`. `--songs 12`
@@ -127,10 +128,36 @@ Environment notes:
   When the interface's build script runs again, cxx-qt-build panics with
   "Conflicting include_prefixes for cxx-qt!". Repoint those links into
   the copy.
-- To drive the window without a display: `xvfb-run` with
-  `QT_QPA_PLATFORM=xcb QT_QUICK_BACKEND=software`, and `xdotool` for input
-  (click a field before typing; Xvfb gives nothing focus).
-- The System theme under `xvfb-run` takes whatever palette the platform
+- **The window is driven without a display in a headless sway, and never in
+  Xvfb** (the owner's rule, 2026-12-27). An Xvfb a test had started with
+  `-displayfd` took display `:0`, removed `/tmp/.X11-unix/X0` as it ended,
+  and Steam and its games found no display any more. Never write to or
+  remove `/tmp/.X11-unix/X0`, `X0_` or `/tmp/.X0-lock`. An X server is
+  allowed only where it cannot reach the desktop's: with a `/tmp` of its own
+  (`unshare --map-current-user --keep-caps -m`, then `mount -t tmpfs none
+  /tmp`) and a display number given, 90 or above, never `-displayfd`. For a check that only
+  has to start, `QT_QPA_PLATFORM=offscreen` is enough. How sway is run:
+  - Its config holds `xwayland disable`, or sway takes an X display itself,
+    and `output HEADLESS-1 resolution 1280x800`. Start it with
+    `systemd-run --user --unit azmusic-test-sway --collect -E
+    WLR_BACKENDS=headless -E WLR_RENDERER=pixman -E
+    WLR_LIBINPUT_NO_DEVICES=1 -p UnsetEnvironment="WAYLAND_DISPLAY DISPLAY
+    SWAYSOCK HYPRLAND_INSTANCE_SIGNATURE" sway -c <config>` (from a shell it
+    is killed as it starts), and stop that unit afterwards.
+  - Ask it for its display (`swaymsg exec` of a shell that writes
+    `$WAYLAND_DISPLAY` to a file, with `SWAYSOCK` at
+    `/run/user/<uid>/sway-ipc.<uid>.<its pid>.sock`) and check that it is not
+    the desktop's own before sending it anything.
+  - azmusic gets that display as a full path
+    (`WAYLAND_DISPLAY=/run/user/<uid>/wayland-2`), since its
+    `XDG_RUNTIME_DIR` is scratch, with `QT_QPA_PLATFORM=wayland`, `DISPLAY`
+    unset and `dbus-run-session -- azmusic --new-instance`.
+  - `grim` takes the picture. Clicks and the wheel need a client of
+    wlroots' virtual pointer. Keys come from `wtype`, after a click in the
+    window, and **in one call that begins with a pause**: `wtype -s 400 -M
+    ctrl -k f -m ctrl -s 400 rain -k Return`. Each call is a keyboard of
+    its own, and what one sends at once is lost.
+- The System theme in a headless run takes whatever palette the platform
   theme named in `QT_QPA_PLATFORMTHEME` gives, so screenshots differ from
   machine to machine unless a test picks a built-in theme. The portal a
   private bus starts offers light or dark through `gsettings set
@@ -157,8 +184,6 @@ Environment notes:
   their sockets under `/tmp` when `TMPDIR` is too long for that
   (`Scratch` in `discord/ipc.rs`); a new test that binds a socket should
   use it too.
-- Xvfb has no window manager: `xdotool windowfocus <id>` before sending
-  keys, and again for a second window such as the mini player.
 - `HTTPS_PROXY=http://127.0.0.1:9` keeps a headless run's plugins off the
   network: every request fails at once and Lyrics Overlay falls through
   to the service's lyrics. The fake provider has plain lyrics for its
@@ -168,18 +193,16 @@ Environment notes:
 - **Run every such check inside `dbus-run-session`.** The developer usually
   has their own azmusic open. On the real session bus a test launch hands
   over to it, and anything the test then sends over MPRIS (a `Quit`, a
-  `Next`) lands on their player. `dbus-run-session -- xvfb-run -a ...`
+  `Next`) lands on their player. A private bus
   keeps a test to itself; single instance, MPRIS and second-launch links
   all still work inside it. It leaves `xdg-desktop-portal` helpers behind:
   stop the ones the run started, and no others.
 - **A service the private bus starts on demand gets the bus's
-  environment, not the test's.** With `dbus-run-session -- xvfb-run ...`
-  the bus is older than the virtual display, so a portal's file chooser
-  would open on the developer's real screen. For anything that makes the
-  desktop show a window, put the display first and clear the real one:
-  `env -u WAYLAND_DISPLAY xvfb-run -a dbus-run-session -- ...`, with
-  `HOME` and the `XDG_*_HOME` directories pointed at scratch before the
-  bus starts.
+  environment, not the test's.** Started from the
+  desktop with its display still set, a portal's file chooser opens on
+  the developer's real screen. So `WAYLAND_DISPLAY` names the headless
+  sway, `DISPLAY` is unset, and `HOME` and the `XDG_*_HOME` directories
+  point at scratch, all before `dbus-run-session` starts the bus.
 - **Qt opens a link through the desktop portal** (Qt 6.12), not through
   `xdg-open`, so a stand-in for that on `PATH` catches nothing: the
   portal of the private bus started the developer's own Firefox on the
@@ -1353,25 +1376,19 @@ Things that cost time once and are not obvious from the code:
   notch also carries a pixel distance (about 15), so `pixelDelta` cannot
   be used for that. `QT_LOGGING_RULES="azmusic.wheel.debug=true"` prints
   each event.
-- **Xvfb is not Wayland.** Under X11 a wheel notch has no pixel distance
-  and there is no touchpad at all, so scrolling and anything else that
-  depends on the platform has to be tried under Wayland: a headless sway
-  (`WLR_BACKENDS=headless WLR_RENDERER=pixman`) started with
-  `systemd-run --user`, since started from a shell it is killed as it
-  starts, with input from a client of wlroots' virtual pointer (wheel:
-  `axis_source` 0 and `axis_discrete`; touchpad: `axis_source` 1, `axis`,
-  then `axis_stop`) and `grim` for screenshots. With
-  `WLR_RENDERER=gles2` the same sway gives azmusic the real graphics
+- **Scrolling differs between X11 and Wayland**: under X11 a wheel notch has
+  no pixel distance and there is no touchpad at all. In the headless sway
+  (see the environment notes) a client of wlroots' virtual pointer sends
+  both (wheel: `axis_source` 0 and `axis_discrete`; touchpad:
+  `axis_source` 1, `axis`, then `axis_stop`). With `WLR_RENDERER=gles2` the same sway gives azmusic the real graphics
   driver and still no screen, which is the only way to see what the
   driver's memory does (`QSG_INFO=1` prints which OpenGL Qt got). A
   scratch home has no shaders cached, so the driver compiles them all
   and keeps 62 MB more than a desk does from its second start on: for
   a desk's figure keep `XDG_CACHE_HOME` and
   `__GL_SHADER_DISK_CACHE_PATH` between runs and read the second.
-  `wtype` reaches the window only after a click has given it the
-  keyboard, and not always then: try keys under Xvfb with `xdotool`. The unit inherits the
-  real session bus, so start azmusic in it as
-  `dbus-run-session -- azmusic --new-instance`.
+  The unit inherits the real session bus, so azmusic in it always starts
+  under `dbus-run-session`.
 - **Qt's messages, QML warnings included, go to the journal when stderr is
   not a terminal.** Set `QT_FORCE_STDERR_LOGGING=1` in a headless run, or
   a log file that looks clean proves nothing.
