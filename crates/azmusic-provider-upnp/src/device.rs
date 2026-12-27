@@ -32,6 +32,10 @@ const LIMITS: Limits = Limits {
 /// How long a server's name may be.
 const MOST_NAME: usize = 80;
 
+/// The most media servers that are taken from one description. A computer
+/// that has several as a rule describes each on its own.
+const MOST_DEVICES: usize = 8;
+
 const MEDIA_SERVER: &str = "urn:schemas-upnp-org:device:MediaServer:";
 const CONTENT_DIRECTORY: &str = "urn:schemas-upnp-org:service:ContentDirectory:";
 
@@ -50,7 +54,7 @@ pub(crate) struct Device {
 }
 
 /// The media servers in a description that was fetched from `from`, the
-/// root device first. Empty for anything that is not one.
+/// root device first, [`MOST_DEVICES`] of them at most. Empty for anything that is not one.
 pub(crate) fn read(text: &str, from: &Url) -> Vec<Device> {
     let Some(home) = Home::of(from) else {
         return Vec::new();
@@ -78,6 +82,9 @@ pub(crate) fn read(text: &str, from: &Url) -> Vec<Device> {
 /// Adds the device, if it is a media server, and then those inside it.
 /// How deep that goes is the tree's own limit.
 fn gather(element: &Element, home: Home, from: &Url, base: &Url, devices: &mut Vec<Device>) {
+    if devices.len() >= MOST_DEVICES {
+        return;
+    }
     if let Some(device) = media_server(element, home, from, base)
         && !devices.iter().any(|known: &Device| known.udn == device.udn)
     {
@@ -294,6 +301,23 @@ mod tests {
         let devices = read(&description("", &inside), &from());
         let names: Vec<_> = devices.iter().map(|device| device.name.as_str()).collect();
         assert_eq!(names, ["Attic", "Cellar"]);
+    }
+
+    #[test]
+    fn no_more_servers_are_taken_from_one_description_than_the_limit() {
+        let many: String = (0..MOST_DEVICES + 20)
+            .map(|n| {
+                let device = server(&format!("Box {n}"), &format!("uuid:box-{n}"), "/ctl");
+                format!("<device>{device}</device>")
+            })
+            .collect();
+        let inside = format!(
+            "<deviceType>urn:schemas-upnp-org:device:Basic:1</deviceType>\
+             <deviceList>{many}</deviceList>"
+        );
+        let devices = read(&description("", &inside), &from());
+        assert_eq!(devices.len(), MOST_DEVICES);
+        assert_eq!(devices[0].name, "Box 0");
     }
 
     #[test]

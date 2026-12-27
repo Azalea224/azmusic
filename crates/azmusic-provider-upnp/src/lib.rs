@@ -26,6 +26,16 @@
 //!   where the application already keeps what belongs to one user and one
 //!   source, tests and headless runs included. When the server is no
 //!   longer where it was, it is searched for by its id.
+//! - **A server found again is taken only at the address it was kept
+//!   at.** The search for the chosen one names its id to everyone on
+//!   the network, so anyone who hears it can answer with that id, and
+//!   nothing in UPnP proves whose it is. An answer from the kept number
+//!   is taken, on whatever port, since a server may come back on a new
+//!   one. An answer from any other number is not: nothing is asked of
+//!   whoever sent it, what is kept stays as it was, and the user is told
+//!   to choose the server again, which is what
+//!   [`AuthState::Expired`] has the window offer. That stands until they
+//!   do, or until azmusic starts anew and looks where the server was.
 //! - **Nothing is sent before something is asked.** Making the provider
 //!   sends nothing. A search of the network goes out only when the user
 //!   looks for servers, or when the chosen one has to be found again
@@ -49,8 +59,9 @@
 //!   in its place: searching it fails in words. The library's albums,
 //!   artists, playlists and songs are a search by class, for a server
 //!   that can do one.
-//! - Lists are read [`PAGE`] rows at a time and up to a limit, since a
-//!   server can hold any amount of music.
+//! - Lists are read [`PAGE`] rows at a time, up to a limit and for a
+//!   limited time ([`Waits`]), since a server can hold any amount of
+//!   music and take any time over it.
 //! - Covers are fetched here and handed out as files (`covers`).
 //!
 //! It has met a stand-in written from the two specifications, and one
@@ -196,6 +207,19 @@ enum Standing {
         /// When it was last searched for in vain.
         sought: Option<Instant>,
     },
+    /// Something answered to the chosen server's id at another address
+    /// than the one it was kept at. What is kept is as it was; the user
+    /// is to choose again. This is its name.
+    Elsewhere(String),
+}
+
+/// What a search for the chosen server came to.
+enum Sought {
+    /// It is at the computer it was at.
+    There(Box<Device>),
+    /// Only another computer says it is the one.
+    Elsewhere,
+    Nowhere,
 }
 
 /// Where searches go and how long they listen. Only tests change it.
@@ -243,6 +267,7 @@ pub struct UpnpProvider {
     /// What the last look for servers found.
     found: StdMutex<Vec<Device>>,
     seeking: Seeking,
+    waits: Waits,
 }
 
 impl std::fmt::Debug for UpnpProvider {
@@ -278,6 +303,7 @@ impl UpnpProvider {
             known: StdMutex::new(Known::new()),
             found: StdMutex::default(),
             seeking,
+            waits,
         })
     }
 
@@ -362,11 +388,15 @@ impl UpnpProvider {
         match &*self.standing().await {
             Standing::Chosen { server, .. } => Ok(server.clone()),
             Standing::Unread | Standing::Nobody => Err(ProviderError::AuthRequired),
+            // What has the core show that a new sign-in is needed.
+            Standing::Elsewhere(_) => Err(ProviderError::AuthExpired),
         }
     }
 
     /// Finds the chosen server: where it was, or else by a search for
-    /// its id. Called with `changing` held.
+    /// its id, of which only an answer from the computer it was at is
+    /// taken (the crate's own words say why). Called with `changing`
+    /// held.
     async fn connect(&self) -> Result<Arc<Server>> {
         let kept = match &*self.standing().await {
             // Someone else found it while this waited its turn.
@@ -381,10 +411,11 @@ impl UpnpProvider {
                 kept.clone()
             }
             Standing::Unread | Standing::Nobody => return Err(ProviderError::AuthRequired),
+            Standing::Elsewhere(_) => return Err(ProviderError::AuthExpired),
         };
-        let device = match self.where_it_was(&kept).await {
-            Some(device) => Some(device),
-            None => self.search_for(&kept.udn).await,
+        let found = match self.where_it_was(&kept).await {
+            Some(device) => Sought::There(Box::new(device)),
+            None => self.search_for(&kept).await,
         };
         let mut standing = self.standing().await;
         let Standing::Chosen {
@@ -395,10 +426,23 @@ impl UpnpProvider {
         else {
             return Err(ProviderError::AuthRequired);
         };
-        let Some(device) = device else {
-            *sought = Some(Instant::now());
-            tracing::warn!("the chosen media server was not found on the network");
-            return Err(away(&kept.name));
+        let device = match found {
+            Sought::There(device) => *device,
+            Sought::Elsewhere => {
+                *standing = Standing::Elsewhere(kept.name.clone());
+                tracing::warn!(
+                    "the chosen media server is not where it was, and another address answers to \
+                     its id: it has to be chosen again"
+                );
+                // In words this once; whoever asks next is told that the
+                // sign-in is over, which the core listens for.
+                return Err(elsewhere(&kept.name));
+            }
+            Sought::Nowhere => {
+                *sought = Some(Instant::now());
+                tracing::warn!("the chosen media server was not found on the network");
+                return Err(away(&kept.name));
+            }
         };
         let moved = now.location != device.description.as_str();
         *now = kept_of(&device);
@@ -411,7 +455,7 @@ impl UpnpProvider {
         *sought = None;
         drop(standing);
         if moved {
-            tracing::info!("the chosen media server is at a new address");
+            tracing::info!("the chosen media server is at another port of its computer");
             self.keep(&kept).await;
         }
         Ok(found)
@@ -426,20 +470,41 @@ impl UpnpProvider {
         devices.into_iter().find(|device| device.udn == kept.udn)
     }
 
-    /// Searches the network for one device by its id.
-    async fn search_for(&self, udn: &str) -> Option<Device> {
+    /// Searches the network for the chosen server by its id. Only the
+    /// computer it was at is asked for a description.
+    async fn search_for(&self, kept: &Kept) -> Sought {
         let search = Search {
             to: self.seeking.everyone,
             one: None,
             from: self.seeking.from,
-            target: udn.to_owned(),
+            target: kept.udn.clone(),
             window: self.seeking.window,
         };
-        let answers = ssdp::search(&search).await.ok()?;
-        self.describe_all(answers)
-            .await
+        let Ok(answers) = ssdp::search(&search).await else {
+            return Sought::Nowhere;
+        };
+        let home = Url::parse(&kept.location)
+            .ok()
+            .and_then(|location| address::Home::of(&location));
+        let (there, elsewhere): (Vec<_>, Vec<_>) = answers
             .into_iter()
-            .find(|device| device.udn == udn)
+            .partition(|answer| Some(answer.home) == home);
+        if there.is_empty() && !elsewhere.is_empty() {
+            return Sought::Elsewhere;
+        }
+        let devices = self.describe_all(there).await;
+        devices
+            .into_iter()
+            .find(|device| device.udn == kept.udn)
+            .map_or(Sought::Nowhere, |device| Sought::There(Box::new(device)))
+    }
+
+    /// Why the choice no longer holds, in words.
+    async fn expired(&self) -> ProviderError {
+        match &*self.standing().await {
+            Standing::Elsewhere(name) => elsewhere(name),
+            _ => ProviderError::AuthExpired,
+        }
     }
 
     /// Forgets that the server answered, when a request to it could not
@@ -521,17 +586,11 @@ impl UpnpProvider {
             Named::Number(ip) => return Ok(ip),
             Named::Name(name) => name,
         };
-        let found = tokio::net::lookup_host((name.as_str(), 0))
-            .await
-            .map_err(|_| {
-                ProviderError::Other("No computer of that name was found on your network.".into())
-            })?
-            .map(|at| address::plain(at.ip()))
-            .filter(|ip| address::is_close_by(*ip))
-            // Media servers are on IPv4 as a rule, whatever else a name
-            // also leads to.
-            .min_by_key(IpAddr::is_ipv6);
-        found.ok_or_else(|| ProviderError::Other(address::NOT_ON_THE_NETWORK.into()))
+        looked_up(
+            tokio::net::lookup_host((name.as_str(), 0)),
+            self.waits.lookup,
+        )
+        .await
     }
 
     /// The server meant by what was typed where an address goes.
@@ -643,7 +702,9 @@ impl UpnpProvider {
             .copied()
     }
 
-    /// Reads a list a page at a time, up to `most` rows.
+    /// Reads a list a page at a time, up to `most` rows and for as long
+    /// as [`Waits::list`] in all. When that time is up it is the part
+    /// that was read by then, if there is one.
     async fn list(
         &self,
         server: &Arc<Server>,
@@ -651,6 +712,7 @@ impl UpnpProvider {
         most: usize,
     ) -> Result<Vec<Thing>> {
         let device = &server.device;
+        let deadline = tokio::time::Instant::now() + self.waits.list;
         let mut things = Vec::new();
         let mut start = 0;
         // A server that hands out a row at a time is not asked without end.
@@ -666,30 +728,46 @@ impl UpnpProvider {
                 ("RequestedCount", asked.as_str()),
                 ("SortCriteria", ""),
             ];
-            let answer = match wanted {
-                Wanted::Inside(object) => {
-                    let mut arguments =
-                        vec![("ObjectID", object), ("BrowseFlag", "BrowseDirectChildren")];
-                    arguments.extend(paging);
-                    self.act(server, "Browse", &arguments).await?
-                }
-                Wanted::Matching(criteria) => {
-                    let mut arguments = vec![("ContainerID", "0"), ("SearchCriteria", criteria)];
-                    arguments.extend(paging);
-                    self.act(server, "Search", &arguments).await?
-                }
+            let (action, mut arguments) = match wanted {
+                Wanted::Inside(object) => (
+                    "Browse",
+                    vec![("ObjectID", object), ("BrowseFlag", "BrowseDirectChildren")],
+                ),
+                Wanted::Matching(criteria) => (
+                    "Search",
+                    vec![("ContainerID", "0"), ("SearchCriteria", criteria)],
+                ),
             };
+            arguments.extend(paging);
+            let asking = self.act(server, action, &arguments);
+            let Ok(answer) = tokio::time::timeout_at(deadline, asking).await else {
+                if start == 0 {
+                    self.lost(server).await;
+                    return Err(http::too_slow());
+                }
+                break;
+            };
+            let answer = answer?;
+            // A server may pay no heed to how much it was asked for. All
+            // it sent is taken then, up to what the list has room for,
+            // and the next part begins after it: no row comes twice.
             let listed = didl::read(
                 answer.get("Result").unwrap_or_default(),
                 device.home,
                 &device.control,
+                most - start,
             );
             // What the server says it sent, where it says so believably;
-            // else the rows that were there.
+            // else the rows that were there, and never fewer than those.
             let returned = answer
                 .count("NumberReturned")
                 .filter(|said| (1..=count).contains(said))
-                .unwrap_or(listed.rows.min(count));
+                .map_or(listed.rows, |said| said.max(listed.rows));
+            // One that pays no heed to where a part begins either sends
+            // the first one again, and has no more than that to give.
+            if !listed.things.is_empty() && things.starts_with(&listed.things) {
+                break;
+            }
             let total = answer.count("TotalMatches").unwrap_or(0);
             things.extend(listed.things);
             start += returned;
@@ -697,12 +775,10 @@ impl UpnpProvider {
             // nought) is asked until it has no more: it may hand out
             // fewer rows than were asked for.
             if returned == 0 || (total > 0 && start >= total) {
-                things.truncate(most);
                 return Ok(things);
             }
         }
         tracing::debug!(read = start, "a media server's list was cut short");
-        things.truncate(most);
         Ok(things)
     }
 
@@ -731,6 +807,7 @@ impl UpnpProvider {
             answer.get("Result").unwrap_or_default(),
             device.home,
             &device.control,
+            PAGE,
         )
         .things
         .into_iter()
@@ -894,6 +971,34 @@ async fn describe(http: &Http, location: &Url) -> Result<Vec<Device>> {
     Ok(device::read(&String::from_utf8_lossy(&got.body), location))
 }
 
+/// The number a name was found to be at, of the user's own network. What
+/// looks it up is the system's, which has no time limit that can be
+/// relied on, and whoever chooses a server holds everything else up.
+async fn looked_up<Found: Iterator<Item = SocketAddr>>(
+    looking: impl Future<Output = std::io::Result<Found>>,
+    limit: Duration,
+) -> Result<IpAddr> {
+    let found = tokio::time::timeout(limit, looking)
+        .await
+        .map_err(|_| {
+            ProviderError::Other(
+                "Looking up that name took too long. Type the media server's address as a \
+                 number, such as 192.168.1.20."
+                    .into(),
+            )
+        })?
+        .map_err(|_| {
+            ProviderError::Other("No computer of that name was found on your network.".into())
+        })?;
+    found
+        .map(|at| address::plain(at.ip()))
+        .filter(|ip| address::is_close_by(*ip))
+        // Media servers are on IPv4 as a rule, whatever else a name also
+        // leads to.
+        .min_by_key(IpAddr::is_ipv6)
+        .ok_or_else(|| ProviderError::Other(address::NOT_ON_THE_NETWORK.into()))
+}
+
 /// The one server of those found, or words about there being none or
 /// several.
 fn only(mut devices: Vec<Device>, none: impl FnOnce() -> ProviderError) -> Result<Device> {
@@ -963,6 +1068,14 @@ fn account(name: &str) -> Account {
 fn away(name: &str) -> ProviderError {
     ProviderError::Network(format!(
         "the media server {name} was not found on your network"
+    ))
+}
+
+/// What is said when the chosen server's id is answered to elsewhere.
+fn elsewhere(name: &str) -> ProviderError {
+    ProviderError::Other(format!(
+        "The media server {name} was not found where it was. If it has a new address, choose it \
+         again in the window to sign in."
     ))
 }
 
@@ -1080,7 +1193,11 @@ impl Provider for UpnpProvider {
     /// is wherever the server offers it.
     async fn playback(&self, track: &TrackId, _options: &ResolveOptions) -> Result<Playback> {
         self.own(track.provider(), track.raw())?;
-        let server = self.server().await?;
+        let server = match self.server().await {
+            // Of a song only the words are shown, so they are these.
+            Err(ProviderError::AuthExpired) => return Err(self.expired().await),
+            server => server?,
+        };
         let object = self.object(track.provider(), track.raw(), |kind| kind == Kind::Track)?;
         let thing = self.one(&server, &object, &track.to_string()).await?;
         let sound = thing
@@ -1101,9 +1218,11 @@ impl Provider for UpnpProvider {
 
     /// The chosen server, as the one who is signed in. Answered from
     /// what is kept: the server is not asked whether it is still there
-    /// until something is wanted of it.
+    /// until something is wanted of it. One that was then found to be
+    /// answered for elsewhere has to be chosen again.
     async fn auth_state(&self) -> AuthState {
         match &*self.standing().await {
+            Standing::Elsewhere(_) => AuthState::Expired,
             Standing::Chosen { kept, .. } => AuthState::SignedIn(account(&kept.name)),
             Standing::Unread | Standing::Nobody => AuthState::SignedOut,
         }

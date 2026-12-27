@@ -16,9 +16,11 @@
 //! A page does not wait for its pictures without end ([`MOST_WAIT`]),
 //! and no more than [`MOST_OF_PAGE`] are asked for at a time: what could
 //! not be had is left out, and the next time the page is built it goes
-//! on from there. A cover is kept for a month and then fetched afresh;
-//! the folder is kept to [`MOST_KEPT`] by removing what was fetched
-//! longest ago. Nothing a server sends is part of a file's name.
+//! on from there. A cover is kept for a month and then fetched afresh.
+//! The folder is kept to [`MOST_KEPT`]: when it is nearly full, the next
+//! page first has what was fetched longest ago removed, and a page whose
+//! own covers would fill it gets no more of them. Nothing a server sends
+//! is part of a file's name.
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -52,9 +54,6 @@ const FRESH_FOR: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 /// The most the covers may take up, in bytes.
 const MOST_KEPT: u64 = 128 * 1024 * 1024;
 
-/// How much may be added before the folder is looked over again.
-const LOOK_AFTER: u64 = MOST_KEPT / 8;
-
 /// How many covers a server is remembered not to have.
 const MOST_ABSENT: usize = 4_096;
 
@@ -68,9 +67,62 @@ pub(crate) struct Covers {
     turns: Arc<Semaphore>,
     /// The names of covers a server has said it does not have.
     absent: Mutex<HashSet<String>>,
-    /// How much was added since the folder was looked over. It starts out
-    /// as enough to look.
-    added: AtomicU64,
+    room: Arc<Room>,
+}
+
+/// How full the folder is, as far as is known without looking: what was
+/// there when it was looked over last, and what was written since.
+struct Room {
+    most: u64,
+    taken: Mutex<u64>,
+}
+
+impl Room {
+    /// Full until the folder has been looked over.
+    fn new(most: u64) -> Self {
+        Self {
+            most,
+            taken: Mutex::new(most),
+        }
+    }
+
+    fn taken(&self) -> MutexGuard<'_, u64> {
+        self.taken.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Whether to look the folder over before more is put in it: there
+    /// is little room left.
+    fn is_scarce(&self) -> bool {
+        *self.taken() >= self.most - self.most / 16
+    }
+
+    /// Looks the folder over and makes room in it.
+    fn look_over(&self, folder: &Path) {
+        let before = *self.taken();
+        // Some room to spare, or the folder would be looked over again
+        // for every few covers.
+        let kept = keep_to(folder, self.most - self.most / 8);
+        let mut taken = self.taken();
+        // What another page has written meanwhile may have been counted
+        // or not. It is taken to be more.
+        *taken = taken.saturating_sub(before).saturating_add(kept);
+    }
+
+    /// Takes room for a cover, if there is enough.
+    fn take(&self, size: u64) -> bool {
+        let mut taken = self.taken();
+        let then = taken.saturating_add(size);
+        let fits = then <= self.most;
+        // Full, where it does not fit, so that the next page makes some.
+        *taken = if fits { then } else { self.most.max(*taken) };
+        fits
+    }
+
+    /// Gives back what was taken for a cover that was not kept after all.
+    fn give_back(&self, size: u64) {
+        let mut taken = self.taken();
+        *taken = taken.saturating_sub(size);
+    }
 }
 
 /// What came of asking for one cover.
@@ -78,17 +130,22 @@ struct Fetched {
     address: String,
     name: String,
     /// Where it is now, or `None` when the server has no such picture.
-    file: Option<(PathBuf, u64)>,
+    file: Option<PathBuf>,
 }
 
 impl Covers {
     /// Covers kept in a folder of their own inside `cache`.
     pub(crate) fn new(cache: Option<PathBuf>) -> Self {
+        Self::holding(cache, MOST_KEPT)
+    }
+
+    /// The same, of `most` bytes in all.
+    pub(crate) fn holding(cache: Option<PathBuf>, most: u64) -> Self {
         Self {
             folder: cache.map(|cache| cache.join("covers")),
             turns: Arc::new(Semaphore::new(AT_ONCE)),
             absent: Mutex::default(),
-            added: AtomicU64::new(LOOK_AFTER),
+            room: Arc::new(Room::new(most)),
         }
     }
 
@@ -114,15 +171,11 @@ impl Covers {
             .filter(|address| seen.insert(address.to_string()))
             .map(|address| (name_of(udn, address.as_str()), address))
             .collect();
-        let look_over = self.added.load(Ordering::Relaxed) >= LOOK_AFTER;
-        if look_over {
-            self.added.store(0, Ordering::Relaxed);
-        }
         let looked = spawn_blocking({
-            let folder = folder.clone();
+            let (folder, room) = (folder.clone(), Arc::clone(&self.room));
             move || {
-                if look_over {
-                    keep_to(&folder, MOST_KEPT);
+                if room.is_scarce() {
+                    room.look_over(&folder);
                 }
                 look(&folder, named)
             }
@@ -137,10 +190,11 @@ impl Covers {
             if self.absent().contains(&name) {
                 continue;
             }
-            let (http, folder, turns) = (http.clone(), folder.clone(), Arc::clone(&self.turns));
+            let (http, folder) = (http.clone(), folder.clone());
+            let (turns, room) = (Arc::clone(&self.turns), Arc::clone(&self.room));
             fetching.spawn(async move {
                 let _turn = turns.acquire_owned().await;
-                fetch(&http, folder, name, address).await
+                fetch(&http, folder, &room, name, address).await
             });
         }
         let deadline = tokio::time::Instant::now() + MOST_WAIT;
@@ -149,10 +203,9 @@ impl Covers {
             match done {
                 Ok(Some(Fetched {
                     address,
-                    file: Some((file, size)),
+                    file: Some(file),
                     ..
                 })) => {
-                    self.added.fetch_add(size, Ordering::Relaxed);
                     files.insert(address, file);
                 }
                 Ok(Some(Fetched { name, .. })) => {
@@ -162,8 +215,10 @@ impl Covers {
                     }
                     absent.insert(name);
                 }
-                // The server is away: more of the same would not help.
-                Ok(None) => break,
+                // The server is away, or the folder is full: more of the
+                // same would not help. What has come by now is still
+                // taken.
+                Ok(None) => fetching.abort_all(),
                 Err(_) => {}
             }
         }
@@ -175,8 +230,14 @@ impl Covers {
 }
 
 /// Fetches one cover and keeps it. `None` when the server could not be
-/// asked at all.
-async fn fetch(http: &Http, folder: PathBuf, name: String, address: Url) -> Option<Fetched> {
+/// asked at all, or there is no room left to keep it.
+async fn fetch(
+    http: &Http,
+    folder: PathBuf,
+    room: &Room,
+    name: String,
+    address: Url,
+) -> Option<Fetched> {
     let shown = address.to_string();
     let picture = match http.get(address, MOST_OF_PICTURE).await {
         Ok(got) if got.status.as_u16() == 200 => Some(got.body),
@@ -200,15 +261,22 @@ async fn fetch(http: &Http, folder: PathBuf, name: String, address: Url) -> Opti
         return Some(absent(name));
     };
     let size = bytes.len() as u64;
+    if !room.take(size) {
+        tracing::debug!("the folder for covers is full: a page goes without the rest");
+        return None;
+    }
     let file = format!("{name}.{ending}");
     match spawn_blocking(move || keep(&folder, &file, &bytes)).await {
         Ok(Ok(path)) => Some(Fetched {
             address: shown,
             name,
-            file: Some((path, size)),
+            file: Some(path),
         }),
         // Nowhere to keep it now; asked for again another time.
-        _ => None,
+        _ => {
+            room.give_back(size);
+            None
+        }
     }
 }
 
@@ -306,9 +374,9 @@ fn keep(folder: &Path, name: &str, bytes: &[u8]) -> io::Result<PathBuf> {
 }
 
 /// Removes the covers fetched longest ago until the rest fit in `most`
-/// bytes, and what an earlier run left unfinished. Touches no file this
-/// module could not have made.
-fn keep_to(folder: &Path, most: u64) {
+/// bytes, and what an earlier run left unfinished, and says how much is
+/// left. Touches no file this module could not have made.
+fn keep_to(folder: &Path, most: u64) -> u64 {
     let mut kept: Vec<(SystemTime, u64, PathBuf)> = fs::read_dir(folder)
         .into_iter()
         .flatten()
@@ -332,13 +400,14 @@ fn keep_to(folder: &Path, most: u64) {
         })
         .collect();
     kept.sort_unstable_by(|a, b| b.cmp(a));
-    let mut total = 0_u64;
+    let (mut total, mut left) = (0_u64, 0_u64);
     for (_, size, path) in kept {
         total = total.saturating_add(size);
-        if total > most {
-            let _ = fs::remove_file(path);
+        if total <= most || fs::remove_file(path).is_err() {
+            left = left.saturating_add(size);
         }
     }
+    left
 }
 
 /// Whether a name is one [`name_of`] gave, whatever its ending.
@@ -422,11 +491,11 @@ mod tests {
         );
         let left = write(format!("{}.png.1-1.part", "d".repeat(64)), 2);
         let stranger = write("notes.txt".into(), 90);
-        keep_to(folder, 250);
+        assert_eq!(keep_to(folder, 250), 200);
         assert!(!old.exists() && !left.exists());
         assert!(newer.exists() && newest.exists() && stranger.exists());
         // A folder that is not there is no trouble.
-        keep_to(&folder.join("nowhere"), 0);
+        assert_eq!(keep_to(&folder.join("nowhere"), 0), 0);
     }
 
     #[test]

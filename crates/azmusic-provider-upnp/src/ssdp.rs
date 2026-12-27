@@ -18,8 +18,11 @@
 //! the user's own network ([`Home`]) **and that number is the one the
 //! datagram came from**: a device may name itself and nobody else. An
 //! answer to a search of one computer must also come from that computer.
-//! No more than [`MOST_ANSWERS`] datagrams are read, and one longer than
-//! [`MOST_DATAGRAM`] bytes is dropped.
+//! A look ends early once it has [`MOST_ANSWERS`] answers, of which no
+//! sender gives more than [`MOST_OF_ONE`], so that one device cannot
+//! crowd out the others. What is not taken does not count towards that,
+//! and no more than [`MOST_DATAGRAMS`] datagrams are read whatever is in
+//! them. One longer than [`MOST_DATAGRAM`] bytes is dropped.
 
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
@@ -57,8 +60,14 @@ const MX: u64 = 2;
 /// devices were given, and one second for the way.
 pub(crate) const WINDOW: Duration = Duration::from_secs(MX + 1);
 
-/// The most datagrams read in one search, whatever is in them.
+/// How many answers are enough: the search is over when it has them.
 pub(crate) const MOST_ANSWERS: usize = 64;
+
+/// How many descriptions one sender may name.
+const MOST_OF_ONE: usize = 2;
+
+/// The most datagrams read in one search, whatever is in them.
+const MOST_DATAGRAMS: usize = 512;
 
 /// The longest datagram that is read. An answer is some three hundred
 /// bytes.
@@ -146,7 +155,7 @@ pub(crate) async fn search(search: &Search) -> io::Result<Vec<Answer>> {
         } else {
             end
         };
-        while read < MOST_ANSWERS {
+        while read < MOST_DATAGRAMS && answers.len() < MOST_ANSWERS {
             let Ok(got) = timeout_at(until, socket.recv_from(&mut datagram)).await else {
                 break;
             };
@@ -160,9 +169,11 @@ pub(crate) async fn search(search: &Search) -> io::Result<Vec<Answer>> {
             let Some(answer) = answer(&datagram[..length], from, &search.target) else {
                 continue;
             };
-            if !answers
-                .iter()
-                .any(|known| known.location == answer.location)
+            let of_one = answers.iter().filter(|known| known.home == answer.home);
+            if of_one.count() < MOST_OF_ONE
+                && !answers
+                    .iter()
+                    .any(|known| known.location == answer.location)
             {
                 answers.push(answer);
             }
@@ -556,21 +567,91 @@ mod tests {
         assert_eq!(locations, ["/rootDesc.xml", "/other.xml"]);
     }
 
+    /// Answers one search with what each of `said` is: the last number of
+    /// the `127.0.1.x` it comes from, and the datagram.
+    async fn crowd(said: Vec<(u8, Vec<u8>)>) -> SocketAddr {
+        let socket = UdpSocket::bind("127.0.0.1:0").await.expect("a port");
+        let at = socket.local_addr().expect("an address");
+        let mut senders = std::collections::HashMap::new();
+        for (from, _) in &said {
+            if !senders.contains_key(from) {
+                let sender = UdpSocket::bind((format!("127.0.1.{from}"), 0));
+                senders.insert(*from, sender.await.expect("a port"));
+            }
+        }
+        tokio::spawn(async move {
+            let mut datagram = vec![0_u8; 4096];
+            let (_, asker) = socket.recv_from(&mut datagram).await.expect("a search");
+            for (n, (from, datagram)) in said.iter().enumerate() {
+                let _ = senders[from].send_to(datagram, asker).await;
+                // The search has to keep up, or the system drops some.
+                if n % 16 == 0 {
+                    tokio::time::sleep(Duration::from_millis(1)).await;
+                }
+            }
+        });
+        at
+    }
+
+    fn named(from: u8, n: usize) -> (u8, Vec<u8>) {
+        let location = format!("http://127.0.1.{from}:8200/{n}.xml");
+        (from, reply(&location).into_bytes())
+    }
+
     #[tokio::test]
-    async fn no_more_answers_are_read_than_the_limit() {
-        let device = Device::start(|at| {
-            (0..MOST_ANSWERS + 40)
-                .map(|n| reply(&format!("http://127.0.0.1:{}/{n}.xml", at.port())).into_bytes())
-                .collect()
-        })
-        .await;
+    async fn a_search_is_over_once_it_has_enough_answers() {
+        let everyone = (1..=50).flat_map(|from| [named(from, 0), named(from, 1)]);
+        let mut asked = of_this_computer(crowd(everyone.collect()).await);
+        asked.window = Duration::from_secs(20);
         let begun = std::time::Instant::now();
-        let found = search(&of_this_computer(device.at))
+        let found = search(&asked).await.expect("searched");
+        assert_eq!(found.len(), MOST_ANSWERS);
+        // Having them, it does not wait out its time.
+        assert!(begun.elapsed() < Duration::from_secs(10));
+    }
+
+    #[tokio::test]
+    async fn quick_junk_does_not_end_a_search_before_the_answer_comes() {
+        let mut said: Vec<_> = (0..MOST_ANSWERS * 3)
+            .map(|_| (1, b"junk".to_vec()))
+            .collect();
+        said.push(named(2, 0));
+        let found = search(&of_this_computer(crowd(said).await))
             .await
             .expect("searched");
-        assert_eq!(found.len(), MOST_ANSWERS);
-        // And having read them, it does not wait out its time.
-        assert!(begun.elapsed() < Duration::from_millis(500));
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].location.as_str(), "http://127.0.1.2:8200/0.xml");
+    }
+
+    #[tokio::test]
+    async fn junk_is_not_read_without_end() {
+        let said = (0..MOST_DATAGRAMS + 100).map(|_| (1, b"junk".to_vec()));
+        let mut asked = of_this_computer(crowd(said.collect()).await);
+        asked.window = Duration::from_secs(20);
+        let begun = std::time::Instant::now();
+        assert!(search(&asked).await.expect("searched").is_empty());
+        assert!(begun.elapsed() < Duration::from_secs(10));
+    }
+
+    #[tokio::test]
+    async fn one_sender_does_not_crowd_out_the_others() {
+        let mut said: Vec<_> = (0..100).map(|n| named(1, n)).collect();
+        said.push(named(2, 0));
+        let found = search(&of_this_computer(crowd(said).await))
+            .await
+            .expect("searched");
+        let locations: Vec<_> = found
+            .iter()
+            .map(|answer| answer.location.as_str())
+            .collect();
+        assert_eq!(
+            locations,
+            [
+                "http://127.0.1.1:8200/0.xml",
+                "http://127.0.1.1:8200/1.xml",
+                "http://127.0.1.2:8200/0.xml",
+            ]
+        );
     }
 
     #[tokio::test]
