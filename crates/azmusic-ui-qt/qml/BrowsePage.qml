@@ -150,6 +150,13 @@ Item {
             function onRowsRemoved() {
                 rowMenu.close();
             }
+
+            // The server gives its playlists, so the ones a song can be
+            // put in are to be had too, if they were not before.
+            function onBusyChanged() {
+                if (!PageModel.busy && PageModel.error.length === 0 && PageModel.kind === "library" && PageModel.section === "playlists")
+                    Account.retryPlaylists();
+            }
         }
 
         header: ColumnLayout {

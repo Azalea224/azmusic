@@ -13,12 +13,14 @@ use std::pin::Pin;
 
 use azmusic_core::{
     AuthState, Capability, Command, CoreError, Credentials, Event, Heard, LibrarySection,
-    LinkSignIn, Listener, Needed, PlaylistPrivacy, ServerSignIn, SignInChoice, SignInMethod,
+    LinkSignIn, Listener, Needed, PlaylistPrivacy, ProviderError, ServerSignIn, SignInChoice,
+    SignInMethod,
 };
 use azmusic_integrations::file_chooser::{self, Filter};
 use azmusic_model::{Item, LikeStatus, PlaylistId, ProviderId, TrackId};
 use cxx_qt::{CxxQtType, Threading};
 use cxx_qt_lib::{QList, QString, QStringList};
+use tokio::sync::oneshot;
 
 use crate::context::{self, Context};
 
@@ -260,6 +262,14 @@ pub mod qobject {
         #[cxx_name = "deletePlaylist"]
         fn delete_playlist(self: Pin<&mut Account>, playlist_id: &QString);
 
+        /// Reads the playlists again if the last reading of them failed,
+        /// and does nothing otherwise. For when the user is about to want
+        /// them: as a song's menu opens, and once the library's own page
+        /// of them could be read.
+        #[qinvokable]
+        #[cxx_name = "retryPlaylists"]
+        fn retry_playlists(self: Pin<&mut Account>);
+
         /// Clears `playlistError`, as when one of the playlist windows is
         /// opened afresh.
         #[qinvokable]
@@ -346,6 +356,9 @@ pub struct AccountRust {
     /// another one a moment ago, so what the user does to the account
     /// they see goes by this and never by [`Context::source`].
     showing: Option<ProviderId>,
+    /// Has the playlists read again. There only after a reading failed,
+    /// and good for one.
+    retry: Option<oneshot::Sender<()>>,
     /// What a server of the source aimed at takes to sign in.
     server: ServerSignIn,
     /// The look for what to sign in to that is under way, to end it by.
@@ -393,6 +406,7 @@ impl Default for AccountRust {
             looked: false,
             look_error: QString::default(),
             showing: None,
+            retry: None,
             server: ServerSignIn::default(),
             look_task: None,
             look_round: 0,
@@ -684,6 +698,8 @@ enum News {
         names: Vec<String>,
         ids: Vec<String>,
     },
+    /// They could not be read. Whoever sends has them read again.
+    Unread(oneshot::Sender<()>),
 }
 
 /// How the account of a source stands.
@@ -707,6 +723,10 @@ fn standing(context: &Context, source: &ProviderId) -> News {
 /// not go on naming the account before, with a button to sign out of it,
 /// for as long. A reading is given up when the source or its account
 /// changes, so its answer never turns up under another.
+///
+/// One that failed is tried again when the user is about to want the
+/// playlists ([`News::Unread`]), and never by itself: a server that is
+/// away would be asked for as long as it is.
 async fn follow_the_account(context: &Context, mut events: Listener, show: impl Fn(News) -> bool) {
     loop {
         // Read at the top, so the state when the object was made is
@@ -722,6 +742,7 @@ async fn follow_the_account(context: &Context, mut events: Listener, show: impl 
         // What changed while they are read, which the answer may be from
         // before.
         let mut meanwhile = Vec::new();
+        let mut retry: Option<oneshot::Receiver<()>> = None;
         loop {
             let changed = tokio::select! {
                 // A change of source that is to be heard already comes
@@ -774,9 +795,33 @@ async fn follow_the_account(context: &Context, mut events: Listener, show: impl 
                         }
                         Err(error) => {
                             tracing::warn!(%error, "could not read the account's playlists");
+                            // One that has none to give never will.
+                            let never = matches!(
+                                error,
+                                CoreError::Provider(ProviderError::Unsupported(_))
+                            );
+                            if !never {
+                                let (sender, receiver) = oneshot::channel();
+                                if !show(News::Unread(sender)) {
+                                    return;
+                                }
+                                retry = Some(receiver);
+                            }
                             false
                         }
                     }
+                }
+                wanted = async {
+                    match retry.as_mut() {
+                        Some(retry) => retry.await,
+                        None => std::future::pending().await,
+                    }
+                } => {
+                    retry = None;
+                    if wanted.is_ok() {
+                        reading = Some(read());
+                    }
+                    false
                 }
             };
             if changed
@@ -822,6 +867,7 @@ impl qobject::Account {
                 name,
             } => {
                 self.as_mut().rust_mut().showing = Some(source);
+                self.as_mut().rust_mut().retry = None;
                 self.as_mut().set_service(QString::from(service));
                 self.as_mut().set_available(available);
                 self.as_mut().set_state(QString::from(state));
@@ -833,6 +879,7 @@ impl qobject::Account {
                 self.as_mut().set_playlist_names(string_list(&names));
                 self.as_mut().set_playlist_ids(string_list(&ids));
             }
+            News::Unread(retry) => self.as_mut().rust_mut().retry = Some(retry),
         }
     }
 
@@ -1442,6 +1489,14 @@ impl qobject::Account {
         self.change_playlists(Command::DeletePlaylist(playlist));
     }
 
+    /// Reads the playlists again. See the bridge declaration.
+    pub fn retry_playlists(mut self: Pin<&mut Self>) {
+        if let Some(retry) = self.as_mut().rust_mut().retry.take() {
+            // Nobody listens where another source came on show meanwhile.
+            let _ = retry.send(());
+        }
+    }
+
     /// Clears the playlist error. See the bridge declaration.
     pub fn dismiss_playlist_error(self: Pin<&mut Self>) {
         self.set_playlist_error(QString::default());
@@ -1479,12 +1534,11 @@ fn ids(playlist: &QString, track: &QString) -> Option<(PlaylistId, TrackId)> {
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
     use azmusic_core::{Account, App};
     use azmusic_model::{Artwork, Playlist, ProviderId};
-    use azmusic_provider::{
-        Capabilities, NewPlaylist, Playback, Provider, ProviderError, ResolveOptions,
-    };
+    use azmusic_provider::{Capabilities, NewPlaylist, Playback, Provider, ResolveOptions};
     use tokio::sync::{Semaphore, mpsc};
 
     use super::*;
@@ -1774,7 +1828,16 @@ mod tests {
     /// once it is let.
     struct Slow {
         id: ProviderId,
-        gate: Arc<Semaphore>,
+        server: Arc<Server>,
+    }
+
+    /// The server of a [`Slow`] source.
+    struct Server {
+        gate: Semaphore,
+        /// Whether it cannot be reached.
+        away: AtomicBool,
+        /// How often it was asked for its playlists.
+        asked: AtomicUsize,
     }
 
     impl Slow {
@@ -1815,7 +1878,12 @@ mod tests {
         }
 
         async fn library(&self, _: LibrarySection) -> azmusic_provider::Result<Vec<Item>> {
-            self.gate.acquire().await.expect("never closed").forget();
+            self.server.asked.fetch_add(1, Ordering::Relaxed);
+            let turn = self.server.gate.acquire().await;
+            turn.expect("never closed").forget();
+            if self.server.away.load(Ordering::Relaxed) {
+                return Err(ProviderError::Network("no route".into()));
+            }
             Ok(vec![Item::Playlist(self.playlist())])
         }
 
@@ -1839,18 +1907,26 @@ mod tests {
     /// Two such sources, `one` on show, and what the window is told.
     struct Window {
         app: App,
-        gates: [Arc<Semaphore>; 2],
+        servers: [Arc<Server>; 2],
         news: mpsc::UnboundedReceiver<News>,
+        /// What a song's menu asks with, as `AccountRust::retry`.
+        retry: Option<oneshot::Sender<()>>,
     }
 
     impl Window {
         async fn open() -> Self {
             let ids = ["one", "two"].map(|id| ProviderId::new(id).expect("valid"));
-            let gates = [(); 2].map(|()| Arc::new(Semaphore::new(0)));
+            let servers = [(); 2].map(|()| {
+                Arc::new(Server {
+                    gate: Semaphore::new(0),
+                    away: AtomicBool::new(false),
+                    asked: AtomicUsize::new(0),
+                })
+            });
             let sources = [0, 1].map(|at| {
                 Arc::new(Slow {
                     id: ids[at].clone(),
-                    gate: gates[at].clone(),
+                    server: servers[at].clone(),
                 }) as Arc<dyn Provider>
             });
             let app = App::new(sources, Arc::new(azmusic_audio::NullEngine::new()));
@@ -1872,7 +1948,12 @@ mod tests {
             tokio::spawn(async move {
                 follow_the_account(&context, events, move |news| told.send(news).is_ok()).await;
             });
-            Self { app, gates, news }
+            Self {
+                app,
+                servers,
+                news,
+                retry: None,
+            }
         }
 
         async fn show(&self, source: &str) {
@@ -1883,12 +1964,24 @@ mod tests {
                 .expect("it is on");
         }
 
+        /// A song's menu opens.
+        fn open_a_menu(&mut self) {
+            if let Some(retry) = self.retry.take() {
+                let _ = retry.send(());
+            }
+        }
+
+        fn asked(&self) -> usize {
+            self.servers[0].asked.load(Ordering::Relaxed)
+        }
+
         /// What the window is told until nothing more comes, each in a
         /// few words.
         async fn told(&mut self) -> Vec<String> {
             for _ in 0..50 {
                 tokio::task::yield_now().await;
             }
+            let retry = &mut self.retry;
             std::iter::from_fn(|| self.news.try_recv().ok())
                 .map(|news| match news {
                     News::Standing {
@@ -1898,6 +1991,10 @@ mod tests {
                         ..
                     } => format!("{source}: {state}, {name}"),
                     News::Playlists { names, .. } => names.join(", "),
+                    News::Unread(again) => {
+                        *retry = Some(again);
+                        "unread".into()
+                    }
                 })
                 .collect()
         }
@@ -1907,7 +2004,7 @@ mod tests {
     async fn another_source_is_shown_before_its_playlists_are_read() {
         let mut window = Window::open().await;
         assert_eq!(window.told().await, ["one: in, listener at one"]);
-        window.gates[0].add_permits(1);
+        window.servers[0].gate.add_permits(1);
         assert_eq!(window.told().await, ["Of one"]);
 
         // The other server is slow. The window says whose it is anyway,
@@ -1919,9 +2016,9 @@ mod tests {
         // playlists turn up under the source they are not of.
         window.show("one").await;
         assert_eq!(window.told().await, ["one: in, listener at one"]);
-        window.gates[1].add_permits(1);
+        window.servers[1].gate.add_permits(1);
         assert!(window.told().await.is_empty());
-        window.gates[0].add_permits(1);
+        window.servers[0].gate.add_permits(1);
         assert_eq!(window.told().await, ["Of one"]);
     }
 
@@ -1938,10 +2035,41 @@ mod tests {
         };
         window.app.dispatch(made).await.expect("made");
         window.told().await;
-        window.gates[0].add_permits(1);
+        window.servers[0].gate.add_permits(1);
         assert_eq!(
             window.told().await.last().map(String::as_str),
             Some("New, Of one")
         );
+    }
+
+    #[tokio::test]
+    async fn playlists_that_could_not_be_read_are_read_again_when_wanted() {
+        let mut window = Window::open().await;
+        window.servers[0].away.store(true, Ordering::Relaxed);
+        window.servers[0].gate.add_permits(2);
+        assert_eq!(window.told().await, ["one: in, listener at one", "unread"]);
+        // Nothing asks the server again by itself.
+        assert!(window.told().await.is_empty());
+        assert_eq!(window.asked(), 1);
+
+        // Still away.
+        window.open_a_menu();
+        assert_eq!(window.told().await, ["unread"]);
+        assert_eq!(window.asked(), 2);
+
+        // Back, and slow: menus opened meanwhile ask nothing more.
+        window.servers[0].away.store(false, Ordering::Relaxed);
+        for _ in 0..3 {
+            window.open_a_menu();
+            assert!(window.told().await.is_empty());
+        }
+        assert_eq!(window.asked(), 3);
+        window.servers[0].gate.add_permits(1);
+        assert_eq!(window.told().await, ["Of one"]);
+
+        // Nor does a menu once they are there.
+        window.open_a_menu();
+        assert!(window.told().await.is_empty());
+        assert_eq!(window.asked(), 3);
     }
 }

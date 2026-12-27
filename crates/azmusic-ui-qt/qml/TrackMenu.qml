@@ -80,6 +80,9 @@ ThemedMenu {
         menu.shareLink = Sources.trackLink(trackId);
         menu.saveWord = Offline.available ? Offline.stateOf(trackId) : "no";
         menu.canSave = Offline.available && Sources.canSave(trackId);
+        // Where the server was away when they were last asked for.
+        if (menu.signedIn)
+            Account.retryPlaylists();
         menu.popupFor(anchor);
     }
 
