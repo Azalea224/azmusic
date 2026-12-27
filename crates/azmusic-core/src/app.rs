@@ -3106,7 +3106,7 @@ impl App {
                 // A stream found earlier can stop working before the time
                 // it gave. If one failed to open, look for the track afresh
                 // once before giving up.
-                let again = {
+                let (again, generation) = {
                     let mut state = self.lock();
                     let state = &mut *state;
                     // The failure of a stream the core has stopped or
@@ -3123,10 +3123,8 @@ impl App {
                     state.reused_stream = false;
                     // A failure stops playback: it does not skip to what
                     // the engine had queued. An engine drops that itself
-                    // when a stream fails; this makes sure of it. Done
-                    // while the state is held, so it cannot stop a stream
-                    // loaded since.
-                    let _ = self.engine.stop();
+                    // when a stream fails; it is stopped below to make
+                    // sure of it.
                     state.engine_unloaded();
                     let current = state.queue.current().map(|track| track.id.clone());
                     let again = match current {
@@ -3145,7 +3143,7 @@ impl App {
                     if again.is_none() {
                         state.status = PlayerStatus::Stopped;
                     }
-                    again
+                    (again, state.load_generation)
                 };
                 if let Some(begun) = &again {
                     tracing::info!(%error, "a stream found earlier no longer works; looking again");
@@ -3153,6 +3151,7 @@ impl App {
                 } else {
                     self.emit_player();
                     self.emit_error(error.to_string());
+                    let _ = self.silence(generation);
                 }
                 again
             }
@@ -3166,7 +3165,7 @@ impl App {
     /// in a queue is as a rule another station, not what comes next.
     /// Pressing play asks for the station again.
     fn broadcast_ended(&self) {
-        let title = {
+        let (title, generation) = {
             let mut state = self.lock();
             // The engine may have been stopped, or handed another stream,
             // between the look that brought this and now.
@@ -3176,16 +3175,15 @@ impl App {
             state.status = PlayerStatus::Stopped;
             state.reused_stream = false;
             state.engine_unloaded();
-            // Done while the state is held, so that it cannot stop a
-            // stream loaded since.
-            let _ = self.engine.stop();
-            state.queue.current().map(|track| track.title.clone())
+            let title = state.queue.current().map(|track| track.title.clone());
+            (title, state.load_generation)
         };
         self.emit_player();
         self.emit_error(match title {
             Some(title) => format!("{title} stopped sending. Start it again to go on listening."),
             None => "The station stopped sending. Start it again to go on listening.".to_owned(),
         });
+        let _ = self.silence(generation);
     }
 
     /// The current track played to its end and the engine has nothing
@@ -3197,7 +3195,7 @@ impl App {
     /// stopped since, the queue was moved on by whoever did that, and is
     /// not moved again.
     fn track_ended(&self, generation: u64) -> Option<Begun> {
-        let mut begun = {
+        let (mut begun, to_silence) = {
             let mut state = self.lock();
             // Nor is it moved once azmusic is closing: nothing follows.
             if state.load_generation != generation || state.closing {
@@ -3206,14 +3204,15 @@ impl App {
             state.leave_at_the_end();
             state.queued_next = None;
             let moved = state.queue.advance().is_some();
-            if !moved && !state.unloaded {
-                // Nothing follows, so nothing may play on, whatever the
-                // engine has in hand. Done while the state is held, so it
-                // cannot stop a stream loaded since.
+            // Nothing follows, so nothing may play on, whatever the engine
+            // has in hand.
+            let to_silence = !moved && !state.unloaded;
+            if to_silence {
+                state.status = PlayerStatus::Stopped;
                 state.engine_unloaded();
-                let _ = self.engine.stop();
             }
-            if moved { state.begin_load(true) } else { None }
+            let begun = if moved { state.begin_load(true) } else { None };
+            (begun, to_silence)
         };
         if let Some(begun) = &mut begun {
             self.emit(Event::QueueChanged);
@@ -3221,10 +3220,18 @@ impl App {
             // Left to `finish_load`: an engine may play out the sound it
             // still holds, close to half a second of it, before it answers.
             begun.to_silence = true;
-        } else if self.request_extension(false, Then::AdvanceAndWait) {
-            // More tracks are on their way; "loading" is shown until they
+        } else {
+            // With more tracks on their way "loading" is shown until they
             // arrive.
-            self.emit_player();
+            let waits = self.request_extension(false, Then::AdvanceAndWait);
+            if waits.is_some() || to_silence {
+                self.emit_player();
+            }
+            if to_silence {
+                // To wait is a load of its own, and what may be stopped is
+                // the engine as that left it.
+                let _ = self.silence(waits.unwrap_or(generation));
+            }
         }
         begun
     }
@@ -3364,6 +3371,10 @@ impl App {
     /// Stops the engine for the load or the stop that made `generation`
     /// the last ([`State::load_generation`]), which has already noted the
     /// engine as unloaded.
+    ///
+    /// The state is not held meanwhile, or whoever asks how the player
+    /// stands, the window as it draws among them, waits too: an engine
+    /// may play out the sound it still holds before it answers a stop.
     ///
     /// The engine is told a moment after the state was changed, and
     /// something else may have been asked for in that moment. Whoever
@@ -4111,22 +4122,21 @@ impl App {
 
     /// Starts fetching tracks to follow the last one in the queue, if that
     /// is called for: the cursor is on the last track, and either `force`
-    /// is set or autoplay is on and the queue is not repeating. Returns
-    /// whether more tracks are now on their way.
+    /// is set or autoplay is on and the queue is not repeating. With more
+    /// tracks now on their way it returns the last load as it is then
+    /// ([`State::load_generation`]), which a wait for them is one of.
     ///
     /// The fetch runs in its own task, so neither playback nor the audio
     /// event listener waits for the service.
-    fn request_extension(&self, force: bool, then: Then) -> bool {
-        let (seed, epoch) = {
+    fn request_extension(&self, force: bool, then: Then) -> Option<u64> {
+        let (seed, epoch, generation) = {
             let mut state = self.lock();
             let state = &mut *state;
             // No source is asked what to play next once azmusic closes.
             if state.closing {
-                return false;
+                return None;
             }
-            let Some(cursor) = state.queue.current_index() else {
-                return false;
-            };
+            let cursor = state.queue.current_index()?;
             let fetching = matches!(
                 state.extension,
                 Extension::Fetching { epoch, .. } if epoch == state.queue_epoch
@@ -4135,19 +4145,17 @@ impl App {
                 let wanted = force
                     || (state.settings.playback.autoplay
                         && state.queue.repeat() == RepeatMode::Off);
-                let Some(seed) = state.queue.tracks().last() else {
-                    return false;
-                };
+                let seed = state.queue.tracks().last()?;
                 let offered = self
                     .providers
                     .get(seed.id.provider())
                     .is_some_and(|provider| provider.capabilities().has(Capability::Radio));
                 if !wanted || !offered || cursor + 1 != state.queue.len() {
-                    return false;
+                    return None;
                 }
                 // The fetch needs a runtime to run on.
                 if tokio::runtime::Handle::try_current().is_err() {
-                    return false;
+                    return None;
                 }
                 state.extension = Extension::Fetching {
                     epoch: state.queue_epoch,
@@ -4174,16 +4182,14 @@ impl App {
                 }
             }
             if fetching {
-                return true;
+                return Some(state.load_generation);
             }
-            let Some(seed) = state.queue.tracks().last().cloned() else {
-                return false;
-            };
-            (seed, state.queue_epoch)
+            let seed = state.queue.tracks().last().cloned()?;
+            (seed, state.queue_epoch, state.load_generation)
         };
         let app = self.clone();
         tokio::spawn(async move { app.extend_queue(seed, epoch).await });
-        true
+        Some(generation)
     }
 
     /// Fetches the tracks that follow `seed` and adds the ones the queue

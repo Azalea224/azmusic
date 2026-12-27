@@ -360,10 +360,12 @@ async fn the_end_of_a_station_let_go_of_is_not_the_next_tracks() {
         .await;
     radio.fx.settle().await;
 
-    // The user moves on, and the station's end is heard of only then.
-    radio.fx.send(Command::Next).await;
-    radio.fx.settle().await;
+    // The user moves on, and the station's end is heard of only then,
+    // before the engine's first word of the song.
+    let next = radio.fx.app.dispatch(Command::Next).await;
+    next.expect("command succeeds");
     radio.fx.app.on_audio_event(AudioEvent::Finished).await;
+    radio.fx.settle().await;
     // The song plays on, and its own end moves the queue as ever.
     assert_eq!(radio.fx.app.snapshot().status, PlayerStatus::Playing);
     assert_eq!(radio.fx.app.snapshot().queue_index, Some(1));

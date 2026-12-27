@@ -1021,6 +1021,10 @@ choice was made. The shape to keep in mind:
   out the sound it holds, some 0.4 s. Keep the stop: of a list of several
   songs mpv goes on to the next. And keep it over before anything is
   asked: asking a source with its own player is playing.
+  For the same reason do not stop the engine with the state held where a
+  track may have ended by itself: the window asks for the state as it
+  draws, and stood still. Use `App::silence` with the load's number. Only
+  a stream that was taken back as mpv went on to it is still stopped so.
 - **Catalogue pages are read through the App, and shown by the interface.**
   `App::album`, `App::artist` and `App::playlist` pass through to the
   provider. A link to one makes the core send `Event::OpenPageRequested`;

@@ -1036,6 +1036,24 @@ struct PlayedOut {
     asked_by_then: AtomicUsize,
 }
 
+impl PlayedOut {
+    /// The engine, what hears of a stop that waits for the sound, and
+    /// what ends the sound.
+    fn new(asked: Arc<Mutex<Vec<String>>>) -> (Arc<Self>, mpsc::Receiver<()>, mpsc::Sender<()>) {
+        let (waits, has_come) = mpsc::channel();
+        let (end_the_sound, over) = mpsc::channel();
+        let engine = Self {
+            inner: NullEngine::new(),
+            waits: Mutex::new(waits),
+            over: Mutex::new(over),
+            sounds: AtomicBool::new(false),
+            asked,
+            asked_by_then: AtomicUsize::new(0),
+        };
+        (Arc::new(engine), has_come, end_the_sound)
+    }
+}
+
 impl AudioEngine for PlayedOut {
     fn load(&self, stream: &StreamDescriptor, autoplay: bool) -> Result<(), AudioError> {
         self.inner.load(stream, autoplay)
@@ -1099,16 +1117,7 @@ async fn the_last_sound_of_a_song_does_not_hold_up_finding_the_next() {
         radio_fails: false,
         asked: asked.clone(),
     };
-    let (waits, has_come) = mpsc::channel();
-    let (end_the_sound, over) = mpsc::channel();
-    let engine = Arc::new(PlayedOut {
-        inner: NullEngine::new(),
-        waits: Mutex::new(waits),
-        over: Mutex::new(over),
-        sounds: AtomicBool::new(false),
-        asked: asked.clone(),
-        asked_by_then: AtomicUsize::new(0),
-    });
+    let (engine, has_come, end_the_sound) = PlayedOut::new(asked.clone());
     let app = App::new([Arc::new(provider) as Arc<dyn Provider>], engine.clone());
     // The second song is not found ahead of time.
     app.set_delays(Duration::ZERO, 10 * PATIENCE);
@@ -1236,4 +1245,156 @@ async fn a_stop_come_late_leaves_the_song_loaded_since() {
         .expect("command succeeds");
     fx.app.silence(before).expect("nothing is told");
     assert_eq!(fx.engine.loaded_url().as_deref(), Some("fake://t2"));
+}
+
+/// How playback of the last track comes to an end.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum LastOf {
+    TheQueue,
+    /// More tracks are asked for, and waited for.
+    WhatIsThereSoFar,
+    ABroadcast,
+    AStreamThatBroke,
+}
+
+/// The core with one track, which plays and is about to end on an engine
+/// that then has sound to play out.
+fn about_to_end(
+    how: LastOf,
+) -> (
+    App,
+    Arc<PlayedOut>,
+    mpsc::Receiver<()>,
+    mpsc::Sender<()>,
+    AudioEvent,
+) {
+    let provider = FakeProvider::new();
+    let tracks = provider.tracks()[..1].to_vec();
+    let (engine, has_come, end_the_sound) = PlayedOut::new(Arc::default());
+    let mut audio = engine.subscribe();
+    let app = App::new([Arc::new(provider) as Arc<dyn Provider>], engine.clone());
+    app.set_delays(Duration::ZERO, Duration::ZERO);
+    let mut settings = Settings::default();
+    settings.playback.autoplay = how == LastOf::WhatIsThereSoFar;
+    app.restore(settings);
+    run(app.dispatch(Command::PlayTracks { tracks, start: 0 })).expect("command succeeds");
+    while let Ok(event) = audio.try_recv() {
+        run(app.on_audio_event(event));
+    }
+    assert_eq!(app.snapshot().status, PlayerStatus::Playing);
+    app.lock().live = how == LastOf::ABroadcast;
+    engine.sounds.store(true, Ordering::SeqCst);
+    let last = if how == LastOf::AStreamThatBroke {
+        AudioEvent::Failed(AudioError::Stream("the line broke".into()))
+    } else {
+        engine.inner.finish();
+        AudioEvent::Finished
+    };
+    (app, engine, has_come, end_the_sound, last)
+}
+
+/// The window asks for the player's state as it draws, and stands still
+/// for as long as the answer takes.
+#[test]
+fn the_player_answers_while_the_last_sound_of_all_runs_out() {
+    for (how, shown) in [
+        (LastOf::TheQueue, PlayerStatus::Stopped),
+        (LastOf::WhatIsThereSoFar, PlayerStatus::Loading),
+        (LastOf::ABroadcast, PlayerStatus::Stopped),
+        (LastOf::AStreamThatBroke, PlayerStatus::Stopped),
+    ] {
+        let (app, engine, has_come, end_the_sound, last) = about_to_end(how);
+        let hearing = std::thread::spawn({
+            let app = app.clone();
+            move || run(app.on_audio_event(last))
+        });
+        has_come
+            .recv_timeout(PATIENCE)
+            .expect("the engine is stopped");
+
+        let (answer, answered) = mpsc::channel();
+        std::thread::spawn({
+            let app = app.clone();
+            move || answer.send(app.snapshot().status)
+        });
+        let status = answered.recv_timeout(PATIENCE / 5);
+        end_the_sound.send(()).expect("the engine waits");
+        hearing.join().expect("the end is taken in");
+        assert_eq!(status, Ok(shown), "{how:?}");
+        assert_eq!(engine.inner.state(), EngineState::Idle, "{how:?}");
+    }
+}
+
+/// What is chosen while the last sound runs out is not what the engine is
+/// stopped for.
+#[test]
+fn a_play_while_the_last_sound_of_all_runs_out_plays() {
+    for how in [
+        LastOf::TheQueue,
+        LastOf::ABroadcast,
+        LastOf::AStreamThatBroke,
+    ] {
+        let (app, engine, has_come, end_the_sound, last) = about_to_end(how);
+        let events = app.subscribe();
+        let hearing = std::thread::spawn({
+            let app = app.clone();
+            move || run(app.on_audio_event(last))
+        });
+        has_come
+            .recv_timeout(PATIENCE)
+            .expect("the engine is stopped");
+        let pressing = std::thread::spawn({
+            let app = app.clone();
+            move || run(app.dispatch(Command::TogglePlayPause))
+        });
+        wait_until_told(events, |snapshot| snapshot.status == PlayerStatus::Loading);
+        end_the_sound.send(()).expect("the engine waits");
+        hearing.join().expect("the end is taken in");
+        let pressed = pressing.join().expect("the press is taken in");
+        assert!(pressed.is_ok(), "{how:?}: {pressed:?}");
+        assert_eq!(
+            engine.inner.loaded_url().as_deref(),
+            Some("fake://t1"),
+            "{how:?}"
+        );
+        assert_eq!(engine.inner.state(), EngineState::Playing, "{how:?}");
+    }
+}
+
+/// Of a list of several songs that is the last in the queue nothing plays
+/// on either, whether or not more tracks are waited for.
+#[tokio::test]
+async fn what_the_engine_goes_on_to_after_the_last_track_is_silenced() {
+    for autoplay in [false, true] {
+        let mut fx = Fixture::new();
+        let mut settings = Settings::default();
+        settings.playback.autoplay = autoplay;
+        fx.app.restore(settings);
+        let tracks = fx.tracks[..1].to_vec();
+        // Straight to the end, with nothing more found meanwhile.
+        fx.app
+            .dispatch(Command::PlayTracks { tracks, start: 0 })
+            .await
+            .expect("command succeeds");
+        let mut said = Vec::new();
+        while let Ok(event) = fx.audio.try_recv() {
+            said.push(event);
+        }
+        for event in said {
+            fx.app.on_audio_event(event).await;
+        }
+        assert_eq!(fx.app.queue().len(), 1);
+
+        fx.engine
+            .load(&StreamDescriptor::from_url("fake://of-the-list"), true)
+            .expect("it plays");
+        fx.app.on_audio_event(AudioEvent::Finished).await;
+        assert_eq!(fx.engine.loaded_url(), None, "autoplay {autoplay}");
+        let shown = if autoplay {
+            PlayerStatus::Loading
+        } else {
+            PlayerStatus::Stopped
+        };
+        assert_eq!(fx.app.snapshot().status, shown, "autoplay {autoplay}");
+    }
 }
