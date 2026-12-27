@@ -959,9 +959,15 @@ fn event_loop(
                 // After a file that failed mpv goes on to the next in its
                 // playlist. A stream that broke must stop playback, not
                 // skip to the one queued behind it.
-                if lock(queued).take().is_some() {
+                //
+                // With `queued` still held: a load that comes now waits for
+                // it, and would be what is stopped. One that came before
+                // took what was queued.
+                let mut queued = lock(queued);
+                if queued.take().is_some() {
                     let _ = mpv.command("stop", &[]);
                 }
+                drop(queued);
                 note_the_end(mpv, loaded, told);
                 emit(events, AudioEvent::Failed(failure(&error)));
             }
@@ -972,8 +978,9 @@ fn event_loop(
     }
 }
 
-/// Notes that nothing is loaded any more, unless another stream was loaded
-/// before this thread got to the end of the last: mpv is on that one then.
+/// Notes that nothing is loaded any more, unless mpv is on something else by
+/// now: a stream loaded before this thread got to the end of the last, or
+/// the next song of a list, which mpv goes on to by itself.
 ///
 /// It is asked with the lock held that a load holds from before mpv has the
 /// stream until the load is noted. A load may keep this waiting for as long
@@ -1441,10 +1448,58 @@ mod tests {
         }
     }
 
-    /// Whoever hears of an end, or of a failure, finds nothing loaded: mpv
-    /// must have let go of the song by then.
+    /// The same of a failure, with the engine's thread held at the end before
+    /// it: on its way to the failure it then looks at nothing the test holds.
     #[test]
-    fn nothing_is_loaded_once_an_end_is_heard_of() {
+    fn a_failure_heard_late_is_not_that_of_the_song_loaded_since() {
+        let (short, long) = (Tone::new("before-it"), Tone::lasting("since", 30));
+        let engine = silent_engine();
+        let mut events = engine.subscribe();
+        engine.load(&short.stream(), true).unwrap();
+        let closed = || {
+            let deadline = Instant::now() + Duration::from_secs(20);
+            engine.wait_until_closed(deadline).unwrap();
+        };
+        let queued = engine.queued();
+        std::thread::sleep(Duration::from_millis(100));
+        closed();
+        let load = |address: &str| engine.mpv.command("loadfile", &[address, "replace"]);
+        load("/nonexistent/azmusic.wav").unwrap();
+        std::thread::sleep(Duration::from_millis(100));
+        closed();
+        load(&long.stream().url).unwrap();
+        drop(queued);
+        collect_until(&mut events, |event| matches!(event, AudioEvent::Failed(_)));
+        engine.pause().expect("the last is loaded");
+    }
+
+    /// A stream fails with one queued behind it, which mpv is not to go on
+    /// to, and another is loaded just then: that one is not to be stopped.
+    #[test]
+    fn a_failure_does_not_stop_the_song_loaded_since() {
+        let (behind, long) = (Tone::lasting("behind", 30), Tone::lasting("chosen", 40));
+        let missing = StreamDescriptor::from_url("/nonexistent/azmusic.wav");
+        let engine = silent_engine();
+        for turn in 0..600 {
+            engine.load(&missing, true).unwrap();
+            // It may have failed already.
+            let _ = engine.queue_next(Some(&behind.stream()));
+            let until = Instant::now() + Duration::from_micros(turn);
+            while Instant::now() < until {
+                std::hint::spin_loop();
+            }
+            engine.load(&long.stream(), true).unwrap();
+            std::thread::sleep(Duration::from_millis(4));
+            let on = engine.mpv.get_property::<i64>("playlist-pos");
+            assert_eq!(on.ok(), Some(0), "turn {turn}");
+        }
+    }
+
+    /// Whoever hears of the end or the failure of a song loaded by itself
+    /// finds nothing loaded: mpv must have let go of it by then. Of a list
+    /// of songs mpv is on the next one.
+    #[test]
+    fn nothing_is_loaded_once_the_end_of_a_single_song_is_heard_of() {
         let song = Tone::new("ends");
         let missing = StreamDescriptor::from_url("/nonexistent/azmusic.wav");
         let engine = silent_engine();
