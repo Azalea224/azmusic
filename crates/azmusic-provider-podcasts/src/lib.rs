@@ -191,6 +191,10 @@ struct State {
 struct One {
     entry: Entry,
     show: Arc<Known>,
+    /// Whether the folder has older episodes of it than these. Whoever
+    /// was to write them may have been let go of first. Of a show that
+    /// is not followed it says nothing.
+    unwritten: bool,
 }
 
 /// What there is of a show that there was not before.
@@ -259,8 +263,19 @@ impl State {
         self.looked_at.truncate(MOST_LOOKED_AT);
     }
 
+    /// How the followed shows stand, to be written. The mark of a feed
+    /// is left out while its episodes are not in the folder: the next run
+    /// would ask for what is newer than episodes it does not have, and be
+    /// told that there is nothing.
     fn entries(&self) -> Vec<Entry> {
-        self.followed.iter().map(|one| one.entry.clone()).collect()
+        let entry = |one: &One| {
+            let mut entry = one.entry.clone();
+            if one.unwritten {
+                entry.marks = Marks::default();
+            }
+            entry
+        };
+        self.followed.iter().map(entry).collect()
     }
 
     /// Changes what is noted of an episode, and lets go of the oldest
@@ -338,6 +353,7 @@ impl Inner {
             let followed = loaded.shows.into_iter().map(|(entry, show)| One {
                 entry,
                 show: Arc::new(show.into()),
+                unwritten: false,
             });
             let state = State {
                 followed: followed.collect(),
@@ -370,27 +386,16 @@ impl Inner {
 
     /// Keeps what was heard of a show, if it is followed: its episodes
     /// where they changed, and how its feed stands.
-    async fn keep(self: &Arc<Self>, id: &str, episodes: bool, standing: bool) {
+    async fn keep(self: &Arc<Self>, id: &str, standing: bool) {
         let id = id.to_owned();
         self.write(move |kept| {
-            let show = lock(&kept.state)
-                .followed
-                .iter()
-                .find(|one| one.entry.id == id)
-                .map(|one| Arc::clone(&one.show));
-            let Some(show) = show.filter(|_| kept.store.takes_changes().is_ok()) else {
+            if !lock(&kept.state).follows(&id) {
                 return;
-            };
-            if episodes && let Err(error) = kept.store.write_show(&id, &show) {
-                tracing::warn!(%error, "a podcast's episodes could not be kept");
-                // Or the next run would ask for what is newer than
-                // episodes it does not have.
-                if let Some(one) = lock(&kept.state).find_mut(&id) {
-                    one.entry.marks = Marks::default();
-                }
             }
             if standing {
                 write_standing(kept);
+            } else {
+                write_episodes(kept, Some(&id));
             }
         })
         .await;
@@ -488,6 +493,7 @@ impl Inner {
         lock(&kept.state).look_at(One {
             entry,
             show: Arc::new(show.into()),
+            unwritten: false,
         });
         Ok(id)
     }
@@ -561,14 +567,17 @@ impl Inner {
                     entry.moved_to(address);
                     entry.marks = marks;
                     entry.heard(now(), FLOOR, trouble);
-                    one.show = Arc::new(show.into());
+                    if changed {
+                        one.show = Arc::new(show.into());
+                        one.unwritten = true;
+                    }
                     (Ok(news), changed)
                 }
             }
         };
         drop(turn);
         if changed || standing {
-            self.keep(&id, changed, standing).await;
+            self.keep(&id, standing).await;
         }
         answer
     }
@@ -609,12 +618,40 @@ async fn finished<T>(task: JoinHandle<T>) -> T {
     }
 }
 
-/// Writes how the followed feeds stand. Losing it costs requests, so a
-/// failure is only logged.
+/// Writes the episodes of the followed shows that are not in the folder
+/// yet, or those of `only` one. What cannot be written is tried again
+/// when anything is written next.
+fn write_episodes(kept: &Kept, only: Option<&str>) {
+    if kept.store.takes_changes().is_err() {
+        return;
+    }
+    let unwritten: Vec<(String, Arc<Known>)> = lock(&kept.state)
+        .followed
+        .iter()
+        .filter(|one| one.unwritten && only.is_none_or(|id| one.entry.id == id))
+        .map(|one| (one.entry.id.clone(), Arc::clone(&one.show)))
+        .collect();
+    for (id, show) in unwritten {
+        if let Err(error) = kept.store.write_show(&id, &show) {
+            tracing::warn!(%error, "a podcast's episodes could not be kept");
+            continue;
+        }
+        // Its feed may have been read again meanwhile.
+        if let Some(one) = lock(&kept.state).find_mut(&id)
+            && Arc::ptr_eq(&one.show, &show)
+        {
+            one.unwritten = false;
+        }
+    }
+}
+
+/// Writes how the followed feeds stand, after whatever episodes are still
+/// to be written. Losing it costs requests, so a failure is only logged.
 fn write_standing(kept: &Kept) {
     if kept.store.takes_changes().is_err() {
         return;
     }
+    write_episodes(kept, None);
     let entries = lock(&kept.state).entries();
     if let Err(error) = kept.store.write_subscriptions(&entries) {
         tracing::warn!(%error, "the list of podcasts could not be kept");
@@ -804,7 +841,7 @@ impl PodcastsProvider {
         let wanted = podcast.to_string();
         self.inner
             .write(move |kept| {
-                let (one, mut entries) = {
+                let (mut one, mut entries) = {
                     let state = lock(&kept.state);
                     if state.follows(&id) {
                         return Ok(());
@@ -826,6 +863,7 @@ impl PodcastsProvider {
                     })?;
                 let mut state = lock(&kept.state);
                 state.looked_at.retain(|other| other.entry.id != id);
+                one.unwritten = false;
                 state.followed.push(one);
                 Ok(())
             })
@@ -970,8 +1008,11 @@ impl PodcastsProvider {
                 let mut state = lock(&kept.state);
                 for entry in added {
                     state.looked_at.retain(|one| one.entry.id != entry.id);
-                    let show = Arc::default();
-                    state.followed.push(One { entry, show });
+                    state.followed.push(One {
+                        entry,
+                        show: Arc::default(),
+                        unwritten: false,
+                    });
                 }
                 Ok(imported)
             })

@@ -917,6 +917,80 @@ async fn what_a_feed_drops_is_gone_but_for_what_was_begun() {
     assert_eq!(provider.episodes(&id).await.len(), 5);
 }
 
+/// A show with an ETag that is another for other episodes.
+fn marked(numbers: std::ops::RangeInclusive<u32>) -> Has {
+    let mark = format!("\"until-{}\"", numbers.end());
+    Has::body(show("The Lamp", numbers)).with("ETag", &mark)
+}
+
+/// Has a look at the feeds given up, as when the source leaves the window,
+/// just when the new episodes are about to be written: the folder is held
+/// by someone else.
+async fn give_up_a_look_before_it_writes(provider: &PodcastsProvider, id: &PodcastId) {
+    let before = provider.subscriptions().await[0].episodes;
+    let folder = provider.inner.writing.lock().await;
+    let read = async {
+        let kept = provider.inner.kept().await;
+        let known = || {
+            let state = lock(&kept.state);
+            state.find(id.raw()).expect("known").show.episodes.len()
+        };
+        while known() == before {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    };
+    tokio::select! {
+        _ = provider.refresh() => panic!("nobody may write"),
+        () = read => {}
+    }
+    drop(folder);
+}
+
+#[tokio::test]
+async fn a_look_that_was_given_up_loses_no_episodes() {
+    let (server, folder) = (Server::start().await, Scratch::new());
+    server.put("/feed", marked(1..=2));
+    let first = provider(&folder);
+    let id = first.follow(&server.at("/feed")).await;
+    server.put("/feed", marked(1..=3));
+    first.let_time_pass().await;
+    give_up_a_look_before_it_writes(&first, &id).await;
+
+    // A later look finds nothing newer, and writes how the feeds stand.
+    first.let_time_pass().await;
+    assert_eq!(first.refresh().await.asked, 1);
+    drop(first);
+    let second = provider(&folder);
+    second.let_time_pass().await;
+    second.refresh().await;
+    assert_eq!(second.episodes(&id).await.len(), 3);
+}
+
+#[tokio::test]
+async fn a_mark_is_not_written_ahead_of_its_episodes() {
+    let (server, folder) = (Server::start().await, Scratch::new());
+    server.put("/feed", marked(1..=2));
+    server.put("/other", Has::body(show("The Oil", 1..=1)));
+    let first = provider(&folder);
+    let id = first.follow(&server.at("/feed")).await;
+    let written = || std::fs::read_to_string(folder.file("subscriptions.json")).expect("a list");
+    assert!(written().contains("until-2"));
+    server.put("/feed", marked(1..=3));
+    first.let_time_pass().await;
+    give_up_a_look_before_it_writes(&first, &id).await;
+
+    // Following another show writes the whole list. This may be the last
+    // thing the run does.
+    first.follow(&server.at("/other")).await;
+    assert!(!written().contains("until-3"), "{}", written());
+    drop(first);
+    let second = provider(&folder);
+    second.let_time_pass().await;
+    second.refresh().await;
+    assert_eq!(second.episodes(&id).await.len(), 3);
+    assert!(written().contains("until-3"), "{}", written());
+}
+
 #[tokio::test]
 async fn an_enormous_feed_is_read_as_far_as_the_limit() {
     let (server, folder) = (Server::start().await, Scratch::new());
