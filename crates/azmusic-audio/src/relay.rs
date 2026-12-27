@@ -67,8 +67,9 @@ const ASKING_WAIT: Duration = Duration::from_secs(5);
 const MOST_ASKED: usize = 16 * 1024;
 
 /// The most of a playlist that is read. Ten hours in parts of three
-/// seconds are about one megabyte.
-const MOST_OF_LIST: usize = 8 * 1024 * 1024;
+/// seconds are about one megabyte, and fifteen where each address has a
+/// long signature in it.
+const MOST_OF_LIST: usize = 16 * 1024 * 1024;
 
 /// The most addresses one stream may have. A playlist that is added to as
 /// it plays names new ones for as long as it does; this is days of it.
@@ -78,7 +79,7 @@ const MOST_PLACES: usize = 65_536;
 /// through to put addresses of the relay into one playlist. A name of one
 /// letter in it means the whole of the address the playlist is at.
 const MOST_OF_PLACES: usize = 32 * 1024 * 1024;
-const MOST_TO_REWRITE: usize = 8 * MOST_OF_LIST;
+const MOST_TO_REWRITE: usize = 64 * 1024 * 1024;
 
 /// What the playlist mpv is handed says it is.
 const LIST_TYPE: &str = "application/vnd.apple.mpegurl";

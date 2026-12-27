@@ -244,7 +244,7 @@ fn a_small_playlist_does_not_become_an_enormous_one() {
 /// Ten hours of it, at addresses as long as they get.
 #[test]
 fn a_long_playlist_is_passed_on_whole() {
-    let query = "k".repeat(500);
+    let query = "k".repeat(1_200);
     let names: String = (0..12_000).map(|n| format!("{n}.ts?{query}\n")).collect();
     let home = StandIn::http(HOME, move |_| {
         Reply::File("audio/mpegurl", format!("#EXTM3U\n{names}").into())
