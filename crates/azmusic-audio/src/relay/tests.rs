@@ -195,6 +195,25 @@ fn a_playlist_that_never_ends_is_given_up() {
     assert!(answer_to(&ticket, "").starts_with("HTTP/1.1 502 "));
 }
 
+/// The relay unpacks nothing, and cannot replace the addresses in what is
+/// packed. Taken for text, a list of songs had mpv load for ever.
+#[test]
+fn a_packed_playlist_is_refused_at_once() {
+    let relay = relay();
+    let answer = |packed: &str| {
+        let bytes = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: audio/mpegurl\r\nContent-Encoding: {packed}\r\n\
+             Content-Length: 8\r\n\r\n#EXTM3U\n"
+        );
+        let home = StandIn::http(HOME, move |_| Reply::Raw(bytes.clone().into()));
+        let ticket = relay.stand_in(&signed(home.url("/"))).unwrap();
+        answer_to(&ticket, "")
+    };
+    assert!(answer("gzip").starts_with("HTTP/1.1 502 "));
+    // What it is asked for as, and some say so.
+    assert!(answer("Identity").ends_with("\r\n\r\n#EXTM3U\n"));
+}
+
 /// Each short name in a playlist means the whole of the address the
 /// playlist is at, so a hundred kilobytes of them were a gigabyte.
 #[test]

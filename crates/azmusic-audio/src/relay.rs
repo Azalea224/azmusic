@@ -533,6 +533,11 @@ impl Room {
         road: &Road,
         base: &str,
     ) -> io::Result<()> {
+        // Of one that is packed nothing can be read, nor replaced.
+        let packed = response.headers().get(CONTENT_ENCODING);
+        if packed.is_some_and(|how| !how.as_bytes().eq_ignore_ascii_case(b"identity")) {
+            return refuse(to, StatusCode::BAD_GATEWAY).await;
+        }
         loop {
             if body.len() > MOST_OF_LIST {
                 return refuse(to, StatusCode::BAD_GATEWAY).await;
