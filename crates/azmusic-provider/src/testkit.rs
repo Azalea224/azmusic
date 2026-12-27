@@ -47,10 +47,26 @@ struct Listener {
     places: HashMap<TrackId, Duration>,
     /// The episodes the listener heard to their end.
     heard_out: HashSet<TrackId>,
-    /// Every place the service was told of, in the order it was told.
+    /// The places the service was told of, in the order it was told:
+    /// the last [`MOST_REMEMBERED`] of them.
     noted: Vec<(TrackId, Listened)>,
-    /// Every track whose place was asked for, in the order it was asked.
+    /// The tracks whose place was asked for, in the order it was asked:
+    /// the last [`MOST_REMEMBERED`] of them.
     resumes_asked: Vec<TrackId>,
+}
+
+/// How much of what it was told the made-up service keeps for a test to
+/// read. It also stands in for a service under `--demo`, for as long as
+/// that plays.
+const MOST_REMEMBERED: usize = 1024;
+
+/// Adds to what is remembered, and lets go of the oldest half when that
+/// is full.
+fn remember<T>(kept: &mut Vec<T>, new: T) {
+    if kept.len() >= MOST_REMEMBERED {
+        kept.drain(..MOST_REMEMBERED / 2);
+    }
+    kept.push(new);
 }
 
 /// One of the listener's own playlists.
@@ -1750,14 +1766,14 @@ impl Provider for FakeProvider {
     async fn resume_at(&self, track: &TrackId) -> Result<Option<Duration>> {
         self.track(track).await?;
         let mut listener = self.listener();
-        listener.resumes_asked.push(track.clone());
+        remember(&mut listener.resumes_asked, track.clone());
         Ok(listener.places.get(track).copied())
     }
 
     async fn note_position(&self, track: &TrackId, heard: Listened) -> Result<()> {
         self.track(track).await?;
         let mut listener = self.listener();
-        listener.noted.push((track.clone(), heard));
+        remember(&mut listener.noted, (track.clone(), heard));
         if !self.is_episode(track) {
             return Ok(());
         }
@@ -1886,18 +1902,18 @@ impl Provider for FakeProvider {
 ///     does not ask for is not one it keeps, no part of the library is
 ///     listed twice, and what it calls its categories is a word or two
 ///     of plain text.
-/// 16. With following advertised, a podcast that a search finds can be
+/// 17. With following advertised, a podcast that a search finds can be
 ///     followed and let go of, twice over without an error; it says which
 ///     it is wherever it is opened, and a library with podcasts lists it
 ///     exactly while it is followed. A provider with accounts may say
 ///     `AuthRequired` while nobody is signed in.
-/// 17. With positions advertised, the place in a known track can be
+/// 18. With positions advertised, the place in a known track can be
 ///     asked for and noted. The place noted in an episode that a search
 ///     led to comes back to the second, and is gone once the episode was
 ///     heard to its end.
-/// 18. With importing advertised, a document that is no list of shows is
+/// 19. With importing advertised, a document that is no list of shows is
 ///     refused in words, and a list of none follows nothing.
-/// 19. What the provider has the search field say
+/// 20. What the provider has the search field say
 ///     ([`Provider::search_hint`]) is one line of words.
 ///
 /// Nobody must be signed in when this is called. [`check_account`] has the
@@ -2934,7 +2950,7 @@ async fn check_podcasts(provider: &dyn Provider) {
     }
 }
 
-/// Rule 16 of [`check_conformance`]: following a podcast. With
+/// Rule 17 of [`check_conformance`]: following a podcast. With
 /// `may_refuse`, a provider with accounts may say that it needs one.
 async fn check_following(provider: &dyn Provider, podcast: &Podcast, may_refuse: bool) {
     let caps = provider.capabilities();
