@@ -342,10 +342,12 @@ pub(crate) fn duration(text: &str) -> Option<Duration> {
             part as f64 / of as f64
         }
         None => {
-            let digits = &fraction[..fraction.len().min(6)];
             if !fraction.bytes().all(|b| b.is_ascii_digit()) {
                 return None;
             }
+            // Cut only once it is known to be digits, a byte each: what a
+            // server writes here may have a longer letter at the cut.
+            let digits = &fraction[..fraction.len().min(6)];
             if digits.is_empty() {
                 0.0
             } else {
@@ -683,6 +685,9 @@ mod tests {
             "-0:03:20",
             "0:aa:20",
             "0:03:20.x",
+            // A letter of two bytes, the sixth and the seventh.
+            "0:00:01.12345é",
+            "0:00:01.12345é/2",
             "0:03:20.4/4",
             "0:03:20.1/0",
             "0:00:00",
