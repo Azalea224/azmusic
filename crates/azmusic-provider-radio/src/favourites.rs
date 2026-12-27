@@ -235,7 +235,13 @@ fn write_file(folder: &Path, stations: Vec<Station>, spoiled: bool) -> Result<()
     fs::create_dir_all(folder).map_err(|_| not_written())?;
     let file = folder.join(FILE);
     if spoiled {
-        fs::rename(&file, folder.join(SET_ASIDE)).map_err(|_| not_written())?;
+        // One that is no longer there was set aside the time before, when
+        // the writing after it failed: there is nothing left to keep.
+        match fs::rename(&file, folder.join(SET_ASIDE)) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => return Err(not_written()),
+        }
     }
     let text = serde_json::to_vec_pretty(&OnDisk {
         version: 1,
@@ -268,4 +274,27 @@ fn not_read() -> ProviderError {
 
 fn not_written() -> ProviderError {
     ProviderError::Other("the stations you kept could not be written to this computer".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_list_set_aside_the_time_before_is_not_looked_for_again() {
+        let folder =
+            std::env::temp_dir().join(format!("azmusic-radio-set-aside-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).expect("a scratch folder");
+        // The time before set the spoiled file aside and then could not
+        // write: no list is there, and the one in memory still says
+        // spoiled.
+        std::fs::write(folder.join(SET_ASIDE), "not a list").expect("written");
+        write_file(&folder, Vec::new(), true).expect("nothing is in the way");
+        assert!(folder.join(FILE).is_file());
+        assert_eq!(
+            std::fs::read_to_string(folder.join(SET_ASIDE)).expect("still there"),
+            "not a list"
+        );
+        std::fs::remove_dir_all(&folder).expect("removed");
+    }
 }

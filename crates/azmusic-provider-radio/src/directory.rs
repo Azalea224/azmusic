@@ -88,6 +88,11 @@ struct Servers {
     looked_up: Option<Instant>,
     /// The one in use.
     current: Option<(SocketAddr, reqwest::Client)>,
+    /// When the name last led nowhere. For [`LOOKUP_WAIT`] after that it
+    /// is not looked up again: the questions of one page wait their turn
+    /// here, and each would wait as long as the first for the same
+    /// answer.
+    led_nowhere: Option<Instant>,
 }
 
 impl std::fmt::Debug for Directory {
@@ -256,7 +261,14 @@ async fn next_server(
         return Some(current.clone());
     }
     if servers.left.is_empty() || old {
-        let mut found = timeout(LOOKUP_WAIT, lookup()).await.unwrap_or_default();
+        if servers
+            .led_nowhere
+            .is_some_and(|at| at.elapsed() < LOOKUP_WAIT)
+        {
+            return None;
+        }
+        let mut found = by_turns(timeout(LOOKUP_WAIT, lookup()).await.unwrap_or_default());
+        servers.led_nowhere = found.is_empty().then(Instant::now);
         // The next one is taken off the end.
         found.reverse();
         servers.left = found;
@@ -284,6 +296,22 @@ async fn look_up() -> Vec<SocketAddr> {
     found.dedup();
     shuffle(&mut found);
     found
+}
+
+/// The same addresses with the two kinds by turns, an IPv4 one first,
+/// each kind in the order it came in. A computer that reaches only one
+/// kind would else, as the mixing falls, spend all its tries on the
+/// other.
+fn by_turns(found: Vec<SocketAddr>) -> Vec<SocketAddr> {
+    let (mut fours, mut sixes): (Vec<_>, Vec<_>) = found.into_iter().partition(SocketAddr::is_ipv4);
+    fours.reverse();
+    sixes.reverse();
+    let mut turns = Vec::with_capacity(fours.len() + sixes.len());
+    while !fours.is_empty() || !sixes.is_empty() {
+        turns.extend(fours.pop());
+        turns.extend(sixes.pop());
+    }
+    turns
 }
 
 /// Puts a list in an order nobody can tell beforehand. What decides is
@@ -475,6 +503,48 @@ mod tests {
             );
         }
         assert!(!Directory::pool().is_here());
+    }
+
+    #[test]
+    fn the_two_kinds_of_address_take_turns() {
+        let at = |text: &str| -> SocketAddr { text.parse().expect("an address") };
+        let (a, b, c) = (
+            at("192.0.2.1:443"),
+            at("192.0.2.2:443"),
+            at("192.0.2.3:443"),
+        );
+        let (x, y) = (at("[2001:db8::1]:443"), at("[2001:db8::2]:443"));
+        assert_eq!(by_turns(vec![x, y, a, b, c]), [a, x, b, y, c]);
+        assert_eq!(by_turns(vec![a, x, y]), [a, x, y]);
+        assert_eq!(by_turns(vec![x, y]), [x, y]);
+        assert_eq!(by_turns(vec![b, a]), [b, a]);
+        assert!(by_turns(Vec::new()).is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_name_that_led_nowhere_is_not_looked_up_for_every_question() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let looked = Arc::new(AtomicUsize::new(0));
+        let lookup: Lookup = Arc::new({
+            let looked = Arc::clone(&looked);
+            move || {
+                looked.fetch_add(1, Ordering::Relaxed);
+                Box::pin(async { Vec::new() })
+            }
+        });
+        let directory = Directory::pool_at("http://directory.test:9", lookup).expect("a base");
+        for _ in 0..3 {
+            let error = directory.ask("stations", &["stations"], &[]).await;
+            assert!(matches!(error, Err(ProviderError::Network(_))), "{error:?}");
+        }
+        assert_eq!(looked.load(Ordering::Relaxed), 1);
+        // After a while it is looked up again.
+        let Place::Pool { servers, .. } = &directory.place else {
+            panic!("a pool");
+        };
+        servers.lock().await.led_nowhere = Instant::now().checked_sub(LOOKUP_WAIT);
+        let _ = directory.ask("stations", &["stations"], &[]).await;
+        assert_eq!(looked.load(Ordering::Relaxed), 2);
     }
 
     #[test]
