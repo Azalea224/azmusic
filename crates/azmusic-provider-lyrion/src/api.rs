@@ -504,7 +504,9 @@ impl Http {
                 .ok_or_else(not_one)?
                 .to_owned();
             at.set_path(&path);
-            address::tidy(&mut at);
+            // Nothing more is taken off it: this is the address that answered.
+            at.set_query(None);
+            at.set_fragment(None);
             return Ok(Found { base: at, asks });
         }
         Err(not_one())
@@ -602,6 +604,50 @@ fn unreachable(error: &reqwest::Error) -> ProviderError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A server that has all it has under `mount`, says `body` there and
+    /// sends whoever asks elsewhere on to it.
+    async fn mounted_at(mount: &'static str, body: &'static str) -> String {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await;
+        let listener = listener.expect("a port");
+        let address = format!("http://{}", listener.local_addr().expect("an address"));
+        tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                let mut head = vec![0; 8192];
+                let got = stream.read(&mut head).await.unwrap_or(0);
+                let head = String::from_utf8_lossy(&head[..got]).into_owned();
+                let target = head.split(' ').nth(1).unwrap_or("/");
+                let (status, place, body) = if target.starts_with(&format!("{mount}/")) {
+                    ("200 OK", String::new(), body)
+                } else {
+                    ("307 Moved", format!("Location: {mount}{target}\r\n"), "")
+                };
+                let reply = format!(
+                    "HTTP/1.1 {status}\r\n{place}Content-Length: {}\r\n\
+                     Connection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(reply.as_bytes()).await;
+            }
+        });
+        address
+    }
+
+    #[tokio::test]
+    async fn a_server_is_kept_at_the_address_that_answered() {
+        let http = Http::new().expect("a client");
+        let body = r#"{"id":1,"result":{"version":"9.1.1"}}"#;
+        // The last is what an address otherwise loses at its end.
+        for mount in ["/music", "/material"] {
+            let address = mounted_at(mount, body).await;
+            for typed in ["", mount] {
+                let found = http.find_server(&format!("{address}{typed}")).await;
+                let found = found.expect("it is found").base.to_string();
+                assert_eq!(found, format!("{address}{mount}"), "{typed:?}");
+            }
+        }
+    }
 
     /// The proxy a program is to use is in its environment, which a test
     /// cannot change for itself alone. So this one runs itself once more,

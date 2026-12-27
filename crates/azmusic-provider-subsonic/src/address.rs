@@ -82,7 +82,7 @@ pub(crate) fn read(typed: &str) -> Result<Addresses, &'static str> {
 /// Leaves the part every request is built on: no query, no slash at the
 /// end, and neither the server's own web page nor the start of its API,
 /// which is what someone copying an address brings along.
-pub(crate) fn tidy(url: &mut Url) {
+fn tidy(url: &mut Url) {
     url.set_query(None);
     url.set_fragment(None);
     let mut path = url.path().trim_end_matches('/');
