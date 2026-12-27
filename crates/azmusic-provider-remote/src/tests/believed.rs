@@ -460,7 +460,8 @@ async fn what_is_told_of_listening_crosses_as_the_methods_have_it() {
     };
     let call = add_on.hear().await;
     assert_eq!(call["call"], "import_subscriptions");
-    assert_eq!(call["args"]["list"], json!(b"<opml/>"));
+    // One text in base64, not a number a byte.
+    assert_eq!(call["args"]["list"], json!("PG9wbWwvPg=="));
     let counts = json!({"added": 3, "already": 1, "left_out": 0});
     let said = json!({"id": call["id"], "ok": counts}).to_string();
     add_on.say(&said).await;

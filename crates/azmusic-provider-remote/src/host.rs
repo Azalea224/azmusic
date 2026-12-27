@@ -84,6 +84,9 @@ use crate::wire::{
 /// answer likelier: nobody signed in, nothing needed.
 const CALL_LIMIT: Duration = Duration::from_secs(120);
 
+/// How long taking in a list of what to follow is waited for.
+const IMPORT_LIMIT: Duration = Duration::from_secs(10 * 60);
+
 /// The most that azmusic's own store adds to the time a call is waited
 /// for, and the longest it is waited for when azmusic itself has it
 /// forget a sign-in. The desktop's keyring gives the user two minutes to
@@ -640,6 +643,9 @@ impl RemoteProvider {
                 let lasts = lock(&self.sign_in_lasts).unwrap_or(CALL_LIMIT);
                 Wait::ForTheUser(lasts.clamp(CALL_LIMIT, LONGEST_SIGN_IN))
             }
+            // A list may be of hundreds of shows, each to be asked for
+            // before the add-on can say how it went.
+            Call::ImportSubscriptions { .. } => Wait::For(IMPORT_LIMIT),
             _ => Wait::For(CALL_LIMIT),
         }
     }

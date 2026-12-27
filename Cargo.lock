@@ -387,6 +387,7 @@ dependencies = [
  "azmusic-model",
  "azmusic-provider",
  "azmusic-provider-remote",
+ "base64",
  "rustix",
  "serde",
  "serde_json",

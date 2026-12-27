@@ -159,10 +159,32 @@ pub enum Call {
         track: TrackId,
         heard: Listened,
     },
-    /// The bytes of the list, as they are in its file.
+    /// The bytes of the list, as they are in its file, written on the
+    /// link as one text in base64: as a list of numbers they would be
+    /// four times as long, and a value each to whoever reads the line.
     ImportSubscriptions {
+        #[serde(with = "in_base64")]
         list: Vec<u8>,
     },
+}
+
+/// Bytes as one text in base64, the ordinary kind with its padding.
+mod in_base64 {
+    use base64::Engine;
+    use base64::engine::general_purpose::STANDARD;
+    use serde::de::Error;
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    pub(super) fn serialize<S: Serializer>(bytes: &[u8], to: S) -> Result<S::Ok, S::Error> {
+        to.serialize_str(&STANDARD.encode(bytes))
+    }
+
+    pub(super) fn deserialize<'de, D: Deserializer<'de>>(from: D) -> Result<Vec<u8>, D::Error> {
+        let text = String::deserialize(from)?;
+        STANDARD
+            .decode(text.as_bytes())
+            .map_err(|_| D::Error::custom("bytes that are not written in base64"))
+    }
 }
 
 impl Call {
@@ -927,6 +949,23 @@ mod tests {
             let line = line_of(&message).expect("it fits on a line");
             assert!(!line.contains('\n'), "{line}");
             assert_eq!(read_for_add_on(line.as_bytes()), Ok(message), "{line}");
+        }
+
+        // A list is one text, whatever its bytes, and nothing else is
+        // taken for one.
+        let list = ToAddOn::Call {
+            id: 1,
+            call: Call::ImportSubscriptions {
+                list: vec![0, 159, 255, b'<', b'\n'],
+            },
+        };
+        let line = line_of(&list).expect("it fits on a line");
+        assert!(line.contains(r#""list":"AJ//PAo=""#), "{line}");
+        assert_eq!(read_for_add_on(line.as_bytes()), Ok(list));
+        for not_one in [r#"[60,111]"#, r#""not base64!""#, "7"] {
+            let line =
+                format!(r#"{{"id":1,"call":"import_subscriptions","args":{{"list":{not_one}}}}}"#);
+            assert!(read_for_add_on(line.as_bytes()).is_err(), "{line}");
         }
 
         let description = Description {
