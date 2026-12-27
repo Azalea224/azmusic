@@ -1,7 +1,7 @@
 # Installing
 
 > **Status:** the first release, `v0.5.0`, came out on 26 December
-> 2026 and is on the releases page. You can also
+> 2026 and `v0.6.0` a day later; the newest is on the releases page. You can also
 > [build from source](../contributing/index.md).
 
 ## AppImage
@@ -85,7 +85,7 @@ Download one from the
 [releases page](https://github.com/Azalea224/azmusic/releases), then:
 
 ```bash
-tar xf azmusic-0.5.0-archlinux.tar.gz
+tar xf azmusic-0.6.0-archlinux.tar.gz
 cd azmusic
 makepkg -si
 ```

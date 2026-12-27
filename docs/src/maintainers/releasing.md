@@ -148,6 +148,9 @@ did not make itself, one of them with a pre-release part, has not been
 tried: run it in a scratch clone first
 ([The first release](#the-first-release)).
 
+`v0.6.0` followed on 27 December 2026, by hand once more and in the
+same three steps.
+
 ## Manual checks before publishing
 
 Done by hand on the release candidate, as its AppImage or as a package

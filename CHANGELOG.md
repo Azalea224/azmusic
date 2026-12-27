@@ -9,6 +9,11 @@ From the first tagged release this file is generated from commit messages by
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-27
+
+Six more sources, podcasts in the window, and a station played as the
+broadcast it is.
+
 ### Added
 
 - Six more music sources, each a switch in the settings and off to

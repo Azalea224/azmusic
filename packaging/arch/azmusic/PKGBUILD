@@ -9,7 +9,7 @@
 # tag is pushed. ../azmusic-git is this file's twin: keep the two in step.
 
 pkgname=azmusic
-_pkgver=0.5.0
+_pkgver=0.6.0
 # pkgver may not contain a hyphen.
 pkgver=${_pkgver//-/_}
 pkgrel=1
