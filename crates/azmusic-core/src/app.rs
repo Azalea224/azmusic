@@ -687,6 +687,11 @@ enum Extension {
     },
 }
 
+/// How often a source that names nobody is asked once more who is signed
+/// in before it is believed ([`App::heard`]). More than once, since a
+/// network that has just come back may well go again.
+const MORE_LOOKS: u8 = 3;
+
 /// What to do once more tracks have arrived.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Then {
@@ -833,6 +838,16 @@ impl State {
         matches!(self.accounts.get(provider), Some(AuthState::SignedIn(_)))
     }
 
+    /// Notes that the next answers of a source are each a reason to ask it
+    /// who is signed in, `looks` of them, or as many as were left if that
+    /// is more. With none left it is believed.
+    fn ask_again(&mut self, provider: &ProviderId, looks: u8) {
+        if looks > 0 {
+            let left = self.ask_again.entry(provider.clone()).or_default();
+            *left = looks.max(*left);
+        }
+    }
+
     /// Notes that the engine is being stopped, or has stopped by itself:
     /// it has nothing loaded and nothing queued.
     fn engine_unloaded(&mut self) {
@@ -954,9 +969,10 @@ struct State {
     /// one from before the last of those is dropped.
     account_turns: HashMap<ProviderId, u64>,
     /// The providers with nobody signed in as far as they last said, and
-    /// a reason to ask once more: the next answer one of them gives has
-    /// it asked who is signed in. See [`App::heard`].
-    ask_again: HashSet<ProviderId>,
+    /// a reason to ask again: the next answer one of them gives has it
+    /// asked who is signed in, and how many times that may still happen.
+    /// See [`App::heard`].
+    ask_again: HashMap<ProviderId, u8>,
     /// What is said about each source: [`Command::SetSourceNote`].
     source_notes: HashMap<ProviderId, String>,
     /// Counts replacements of the whole queue, so tracks fetched for one
@@ -1186,7 +1202,7 @@ impl App {
             discord: DiscordState::default(),
             accounts: HashMap::new(),
             account_turns: HashMap::new(),
-            ask_again: HashSet::new(),
+            ask_again: HashMap::new(),
             source_notes: HashMap::new(),
             queue_epoch: 0,
             load_generation: 0,
@@ -1907,11 +1923,11 @@ impl App {
     ///
     /// One that names nobody may have a sign-in kept and not have been
     /// able to take it up, as when azmusic starts before there is a
-    /// network. It is asked once more when it has answered something:
-    /// see [`App::heard`].
+    /// network. It is asked again when it has answered something: see
+    /// [`App::heard`].
     pub async fn refresh_account(&self, id: &ProviderId) {
         if self.ask_account(id).await {
-            self.lock().ask_again.insert(id.clone());
+            self.lock().ask_again(id, MORE_LOOKS);
         }
     }
 
@@ -1967,9 +1983,10 @@ impl App {
     /// now that there is a network. So the first thing one answers after
     /// it said that, after it could not be reached or after it was asked
     /// who is signed in and named nobody is taken as a reason to ask it
-    /// again, once and on a task of its own. Once for each of those, and
-    /// not at every answer: asking an add-on is a call to its program.
-    /// What it says then gives no reason to ask a third time.
+    /// again, on a task of its own. Naming nobody then is a reason to ask
+    /// after its next answer too, [`MORE_LOOKS`] times in all for each of
+    /// those and not at every answer: asking an add-on is a call to its
+    /// program.
     fn heard<T>(
         &self,
         provider: &ProviderId,
@@ -1978,25 +1995,29 @@ impl App {
         match &answer {
             Err(ProviderError::AuthExpired) => {
                 self.set_account(provider, AuthState::Expired);
-                self.lock().ask_again.insert(provider.clone());
+                self.lock().ask_again(provider, MORE_LOOKS);
             }
             Ok(_) => {
                 let look = {
                     let mut state = self.lock();
-                    !state.ask_again.is_empty()
-                        && state.ask_again.remove(provider)
-                        && !state.somebody_in(provider)
-                        && !state.closing
+                    let looks = state.ask_again.remove(provider);
+                    looks.filter(|_| !state.somebody_in(provider) && !state.closing)
                 };
-                if look && let Ok(runtime) = tokio::runtime::Handle::try_current() {
+                if let Some(looks) = look
+                    && let Ok(runtime) = tokio::runtime::Handle::try_current()
+                {
                     let (app, provider) = (self.clone(), provider.clone());
-                    runtime.spawn(async move { app.ask_account(&provider).await });
+                    runtime.spawn(async move {
+                        if app.ask_account(&provider).await {
+                            app.lock().ask_again(&provider, looks - 1);
+                        }
+                    });
                 }
             }
             Err(ProviderError::Network(_)) => {
                 let mut state = self.lock();
                 if !state.somebody_in(provider) {
-                    state.ask_again.insert(provider.clone());
+                    state.ask_again(provider, MORE_LOOKS);
                 }
             }
             Err(_) => {}

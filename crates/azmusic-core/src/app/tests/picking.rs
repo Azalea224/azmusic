@@ -373,6 +373,9 @@ struct NotYet {
     network: Arc<std::sync::atomic::AtomicBool>,
     kept: bool,
     asked_who: Arc<AtomicUsize>,
+    /// How many more times taking the sign-in up fails though there is a
+    /// network, as on one that comes and goes.
+    fails: Arc<AtomicUsize>,
 }
 
 #[async_trait::async_trait]
@@ -402,7 +405,15 @@ impl Provider for NotYet {
 
     async fn auth_state(&self) -> AuthState {
         self.asked_who.fetch_add(1, Ordering::SeqCst);
-        if self.kept && self.network.load(Ordering::SeqCst) {
+        let there = self.network.load(Ordering::SeqCst);
+        let failed = there
+            && self
+                .fails
+                .try_update(Ordering::SeqCst, Ordering::SeqCst, |left| {
+                    left.checked_sub(1)
+                })
+                .is_ok();
+        if self.kept && there && !failed {
             AuthState::SignedIn(Account {
                 name: "Attic".into(),
                 avatar_url: None,
@@ -428,12 +439,21 @@ impl Provider for NotYet {
 async fn started_too_early(
     kept: bool,
 ) -> (App, Arc<std::sync::atomic::AtomicBool>, Arc<AtomicUsize>) {
+    started_too_early_and_failing(kept, 0).await
+}
+
+/// The same, where taking the sign-in up then fails so many times more.
+async fn started_too_early_and_failing(
+    kept: bool,
+    fails: usize,
+) -> (App, Arc<std::sync::atomic::AtomicBool>, Arc<AtomicUsize>) {
     let network = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let asked_who = Arc::new(AtomicUsize::new(0));
     let provider = NotYet {
         network: network.clone(),
         kept,
         asked_who: asked_who.clone(),
+        fails: Arc::new(AtomicUsize::new(fails)),
     };
     let app = App::new(
         [
@@ -488,19 +508,49 @@ async fn a_kept_sign_in_is_taken_up_once_there_is_a_network() {
 }
 
 #[tokio::test]
+async fn a_kept_sign_in_that_fails_once_more_is_still_taken_up() {
+    let source = id("notyet");
+    for fails in [1, 2] {
+        let (app, network, asked_who) = started_too_early_and_failing(true, fails).await;
+        network.store(true, Ordering::SeqCst);
+        for _ in 0..10 {
+            app.home(&source).await.expect("a page");
+            let_tasks_run().await;
+        }
+        assert!(
+            matches!(app.account(&source), AuthState::SignedIn(_)),
+            "signed out for good after {fails} more failures"
+        );
+        // And then it is asked no more.
+        assert_eq!(asked_who.load(Ordering::SeqCst), 2 + fails);
+    }
+}
+
+#[tokio::test]
+async fn many_answers_at_once_are_one_reason_to_ask() {
+    let source = id("notyet");
+    let (app, network, asked_who) = started_too_early(false).await;
+    network.store(true, Ordering::SeqCst);
+    let mut all = tokio::task::JoinSet::new();
+    for _ in 0..50 {
+        let (app, source) = (app.clone(), source.clone());
+        all.spawn(async move { app.home(&source).await.map(drop) });
+    }
+    while all.join_next().await.is_some() {}
+    let_tasks_run().await;
+    assert_eq!(asked_who.load(Ordering::SeqCst), 2);
+}
+
+#[tokio::test]
 async fn a_source_with_nobody_signed_in_is_not_asked_who_is_at_every_answer() {
     let source = id("notyet");
     let (app, network, asked_who) = started_too_early(false).await;
     network.store(true, Ordering::SeqCst);
-    for _ in 0..3 {
+    for _ in 0..10 {
         app.home(&source).await.expect("a page");
         let_tasks_run().await;
     }
-    assert_eq!(
-        asked_who.load(Ordering::SeqCst),
-        2,
-        "once more, and no more"
-    );
+    assert_eq!(asked_who.load(Ordering::SeqCst), 4, "a few times at most");
 
     // Out of reach for a while, a sign-in may be what was missed.
     network.store(false, Ordering::SeqCst);
@@ -508,11 +558,11 @@ async fn a_source_with_nobody_signed_in_is_not_asked_who_is_at_every_answer() {
         app.home(&source).await.expect_err("no network");
     }
     network.store(true, Ordering::SeqCst);
-    for _ in 0..3 {
+    for _ in 0..10 {
         app.home(&source).await.expect("a page");
         let_tasks_run().await;
     }
-    assert_eq!(asked_who.load(Ordering::SeqCst), 3);
+    assert_eq!(asked_who.load(Ordering::SeqCst), 7);
 
     // An answer that comes once the source is off is no reason to ask.
     network.store(false, Ordering::SeqCst);
@@ -528,5 +578,5 @@ async fn a_source_with_nobody_signed_in_is_not_asked_who_is_at_every_answer() {
     }
     app.home(&source).await.expect("a page");
     let_tasks_run().await;
-    assert_eq!(asked_who.load(Ordering::SeqCst), 3);
+    assert_eq!(asked_who.load(Ordering::SeqCst), 7);
 }
