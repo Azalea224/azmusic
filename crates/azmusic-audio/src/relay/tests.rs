@@ -496,3 +496,46 @@ fn a_server_that_only_hangs_up_is_asked_twice_and_no_more() {
     assert!(answer_to(&ticket, "").starts_with("HTTP/1.1 502 "));
     assert_eq!(home.seen().len(), 2);
 }
+
+const PROXIED: &str = "relay::tests::led_about_with_a_system_proxy_set";
+
+/// The sign-in of some servers is in their addresses, and a redirect
+/// repeats it.
+#[test]
+fn another_port_of_a_server_close_by_is_not_asked_through_the_proxy() {
+    let proxy = StandIn::http(HOME, |_| Reply::File("audio/wav", b"song".to_vec()));
+    let run = Command::new(std::env::current_exe().unwrap())
+        .args([PROXIED, "--exact", "--ignored", "--nocapture"])
+        .env("http_proxy", &proxy.base)
+        .env_remove("no_proxy")
+        .env_remove("NO_PROXY")
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&run.stdout).into_owned();
+    let seen = proxy.seen();
+    // Another host still is, close by or not.
+    assert_eq!(seen.len(), 1, "{seen:?}");
+    assert!(seen[0].starts_with(&format!("GET http://{ELSEWHERE}:1/song ")));
+    assert_asked_without_sign_in(&seen);
+    assert!(run.status.success() && said.contains("1 passed"), "{said}");
+}
+
+#[test]
+#[ignore = "run by the test above, in an environment that names a proxy"]
+fn led_about_with_a_system_proxy_set() {
+    let there = StandIn::http(HOME, |_| Reply::File("audio/wav", b"song".to_vec()));
+    let to = there.url("/rest/stream?t=hunter2");
+    let home = StandIn::http(HOME, move |asked| match asked.path.as_str() {
+        "/away" => Reply::To(format!("http://{ELSEWHERE}:1/song")),
+        _ => Reply::To(to.clone()),
+    });
+    let relay = relay();
+    for path in ["/rest/stream?t=hunter2", "/away"] {
+        let ticket = relay.stand_in(&signed(home.url(path))).unwrap();
+        assert!(answer_to(&ticket, "").ends_with("song"), "{path}");
+    }
+    // Without the headers still: another port may be another program's.
+    let seen = there.seen();
+    assert_eq!(seen.len(), 1);
+    assert!(!seen[0].contains("authorization") && !seen[0].contains("x-emby-token"));
+}

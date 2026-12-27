@@ -148,7 +148,7 @@ type Rooms = Arc<Mutex<HashMap<String, Arc<Room>>>>;
 struct Room {
     /// Sent home and nowhere else.
     headers: HeaderMap,
-    /// Whether home is asked past every proxy.
+    /// Whether home, and the rest of its host, is asked past every proxy.
     direct: bool,
     clients: Clients,
     places: Mutex<Places>,
@@ -396,6 +396,13 @@ impl Room {
         lock(&self.places).all.get(number).cloned()
     }
 
+    /// Whether an address is on the host the stream is from.
+    fn is_same_host(&self, url: &Url) -> bool {
+        let places = lock(&self.places);
+        let first = places.all.first();
+        first.is_some_and(|first| first.url.host() == url.host())
+    }
+
     /// Asks for what is at a place, and wherever that leads. Every request
     /// begins there afresh: a server may answer the next one otherwise.
     async fn fetch(
@@ -405,7 +412,10 @@ impl Room {
     ) -> Result<(Response, Road), StatusCode> {
         let mut road = Road::from(place);
         loop {
-            let client = if road.is_home() && self.direct {
+            // Another port of the same host is not home, and gets none of the
+            // headers. It is as close by, though, and the address it was
+            // named by may hold a sign-in, which is not for a proxy to read.
+            let client = if self.direct && (road.is_home() || self.is_same_host(road.at())) {
                 self.clients.direct.made()
             } else {
                 self.clients.by_system.made()
