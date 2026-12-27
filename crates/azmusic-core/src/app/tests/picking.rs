@@ -257,3 +257,110 @@ async fn a_source_that_is_not_picked_from_or_not_agreed_to_is_not_asked_to_look(
     ));
     assert_eq!(looks.load(Ordering::SeqCst), 0);
 }
+
+/// A server that is away for a while: it then says its sign-in is over,
+/// and afterwards that it is good again, without anyone signing in.
+struct Away {
+    away: Arc<std::sync::atomic::AtomicBool>,
+    asked_who: Arc<AtomicUsize>,
+}
+
+#[async_trait::async_trait]
+impl Provider for Away {
+    fn id(&self) -> &ProviderId {
+        static ID: std::sync::OnceLock<ProviderId> = std::sync::OnceLock::new();
+        ID.get_or_init(|| ProviderId::new("away").expect("an id"))
+    }
+
+    fn display_name(&self) -> &str {
+        "Away"
+    }
+
+    fn capabilities(&self) -> azmusic_provider::Capabilities {
+        azmusic_provider::Capabilities::none()
+            .with(Capability::Auth)
+            .with(Capability::Home)
+    }
+
+    async fn playback(
+        &self,
+        _track: &TrackId,
+        _options: &ResolveOptions,
+    ) -> Result<Playback, ProviderError> {
+        Err(ProviderError::Unplayable("nothing plays here".into()))
+    }
+
+    async fn auth_state(&self) -> AuthState {
+        self.asked_who.fetch_add(1, Ordering::SeqCst);
+        if self.away.load(Ordering::SeqCst) {
+            AuthState::Expired
+        } else {
+            AuthState::SignedIn(Account {
+                name: "Attic".into(),
+                avatar_url: None,
+                premium: None,
+            })
+        }
+    }
+
+    async fn home(&self) -> Result<azmusic_model::Page, ProviderError> {
+        if self.away.load(Ordering::SeqCst) {
+            Err(ProviderError::AuthExpired)
+        } else {
+            Ok(azmusic_model::Page::default())
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_sign_in_a_source_finds_good_again_is_shown_as_good_again() {
+    let away = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let asked_who = Arc::new(AtomicUsize::new(0));
+    let provider = Away {
+        away: away.clone(),
+        asked_who: asked_who.clone(),
+    };
+    let app = App::new(
+        [Arc::new(provider) as Arc<dyn Provider>],
+        Arc::new(NullEngine::new()),
+    );
+    let source = id("away");
+    let settle = || async {
+        for _ in 0..16 {
+            tokio::task::yield_now().await;
+        }
+    };
+    app.refresh_accounts().await;
+    assert!(matches!(app.account(&source), AuthState::SignedIn(_)));
+    assert_eq!(asked_who.load(Ordering::SeqCst), 1);
+
+    // While all is well an answer is no reason to ask who is signed in.
+    app.home(&source).await.expect("a page");
+    settle().await;
+    assert_eq!(asked_who.load(Ordering::SeqCst), 1);
+
+    away.store(true, Ordering::SeqCst);
+    app.home(&source).await.expect_err("it is away");
+    app.home(&source).await.expect_err("it is away");
+    settle().await;
+    assert_eq!(app.account(&source), AuthState::Expired);
+    assert_eq!(asked_who.load(Ordering::SeqCst), 1);
+
+    // Back, it answers, and is asked once who is signed in.
+    away.store(false, Ordering::SeqCst);
+    let mut events = app.subscribe();
+    app.home(&source).await.expect("a page");
+    settle().await;
+    assert!(matches!(app.account(&source), AuthState::SignedIn(_)));
+    assert_eq!(asked_who.load(Ordering::SeqCst), 2);
+    let heard: Vec<Event> = std::iter::from_fn(|| events.try_recv().ok()).collect();
+    assert_eq!(heard, [Event::AccountChanged(source.clone())]);
+    app.home(&source).await.expect("a page");
+    app.home(&source).await.expect("a page");
+    settle().await;
+    assert_eq!(
+        asked_who.load(Ordering::SeqCst),
+        2,
+        "and not at every answer"
+    );
+}

@@ -948,6 +948,10 @@ struct State {
     /// moot by switching the source off. An answer takes a moment, and
     /// one from before the last of those is dropped.
     account_turns: HashMap<ProviderId, u64>,
+    /// The providers that said their sign-in is over and have answered
+    /// nothing since. The first answer one of them gives after that has
+    /// it asked once who is signed in: see [`App::heard`].
+    said_over: HashSet<ProviderId>,
     /// What is said about each source: [`Command::SetSourceNote`].
     source_notes: HashMap<ProviderId, String>,
     /// Counts replacements of the whole queue, so tracks fetched for one
@@ -1162,6 +1166,7 @@ impl App {
             discord: DiscordState::default(),
             accounts: HashMap::new(),
             account_turns: HashMap::new(),
+            said_over: HashSet::new(),
             source_notes: HashMap::new(),
             queue_epoch: 0,
             load_generation: 0,
@@ -1899,13 +1904,37 @@ impl App {
 
     /// Passes a provider's answer on, taking note when it says the sign-in
     /// has run out: the account is then shown as expired everywhere.
+    ///
+    /// A provider may find its sign-in good again by itself, as a media
+    /// server does that was away for a moment. So the first thing one
+    /// answers after it said that is taken as a reason to ask it, once
+    /// and on a task of its own, who is signed in. Once for each time it
+    /// said so, and not at every answer: asking an add-on is a call to
+    /// its program.
     fn heard<T>(
         &self,
         provider: &ProviderId,
         answer: Result<T, ProviderError>,
     ) -> Result<T, CoreError> {
-        if matches!(answer, Err(ProviderError::AuthExpired)) {
-            self.set_account(provider, AuthState::Expired);
+        match &answer {
+            Err(ProviderError::AuthExpired) => {
+                self.set_account(provider, AuthState::Expired);
+                self.lock().said_over.insert(provider.clone());
+            }
+            Ok(_) => {
+                let look = {
+                    let mut state = self.lock();
+                    !state.said_over.is_empty()
+                        && state.said_over.remove(provider)
+                        && state.accounts.get(provider) == Some(&AuthState::Expired)
+                        && !state.closing
+                };
+                if look && let Ok(runtime) = tokio::runtime::Handle::try_current() {
+                    let (app, provider) = (self.clone(), provider.clone());
+                    runtime.spawn(async move { app.refresh_account(&provider).await });
+                }
+            }
+            Err(_) => {}
         }
         Ok(answer?)
     }
