@@ -151,7 +151,10 @@ fn more_follows(app: &App, snapshot: &PlayerSnapshot) -> bool {
     }
     // Stopped, the queue has a current track all the same, which the
     // snapshot does not name.
-    let last = snapshot.track.clone().or_else(|| app.queue().pop());
+    let last = snapshot
+        .track
+        .clone()
+        .or_else(|| app.queue().last().cloned());
     last.is_some_and(|track| app.can(track.id.provider(), Capability::Radio))
 }
 

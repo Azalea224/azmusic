@@ -14,6 +14,7 @@
 #![allow(missing_debug_implementations)]
 
 use std::pin::Pin;
+use std::sync::Arc;
 
 use azmusic_core::{Command, Event};
 use azmusic_model::{Track, TrackId};
@@ -255,7 +256,8 @@ pub struct QueueModelRust {
     length: f64,
     autoplay: bool,
     drag_row: f64,
-    tracks: Vec<Track>,
+    /// The core's own list, not a copy.
+    tracks: Arc<Vec<Track>>,
     /// The row being dragged: `drag_row` as a number to count with.
     dragged: Option<usize>,
     /// How many times the list has been made to match the core's queue.
@@ -271,7 +273,7 @@ impl Default for QueueModelRust {
             length: 0.0,
             autoplay: false,
             drag_row: -1.0,
-            tracks: Vec::new(),
+            tracks: Arc::default(),
             dragged: None,
             shown: 0,
             move_asked: None,
@@ -443,10 +445,14 @@ impl cxx_qt::Initialize for qobject::QueueModel {
 impl qobject::QueueModel {
     /// Makes the list match the core's queue, telling attached views as
     /// little as explains the difference.
-    fn show(mut self: Pin<&mut Self>, tracks: Vec<Track>, current: Option<usize>) {
+    fn show(mut self: Pin<&mut Self>, tracks: Arc<Vec<Track>>, current: Option<usize>) {
         let root = QModelIndex::default();
         let old_len = self.tracks.len();
-        let change = change(&self.tracks, &tracks);
+        let change = if Arc::ptr_eq(&self.tracks, &tracks) {
+            Change::Same
+        } else {
+            change(&self.tracks, &tracks)
+        };
         // A drag in progress goes on with the track it started with,
         // wherever that is now, and ends if the track is gone.
         let dragged = self.dragged.and_then(|row| follow(row, &change));
@@ -454,7 +460,8 @@ impl qobject::QueueModel {
         // change it announces, on the Qt thread, with the rows that change,
         // as QAbstractItemModel requires.
         match change {
-            Change::Same => {}
+            // The new list all the same, so that the old one can go.
+            Change::Same => self.as_mut().rust_mut().tracks = tracks,
             Change::Appended => {
                 unsafe {
                     self.as_mut().begin_insert_rows(

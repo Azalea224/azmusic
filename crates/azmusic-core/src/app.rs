@@ -1858,9 +1858,10 @@ impl App {
         self.snapshot_of(&self.lock())
     }
 
-    /// The queue's tracks, in order.
-    pub fn queue(&self) -> Vec<Track> {
-        self.lock().queue.tracks().to_vec()
+    /// The queue's tracks, in order, as they are now. Asking costs nothing
+    /// however long the queue is: see [`Queue::shared_tracks`].
+    pub fn queue(&self) -> Arc<Vec<Track>> {
+        self.lock().queue.shared_tracks()
     }
 
     /// Whether a provider can do something. `false` for a provider that

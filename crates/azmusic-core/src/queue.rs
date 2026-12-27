@@ -3,6 +3,8 @@
 
 //! The play queue.
 
+use std::sync::Arc;
+
 use azmusic_model::{LikeStatus, Track, TrackId};
 use serde::{Deserialize, Serialize};
 
@@ -22,7 +24,9 @@ pub enum RepeatMode {
 /// An ordered list of tracks with a cursor on the one that is playing.
 #[derive(Debug, Clone, Default)]
 pub struct Queue {
-    tracks: Vec<Track>,
+    /// Shared with whoever shows the queue, so that the copy a long one
+    /// costs is made when the tracks change and not whenever they are read.
+    tracks: Arc<Vec<Track>>,
     /// For each track, where it stood before the queue was shuffled.
     /// Only meaningful while `shuffled`; kept the same length as `tracks`.
     places: Vec<u64>,
@@ -74,7 +78,7 @@ impl Queue {
         } else {
             Some(start.min(tracks.len() - 1))
         };
-        self.tracks = tracks;
+        self.tracks = Arc::new(tracks);
         self.number_places();
         if self.shuffled {
             self.shuffle_what_follows();
@@ -84,7 +88,7 @@ impl Queue {
     /// Adds tracks at the end. They stay at the end when the queue is
     /// shuffled: what was just added is not mixed into what was there.
     pub fn append(&mut self, tracks: impl IntoIterator<Item = Track>) {
-        self.tracks.extend(tracks);
+        Arc::make_mut(&mut self.tracks).extend(tracks);
         let mut place = self.places.iter().copied().max().map_or(0, |last| last + 1);
         while self.places.len() < self.tracks.len() {
             self.places.push(place);
@@ -96,7 +100,7 @@ impl Queue {
     /// current.
     pub fn play_next(&mut self, track: Track) {
         let at = self.current.map_or(0, |i| i + 1);
-        self.tracks.insert(at, track);
+        Arc::make_mut(&mut self.tracks).insert(at, track);
         // Unshuffled, it stays behind the track it was put after.
         let place = self
             .current
@@ -111,8 +115,9 @@ impl Queue {
         if from == to || from >= self.tracks.len() || to >= self.tracks.len() {
             return false;
         }
-        let track = self.tracks.remove(from);
-        self.tracks.insert(to, track);
+        let tracks = Arc::make_mut(&mut self.tracks);
+        let track = tracks.remove(from);
+        tracks.insert(to, track);
         let place = self.places.remove(from);
         self.places.insert(to, place);
         self.current = self.current.map(|cur| {
@@ -150,7 +155,7 @@ impl Queue {
             self.shuffle_what_follows();
         } else {
             let current = self.current;
-            let mut rows: Vec<(u64, bool, Track)> = std::mem::take(&mut self.tracks)
+            let mut rows: Vec<(u64, bool, Track)> = std::mem::take(Arc::make_mut(&mut self.tracks))
                 .into_iter()
                 .zip(std::mem::take(&mut self.places))
                 .enumerate()
@@ -159,7 +164,7 @@ impl Queue {
             // Stable, so tracks added while shuffled keep their order.
             rows.sort_by_key(|(place, _, _)| *place);
             self.current = rows.iter().position(|(_, is_current, _)| *is_current);
-            self.tracks = rows.into_iter().map(|(_, _, track)| track).collect();
+            self.tracks = Arc::new(rows.into_iter().map(|(_, _, track)| track).collect());
             self.number_places();
         }
     }
@@ -172,10 +177,11 @@ impl Queue {
     /// Mixes the tracks after the cursor (all of them when there is none).
     fn shuffle_what_follows(&mut self) {
         let first = self.current.map_or(0, |cur| cur + 1);
+        let tracks = Arc::make_mut(&mut self.tracks);
         // Fisher-Yates over the tail.
-        for index in (first + 1..self.tracks.len()).rev() {
+        for index in (first + 1..tracks.len()).rev() {
             let other = first + self.dice.below(index - first + 1);
-            self.tracks.swap(index, other);
+            tracks.swap(index, other);
             self.places.swap(index, other);
         }
     }
@@ -188,7 +194,7 @@ impl Queue {
         if index >= self.tracks.len() {
             return None;
         }
-        let removed = self.tracks.remove(index);
+        let removed = Arc::make_mut(&mut self.tracks).remove(index);
         self.places.remove(index);
         self.current = match self.current {
             Some(_) if self.tracks.is_empty() => None,
@@ -201,7 +207,7 @@ impl Queue {
 
     /// Empties the queue.
     pub fn clear(&mut self) {
-        self.tracks.clear();
+        self.tracks = Arc::default();
         self.places.clear();
         self.current = None;
     }
@@ -209,12 +215,16 @@ impl Queue {
     /// Records a rating on every copy of a track in the queue. Returns
     /// whether any copy changed.
     pub fn set_like(&mut self, track: &TrackId, like: LikeStatus) -> bool {
-        let mut changed = false;
-        for queued in self.tracks.iter_mut().filter(|queued| &queued.id == track) {
-            changed |= queued.like != like;
-            queued.like = like;
+        let differs = |queued: &Track| &queued.id == track && queued.like != like;
+        if !self.tracks.iter().any(differs) {
+            return false;
         }
-        changed
+        for queued in Arc::make_mut(&mut self.tracks) {
+            if differs(queued) {
+                queued.like = like;
+            }
+        }
+        true
     }
 
     /// The track under the cursor.
@@ -230,6 +240,12 @@ impl Queue {
     /// All tracks in order.
     pub fn tracks(&self) -> &[Track] {
         &self.tracks
+    }
+
+    /// All tracks in order, to keep: the list itself and no copy of it.
+    /// What is done to the queue afterwards does not show in it.
+    pub fn shared_tracks(&self) -> Arc<Vec<Track>> {
+        Arc::clone(&self.tracks)
     }
 
     /// Number of tracks.
@@ -344,6 +360,10 @@ mod tests {
         q
     }
 
+    fn titles_of(tracks: &[Track]) -> Vec<&str> {
+        tracks.iter().map(|track| track.title.as_str()).collect()
+    }
+
     fn title(track: Option<&Track>) -> Option<&str> {
         track.map(|t| t.title.as_str())
     }
@@ -385,6 +405,49 @@ mod tests {
         let order: Vec<_> = q.tracks().iter().map(|t| t.title.as_str()).collect();
         assert_eq!(order, ["a", "b", "c"]);
         assert_eq!(q.current_index(), Some(0));
+    }
+
+    #[test]
+    fn who_shows_the_queue_is_handed_the_list_and_not_a_copy() {
+        let mut q = queue(&["a", "b", "c"], 0);
+        let shown = q.shared_tracks();
+        q.advance();
+        q.skip_next();
+        q.set_repeat(RepeatMode::All);
+        q.set_like(&track("nowhere").id, LikeStatus::Liked);
+        q.set_like(&track("a").id, LikeStatus::Indifferent);
+        assert!(
+            Arc::ptr_eq(&shown, &q.shared_tracks()),
+            "nothing changed the tracks"
+        );
+    }
+
+    #[test]
+    fn a_list_handed_out_stays_as_it_was() {
+        let changes: [fn(&mut Queue); 8] = [
+            |q| q.append([track("d")]),
+            |q| q.play_next(track("d")),
+            |q| assert!(q.move_track(0, 2)),
+            |q| assert!(q.remove(1).is_some()),
+            |q| q.clear(),
+            |q| q.replace(vec![track("d")], 0),
+            |q| assert!(q.set_like(&track("a").id, LikeStatus::Liked)),
+            // Until the dice say another order than there was.
+            |q| {
+                while titles_of(q.tracks()) == ["a", "b", "c"] {
+                    q.set_shuffled(false);
+                    q.set_shuffled(true);
+                }
+            },
+        ];
+        for (number, change) in changes.into_iter().enumerate() {
+            let mut q = queue(&["a", "b", "c"], 0);
+            let shown = q.shared_tracks();
+            change(&mut q);
+            assert_eq!(titles_of(&shown), ["a", "b", "c"], "change {number}");
+            assert_eq!(shown[0].like, LikeStatus::Indifferent, "change {number}");
+            assert_ne!(*shown, *q.shared_tracks(), "change {number} did something");
+        }
     }
 
     #[test]
