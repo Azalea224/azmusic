@@ -447,17 +447,23 @@ impl PageCache {
             .retain(|kept| source_of(&kept.page, on_show) != source);
     }
 
-    /// Follows a rating on every page kept.
-    fn rated(&mut self, track: &TrackId, status: LikeStatus) {
+    /// Follows a rating on every page kept. `listed_here` says whether
+    /// the track is of the source on show, whose lists are the ones kept.
+    fn rated(&mut self, track: &TrackId, status: LikeStatus, listed_here: bool) {
         // A page being fetched was asked for before this, and would come
         // with the rating from then: it is shown, and not kept.
         self.epoch += 1;
         let liked = Open::Library(LibrarySection::Liked);
-        if status == LikeStatus::Liked {
+        if listed_here && status == LikeStatus::Liked {
             // The song belongs on these lists now, and only the service
             // can say where.
             self.forget(&liked);
             self.forget(&Open::Library(LibrarySection::Tracks));
+        }
+        // A home may list what is liked, as the radio's stations and
+        // Jellyfin's favourites are, and nothing here says which one does.
+        if listed_here && (status == LikeStatus::Liked || self.home_likes(track)) {
+            self.forget(&Open::Home);
         }
         for kept in &mut self.pages {
             if kept.page == liked {
@@ -468,6 +474,16 @@ impl PageCache {
                 items::mark_rated(&mut kept.shown.rows, track, status);
             }
         }
+    }
+
+    /// Whether the home that is kept shows a track as liked.
+    fn home_likes(&self, track: &TrackId) -> bool {
+        self.pages
+            .iter()
+            .filter(|kept| kept.page == Open::Home)
+            .flat_map(|kept| items::tracks_of(&kept.shown.rows))
+            .flatten()
+            .any(|shown| &shown.id == track && shown.like == LikeStatus::Liked)
     }
 
     /// Follows a playlist the user made. The library's list of playlists
@@ -1089,7 +1105,11 @@ impl qobject::PageModel {
     fn heard(mut self: Pin<&mut Self>, event: Event) {
         match event {
             Event::Rated { track, status } => {
-                self.as_mut().rust_mut().cache.rated(&track, status);
+                let listed_here = on_show(track.provider());
+                self.as_mut()
+                    .rust_mut()
+                    .cache
+                    .rated(&track, status, listed_here);
                 let unliked_here = status != LikeStatus::Liked
                     && self.current == Some(Open::Library(LibrarySection::Liked));
                 if unliked_here {
@@ -1839,7 +1859,7 @@ mod tests {
         let mut cache = PageCache::default();
         fill(&mut cache);
         let asked_at = cache.epoch();
-        cache.rated(&track("a"), LikeStatus::Indifferent);
+        cache.rated(&track("a"), LikeStatus::Indifferent, true);
         assert_ne!(cache.epoch(), asked_at);
         let liked = cache.get(&LIKED, start).expect("kept");
         assert_eq!(likes(&liked), [("b".to_owned(), LikeStatus::Liked)]);
@@ -1865,12 +1885,59 @@ mod tests {
             start,
         );
         let asked_at = cache.epoch();
-        cache.rated(&track("c"), LikeStatus::Liked);
+        cache.rated(&track("c"), LikeStatus::Liked, true);
         assert_ne!(cache.epoch(), asked_at);
         assert_eq!(cache.get(&LIKED, start), None);
         assert_eq!(cache.get(&SONGS, start), None);
         let shown = cache.get(&album, start).expect("kept");
         assert_eq!(likes(&shown), [("c".to_owned(), LikeStatus::Liked)]);
+    }
+
+    #[test]
+    fn a_home_that_may_list_what_is_liked_follows_a_rating() {
+        let start = Instant::now();
+        let track = |raw: &str| {
+            let fake = azmusic_model::ProviderId::new("fake").expect("a provider id");
+            TrackId::new(fake, raw).expect("a track id")
+        };
+        // As the radio's "Your stations" and Jellyfin's "Favourites" are.
+        let kept = || {
+            let mut cache = PageCache::default();
+            let mut mine = song("a", LikeStatus::Liked);
+            mine.section = "Your stations".to_owned();
+            let rows = vec![mine, song("b", LikeStatus::Indifferent)];
+            cache.keep(Open::Home, page("Home", rows), start);
+            cache
+        };
+        let after = |raw: &str, status, listed_here| {
+            let mut cache = kept();
+            cache.rated(&track(raw), status, listed_here);
+            cache.get(&Open::Home, start)
+        };
+        assert_eq!(
+            after("c", LikeStatus::Liked, true),
+            None,
+            "home is shown again without the new like"
+        );
+        for taken_back in [LikeStatus::Indifferent, LikeStatus::Disliked] {
+            assert_eq!(
+                after("a", taken_back, true),
+                None,
+                "home is shown again with what is liked no more"
+            );
+        }
+
+        // What changes none of its lists leaves it be: no like was there
+        // to lose, or the track is of a source that is not on show.
+        let shown = after("b", LikeStatus::Disliked, true).expect("kept");
+        assert_eq!(
+            likes(&shown),
+            [
+                ("a".to_owned(), LikeStatus::Liked),
+                ("b".to_owned(), LikeStatus::Disliked)
+            ]
+        );
+        assert!(after("c", LikeStatus::Liked, false).is_some());
     }
 
     fn list(raw: &str, title: &str) -> Row {
@@ -1966,7 +2033,7 @@ mod tests {
         // A dislike of a liked song: it leaves the liked songs as a like
         // taken back does, and shows as disliked everywhere else.
         let asked_at = cache.epoch();
-        cache.rated(&track, LikeStatus::Disliked);
+        cache.rated(&track, LikeStatus::Disliked, true);
         assert_ne!(
             cache.epoch(),
             asked_at,
