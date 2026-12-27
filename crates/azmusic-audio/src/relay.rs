@@ -37,7 +37,7 @@ use reqwest::header::{
     ACCEPT_ENCODING, ACCEPT_RANGES, CONTENT_LENGTH, CONTENT_RANGE, CONTENT_TYPE, ETAG, HeaderMap,
     HeaderName, HeaderValue, IF_RANGE, LAST_MODIFIED, LOCATION, RANGE,
 };
-use reqwest::{Certificate, Client, Response, StatusCode};
+use reqwest::{Certificate, Client, RequestBuilder, Response, StatusCode};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::net::{TcpListener, TcpStream};
@@ -407,7 +407,7 @@ impl Room {
             if road.is_home() {
                 request = request.headers(self.headers.clone());
             }
-            let response = timeout(STALL, request.send())
+            let response = timeout(STALL, sent(request))
                 .await
                 .map_err(|_| StatusCode::GATEWAY_TIMEOUT)?
                 .map_err(|_| StatusCode::BAD_GATEWAY)?;
@@ -496,6 +496,21 @@ impl Room {
             list.len()
         );
         to.write_all(answer.as_bytes()).await
+    }
+}
+
+/// Sends a request, and once more if the server took it and hung up with
+/// nothing said. It closes a connection it kept whenever it likes, which
+/// may be just as that is used again, and the HTTP library does not say
+/// whether it was a kept one. One that takes no connection at all is not
+/// asked again.
+async fn sent(request: RequestBuilder) -> reqwest::Result<Response> {
+    let again = request.try_clone();
+    match (request.send().await, again) {
+        (Err(error), Some(again)) if !error.is_connect() && !error.is_timeout() => {
+            again.send().await
+        }
+        (answered, _) => answered,
     }
 }
 

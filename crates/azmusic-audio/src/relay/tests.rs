@@ -415,3 +415,41 @@ fn what_cannot_be_sent_safely_is_refused_in_words() {
         assert!(!words.contains("example") && !words.contains("hunter2"));
     }
 }
+
+/// A server closes a connection it keeps when it has had enough of it, and
+/// that may be just as it is used again. mpv asks once more then, and so
+/// must the relay.
+#[test]
+fn a_kept_connection_closed_without_a_word_is_not_the_end() {
+    let listener = std::net::TcpListener::bind((HOME, 0)).unwrap();
+    let home = format!("http://{}", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for mut connection in listener.incoming().map_while(Result::ok) {
+            std::thread::spawn(move || {
+                let mut head = [0; 1024];
+                let read = connection.read(&mut head).unwrap_or(0);
+                let answer: &[u8] = if head[..read].starts_with(b"GET /lead ") {
+                    b"HTTP/1.1 302 Found\r\nLocation: /song\r\nContent-Length: 0\r\n\r\n"
+                } else {
+                    b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nsong"
+                };
+                let _ = connection.write_all(answer);
+                // It takes the next request by it, and answers none.
+                let _ = connection.read(&mut head);
+            });
+        }
+    });
+    let relay = relay();
+    let ticket = relay.stand_in(&signed(format!("{home}/lead"))).unwrap();
+    let answer = answer_to(&ticket, "");
+    assert!(answer.ends_with("\r\n\r\nsong"), "{answer}");
+}
+
+#[test]
+fn a_server_that_only_hangs_up_is_asked_twice_and_no_more() {
+    let home = raw("");
+    let relay = relay();
+    let ticket = relay.stand_in(&signed(home.url("/"))).unwrap();
+    assert!(answer_to(&ticket, "").starts_with("HTTP/1.1 502 "));
+    assert_eq!(home.seen().len(), 2);
+}
