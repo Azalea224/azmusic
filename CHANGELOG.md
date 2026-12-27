@@ -78,6 +78,15 @@ From the first tagged release this file is generated from commit messages by
   ones that cannot be changed, and its downloads of converted songs
   were named for the wrong format; Funkwhale's answer to a counted play
   was taken for a failure; Koel's AVIF covers were thrown away.
+- Signing in to a Jellyfin or Subsonic server, a redirect met while
+  looking for the server is followed only on the host you typed (to
+  another path, or from `http` to `https`). It was followed to any
+  `https` host, and the password or the Subsonic token then went to
+  wherever the answer pointed. A server that has moved to another host
+  is now named in the error, for you to type yourself.
+- A source that is switched off no longer costs memory at start-up for
+  a network client it never uses: each is made at the source's first
+  request.
 
 ## [0.5.0] - 2026-12-26
 
