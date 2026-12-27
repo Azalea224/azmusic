@@ -1115,8 +1115,11 @@ choice was made. The shape to keep in mind:
 - **Sign-in secrets go through `SecretStore`** (`azmusic-provider`). The
   binary hands the provider the desktop's store
   (`azmusic_integrations::secrets`): the Secret Service over zbus, then a
-  0600 file under `$XDG_STATE_HOME/azmusic/secrets`, looked in and saved
-  to in that order. Never log a secret, put one in an error, or keep one
+  0600 file under `$XDG_STATE_HOME/azmusic/secrets`, saved to in that
+  order and looked in from the last to the first: a save to the keyring
+  removes the file, so what the file holds is always the later. An empty
+  file says that the user signed out while the keyring could not be told,
+  whose copy then counts no more. Never log a secret, put one in an error, or keep one
   in settings. The keyring code speaks the `plain` session algorithm on
   purpose (no crypto crate); the secret still only crosses the user's own
   session bus.

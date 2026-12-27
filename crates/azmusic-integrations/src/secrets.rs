@@ -583,16 +583,26 @@ pub const SECRETS_ENV: &str = "AZMUSIC_SECRETS";
 
 /// Several places for secrets, in order of preference.
 ///
-/// A secret is looked for in each in turn and saved to the first that
-/// takes it. So a sign-in saved to the private file, on a run where the
-/// keyring was not there, is still found once a keyring turns up, and
-/// moves to it the next time it is saved.
-struct InOrder(Vec<Arc<dyn SecretStore>>);
+/// A secret is saved to the first that takes it and removed from those
+/// after it. So one found further down was saved later than any before it,
+/// on a run where the keyring was not there or refused, and they are
+/// looked in from the last to the first. It moves to the keyring the next
+/// time it is saved.
+///
+/// An empty secret is none. One in the last place says that the secret was
+/// forgotten while a place before it could not be told: whatever that one
+/// still holds counts no more.
+struct InOrder {
+    stores: Vec<Arc<dyn SecretStore>>,
+    /// Whether there may be a place before them all that is out of reach
+    /// for this whole run, and so is told nothing.
+    unasked: bool,
+}
 
 #[async_trait]
 impl SecretStore for InOrder {
     fn place(&self) -> String {
-        match self.0.first() {
+        match self.stores.first() {
             Some(first) => first.place(),
             None => "nowhere".to_owned(),
         }
@@ -601,11 +611,15 @@ impl SecretStore for InOrder {
     async fn load(&self, key: &str) -> Result<Option<String>, SecretError> {
         let mut answered = false;
         let mut failure = None;
-        for store in &self.0 {
+        for store in self.stores.iter().rev() {
             match store.load(key).await {
+                Ok(Some(secret)) if secret.is_empty() => return Ok(None),
                 Ok(Some(secret)) => return Ok(Some(secret)),
                 Ok(None) => answered = true,
-                Err(error) => failure = Some(error),
+                Err(error) => {
+                    tracing::warn!(key, %error, "a place for secrets could not be looked in");
+                    failure = Some(error);
+                }
             }
         }
         match failure {
@@ -617,29 +631,56 @@ impl SecretStore for InOrder {
 
     async fn save(&self, key: &str, secret: &str) -> Result<(), SecretError> {
         let mut failure = None;
-        for (at, store) in self.0.iter().enumerate() {
+        for (at, store) in self.stores.iter().enumerate() {
             match store.save(key, secret).await {
                 Ok(()) => {
                     // An older copy somewhere less preferred would be
-                    // found again after signing out of this one.
-                    for other in self.0.iter().skip(at + 1) {
+                    // found in place of this one.
+                    for other in self.stores.iter().skip(at + 1) {
                         if let Err(error) = other.clear(key).await {
-                            tracing::warn!(%error, "an older copy of a secret could not be removed");
+                            tracing::warn!(key, %error, "an older copy of a secret could not be removed");
                         }
                     }
                     return Ok(());
                 }
-                Err(error) => failure = Some(error),
+                Err(error) => {
+                    tracing::warn!(key, %error, "a secret could not be kept in {}", store.place());
+                    failure = Some(error);
+                }
             }
         }
         Err(failure.unwrap_or_else(|| SecretError("there is nowhere to keep a secret".into())))
     }
 
+    /// Forgets a secret everywhere. Where a place refuses, that is an
+    /// error, though what it holds is not found again.
     async fn clear(&self, key: &str) -> Result<(), SecretError> {
+        let Some((last, before)) = self.stores.split_last() else {
+            return Ok(());
+        };
+        let mut behind = self.unasked;
+        // Noted before the others are asked: a keyring may take minutes
+        // over it, and azmusic be closed meanwhile.
+        let noted = if behind || !before.is_empty() {
+            last.save(key, "").await
+        } else {
+            Ok(())
+        };
         let mut failure = None;
-        for store in &self.0 {
+        for store in before {
             if let Err(error) = store.clear(key).await {
+                behind = true;
                 failure = Some(error);
+            }
+        }
+        if behind && let Err(error) = &noted {
+            tracing::warn!(key, %error, "a forgotten secret may be found again");
+        }
+        if !behind || noted.is_err() {
+            let removed = last.clear(key).await;
+            // A note that stays there does no harm.
+            if noted.is_err() || before.is_empty() {
+                failure = failure.or(removed.err());
             }
         }
         match failure {
@@ -659,11 +700,13 @@ pub async fn default_store() -> Arc<dyn SecretStore> {
         return Arc::new(MemorySecrets::new());
     }
     let mut stores: Vec<Arc<dyn SecretStore>> = Vec::new();
+    let mut unasked = true;
     if wanted != "file" {
         match Keyring::connect().await {
             Ok(keyring) => {
                 tracing::info!("secrets are kept in the desktop keyring");
                 stores.push(Arc::new(keyring));
+                unasked = false;
             }
             Err(reason) => tracing::info!(%reason, "no desktop keyring"),
         }
@@ -681,7 +724,7 @@ pub async fn default_store() -> Arc<dyn SecretStore> {
         }
         None => {}
     }
-    Arc::new(InOrder(stores))
+    Arc::new(InOrder { stores, unasked })
 }
 
 #[cfg(test)]
@@ -971,12 +1014,20 @@ mod tests {
         }
     }
 
+    /// Places that can all be asked.
+    fn in_order(stores: Vec<Arc<dyn SecretStore>>) -> InOrder {
+        InOrder {
+            stores,
+            unasked: false,
+        }
+    }
+
     #[tokio::test]
     async fn a_secret_is_found_wherever_an_earlier_run_put_it() {
         let first = Arc::new(MemorySecrets::new());
         let second = Arc::new(MemorySecrets::new());
         second.save("k", "old").await.expect("saved");
-        let both = InOrder(vec![first.clone(), second.clone()]);
+        let both = in_order(vec![first.clone(), second.clone()]);
         assert_eq!(both.load("k").await.expect("read"), Some("old".into()));
 
         // Saved again, it moves to the preferred place and the old copy
@@ -992,7 +1043,7 @@ mod tests {
     #[tokio::test]
     async fn a_place_out_of_reach_is_passed_over() {
         let file = Arc::new(MemorySecrets::new());
-        let both = InOrder(vec![Arc::new(Broken), file.clone()]);
+        let both = in_order(vec![Arc::new(Broken), file.clone()]);
         assert_eq!(both.load("k").await.expect("read"), None);
         both.save("k", "s").await.expect("saved");
         assert_eq!(file.load("k").await.expect("read"), Some("s".into()));
@@ -1000,9 +1051,186 @@ mod tests {
         assert_eq!(both.place(), "a broken place");
 
         // With nowhere to ask at all, that is an error, not "nothing".
-        let none = InOrder(vec![Arc::new(Broken)]);
+        let none = in_order(vec![Arc::new(Broken)]);
         assert!(none.load("k").await.is_err());
         assert!(none.save("k", "s").await.is_err());
-        assert!(InOrder(Vec::new()).save("k", "s").await.is_err());
+        assert!(in_order(Vec::new()).save("k", "s").await.is_err());
+    }
+
+    /// A keyring that can be put out of reach and brought back.
+    #[derive(Default)]
+    struct Fickle {
+        inner: MemorySecrets,
+        away: std::sync::atomic::AtomicBool,
+        /// How often it was asked for anything.
+        asked: AtomicU64,
+    }
+
+    impl Fickle {
+        fn away(&self, away: bool) {
+            self.away.store(away, Ordering::Relaxed);
+        }
+
+        fn there(&self) -> Result<&MemorySecrets, SecretError> {
+            self.asked.fetch_add(1, Ordering::Relaxed);
+            if self.away.load(Ordering::Relaxed) {
+                Err(SecretError("the desktop keyring was not unlocked".into()))
+            } else {
+                Ok(&self.inner)
+            }
+        }
+    }
+
+    #[async_trait]
+    impl SecretStore for Fickle {
+        fn place(&self) -> String {
+            "a keyring".into()
+        }
+
+        async fn load(&self, key: &str) -> Result<Option<String>, SecretError> {
+            self.there()?.load(key).await
+        }
+
+        async fn save(&self, key: &str, secret: &str) -> Result<(), SecretError> {
+            self.there()?.save(key, secret).await
+        }
+
+        async fn clear(&self, key: &str) -> Result<(), SecretError> {
+            self.there()?.clear(key).await
+        }
+    }
+
+    #[tokio::test]
+    async fn the_sign_in_made_last_is_the_one_found() {
+        let scratch = Scratch::new("made-last");
+        let (keyring, file) = (Arc::new(Fickle::default()), Arc::new(scratch.store()));
+        let both = in_order(vec![keyring.clone(), file.clone()]);
+        both.save("k", "old").await.expect("saved");
+        // Its prompt is dismissed, and the user signs in again.
+        keyring.away(true);
+        both.save("k", "new").await.expect("saved to the file");
+        keyring.away(false);
+        let asked = keyring.asked.load(Ordering::Relaxed);
+        assert_eq!(both.load("k").await, Ok(Some("new".into())));
+        assert_eq!(
+            keyring.asked.load(Ordering::Relaxed),
+            asked,
+            "a keyring that is not needed is not asked, and prompts for nothing"
+        );
+        // Kept again with the keyring there, it is in one place only.
+        both.save("k", "newer").await.expect("saved");
+        assert_eq!(file.load("k").await, Ok(None));
+        assert_eq!(both.load("k").await, Ok(Some("newer".into())));
+        both.clear("k").await.expect("cleared");
+        assert_eq!(both.load("k").await, Ok(None));
+        assert_eq!(file.load("k").await, Ok(None), "with nothing to note");
+    }
+
+    #[tokio::test]
+    async fn signed_out_with_the_keyring_out_of_reach_stays_signed_out() {
+        let scratch = Scratch::new("signed-out");
+        let (keyring, file) = (Arc::new(Fickle::default()), Arc::new(scratch.store()));
+        let both = in_order(vec![keyring.clone(), file.clone()]);
+        both.save("k", "old").await.expect("saved");
+        // A run in which it did not answer at all has only the file.
+        let without = InOrder {
+            stores: vec![file.clone()],
+            unasked: true,
+        };
+        without.clear("k").await.expect("cleared");
+        assert_eq!(without.load("k").await, Ok(None));
+        assert_eq!(both.load("k").await, Ok(None), "the keyring did not answer");
+        // One in which it refuses says so.
+        both.save("k", "old").await.expect("saved");
+        keyring.away(true);
+        assert!(both.clear("k").await.is_err());
+        keyring.away(false);
+        assert_eq!(both.load("k").await, Ok(None), "the keyring refused");
+        // Signing in again is as ever, and so is signing out.
+        both.save("k", "new").await.expect("saved");
+        assert_eq!(both.load("k").await, Ok(Some("new".into())));
+        assert_eq!(file.load("k").await, Ok(None));
+        both.clear("k").await.expect("cleared");
+        assert_eq!(keyring.load("k").await, Ok(None));
+    }
+
+    /// A keyring whose prompt is left standing.
+    struct Waiting;
+
+    #[async_trait]
+    impl SecretStore for Waiting {
+        fn place(&self) -> String {
+            "a keyring that waits".into()
+        }
+
+        async fn load(&self, _key: &str) -> Result<Option<String>, SecretError> {
+            Ok(Some("old".into()))
+        }
+
+        async fn save(&self, _key: &str, _secret: &str) -> Result<(), SecretError> {
+            std::future::pending().await
+        }
+
+        async fn clear(&self, _key: &str) -> Result<(), SecretError> {
+            std::future::pending().await
+        }
+    }
+
+    #[tokio::test]
+    async fn a_sign_out_given_up_while_the_keyring_waits_counts() {
+        let scratch = Scratch::new("given-up");
+        let both = in_order(vec![Arc::new(Waiting), Arc::new(scratch.store())]);
+        tokio::select! {
+            biased;
+            _ = both.clear("k") => panic!("the keyring never answers"),
+            () = std::future::ready(()) => {}
+        }
+        assert_eq!(both.load("k").await, Ok(None));
+    }
+
+    #[tokio::test]
+    async fn a_keyring_that_refuses_is_asked_once_and_never_to_keep_a_note() {
+        // With no home directory it is the only place there is.
+        let keyring = Arc::new(Fickle::default());
+        let only = in_order(vec![keyring.clone()]);
+        only.save("k", "s").await.expect("saved");
+        keyring.away(true);
+        let asked = keyring.asked.load(Ordering::Relaxed);
+        assert!(only.clear("k").await.is_err());
+        assert_eq!(keyring.asked.load(Ordering::Relaxed), asked + 1);
+        keyring.away(false);
+        assert_eq!(only.load("k").await, Ok(Some("s".into())));
+    }
+
+    #[tokio::test]
+    async fn what_can_be_removed_is_removed_where_nothing_can_be_written() {
+        /// A full disk: what is there can go, and nothing can come.
+        struct Full(MemorySecrets);
+
+        #[async_trait]
+        impl SecretStore for Full {
+            fn place(&self) -> String {
+                "a full disk".into()
+            }
+
+            async fn load(&self, key: &str) -> Result<Option<String>, SecretError> {
+                self.0.load(key).await
+            }
+
+            async fn save(&self, _key: &str, _secret: &str) -> Result<(), SecretError> {
+                Err(SecretError("no space left".into()))
+            }
+
+            async fn clear(&self, key: &str) -> Result<(), SecretError> {
+                self.0.clear(key).await
+            }
+        }
+
+        let disk = MemorySecrets::new();
+        disk.save("k", "s").await.expect("saved");
+        let keyring = Arc::new(Fickle::default());
+        let both = in_order(vec![keyring.clone(), Arc::new(Full(disk))]);
+        both.clear("k").await.expect("cleared");
+        assert_eq!(both.load("k").await, Ok(None));
     }
 }
