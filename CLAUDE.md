@@ -866,23 +866,36 @@ choice was made. The shape to keep in mind:
   everything. So a stream that `StreamDescriptor::needs_care` is loaded
   as an address on 127.0.0.1, and **mpv is never told a secret header
   nor the address of a user's own server**. It needs care when
-  `own_server` is set (Jellyfin, Emby, Lyrion, Subsonic and UPnP set it;
+  `own_server` is set (Jellyfin, Emby, Lyrion, Subsonic and UPnP set it,
+  Podcasts for an episode on the user's own network, and `answers.rs` for
+  an add-on that says nothing of a stream wholly on this computer;
   `direct` says that the provider's own client goes past the proxy) or
   when it has a header that is not on the short list of plain ones
   (`is_plain_header`): a name nobody knows counts as a secret. A new
   provider of a user's own server sets `own_server`. Everything else,
-  YouTube's streams included, goes to mpv as it is.
+  YouTube's streams included, goes to mpv as it is, and so does an
+  episode of a private podcast, though its address may be a secret.
   - **Redirects** (`relay/road.rs`): each request begins at the
     provider's address again and is judged at each step. The same host,
     scheme and port is home, and so is `https` on the same host after
     `http`; only home gets the stream's headers. Anywhere else is
     followed with none of them, and nothing brings them back in that
-    request. `https` to `http` is never followed. In a playlist
+    request. Another port of the stream's own host is still asked past
+    the proxy where home is, since the address may hold the sign-in.
+    `https` to `http` is never followed. In a playlist
     (`relay/playlist.rs`) every address is replaced by one of the
-    relay's and judged the same way.
+    relay's and judged the same way, within limits in bytes.
+  - **A connection that is lost and a server that is not there are told
+    to mpv apart** (`Nothing`): a server that took the request and hung
+    up is asked once more, and then mpv's connection is closed, on which
+    0.42 tries again to pick up a song that broke off; a status ends the
+    song there. One that takes no connection, or is silent for a minute,
+    is a status, so that it fails at once.
   - **The listener is there only while a `Ticket` is held**, which the
     engine has for the loaded stream, the queued one and the last one
-    taken back. Dropping it ends its transfers. The same descriptor gets
+    taken back, which is kept for two seconds after a stop: asked for the
+    next song the core stops the engine and then loads that very stream.
+    Dropping it ends its transfers. The same descriptor gets
     the same address while a ticket for it lives, or mpv would fetch
     again what it already read ahead, at every `prepare_next`. A
     connection is answered only if its socket is among this process's

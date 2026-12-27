@@ -2,7 +2,7 @@
 
 **Status:** Accepted, 27 December 2026. It narrows
 [record 4](0004-audio-engine.md): mpv still decodes and plays everything,
-and still fetches every stream that carries no sign-in.
+and still fetches every stream that nothing says carries a sign-in.
 
 ## Context
 
@@ -41,7 +41,10 @@ nothing.
 2. **What needs that is told by the stream** (`needs_care`): its provider
    says it is from a server of the user's own, or it has a header that is
    not on a short list of harmless ones. A header nobody knows is taken for
-   a secret.
+   a secret. Jellyfin, Emby, Lyrion, Subsonic and UPnP say it of every
+   stream, and Podcasts of an episode on the user's own network. An
+   add-on may say it, and where it says nothing it is taken as said of a
+   stream that is wholly on this computer.
 3. **Each request is judged by itself, at each step.** The sign-in goes to
    the host, scheme and port the provider named, and from `http` to
    `https` on the same host. A redirect to anywhere else is followed
@@ -56,7 +59,9 @@ nothing.
    nothing.
 5. **Where that cannot be had, the stream is refused**, never played the
    old way.
-6. **The proxy is the provider's to say** for its own server. Wherever a
+6. **The proxy is the provider's to say** for its own server. The whole
+   host is asked that way: a redirect to another port of it gets no
+   header, but the address it names may hold a sign-in. Wherever else a
    redirect leads is asked the way the system says.
 
 ## Consequences
@@ -70,9 +75,11 @@ nothing.
   held it back for HLS.
 - A redirect to another host is still followed. That host learns the
   address it is asked for, and that somebody plays it.
-- Streams with no sign-in, those of YouTube Music, of radio stations, of
-  podcasts and of the Internet Archive among them, go to mpv as before,
-  redirects, proxy and all.
+- Every other stream, those of YouTube Music, of radio stations, of the
+  Internet Archive and of podcasts out on the web among them, goes to mpv
+  as before, redirects, proxy and all. That is not to say that there is
+  nothing secret in any: a private podcast is told from others by nothing,
+  and the addresses of its episodes may be as good as a password.
 - A playlist that is not of the M3U kind, served by a user's own server
   and naming songs elsewhere, does not play: mpv asks the relay for them,
   which knows only its own addresses.
