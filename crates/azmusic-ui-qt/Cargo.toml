@@ -19,7 +19,7 @@ azmusic-core.workspace = true
 azmusic-integrations.workspace = true
 azmusic-model.workspace = true
 azmusic-theme.workspace = true
-tokio = { workspace = true, features = ["rt", "sync", "time"] }
+tokio = { workspace = true, features = ["macros", "rt", "sync", "time"] }
 tracing.workspace = true
 # What plugins want drawn goes to QML as JSON text.
 serde_json.workspace = true
@@ -31,6 +31,7 @@ cxx-qt-lib = { workspace = true, features = ["qt_full"] }
 [dev-dependencies]
 # An application to try what the bridge asks of it, without a service or
 # a sound device.
+async-trait.workspace = true
 azmusic-audio.workspace = true
 azmusic-provider = { workspace = true, features = ["testkit"] }
 tokio = { workspace = true, features = ["macros", "rt"] }

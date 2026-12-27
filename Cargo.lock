@@ -435,6 +435,7 @@ dependencies = [
 name = "azmusic-ui-qt"
 version = "0.6.0"
 dependencies = [
+ "async-trait",
  "azmusic-audio",
  "azmusic-core",
  "azmusic-integrations",

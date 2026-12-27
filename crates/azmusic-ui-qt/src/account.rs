@@ -13,7 +13,7 @@ use std::pin::Pin;
 
 use azmusic_core::{
     AuthState, Capability, Command, CoreError, Credentials, Event, Heard, LibrarySection,
-    LinkSignIn, Needed, PlaylistPrivacy, ServerSignIn, SignInChoice, SignInMethod,
+    LinkSignIn, Listener, Needed, PlaylistPrivacy, ServerSignIn, SignInChoice, SignInMethod,
 };
 use azmusic_integrations::file_chooser::{self, Filter};
 use azmusic_model::{Item, LikeStatus, PlaylistId, ProviderId, TrackId};
@@ -342,13 +342,17 @@ pub struct AccountRust {
     looking: bool,
     looked: bool,
     look_error: QString,
+    /// The source whose account is shown. The core may have gone on to
+    /// another one a moment ago, so what the user does to the account
+    /// they see goes by this and never by [`Context::source`].
+    showing: Option<ProviderId>,
     /// What a server of the source aimed at takes to sign in.
     server: ServerSignIn,
     /// The look for what to sign in to that is under way, to end it by.
     look_task: Option<tokio::task::AbortHandle>,
     /// Counts the looks begun and given up, so a late one says nothing.
     look_round: u64,
-    /// The source a sign-in is to, where it is not the one on show.
+    /// The source a sign-in is to, as last said with `aim`.
     aimed: Option<ProviderId>,
     /// The sign-in by link that is waiting for the user, or the wait for
     /// a page to sign in on, to end it by.
@@ -388,6 +392,7 @@ impl Default for AccountRust {
             looking: false,
             looked: false,
             look_error: QString::default(),
+            showing: None,
             server: ServerSignIn::default(),
             look_task: None,
             look_round: 0,
@@ -636,6 +641,14 @@ fn follow(
     }
 }
 
+/// Whether an event is one [`follow`] may go by.
+fn of_playlists(event: &Event) -> bool {
+    matches!(
+        event,
+        Event::PlaylistCreated(_) | Event::PlaylistEdited { .. } | Event::PlaylistDeleted(_)
+    )
+}
+
 /// Who may see a playlist, by the name QML uses. Anything unknown is the
 /// most private.
 fn privacy_named(name: &str) -> PlaylistPrivacy {
@@ -654,70 +667,68 @@ fn string_list(strings: &[String]) -> QStringList {
     QStringList::from(&list)
 }
 
-/// Reads the playlists of the signed-in account, or none.
-async fn playlists(context: &Context) -> (Vec<String>, Vec<String>) {
-    if !matches!(
-        context.app.account(&context.source()),
-        AuthState::SignedIn(_)
-    ) {
-        return Default::default();
-    }
-    match context
-        .app
-        .library(&context.source(), LibrarySection::Playlists)
-        .await
-    {
-        Ok(items) => addable(items),
-        Err(error) => {
-            tracing::warn!(%error, "could not read the account's playlists");
-            Default::default()
-        }
+/// What the object is to show, from the task that follows the core.
+#[derive(Debug)]
+enum News {
+    /// The source on show and how its account stands. The playlists shown
+    /// until now go with it: they may be another account's.
+    Standing {
+        source: ProviderId,
+        service: String,
+        available: bool,
+        state: &'static str,
+        name: String,
+    },
+    /// The playlists a track can be added to.
+    Playlists {
+        names: Vec<String>,
+        ids: Vec<String>,
+    },
+}
+
+/// How the account of a source stands.
+fn standing(context: &Context, source: &ProviderId) -> News {
+    let (state, name) = describe(&context.app.account(source));
+    News::Standing {
+        source: source.clone(),
+        service: name_of(context, source),
+        available: context.app.can(source, Capability::Auth),
+        state,
+        name,
     }
 }
 
-impl cxx_qt::Initialize for qobject::Account {
-    /// Shows who is signed in, then follows the core for as long as the
-    /// object lives.
-    fn initialize(mut self: Pin<&mut Self>) {
-        let Some(context) = context::get() else {
-            return;
-        };
+/// Follows the source on show, its account and its playlists, and hands
+/// what is to be shown to `show`, which answers whether anybody is still
+/// there to show it.
+///
+/// Whose account it is comes first and waits for nobody: reading the
+/// playlists may take a slow server half a minute, and the window must
+/// not go on naming the account before, with a button to sign out of it,
+/// for as long. A reading is given up when the source or its account
+/// changes, so its answer never turns up under another.
+async fn follow_the_account(context: &Context, mut events: Listener, show: impl Fn(News) -> bool) {
+    loop {
+        // Read at the top, so the state when the object was made is
+        // shown too.
         let source = context.source();
-        self.as_mut()
-            .set_service(QString::from(name_of(context, &source)));
-        self.as_mut()
-            .set_available(context.app.can(&source, Capability::Auth));
-        self.as_mut().set_state(QString::from("out"));
-
-        let qt_thread = self.qt_thread();
-        let mut events = context.app.listen();
-        context.runtime.spawn(async move {
-            loop {
-                // Read at the top, so the state when the object was made
-                // is shown too.
-                let source = context.source();
-                let service = name_of(context, &source);
-                let available = context.app.can(&source, Capability::Auth);
-                let (state, name) = describe(&context.app.account(&source));
-                let (mut names, mut ids) = playlists(context).await;
-                let (shown_names, shown_ids) = (names.clone(), ids.clone());
-                let queued = qt_thread.queue(move |mut account| {
-                    // The same again unless another source came on show.
-                    account.as_mut().set_service(QString::from(service));
-                    account.as_mut().set_available(available);
-                    account.as_mut().set_state(QString::from(state));
-                    account.as_mut().set_name(QString::from(name));
-                    account
-                        .as_mut()
-                        .set_playlist_names(string_list(&shown_names));
-                    account.as_mut().set_playlist_ids(string_list(&shown_ids));
-                });
-                // Queuing fails once the object is destroyed.
-                if queued.is_err() {
-                    break;
-                }
-                loop {
-                    let event = match events.recv().await {
+        if !show(standing(context, &source)) {
+            return;
+        }
+        let signed_in = matches!(context.app.account(&source), AuthState::SignedIn(_));
+        let read = || Box::pin(context.app.library(&source, LibrarySection::Playlists));
+        let mut reading = signed_in.then(read);
+        let (mut names, mut ids) = (Vec::new(), Vec::new());
+        // What changed while they are read, which the answer may be from
+        // before.
+        let mut meanwhile = Vec::new();
+        loop {
+            let changed = tokio::select! {
+                // A change of source that is to be heard already comes
+                // before an answer about the one before.
+                biased;
+                heard = events.recv() => {
+                    let event = match heard {
                         Some(Heard::Event(Event::SourceChanged)) => break,
                         // Another source's account is not shown here, and
                         // the playlists of the one on show are the same.
@@ -736,27 +747,95 @@ impl cxx_qt::Initialize for qobject::Account {
                     };
                     // The offline playlists are `Offline`'s to list, also
                     // while their source is the one on show.
-                    let offline = context.app.offline_source().as_ref() == Some(&source);
-                    if offline || !follow(&mut names, &mut ids, &event, &source) {
+                    if context.app.offline_source().as_ref() == Some(&source) {
                         continue;
                     }
-                    let (shown_names, shown_ids) = (names.clone(), ids.clone());
-                    let queued = qt_thread.queue(move |mut account| {
-                        account
-                            .as_mut()
-                            .set_playlist_names(string_list(&shown_names));
-                        account.as_mut().set_playlist_ids(string_list(&shown_ids));
-                    });
-                    if queued.is_err() {
-                        return;
+                    let changed = follow(&mut names, &mut ids, &event, &source);
+                    if reading.is_some() && of_playlists(&event) {
+                        meanwhile.push(event);
+                    }
+                    changed
+                }
+                answer = async {
+                    match reading.as_mut() {
+                        Some(reading) => reading.await,
+                        None => std::future::pending().await,
+                    }
+                } => {
+                    reading = None;
+                    let meanwhile = std::mem::take(&mut meanwhile);
+                    match answer {
+                        Ok(items) => {
+                            (names, ids) = addable(items);
+                            for event in &meanwhile {
+                                follow(&mut names, &mut ids, event, &source);
+                            }
+                            true
+                        }
+                        Err(error) => {
+                            tracing::warn!(%error, "could not read the account's playlists");
+                            false
+                        }
                     }
                 }
+            };
+            if changed
+                && !show(News::Playlists {
+                    names: names.clone(),
+                    ids: ids.clone(),
+                })
+            {
+                return;
             }
-        });
+        }
+    }
+}
+
+impl cxx_qt::Initialize for qobject::Account {
+    /// Shows who is signed in, then follows the core for as long as the
+    /// object lives.
+    fn initialize(mut self: Pin<&mut Self>) {
+        let Some(context) = context::get() else {
+            return;
+        };
+        let events = context.app.listen();
+        self.as_mut().take(standing(context, &context.source()));
+        let qt_thread = self.qt_thread();
+        context
+            .runtime
+            .spawn(follow_the_account(context, events, move |news| {
+                // Queuing fails once the object is destroyed.
+                qt_thread.queue(move |account| account.take(news)).is_ok()
+            }));
     }
 }
 
 impl qobject::Account {
+    /// Shows what the task that follows the core has found out.
+    fn take(mut self: Pin<&mut Self>, news: News) {
+        match news {
+            News::Standing {
+                source,
+                service,
+                available,
+                state,
+                name,
+            } => {
+                self.as_mut().rust_mut().showing = Some(source);
+                self.as_mut().set_service(QString::from(service));
+                self.as_mut().set_available(available);
+                self.as_mut().set_state(QString::from(state));
+                self.as_mut().set_name(QString::from(name));
+                self.as_mut().set_playlist_names(QStringList::default());
+                self.as_mut().set_playlist_ids(QStringList::default());
+            }
+            News::Playlists { names, ids } => {
+                self.as_mut().set_playlist_names(string_list(&names));
+                self.as_mut().set_playlist_ids(string_list(&ids));
+            }
+        }
+    }
+
     /// Signs in. See the bridge declaration.
     pub fn sign_in(mut self: Pin<&mut Self>, given: &QString) {
         let Some(context) = context::get() else {
@@ -863,9 +942,16 @@ impl qobject::Account {
         });
     }
 
-    /// The source a sign-in is to: the one aimed at, or the one on show.
+    /// The source whose account the window shows.
+    fn shown_source(&self, context: &Context) -> ProviderId {
+        self.showing.clone().unwrap_or_else(|| context.source())
+    }
+
+    /// The source a sign-in is to: the one aimed at, or the one shown.
     fn target(&self, context: &Context) -> ProviderId {
-        self.aimed.clone().unwrap_or_else(|| context.source())
+        self.aimed
+            .clone()
+            .unwrap_or_else(|| self.shown_source(context))
     }
 
     /// Says which source to sign in to. See the bridge declaration.
@@ -873,9 +959,11 @@ impl qobject::Account {
         let Some(context) = context::get() else {
             return;
         };
-        let aimed = ProviderId::new(source_id.to_string()).ok();
-        self.as_mut().rust_mut().aimed = aimed;
-        let target = self.target(context);
+        // Settled now also for the source shown: the window that opens
+        // names it, and what is typed there is for no other.
+        let target =
+            ProviderId::new(source_id.to_string()).unwrap_or_else(|_| self.shown_source(context));
+        self.as_mut().rust_mut().aimed = Some(target.clone());
         let source = context
             .app
             .sources()
@@ -1242,7 +1330,7 @@ impl qobject::Account {
     /// Signs out. See the bridge declaration.
     pub fn sign_out(self: Pin<&mut Self>) {
         if let Some(context) = context::get() {
-            crate::items::send(vec![Command::SignOut(context.source())]);
+            crate::items::send(vec![Command::SignOut(self.shown_source(context))]);
         }
     }
 
@@ -1319,13 +1407,18 @@ impl qobject::Account {
             return;
         };
         // Not a track's id: the playlist starts empty.
-        let tracks = track_id.to_string().parse::<TrackId>().ok();
+        let track = track_id.to_string().parse::<TrackId>().ok();
+        // A track goes into a playlist of its own source.
+        let provider = match &track {
+            Some(track) => track.provider().clone(),
+            None => self.shown_source(context),
+        };
         self.change_playlists(Command::CreatePlaylist {
-            provider: context.source(),
+            provider,
             title: title.to_string(),
             description: description.to_string(),
             privacy: privacy_named(&privacy.to_string()),
-            tracks: tracks.into_iter().collect(),
+            tracks: track.into_iter().collect(),
         });
     }
 
@@ -1385,8 +1478,14 @@ fn ids(playlist: &QString, track: &QString) -> Option<(PlaylistId, TrackId)> {
 
 #[cfg(test)]
 mod tests {
-    use azmusic_core::Account;
+    use std::sync::Arc;
+
+    use azmusic_core::{Account, App};
     use azmusic_model::{Artwork, Playlist, ProviderId};
+    use azmusic_provider::{
+        Capabilities, NewPlaylist, Playback, Provider, ProviderError, ResolveOptions,
+    };
+    use tokio::sync::{Semaphore, mpsc};
 
     use super::*;
 
@@ -1669,5 +1768,180 @@ mod tests {
         ]);
         assert_eq!(names, ["Evening"]);
         assert_eq!(ids, ["ytmusic:PLmine"]);
+    }
+
+    /// A source with somebody signed in to it. It gives its playlists
+    /// once it is let.
+    struct Slow {
+        id: ProviderId,
+        gate: Arc<Semaphore>,
+    }
+
+    impl Slow {
+        fn playlist(&self) -> Playlist {
+            Playlist {
+                id: PlaylistId::new(self.id.clone(), "1").expect("valid"),
+                title: format!("Of {}", self.id),
+                owner: None,
+                track_count: None,
+                artwork: Artwork::default(),
+                editable: true,
+            }
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl Provider for Slow {
+        fn id(&self) -> &ProviderId {
+            &self.id
+        }
+
+        fn display_name(&self) -> &str {
+            self.id.as_str()
+        }
+
+        fn capabilities(&self) -> Capabilities {
+            Capabilities::none()
+                .with(Capability::Auth)
+                .with(Capability::Library)
+        }
+
+        async fn auth_state(&self) -> AuthState {
+            AuthState::SignedIn(Account {
+                name: format!("listener at {}", self.id),
+                avatar_url: None,
+                premium: None,
+            })
+        }
+
+        async fn library(&self, _: LibrarySection) -> azmusic_provider::Result<Vec<Item>> {
+            self.gate.acquire().await.expect("never closed").forget();
+            Ok(vec![Item::Playlist(self.playlist())])
+        }
+
+        async fn playlist_create(&self, new: &NewPlaylist) -> azmusic_provider::Result<Playlist> {
+            Ok(Playlist {
+                id: PlaylistId::new(self.id.clone(), "2").expect("valid"),
+                title: new.title.clone(),
+                ..self.playlist()
+            })
+        }
+
+        async fn playback(
+            &self,
+            track: &TrackId,
+            _: &ResolveOptions,
+        ) -> azmusic_provider::Result<Playback> {
+            Err(ProviderError::NotFound(track.to_string()))
+        }
+    }
+
+    /// Two such sources, `one` on show, and what the window is told.
+    struct Window {
+        app: App,
+        gates: [Arc<Semaphore>; 2],
+        news: mpsc::UnboundedReceiver<News>,
+    }
+
+    impl Window {
+        async fn open() -> Self {
+            let ids = ["one", "two"].map(|id| ProviderId::new(id).expect("valid"));
+            let gates = [(); 2].map(|()| Arc::new(Semaphore::new(0)));
+            let sources = [0, 1].map(|at| {
+                Arc::new(Slow {
+                    id: ids[at].clone(),
+                    gate: gates[at].clone(),
+                }) as Arc<dyn Provider>
+            });
+            let app = App::new(sources, Arc::new(azmusic_audio::NullEngine::new()));
+            let mut settings = azmusic_core::Settings::default();
+            settings.sources.enabled = vec!["one".into(), "two".into()];
+            settings.sources.current = "one".into();
+            app.restore(settings);
+            app.refresh_accounts().await;
+            let context = Context {
+                app: app.clone(),
+                runtime: tokio::runtime::Handle::current(),
+                provider: ids[0].clone(),
+                plugins_folder: None,
+                log: azmusic_core::LogBuffer::default(),
+                places: Vec::new(),
+            };
+            let (told, news) = mpsc::unbounded_channel();
+            let events = app.listen();
+            tokio::spawn(async move {
+                follow_the_account(&context, events, move |news| told.send(news).is_ok()).await;
+            });
+            Self { app, gates, news }
+        }
+
+        async fn show(&self, source: &str) {
+            let source = ProviderId::new(source).expect("valid");
+            self.app
+                .dispatch(Command::SetCurrentSource(source))
+                .await
+                .expect("it is on");
+        }
+
+        /// What the window is told until nothing more comes, each in a
+        /// few words.
+        async fn told(&mut self) -> Vec<String> {
+            for _ in 0..50 {
+                tokio::task::yield_now().await;
+            }
+            std::iter::from_fn(|| self.news.try_recv().ok())
+                .map(|news| match news {
+                    News::Standing {
+                        source,
+                        state,
+                        name,
+                        ..
+                    } => format!("{source}: {state}, {name}"),
+                    News::Playlists { names, .. } => names.join(", "),
+                })
+                .collect()
+        }
+    }
+
+    #[tokio::test]
+    async fn another_source_is_shown_before_its_playlists_are_read() {
+        let mut window = Window::open().await;
+        assert_eq!(window.told().await, ["one: in, listener at one"]);
+        window.gates[0].add_permits(1);
+        assert_eq!(window.told().await, ["Of one"]);
+
+        // The other server is slow. The window says whose it is anyway,
+        // so that signing out is signing out of what is shown.
+        window.show("two").await;
+        assert_eq!(window.told().await, ["two: in, listener at two"]);
+
+        // And a further switch does not wait for it, nor do its
+        // playlists turn up under the source they are not of.
+        window.show("one").await;
+        assert_eq!(window.told().await, ["one: in, listener at one"]);
+        window.gates[1].add_permits(1);
+        assert!(window.told().await.is_empty());
+        window.gates[0].add_permits(1);
+        assert_eq!(window.told().await, ["Of one"]);
+    }
+
+    #[tokio::test]
+    async fn a_playlist_made_or_deleted_while_they_are_read_is_kept_up_with() {
+        let mut window = Window::open().await;
+        window.told().await;
+        let made = Command::CreatePlaylist {
+            provider: ProviderId::new("one").expect("valid"),
+            title: "New".into(),
+            description: String::new(),
+            privacy: PlaylistPrivacy::Private,
+            tracks: Vec::new(),
+        };
+        window.app.dispatch(made).await.expect("made");
+        window.told().await;
+        window.gates[0].add_permits(1);
+        assert_eq!(
+            window.told().await.last().map(String::as_str),
+            Some("New, Of one")
+        );
     }
 }
