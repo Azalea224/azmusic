@@ -742,10 +742,11 @@ async fn follow_the_account(context: &Context, mut events: Listener, show: impl 
         // Read at the top, so the state when the object was made is
         // shown too.
         let source = context.source();
+        let account = context.app.account(&source);
         if !show(standing(context, &source)) {
             return;
         }
-        let signed_in = matches!(context.app.account(&source), AuthState::SignedIn(_));
+        let signed_in = matches!(account, AuthState::SignedIn(_));
         let read = || Box::pin(context.app.library(&source, LibrarySection::Playlists));
         let mut reading = signed_in.then(read);
         let (mut names, mut ids) = (Vec::new(), Vec::new());
@@ -764,10 +765,11 @@ async fn follow_the_account(context: &Context, mut events: Listener, show: impl 
                         // once and still comes: the service, whose own
                         // lists lag behind a change, need not be asked.
                         // Only so much of it is kept, though, so whether
-                        // the source is another is looked at. Its event,
-                        // if it does come later, then says nothing new.
+                        // the source is another is looked at, and whether
+                        // its account is.
                         Some(Heard::Event(Event::SourceChanged) | Heard::Missed) => {
-                            if context.source() != source {
+                            if context.source() != source || context.app.account(&source) != account
+                            {
                                 break;
                             }
                             continue;
@@ -1908,6 +1910,11 @@ mod tests {
             })
         }
 
+        async fn sign_out(&self) -> azmusic_provider::Result<()> {
+            self.server.nobody.store(true, Ordering::Relaxed);
+            Ok(())
+        }
+
         async fn library(&self, _: LibrarySection) -> azmusic_provider::Result<Vec<Item>> {
             self.server.asked.fetch_add(1, Ordering::Relaxed);
             let turn = self.server.gate.acquire().await;
@@ -2190,6 +2197,36 @@ mod tests {
             );
             assert_eq!(window.servers[1].asked.load(Ordering::Relaxed), 1);
         }
+    }
+
+    #[tokio::test]
+    async fn a_sign_out_that_went_unheard_is_made_up_for() {
+        let mut window = Window::open().await;
+        window.told().await;
+        let one = ProviderId::new("one").expect("valid");
+        window
+            .app
+            .dispatch(Command::SignOut(one))
+            .await
+            .expect("signed out");
+        for _ in 0..300 {
+            let failure = Command::ReportError("one of many".into());
+            window.app.dispatch(failure).await.expect("done");
+        }
+        assert_eq!(window.told().await, ["one: out, "]);
+    }
+
+    #[tokio::test]
+    async fn a_lapse_in_which_nothing_changed_asks_for_nothing() {
+        let mut window = Window::open().await;
+        window.servers[0].gate.add_permits(1);
+        window.told().await;
+        for _ in 0..300 {
+            let volume = Command::SetVolume(0.5);
+            window.app.dispatch(volume).await.expect("done");
+        }
+        assert!(window.told().await.is_empty());
+        assert_eq!(window.asked(), 1);
     }
 
     #[tokio::test]
