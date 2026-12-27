@@ -56,8 +56,8 @@ use azmusic_model::{
 };
 use azmusic_provider::{
     Account, AuthState, Capabilities, Capability, Credentials, LibrarySection, Needed, NewPlaylist,
-    Playback, Provider, ProviderError, ResolveOptions, Result, SaveTarget, SavedFile, SecretStore,
-    ServerSignIn, SignInMethod, StreamDescriptor,
+    OwnServer, Playback, Provider, ProviderError, ResolveOptions, Result, SaveTarget, SavedFile,
+    SecretStore, ServerSignIn, SignInMethod, StreamDescriptor,
 };
 use reqwest::StatusCode;
 use serde::{Deserialize, Serialize};
@@ -796,7 +796,11 @@ impl Provider for LyrionProvider {
             (codec, row.bitrate())
         };
         let header = session.header_for(&url);
+        let own_server = OwnServer {
+            direct: address::is_close_by(&url),
+        };
         let mut stream = StreamDescriptor::from_url(url);
+        stream.own_server = Some(own_server);
         stream
             .headers
             .extend(header.map(|header| ("Authorization".to_owned(), header)));

@@ -107,9 +107,9 @@ use azmusic_model::{
     Shelf, Thumbnail, Track, TrackId,
 };
 use azmusic_provider::{
-    Account, AuthState, Capabilities, Capability, Credentials, LibrarySection, Needed, Playback,
-    Provider, ProviderError, ResolveOptions, Result, SecretStore, ServerSignIn, SignInChoice,
-    SignInMethod, StreamDescriptor,
+    Account, AuthState, Capabilities, Capability, Credentials, LibrarySection, Needed, OwnServer,
+    Playback, Provider, ProviderError, ResolveOptions, Result, SecretStore, ServerSignIn,
+    SignInChoice, SignInMethod, StreamDescriptor,
 };
 use serde::{Deserialize, Serialize};
 use tokio::sync::{Mutex, MutexGuard, OnceCell};
@@ -1246,6 +1246,8 @@ impl Provider for UpnpProvider {
                 ProviderError::Unplayable("the media server has nothing to play it from".into())
             })?;
         let mut stream = StreamDescriptor::from_url(sound.url);
+        // No proxy is ever asked for a server on the user's network.
+        stream.own_server = Some(OwnServer { direct: true });
         stream.codec = sound
             .kind
             .split_once('/')

@@ -39,8 +39,8 @@ use azmusic_model::{
     SearchResults, SearchSuggestion, Shelf, Thumbnail, Track, TrackId,
 };
 use azmusic_provider::{
-    Account, AuthState, Imported, LinkSignIn, ProviderError, Requirement, SavedFile, SignInChoice,
-    StreamDescriptor, StreamPiece, StreamPieces,
+    Account, AuthState, Imported, LinkSignIn, OwnServer, ProviderError, Requirement, SavedFile,
+    SignInChoice, StreamDescriptor, StreamPiece, StreamPieces,
 };
 use serde::Deserialize;
 
@@ -630,7 +630,15 @@ impl Answered for StreamDescriptor {
     /// header one that can be sent. The engine itself checks only a
     /// stream in pieces, since a source built into azmusic may rightly
     /// play a file; an add-on may not.
-    fn checked(self, _: &mut Check<'_>) -> Result<Self, Refused> {
+    ///
+    /// An add-on may say that a stream is from a server of the user's
+    /// own: that only has the engine take more care of it. That the
+    /// server is to be asked past the system's proxy is believed of this
+    /// computer alone, where every plain `http` address allowed here is.
+    /// For any other host it would be the add-on's word against the
+    /// system's setting, which may be there so that nothing goes out
+    /// around it.
+    fn checked(mut self, _: &mut Check<'_>) -> Result<Self, Refused> {
         let Self {
             url,
             headers,
@@ -642,7 +650,16 @@ impl Answered for StreamDescriptor {
             // An add-on may say that what it plays is a broadcast. It
             // makes no address any more allowed than it was.
             live: _,
-        } = &self;
+            own_server,
+        } = &mut self;
+        let (url, headers, pieces) = (&*url, &*headers, &*pieces);
+        if let Some(OwnServer { direct }) = own_server {
+            let on_this_computer = |address: &str| address.starts_with("http://");
+            *direct &= on_this_computer(url)
+                && pieces.as_ref().is_none_or(|StreamPieces { init, parts }| {
+                    on_this_computer(init) && parts.iter().all(|part| on_this_computer(&part.url))
+                });
+        }
         let pieces_are_allowed = pieces.as_ref().is_none_or(|pieces| {
             let StreamPieces { init, parts } = pieces;
             is_stream_address(init)
@@ -1468,6 +1485,43 @@ mod tests {
         let sent =
             serde_json::to_value(StreamDescriptor { live: true, ..read }).expect("it is written");
         assert_eq!(sent["live"], true);
+    }
+
+    #[test]
+    fn a_stream_may_say_it_is_from_the_user_s_own_server_and_goes_past_no_proxy_by_that() {
+        let from = |mut stream: StreamDescriptor, direct: bool| {
+            stream.own_server = Some(OwnServer { direct });
+            stream
+        };
+        let (here, there) = ("http://127.0.0.1:8080/a", "https://cdn.example/a");
+        let at = |url: &str| StreamDescriptor::from_url(url);
+        for (stream, believed) in [
+            (at(here), true),
+            (in_pieces(here, &[here]), true),
+            (at(there), false),
+            (at("https://192.168.1.20/a"), false),
+            (in_pieces(there, &[here]), false),
+            (in_pieces(here, &[here, there]), false),
+        ] {
+            assert_eq!(
+                checked(from(stream.clone(), true)).0,
+                Ok(from(stream.clone(), believed)),
+                "{}",
+                stream.url
+            );
+            let not_direct = from(stream, false);
+            assert_eq!(checked(not_direct.clone()).0, Ok(not_direct));
+        }
+        // It lets no address through that was not allowed.
+        assert_eq!(
+            checked(from(at("http://192.168.1.20/a"), true)).0,
+            Err(Refused::Stream)
+        );
+        // An add-on built before there was this to say says nothing.
+        let old = r#"{"url":"https://cdn.example/a","headers":{},"codec":null,
+            "bitrate_kbps":null,"duration":null,"expires_at":null}"#;
+        let read: StreamDescriptor = serde_json::from_str(old).expect("it is read");
+        assert_eq!(read.own_server, None);
     }
 
     #[test]

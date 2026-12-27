@@ -42,6 +42,41 @@ pub struct StreamDescriptor {
     /// goes on to nothing after it unasked.
     #[serde(default)]
     pub live: bool,
+    /// Set for a stream from a server of the user's own. Whoever plays it
+    /// then fetches it the way the provider asks that server: past the
+    /// system's proxy where the provider goes past it, and with nothing
+    /// of the sign-in going anywhere else. For some servers the sign-in
+    /// is in the address, so no header tells such a stream apart.
+    #[serde(default)]
+    pub own_server: Option<OwnServer>,
+}
+
+/// How a server of the user's own is asked: see
+/// [`StreamDescriptor::own_server`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OwnServer {
+    /// Whether the provider asks this server without a proxy, whatever
+    /// the system names, as it does one on the user's own network.
+    pub direct: bool,
+}
+
+/// The headers that say nothing of who is asking, in small letters.
+const PLAIN_HEADERS: [&str; 6] = [
+    "user-agent",
+    "accept",
+    "accept-language",
+    "accept-encoding",
+    "referer",
+    "origin",
+];
+
+/// Whether a header of this name holds nothing that signs anybody in. One
+/// whose name is not known counts as a secret: services make up names of
+/// their own for a key.
+#[must_use]
+pub fn is_plain_header(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    PLAIN_HEADERS.contains(&name.as_str()) || name.starts_with("sec-fetch-")
 }
 
 /// One audio file cut into a beginning and numbered parts, each at an
@@ -106,6 +141,7 @@ impl fmt::Debug for StreamDescriptor {
             .field("expires_at", &self.expires_at)
             .field("pieces", &self.pieces)
             .field("live", &self.live)
+            .field("own_server", &self.own_server)
             .finish()
     }
 }
@@ -122,7 +158,17 @@ impl StreamDescriptor {
             expires_at: None,
             pieces: None,
             live: false,
+            own_server: None,
         }
+    }
+
+    /// Whether this stream may not be handed to a player that follows a
+    /// redirect with everything it was given, or that asks the system's
+    /// proxy for whatever it is told to play: it is from a server of the
+    /// user's own, or has a header that may sign somebody in.
+    #[must_use]
+    pub fn needs_care(&self) -> bool {
+        self.own_server.is_some() || !self.headers.keys().all(|name| is_plain_header(name))
     }
 
     /// Whether the URL has passed its expiry time.
@@ -243,6 +289,45 @@ mod tests {
         assert!(format!("{stream:?}").contains("live: false"));
         stream.live = true;
         assert!(format!("{stream:?}").contains("live: true"));
+    }
+
+    #[test]
+    fn a_stream_with_a_sign_in_needs_care() {
+        let with = |name: &str| {
+            let mut stream = StreamDescriptor::from_url("https://music.example/1");
+            stream.headers.insert(name.into(), "a".into());
+            stream
+        };
+        assert!(!StreamDescriptor::from_url("https://music.example/1").needs_care());
+        for plain in [
+            "User-Agent",
+            "ACCEPT",
+            "accept-language",
+            "Accept-Encoding",
+            "Referer",
+            "Origin",
+            "Sec-Fetch-Mode",
+        ] {
+            assert!(!with(plain).needs_care(), "{plain}");
+        }
+        for secret in [
+            "Authorization",
+            "cookie",
+            "X-Emby-Token",
+            "X-Whatever",
+            "Accept-Key",
+            "",
+        ] {
+            assert!(with(secret).needs_care(), "{secret:?}");
+        }
+        // One plain header does not make up for another.
+        let mut both = with("Accept");
+        both.headers.insert("X-Key".into(), "a".into());
+        assert!(both.needs_care());
+        // A sign-in in the address shows in no header.
+        let mut own = StreamDescriptor::from_url("https://music.example/1?t=a");
+        own.own_server = Some(OwnServer { direct: false });
+        assert!(own.needs_care());
     }
 
     #[test]

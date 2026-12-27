@@ -22,8 +22,8 @@ use std::time::{Duration, Instant};
 use azmusic_model::{Item, Page, SearchFilter, SearchQuery, TrackId};
 use azmusic_provider::testkit::check_members_only;
 use azmusic_provider::{
-    AuthState, Capability, Credentials, LibrarySection, MemorySecrets, Needed, Playback, Provider,
-    ProviderError, ResolveOptions, SecretStore, ServerSignIn, SignInChoice, SignInMethod,
+    AuthState, Capability, Credentials, LibrarySection, MemorySecrets, Needed, OwnServer, Playback,
+    Provider, ProviderError, ResolveOptions, SecretStore, ServerSignIn, SignInChoice, SignInMethod,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream, UdpSocket};
@@ -1815,6 +1815,7 @@ async fn a_track_plays_from_the_servers_own_address() {
     assert_eq!(stream.bitrate_kbps, Some(320));
     assert_eq!(stream.duration, Some(Duration::from_millis(200_500)));
     assert!(stream.pieces.is_none());
+    assert_eq!(stream.own_server, Some(OwnServer { direct: true }));
 
     // The file as it is, before what the server would make of it.
     let Playback::Stream(stream) = provider

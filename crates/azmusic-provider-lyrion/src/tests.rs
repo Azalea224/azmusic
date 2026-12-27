@@ -1631,6 +1631,7 @@ async fn plays_the_file_itself() {
         assert_eq!(stream.url, format!("{}/music/1/download", server.address));
         assert_eq!(stream.headers["Authorization"], basic(PASSWORD));
         assert_eq!(stream.headers.len(), 1);
+        assert_eq!(stream.own_server, Some(OwnServer { direct: true }));
         assert_eq!(stream.codec.as_deref(), Some("flac"));
         assert_eq!(stream.bitrate_kbps, Some(900));
         assert_eq!(stream.duration, Some(Duration::from_millis(180_500)));

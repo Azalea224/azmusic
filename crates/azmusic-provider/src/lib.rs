@@ -32,8 +32,8 @@ pub use error::{ProviderError, Result};
 pub use later::Later;
 pub use listening::{Imported, Listened};
 pub use playback::{
-    Playback, PlayerSession, SessionCommand, SessionEvent, StreamDescriptor, StreamPiece,
-    StreamPieces,
+    OwnServer, Playback, PlayerSession, SessionCommand, SessionEvent, StreamDescriptor,
+    StreamPiece, StreamPieces, is_plain_header,
 };
 pub use provider::{
     Account, Application, AuthState, Browser, Credentials, LibrarySection, LinkSignIn, LinkTarget,

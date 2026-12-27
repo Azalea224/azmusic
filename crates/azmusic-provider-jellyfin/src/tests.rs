@@ -1521,6 +1521,10 @@ async fn a_stream_carries_the_token_in_a_header_and_not_in_its_address(flavour: 
 
     let small = stream(flavour, &provider, AudioQuality::Low).await;
     assert!(small.url.contains(&format!("/Audio/{KELP}/universal?")));
+    // The server is on this computer, which no proxy is asked for.
+    for stream in [&file, &small] {
+        assert_eq!(stream.own_server, Some(OwnServer { direct: true }));
+    }
     let asked = queried(&small);
     assert_eq!(asked["maxStreamingBitrate"], "128000");
     if flavour == Flavour::Emby {

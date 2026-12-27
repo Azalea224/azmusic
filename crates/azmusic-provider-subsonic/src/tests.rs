@@ -1366,6 +1366,10 @@ async fn plays_the_file_itself_unless_little_is_wanted() {
     }
     let small = stream(&ours, AudioQuality::Low).await;
     assert!(small.url.contains("maxBitRate=128") && !small.url.contains("format=raw"));
+    // No header says that this one needs care, and the server is on this
+    // computer, which no proxy is asked for.
+    assert!(small.headers.is_empty() && small.needs_care());
+    assert_eq!(small.own_server, Some(OwnServer { direct: true }));
     assert_eq!((small.codec, small.bitrate_kbps), (None, Some(128)));
 
     let film = ours.playback(&id("film"), &ResolveOptions::default()).await;

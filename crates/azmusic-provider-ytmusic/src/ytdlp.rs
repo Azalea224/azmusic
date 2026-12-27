@@ -550,6 +550,7 @@ fn parse_output(stdout: &[u8]) -> Result<Resolved> {
         expires_at,
         pieces: None,
         live: false,
+        own_server: None,
     };
     Ok(Resolved {
         stream,
@@ -710,7 +711,8 @@ mod tests {
             "title": "Example",
             "duration": 212.0,
             "url": "https://rr1---sn-example.googlevideo.com/videoplayback?expire=1790000000&itag=251",
-            "http_headers": { "User-Agent": "Mozilla/5.0", "Accept": "*/*" },
+            "http_headers": { "User-Agent": "Mozilla/5.0", "Accept": "*/*",
+                "Accept-Language": "en-us,en;q=0.5", "Sec-Fetch-Mode": "navigate" },
             "acodec": "opus",
             "abr": 129.6,
             "ext": "webm"
@@ -725,6 +727,9 @@ mod tests {
             stream.headers.get("User-Agent").map(String::as_str),
             Some("Mozilla/5.0")
         );
+        // These are all the headers yt-dlp sends by itself, and nobody is
+        // signed in by one: the engine opens such a stream directly.
+        assert!(!stream.needs_care());
         assert_eq!(stream.codec.as_deref(), Some("opus"));
         assert_eq!(stream.bitrate_kbps, Some(130));
         assert_eq!(stream.duration, Some(Duration::from_secs(212)));
