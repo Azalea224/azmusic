@@ -917,7 +917,7 @@ fn event_loop(
                     // a track loading.
                     tracker.idle = true;
                     if reason == mpv_end_file_reason::Eof {
-                        loaded.store(false, Ordering::Release);
+                        note_the_end(mpv, loaded, told);
                         emit(events, AudioEvent::Finished);
                     }
                 }
@@ -956,19 +956,36 @@ fn event_loop(
                 // will never say its length: the load after it is one to
                 // announce like any other.
                 tracker.length_owed = false;
-                loaded.store(false, Ordering::Release);
                 // After a file that failed mpv goes on to the next in its
                 // playlist. A stream that broke must stop playback, not
                 // skip to the one queued behind it.
                 if lock(queued).take().is_some() {
                     let _ = mpv.command("stop", &[]);
                 }
+                note_the_end(mpv, loaded, told);
                 emit(events, AudioEvent::Failed(failure(&error)));
             }
         }
         if !clearing {
             tracker.report(events);
         }
+    }
+}
+
+/// Notes that nothing is loaded any more, unless another stream was loaded
+/// before this thread got to the end of the last: mpv is on that one then.
+///
+/// It is asked with the lock held that a load holds from before mpv has the
+/// stream until the load is noted. A load may keep this waiting for as long
+/// as [`LET_GO_LIMIT`], and never waits for this thread itself; nor does
+/// mpv, which only puts its events in a row.
+fn note_the_end(mpv: &Mpv, loaded: &AtomicBool, told: &Mutex<Told>) {
+    let _told = lock(told);
+    let is_on_another = mpv
+        .get_property::<i64>("playlist-pos")
+        .is_ok_and(|at| at >= 0);
+    if !is_on_another {
+        loaded.store(false, Ordering::Release);
     }
 }
 
@@ -1036,7 +1053,7 @@ mod tests {
     use azmusic_provider::{StreamPiece, StreamPieces};
 
     use super::*;
-    use crate::stand_in::{RUNTIME, head_of};
+    use crate::stand_in::{HOME, RUNTIME, Reply, StandIn, head_of};
 
     /// A quiet 440 Hz tone as a WAV file, deleted on drop.
     pub(super) struct Tone(pub(super) PathBuf);
@@ -1382,6 +1399,72 @@ mod tests {
         ));
         // What was refused changed nothing.
         assert_eq!((told("volume"), told("speed")), (100.0, 1.5));
+    }
+
+    /// Another song is loaded before the engine's thread has got to the end
+    /// of the one before, or to its failure.
+    #[test]
+    fn an_end_heard_late_is_not_that_of_the_song_loaded_since() {
+        let (short, long) = (Tone::new("late-end"), Tone::lasting("after-it", 30));
+        let slow = StandIn::http(HOME, |_| {
+            std::thread::sleep(Duration::from_millis(500));
+            Reply::Missing
+        });
+        let missing = StreamDescriptor::from_url(slow.url("/song.wav"));
+        let engine = silent_engine();
+        for first in [short.stream(), missing] {
+            let mut events = engine.subscribe();
+            engine.load(&first, true).unwrap();
+            std::thread::scope(|scope| {
+                // The load is held back once it is done with `queued`, and
+                // then, by that, the engine's thread at the end.
+                let told = lock(&engine.told);
+                let load = scope.spawn(|| engine.load(&long.stream(), true));
+                std::thread::sleep(Duration::from_millis(100));
+                let queued = engine.queued();
+                engine
+                    .wait_until_closed(Instant::now() + Duration::from_secs(20))
+                    .unwrap();
+                // Time for the thread to get to where it is held.
+                std::thread::sleep(Duration::from_millis(100));
+                drop(told);
+                load.join().unwrap().unwrap();
+                drop(queued);
+            });
+            collect_until(&mut events, |event| {
+                matches!(event, AudioEvent::Finished | AudioEvent::Failed(_))
+            });
+            engine.pause().expect("the second is loaded");
+            collect_until(&mut events, |event| {
+                *event == AudioEvent::State(EngineState::Paused)
+            });
+        }
+    }
+
+    /// Whoever hears of an end, or of a failure, finds nothing loaded: mpv
+    /// must have let go of the song by then.
+    #[test]
+    fn nothing_is_loaded_once_an_end_is_heard_of() {
+        let song = Tone::new("ends");
+        let missing = StreamDescriptor::from_url("/nonexistent/azmusic.wav");
+        let engine = silent_engine();
+        let mut events = engine.subscribe();
+        for turn in 0..30 {
+            let ends = turn % 3 == 0;
+            let stream = if ends { song.stream() } else { missing.clone() };
+            engine.load(&stream, true).unwrap();
+            if ends {
+                engine.set_speed(4.0).unwrap();
+                engine.seek(Duration::from_millis(900)).ok();
+            } else if turn % 3 == 1 {
+                // It may have failed already.
+                let _ = engine.queue_next(Some(&song.stream()));
+            }
+            collect_until(&mut events, |event| {
+                matches!(event, AudioEvent::Finished | AudioEvent::Failed(_))
+            });
+            assert!(engine.pause().is_err(), "turn {turn}");
+        }
     }
 
     #[test]
