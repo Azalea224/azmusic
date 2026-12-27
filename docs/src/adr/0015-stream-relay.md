@@ -80,9 +80,17 @@ nothing.
   as before, redirects, proxy and all. That is not to say that there is
   nothing secret in any: a private podcast is told from others by nothing,
   and the addresses of its episodes may be as good as a password.
-- A playlist that is not of the M3U kind, served by a user's own server
-  and naming songs elsewhere, does not play: mpv asks the relay for them,
-  which knows only its own addresses.
+- Some of what mpv plays by itself does not play by way of the relay. That
+  is so for every stream the relay fetches: those of the user's own
+  servers, of an add-on on this computer and of a podcast at home.
+  - A playlist that is not of the M3U kind, such as a `.pls`: mpv asks the
+    relay for the songs in it, which knows only its own addresses.
+  - A playlist that the server compresses although it is asked not to.
+  - An answer that begins with `ICY` in place of `HTTP/1.1`, as old
+    Shoutcast servers write it. mpv 0.37 took it; 0.42 does not either.
+  - A server over `https` with a certificate of its owner's making that the
+    system does not trust. mpv 0.37 did not look at certificates; 0.42
+    refuses it as well, and so do azmusic's own requests to such a server.
 - A program running as the same user could read azmusic's memory anyway.
   The relay keeps out other users, other programs and web pages, and
   claims no more than that.
