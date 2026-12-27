@@ -285,6 +285,15 @@ impl Incoming {
     }
 }
 
+/// What came of asking for a cover.
+pub(crate) enum Picture {
+    Here(Vec<u8>),
+    /// The server says that it has none.
+    None,
+    /// It said something else, or nothing, which may pass.
+    Failed,
+}
+
 /// What looking for a server found.
 pub(crate) struct Found {
     pub(crate) base: Url,
@@ -348,19 +357,20 @@ impl Http {
     }
 
     /// A cover. Fails with [`ProviderError::AuthExpired`] when the server
-    /// does not take the sign-in, and is `None` when it has no such cover.
-    pub(crate) async fn picture(&self, session: &Session, id: &str) -> Result<Option<Vec<u8>>> {
+    /// does not take the sign-in.
+    pub(crate) async fn picture(&self, session: &Session, id: &str) -> Result<Picture> {
         let url = session.address_of(&["music", id, COVER]);
         let request = signed(self.client(&url).get(url.clone()), session, &url);
         let Some(reply) = self.fetch(request, MOST_OF_PICTURE).await? else {
-            return Ok(None);
+            return Ok(Picture::Failed);
         };
         if reply.status == StatusCode::OK {
-            return Ok(Some(reply.body));
+            return Ok(Picture::Here(reply.body));
         }
         match answer_of(reply.status)? {
             Answer::Refused => Err(ProviderError::AuthExpired),
-            _ => Ok(None),
+            Answer::Strange(StatusCode::NOT_FOUND | StatusCode::GONE) => Ok(Picture::None),
+            _ => Ok(Picture::Failed),
         }
     }
 
@@ -447,9 +457,9 @@ impl Http {
     }
 
     /// Asks an address whether a Lyrion server is there, by a question
-    /// that names nobody. A server that answers from elsewhere is followed
-    /// there, but never from `https` to `http`, and never over `http` to
-    /// another host.
+    /// that names nobody. A redirect is followed only as far as
+    /// [`address::follow`] lets it be, which is not to another host: the
+    /// password goes to whatever is found here.
     async fn knock(&self, base: &Url) -> Result<Found> {
         let not_one = || ProviderError::Other("There is no Lyrion server at that address.".into());
         let mut at = address_of(base, &["jsonrpc.js"]);
@@ -461,17 +471,7 @@ impl Http {
                     .location
                     .and_then(|to| at.join(&to).ok())
                     .ok_or_else(not_one)?;
-                let safe = next.scheme() == "https"
-                    || (next.scheme() == "http"
-                        && at.scheme() == "http"
-                        && next.host() == at.host());
-                if !safe || !next.username().is_empty() || next.password().is_some() {
-                    return Err(ProviderError::Other(
-                        "The server sends azmusic on to an address that is not safe to follow."
-                            .into(),
-                    ));
-                }
-                at = next;
+                at = address::follow(&at, next).map_err(ProviderError::Other)?;
                 continue;
             }
             let asks = if reply.status == StatusCode::UNAUTHORIZED {

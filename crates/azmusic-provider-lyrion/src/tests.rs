@@ -405,6 +405,12 @@ async fn serve(mut stream: TcpStream, world: &Mutex<World>) -> std::io::Result<(
 
 impl World {
     fn answer(&mut self, seen: &Seen) -> Option<Raw> {
+        // Where it was before it moved.
+        if let Some(now) = seen.target.strip_prefix("/old/") {
+            let mut raw = Raw::new(307, "text/plain", 0, b"");
+            raw.head += &format!("Location: /{now}\r\n");
+            return Some(raw);
+        }
         if let Some((user, password)) = &self.login {
             let pair = format!("{user}:{password}");
             let wanted = format!("Basic {}", openssl::base64::encode_block(pair.as_bytes()));
@@ -467,7 +473,9 @@ impl World {
         let title = match number {
             _ if self.spoiled.contains(&url) => "whole".to_owned(),
             1 => "Kelp Garden".to_owned(),
-            PART | MP3_PART => format!("Half {number}"),
+            PART => format!("Half {number}"),
+            // Nothing says that a title is short, or one line.
+            MP3_PART => format!("Half\n{number}{}", " on and on".repeat(100)),
             _ => format!("Tide Table {number}"),
         };
         json!({
@@ -1034,28 +1042,44 @@ async fn no_password_goes_where_a_server_points() {
         let asked = asked.lock().expect("no panic");
         !asked.is_empty() && asked.iter().all(|seen| seen.authorization.is_none())
     };
-    // Over http, under another host's name.
-    let elsewhere = server.address.replace("127.0.0.1", "localhost");
-    let (address, asked) = one_that_redirects(format!("{elsewhere}/jsonrpc.js")).await;
     let ours = ours();
-    let error = ours.sign_in(credentials(&address, PASSWORD)).await;
-    let error = error.expect_err("refused").to_string();
-    assert!(error.contains("not safe"), "{error}");
-    assert!(server.world().seen.is_empty());
-    assert!(nothing_sent(&asked));
+    // Under another host's name, with https and without, and on another
+    // port of the same one.
+    let elsewhere = server.address.replace("127.0.0.1", "localhost");
+    let port = server.address.rsplit(':').next().expect("a port");
+    for (to, named) in [
+        (elsewhere.clone(), "another host, localhost."),
+        (
+            elsewhere.replace("http:", "https:"),
+            "another host, localhost.",
+        ),
+        (server.address.clone(), &format!("port {port} of the same")),
+    ] {
+        let (address, asked) = one_that_redirects(format!("{to}/jsonrpc.js?key=1")).await;
+        let error = ours.sign_in(credentials(&address, PASSWORD)).await;
+        let error = error.expect_err("refused").to_string();
+        assert!(error.contains(named), "{error}");
+        assert!(!error.contains("jsonrpc") && !error.contains("key"));
+        assert!(server.world().seen.is_empty());
+        assert!(nothing_sent(&asked));
+    }
 
     // On the same host it is followed first and signed in to there.
-    let (address, asked) = one_that_redirects(format!("{}/jsonrpc.js", server.address)).await;
-    ours.sign_in(credentials(&address, PASSWORD))
+    let old = format!("{}/old", server.address);
+    ours.sign_in(credentials(&old, PASSWORD))
         .await
         .expect("it signs in");
-    assert!(nothing_sent(&asked));
+    let seen = server.world().seen.clone();
+    let mut sent = seen.iter().map(|seen| &seen.authorization);
+    assert!(sent.by_ref().take(2).all(Option::is_none));
+    assert!(sent.all(Option::is_some));
     assert_eq!(
         kept(&ours.secrets).await["address"],
         format!("{}/", server.address)
     );
 
     // A server that starts to redirect later is not followed at all.
+    let (address, _) = one_that_redirects(format!("{}/jsonrpc.js", server.address)).await;
     let mut text = kept(&ours.secrets).await;
     text["address"] = json!(address);
     let secrets = Arc::new(MemorySecrets::new());
@@ -1579,6 +1603,11 @@ async fn a_part_of_a_longer_file_is_played_as_one_and_nothing_else() {
         .await
         .expect_err("refused");
     assert!(error.to_string().contains("Half 900"), "{error}");
+    let long = [track_id(&server, MP3_PART)];
+    let error = ours.playlist_add(&list_id(MIXED), &long).await;
+    let error = error.expect_err("refused").to_string();
+    assert!(error.contains("Half 901 on and on"), "{error}");
+    assert!(error.len() < 300 && !error.contains('\n'), "{error}");
     // Nothing was changed on the way there.
     assert_eq!(server.list(MIXED).len(), 4);
     assert!(server.world().spoiled.is_empty());
@@ -1673,6 +1702,29 @@ async fn a_page_opens_without_the_covers_it_cannot_have() {
     server.world().cover_status = 200;
     let (album, _) = ours.album(&id("l3")).await.expect("it opens");
     assert_eq!(album.artwork.0.len(), 1);
+}
+
+#[tokio::test]
+async fn a_cover_that_went_wrong_is_asked_for_again_after_a_while() {
+    for (status, comes_back) in [(500, true), (403, true), (404, false)] {
+        let server = Server::start().await;
+        let ours = signed_in(&server).await;
+        let shows = async || {
+            let (album, _) = ours.album(&id("l3")).await.expect("it opens");
+            album.artwork != Artwork::default()
+        };
+        server.world().cover_status = status;
+        assert!(!shows().await);
+        server.world().cover_status = 200;
+        server.world().seen.clear();
+        assert!(!shows().await, "{status}");
+        assert!(server.take("cover").is_empty(), "{status}");
+
+        tokio::time::pause();
+        tokio::time::advance(Duration::from_secs(10 * 60)).await;
+        tokio::time::resume();
+        assert_eq!(shows().await, comes_back, "{status}");
+    }
 }
 
 /// Where a test's song goes.

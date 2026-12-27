@@ -262,6 +262,8 @@ struct World {
     /// Whether an Emby server has its API only where the address leads,
     /// and not under `/emby`, as behind a proxy that adds it.
     only_at_the_root: bool,
+    /// What comes for anything under `/emby`, if not the server's answer.
+    under_emby: Option<Raw>,
     /// Whether the user is not let in at this time of day.
     out_of_hours: bool,
     /// The status that comes for saying who sees a playlist, if not 200.
@@ -302,6 +304,7 @@ impl Server {
         let world = Arc::new(Mutex::new(World {
             flavour,
             only_at_the_root: false,
+            under_emby: None,
             out_of_hours: false,
             refuses_to_share: None,
             insists: None,
@@ -442,6 +445,21 @@ async fn serve(mut stream: TcpStream, world: &Mutex<World>) -> std::io::Result<(
         let world = world.lock().expect("no test panicked holding it");
         (world.flavour, world.only_at_the_root)
     };
+    // Where it was before it moved.
+    if let Some(now) = target.strip_prefix("/old/") {
+        let mut raw = Raw::new(307, "text/plain", 0, b"");
+        raw.head += &format!("Location: /{now}\r\n");
+        return raw.send(&mut stream).await;
+    }
+    let instead = world
+        .lock()
+        .expect("no test panicked holding it")
+        .under_emby
+        .clone()
+        .filter(|_| target.starts_with("/emby/"));
+    if let Some(raw) = instead {
+        return raw.send(&mut stream).await;
+    }
     let header = |name: &str| headers.get(name).cloned();
     let (client, key) = match flavour {
         Flavour::Jellyfin => {
@@ -1050,11 +1068,8 @@ async fn the_address_is_looked_at_before_a_password_is_sent(flavour: Flavour) {
     assert!(error.to_string().contains(&words), "{error}");
 }
 
-async fn no_password_goes_where_a_server_points(flavour: Flavour) {
-    // One that sends everybody on to a server over http, under another
-    // host's name.
-    let server = Server::start(flavour).await;
-    let elsewhere = server.address.replace("127.0.0.1", "localhost");
+/// A server that sends everyone on to `to`.
+async fn one_that_redirects(to: String) -> String {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("a port");
     let address = format!("http://{}", listener.local_addr().expect("an address"));
     tokio::spawn(async move {
@@ -1062,23 +1077,48 @@ async fn no_password_goes_where_a_server_points(flavour: Flavour) {
             let mut bytes = [0; 4096];
             let _ = stream.read(&mut bytes).await;
             let reply = format!(
-                "HTTP/1.1 307 Moved\r\nLocation: {elsewhere}/System/Info/Public\r\n\
+                "HTTP/1.1 307 Moved\r\nLocation: {to}\r\n\
                  Content-Length: 0\r\nConnection: close\r\n\r\n"
             );
             let _ = stream.write_all(reply.as_bytes()).await;
         }
     });
-    let (provider, _) = provider(flavour);
-    let error = provider
-        .sign_in(Credentials::Server {
-            address,
-            username: "robin".into(),
-            password: PASSWORD.into(),
-        })
-        .await
-        .expect_err("refused");
-    assert!(error.to_string().contains("not safe"), "{error}");
-    assert!(server.world().seen.is_empty());
+    address
+}
+
+async fn no_password_goes_where_a_server_points(flavour: Flavour) {
+    let server = Server::start(flavour).await;
+    let (provider, secrets) = provider(flavour);
+    let with = |address: String| Credentials::Server {
+        address,
+        username: "robin".into(),
+        password: PASSWORD.into(),
+    };
+    // Under another host's name, with https and without, and on another
+    // port of the same one.
+    let elsewhere = server.address.replace("127.0.0.1", "localhost");
+    let port = server.address.rsplit(':').next().expect("a port");
+    for (to, named) in [
+        (elsewhere.clone(), "another host, localhost."),
+        (
+            elsewhere.replace("http:", "https:"),
+            "another host, localhost.",
+        ),
+        (server.address.clone(), &format!("port {port} of the same")),
+    ] {
+        let address = one_that_redirects(format!("{to}/System/Info/Public?key=1")).await;
+        let error = provider.sign_in(with(address)).await;
+        let error = error.expect_err("refused").to_string();
+        assert!(error.contains(named), "{error}");
+        assert!(!error.contains("System") && !error.contains("key"));
+        assert!(server.world().seen.is_empty());
+    }
+
+    // On the same host it is followed first and signed in to there.
+    let old = format!("{}/old", server.address);
+    provider.sign_in(with(old)).await.expect("it signs in");
+    let kept = kept(flavour, &secrets).await;
+    assert!(kept.contains(&server.base()) && !kept.contains("/old"));
 }
 
 async fn a_server_that_is_away_is_a_network_problem_and_not_a_sign_out(flavour: Flavour) {
@@ -1618,6 +1658,24 @@ async fn emby_is_found_wherever_its_api_is() {
 }
 
 #[tokio::test]
+async fn trouble_under_emby_does_not_hide_the_server_beside_it() {
+    let server = Server::start(Flavour::Emby).await;
+    server.world().only_at_the_root = true;
+    let mut away = Raw::new(302, "text/plain", 0, b"");
+    away.head += "Location: https://elsewhere.invalid/\r\n";
+    for trouble in [away, Raw::new(502, "text/plain", 0, b"")] {
+        server.world().under_emby = Some(trouble);
+        signed_in(&server).await.home().await.expect("it opens");
+    }
+    // With nothing at either, the trouble is what there is to tell.
+    let (provider, _) = provider(Flavour::Emby);
+    server.world().only_at_the_root = false;
+    let error = provider.sign_in(server.credentials()).await;
+    let error = error.expect_err("not there");
+    assert!(error.to_string().contains("not ready"), "{error}");
+}
+
+#[tokio::test]
 async fn each_server_is_only_taken_for_what_it_is() {
     let server = Server::start(Flavour::Jellyfin).await;
     let (emby, _) = provider(Flavour::Emby);
@@ -1715,9 +1773,33 @@ async fn emby_not_taking_who_sees_a_playlist_is_told() {
         title: "New".into(),
         ..NewPlaylist::default()
     };
-    server.world().refuses_to_share = Some(403);
-    let error = provider.playlist_create(&new).await.expect_err("told");
-    assert!(error.to_string().contains("was made"), "{error}");
+    // One that others may see although it was to be private is told, with
+    // all of its songs on it by then.
+    server.world().tracks = 250;
+    let long = NewPlaylist {
+        tracks: (1..=250).map(|n| id(Flavour::Emby, &track_id(n))).collect(),
+        ..new.clone()
+    };
+    for refusal in [403, 500] {
+        server.world().refuses_to_share = Some(refusal);
+        let before: Vec<String> = server.world().playlists.keys().cloned().collect();
+        let error = provider.playlist_create(&long).await.expect_err("told");
+        assert!(error.to_string().contains("was made"), "{error}");
+        let world = server.world();
+        let mut made = world
+            .playlists
+            .iter()
+            .filter(|(id, _)| !before.contains(id));
+        assert_eq!(made.next().expect("it is there").1.entries.len(), 250);
+        assert!(made.next().is_none());
+    }
+    // The other way round it is there and harms nobody.
+    let public = NewPlaylist {
+        privacy: PlaylistPrivacy::Public,
+        ..long
+    };
+    let made = provider.playlist_create(&public).await.expect("made");
+    assert_eq!(made.track_count, Some(250));
     // A server too old to share any has nothing to be told.
     server.world().refuses_to_share = Some(404);
     provider.playlist_create(&new).await.expect("made");

@@ -640,7 +640,7 @@ impl LyrionProvider {
                 return Err(ProviderError::Other(format!(
                     "\u{201c}{}\u{201d} is a part of a longer file. A Lyrion server cannot put it \
                      on a playlist without losing what it knows about it.",
-                    row.name().unwrap_or_default()
+                    items::shown(&row.name().unwrap_or_default())
                 )));
             }
             urls.extend(row.url().map(str::to_owned));

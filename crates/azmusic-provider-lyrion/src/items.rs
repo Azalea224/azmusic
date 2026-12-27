@@ -24,6 +24,15 @@ use crate::api::hex;
 /// Where lyrics are said to come from.
 const LYRICS_SOURCE: &str = "Lyrion Music Server";
 
+/// The most of a song's lyrics that is read, in bytes, and the most lines
+/// they come to. The longest songs there are have some tens of kilobytes.
+const MOST_OF_LYRICS: usize = 256 * 1024;
+const MOST_LINES: usize = 5_000;
+
+/// How many times one line is sung at the most. Each has a copy of the
+/// words, so without an end to them a tag could fill the memory.
+const MOST_TIMES: usize = 16;
+
 /// How many digits of the digest of a song's address go into its id.
 const CHECK: usize = 8;
 
@@ -37,6 +46,29 @@ pub(crate) fn text(value: &Value, name: &str) -> Option<String> {
         Value::Number(number) => Some(number.to_string()),
         _ => None,
     }
+}
+
+/// A name of the server's as it is put into a sentence of azmusic's own:
+/// on one line, not long, and with nothing in it that turns the sentence
+/// around.
+pub(crate) fn shown(name: &str) -> String {
+    const MOST: usize = 80;
+    let turns = |c: char| {
+        matches!(c, '\u{061C}' | '\u{200E}' | '\u{200F}' | '\u{2028}'..='\u{202E}'
+            | '\u{2066}'..='\u{2069}')
+    };
+    // Enough to choose from, however long it is.
+    let plain: String = name
+        .chars()
+        .take(MOST * 4)
+        .map(|c| if c.is_control() || turns(c) { ' ' } else { c })
+        .collect();
+    let plain = plain.split_whitespace().collect::<Vec<_>>().join(" ");
+    if plain.chars().count() <= MOST && name.chars().nth(MOST * 4).is_none() {
+        return plain;
+    }
+    let cut: String = plain.chars().take(MOST).collect();
+    format!("{}\u{2026}", cut.trim_end())
 }
 
 pub(crate) fn number(value: &Value, name: &str) -> Option<u64> {
@@ -477,17 +509,24 @@ impl Reader<'_> {
 
 /// The words in a song's own tags. They are timed when lines begin with a
 /// time in brackets, as in an LRC file, and the lines without one are then
-/// left out.
+/// left out. What is beyond [`MOST_OF_LYRICS`] and [`MOST_LINES`] is not
+/// read.
 pub(crate) fn lyrics(words: &str) -> Option<Lyrics> {
+    let words = &words[..words.floor_char_boundary(MOST_OF_LYRICS)];
     if words.trim().is_empty() {
         return None;
     }
-    let mut timed: Vec<LyricLine> = words.lines().flat_map(timed_line).collect();
+    let mut timed: Vec<LyricLine> = words
+        .lines()
+        .flat_map(timed_line)
+        .take(MOST_LINES)
+        .collect();
     timed.sort_by_key(|line| line.start);
     let body = if timed.is_empty() {
         LyricsBody::Plain(
             words
                 .lines()
+                .take(MOST_LINES)
                 .map(str::trim_end)
                 .collect::<Vec<_>>()
                 .join("\n"),
@@ -501,7 +540,7 @@ pub(crate) fn lyrics(words: &str) -> Option<Lyrics> {
     })
 }
 
-/// A line once for each of the times in front of it.
+/// A line once for each of the times in front of it, up to [`MOST_TIMES`].
 fn timed_line(line: &str) -> Vec<LyricLine> {
     let mut rest = line.trim();
     let mut starts = Vec::new();
@@ -510,7 +549,10 @@ fn timed_line(line: &str) -> Vec<LyricLine> {
         .and_then(|inside| inside.split_once(']'))
         && let Some(start) = time_of(time)
     {
-        starts.push(start);
+        // The rest are taken off the words all the same.
+        if starts.len() < MOST_TIMES {
+            starts.push(start);
+        }
         rest = after.trim_start();
     }
     starts
@@ -782,5 +824,40 @@ mod tests {
         let plain = "[Chorus]\nA made-up line [00:01]\n[1:]x\n[:01]y\n[00:-1]z\n[00:61]w";
         assert_eq!(body(plain), Some(LyricsBody::Plain(plain.into())));
         assert_eq!(body(" \n "), None);
+    }
+
+    #[test]
+    fn a_name_in_a_sentence_is_plain_and_short() {
+        assert_eq!(shown("Half  a\r\nsong"), "Half a song");
+        assert_eq!(shown("a \u{202e}gnos\u{7} \u{2066}b"), "a gnos b");
+        assert_eq!(shown(&"\u{e9}".repeat(80)), "\u{e9}".repeat(80));
+        let cut = format!("{}\u{2026}", "\u{e9}".repeat(80));
+        for long in [81, 10_000] {
+            assert_eq!(shown(&"\u{e9}".repeat(long)), cut);
+        }
+    }
+
+    #[test]
+    fn no_lyrics_are_without_end() {
+        let timed = |words: &str| match lyrics(words).map(|lyrics| lyrics.body) {
+            Some(LyricsBody::Synced(lines)) => lines,
+            other => panic!("they are timed, not {other:?}"),
+        };
+        // A line sung more often than any is.
+        let lines = timed(&format!("{}La", "[00:01]".repeat(1_000)));
+        assert_eq!(lines.len(), MOST_TIMES);
+        assert!(lines.iter().all(|line| line.text == "La"));
+        // Many lines, timed and not.
+        assert_eq!(timed(&"[0:1]\n".repeat(20_000)).len(), MOST_LINES);
+        let plain = |words: &str| match lyrics(words).map(|lyrics| lyrics.body) {
+            Some(LyricsBody::Plain(text)) => text,
+            other => panic!("they are not timed: {other:?}"),
+        };
+        assert_eq!(plain(&"a\n".repeat(20_000)).lines().count(), MOST_LINES);
+        // Long ones, which end between two letters.
+        let long = plain(&format!("a{}", "\u{e9}".repeat(MOST_OF_LYRICS)));
+        assert_eq!(long.len(), MOST_OF_LYRICS - 1);
+        let long = timed(&format!("[0:1][0:2]{}", "a".repeat(2 * MOST_OF_LYRICS)));
+        assert!(long.iter().all(|line| line.text.len() < MOST_OF_LYRICS));
     }
 }

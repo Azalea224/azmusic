@@ -685,6 +685,10 @@ impl JellyfinProvider {
     /// Says who sees a playlist that was just made. What a new one starts
     /// as is not documented, so it is always said. A server from before
     /// playlists could be shared answers 404.
+    ///
+    /// It only fails for one that was to be private: others may then see
+    /// it. One that stays private when it was to be public is there, and
+    /// harms nobody.
     async fn say_who_sees(&self, session: &Arc<Session>, raw: &str, public: bool) -> Result<()> {
         let how = if public { "MakePublic" } else { "MakePrivate" };
         let reply = self
@@ -697,8 +701,14 @@ impl JellyfinProvider {
                 tracing::debug!("the Emby server does not let playlists be shared");
                 Ok(())
             }
+            _ if public => {
+                tracing::warn!("the Emby server did not make the new playlist public");
+                Ok(())
+            }
             _ => Err(ProviderError::Other(
-                "The playlist was made, but the Emby server did not take who may see it.".into(),
+                "The playlist was made, but the Emby server did not make it private. Others on \
+                 the server may see it."
+                    .into(),
             )),
         }
     }
@@ -1498,8 +1508,11 @@ impl Provider for JellyfinProvider {
             .and_then(|id| PlaylistId::new(self.id.clone(), id).ok())
             .ok_or_else(|| ProviderError::Incompatible("the new playlist has no id".into()))?;
         if self.flavour == Flavour::Emby {
+            // The songs first, and then who sees it whatever came of them:
+            // one with songs missing is not to be seen by everyone either.
+            let added = self.add_to(&session, &id, rest).await;
             self.say_who_sees(&session, id.raw(), public).await?;
-            self.add_to(&session, &id, rest).await.map_err(|_| {
+            added.map_err(|_| {
                 ProviderError::Other(
                     "The playlist was made, but the Emby server did not take all of its songs."
                         .into(),
