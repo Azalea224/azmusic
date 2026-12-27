@@ -50,9 +50,6 @@ const OWN_SCRIPTS: [&str; 8] = [
 /// locked. What mpv cannot break off is looking up a host's name.
 const LET_GO_LIMIT: Duration = Duration::from_secs(1);
 
-/// Messages the engine sends its own event thread by way of mpv, so that
-/// they arrive in order among mpv's events: what mpv reports between the
-/// two is the engine clearing up, and no stream's.
 /// What mpv keeps of a broadcast: [`AHEAD_OF_A_BROADCAST`] read ahead
 /// and [`BEHIND_A_BROADCAST`] of what was played. Left to itself it keeps
 /// 150 MiB and 50 MiB, and gives the first to the second when nothing is
@@ -62,6 +59,9 @@ const LET_GO_LIMIT: Duration = Duration::from_secs(1);
 const AHEAD_OF_A_BROADCAST: i64 = 8 << 20;
 const BEHIND_A_BROADCAST: i64 = 1 << 20;
 
+/// Messages the engine sends its own event thread by way of mpv, so that
+/// they arrive in order among mpv's events: what mpv reports between the
+/// two is the engine clearing up, and no stream's.
 const CLEARING: &str = "azmusic-clearing";
 const CLEARED: &str = "azmusic-cleared";
 
