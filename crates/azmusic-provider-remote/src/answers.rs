@@ -638,6 +638,11 @@ impl Answered for StreamDescriptor {
     /// For any other host it would be the add-on's word against the
     /// system's setting, which may be there so that nothing goes out
     /// around it.
+    ///
+    /// One that says neither, as every add-on did before it could, is
+    /// taken for the user's own and to be asked directly if all of it is
+    /// on this computer: no proxy has any business with that, and the
+    /// address may hold a key.
     fn checked(mut self, _: &mut Check<'_>) -> Result<Self, Refused> {
         let Self {
             url,
@@ -653,12 +658,15 @@ impl Answered for StreamDescriptor {
             own_server,
         } = &mut self;
         let (url, headers, pieces) = (&*url, &*headers, &*pieces);
-        if let Some(OwnServer { direct }) = own_server {
-            let on_this_computer = |address: &str| address.starts_with("http://");
-            *direct &= on_this_computer(url)
-                && pieces.as_ref().is_none_or(|StreamPieces { init, parts }| {
-                    on_this_computer(init) && parts.iter().all(|part| on_this_computer(&part.url))
-                });
+        let on_this_computer = |address: &str| address.starts_with("http://");
+        let is_here = on_this_computer(url)
+            && pieces.as_ref().is_none_or(|StreamPieces { init, parts }| {
+                on_this_computer(init) && parts.iter().all(|part| on_this_computer(&part.url))
+            });
+        match own_server {
+            Some(OwnServer { direct }) => *direct &= is_here,
+            None if is_here => *own_server = Some(OwnServer { direct: true }),
+            None => {}
         }
         let pieces_are_allowed = pieces.as_ref().is_none_or(|pieces| {
             let StreamPieces { init, parts } = pieces;
@@ -1414,10 +1422,13 @@ mod tests {
             "http://localhost/a.flac",
             "http://[::1]:9/a",
         ] {
-            let stream = StreamDescriptor::from_url(url);
-            assert_eq!(checked(stream.clone()).0, Ok(stream), "{url}");
-            let stream = in_pieces(url, &[url, url]);
-            assert_eq!(checked(stream.clone()).0, Ok(stream), "{url}");
+            for stream in [StreamDescriptor::from_url(url), in_pieces(url, &[url, url])] {
+                let mut taken = stream.clone();
+                if url.starts_with("http:") {
+                    taken.own_server = Some(OwnServer { direct: true });
+                }
+                assert_eq!(checked(stream).0, Ok(taken), "{url}");
+            }
         }
         let good = "https://cdn.example/a";
         for url in [
@@ -1511,6 +1522,18 @@ mod tests {
             );
             let not_direct = from(stream, false);
             assert_eq!(checked(not_direct.clone()).0, Ok(not_direct));
+        }
+        // One from this computer that says nothing is taken for the user's
+        // own, as from every add-on built before there was this to say.
+        for stream in [at(here), in_pieces(here, &[here])] {
+            assert_eq!(checked(stream.clone()).0, Ok(from(stream, true)));
+        }
+        for stream in [
+            at(there),
+            in_pieces(there, &[here]),
+            in_pieces(here, &[here, there]),
+        ] {
+            assert_eq!(checked(stream.clone()).0, Ok(stream));
         }
         // It lets no address through that was not allowed.
         assert_eq!(

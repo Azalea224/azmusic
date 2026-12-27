@@ -9,8 +9,8 @@ use std::sync::Arc;
 use azmusic_model::{Item, Page, Shelf, Track};
 use azmusic_provider::testkit::FakeProvider;
 use azmusic_provider::{
-    Account, AuthState, Playback, Provider, ProviderError, ResolveOptions, StreamDescriptor,
-    StreamPiece, StreamPieces,
+    Account, AuthState, OwnServer, Playback, Provider, ProviderError, ResolveOptions,
+    StreamDescriptor, StreamPiece, StreamPieces,
 };
 use serde_json::{Value, json};
 
@@ -164,9 +164,11 @@ async fn a_stream_at_an_address_that_is_not_https_is_refused_in_fixed_words() {
         );
     }
 
+    let mut on_this_computer = StreamDescriptor::from_url("http://127.0.0.1:8080/a");
+    on_this_computer.own_server = Some(OwnServer { direct: true });
     for taken in [
         StreamDescriptor::from_url(good),
-        StreamDescriptor::from_url("http://127.0.0.1:8080/a"),
+        on_this_computer,
         pieces(good, good),
     ] {
         let asking = play(remote.clone());
