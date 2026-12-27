@@ -49,7 +49,7 @@ use azmusic_model::{
     SearchFilter, SearchQuery, SearchResults, Shelf, Thumbnail, Track, TrackId,
 };
 use azmusic_provider::{
-    Capabilities, Capability, LibrarySection, LinkTarget, Listened, Playback, Provider,
+    Capabilities, Capability, LibrarySection, LinkTarget, Listened, OwnServer, Playback, Provider,
     ProviderError, ResolveOptions, Result, StreamDescriptor,
 };
 use tokio::sync::{OnceCell, Semaphore};
@@ -1375,6 +1375,9 @@ impl Provider for PodcastsProvider {
             duration: episode
                 .seconds
                 .map(|seconds| Duration::from_secs(seconds.into())),
+            // On the user's own network it is asked for as its feed is,
+            // which only a feed there may name.
+            own_server: address::is_close_by(&audio).then_some(OwnServer { direct: true }),
             ..StreamDescriptor::from_url(audio)
         }))
     }

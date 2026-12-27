@@ -382,6 +382,31 @@ async fn a_feeds_address_gives_the_show() {
     assert_eq!(folder.names(), ["lock"]);
 }
 
+/// The player asks for an episode as the feed was asked for: past the
+/// system's proxy where the audio is on the user's own network.
+#[tokio::test]
+async fn an_episode_at_home_is_said_to_be_from_the_user_s_own_server() {
+    let (server, folder) = (Server::start().await, Scratch::new());
+    let feed = show("The Lamp", 1..=2).replace("/audio/1.mp3", "https://cdn.example/1.mp3");
+    server.put("/feed", Has::body(feed));
+    let provider = provider(&folder);
+    let id = provider.follow(&server.at("/feed")).await;
+    let episodes = provider.episodes(&id).await;
+    let mut from = Vec::new();
+    for episode in &episodes {
+        let audio = provider.audio(&episode.track.id).await.expect("it plays");
+        from.push((audio.url, audio.own_server));
+    }
+    let at_home = OwnServer { direct: true };
+    assert_eq!(
+        from,
+        [
+            (server.at("/audio/2.mp3"), Some(at_home)),
+            ("https://cdn.example/1.mp3".into(), None),
+        ]
+    );
+}
+
 #[tokio::test]
 async fn a_followed_show_is_there_in_the_next_run_without_asking() {
     let (server, folder) = (Server::start().await, Scratch::new());
