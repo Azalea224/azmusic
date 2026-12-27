@@ -24,7 +24,7 @@ use azmusic_model::{Lyrics, LyricsBody, TrackId};
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, oneshot};
 use wasmtime::component::{Component, HasSelf, Linker, ResourceTable};
-use wasmtime::{Config, Engine, Store, StoreLimits, StoreLimitsBuilder, Trap};
+use wasmtime::{Config, Engine, ResourceLimiter, Store, StoreLimits, StoreLimitsBuilder, Trap};
 use wasmtime_wasi::{WasiCtx, WasiCtxBuilder, WasiCtxView, WasiView};
 
 use crate::http;
@@ -48,8 +48,12 @@ use bindings::azmusic::plugin::{http as wit_http, log as wit_log, player, storag
 /// roughly one WebAssembly instruction: enough to read a few megabytes of
 /// JSON, and used up by an endless loop in about a second.
 const FUEL_PER_CALL: u64 = 1_000_000_000;
-/// The most memory a plugin may have.
+/// The most memory a plugin may have, over all the memories of its
+/// component. What the host keeps for it, such as a reply it is about to
+/// be handed, has limits of its own and is not counted.
 const MAX_MEMORY_BYTES: usize = 64 * 1024 * 1024;
+/// The most entries its tables may have together, for the same reason.
+const MAX_TABLE_ELEMENTS: usize = 100_000;
 /// The largest component file that is looked at.
 const MAX_COMPONENT_BYTES: u64 = 32 * 1024 * 1024;
 /// How long a loaded plugin waits to be told it may start.
@@ -423,8 +427,87 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 struct PluginState {
     wasi: WasiCtx,
     table: ResourceTable,
-    limits: StoreLimits,
+    limits: Limits,
     host: HostCtx,
+}
+
+/// How large a plugin may grow. wasmtime's own limits look at each memory
+/// and each table by itself, and a component may have several: this hands
+/// them what all of them come to.
+///
+/// Nothing a plugin has is given back before it ends, and it ends at the
+/// first growth that fails, so what was allowed is what it has.
+struct Limits {
+    of_all: StoreLimits,
+    memory: usize,
+    elements: usize,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        let of_all = StoreLimitsBuilder::new()
+            .memory_size(MAX_MEMORY_BYTES)
+            .table_elements(MAX_TABLE_ELEMENTS)
+            .instances(64)
+            .memories(16)
+            .tables(64)
+            .trap_on_grow_failure(true)
+            .build();
+        Self {
+            of_all,
+            memory: 0,
+            elements: 0,
+        }
+    }
+}
+
+impl ResourceLimiter for Limits {
+    fn memory_growing(
+        &mut self,
+        current: usize,
+        desired: usize,
+        _maximum: Option<usize>,
+    ) -> wasmtime::Result<bool> {
+        let all = self.memory.saturating_add(desired.saturating_sub(current));
+        // One that grows past a maximum of its own fails after this.
+        let allowed = self.of_all.memory_growing(self.memory, all, None)?;
+        self.memory = all;
+        Ok(allowed)
+    }
+
+    fn memory_grow_failed(&mut self, error: wasmtime::Error) -> wasmtime::Result<()> {
+        self.of_all.memory_grow_failed(error)
+    }
+
+    fn table_growing(
+        &mut self,
+        current: usize,
+        desired: usize,
+        _maximum: Option<usize>,
+    ) -> wasmtime::Result<bool> {
+        let all = self
+            .elements
+            .saturating_add(desired.saturating_sub(current));
+        let allowed = self.of_all.table_growing(self.elements, all, None)?;
+        self.elements = all;
+        Ok(allowed)
+    }
+
+    fn table_grow_failed(&mut self, error: wasmtime::Error) -> wasmtime::Result<()> {
+        self.of_all.table_grow_failed(error)
+    }
+
+    fn instances(&self) -> usize {
+        self.of_all.instances()
+    }
+
+    fn tables(&self) -> usize {
+        self.of_all.tables()
+    }
+
+    fn memories(&self) -> usize {
+        self.of_all.memories()
+    }
 }
 
 impl PluginState {
@@ -440,18 +523,10 @@ impl PluginState {
             .allow_ip_name_lookup(false)
             .allow_blocking_current_thread(false)
             .build();
-        let limits = StoreLimitsBuilder::new()
-            .memory_size(MAX_MEMORY_BYTES)
-            .table_elements(100_000)
-            .instances(64)
-            .memories(16)
-            .tables(64)
-            .trap_on_grow_failure(true)
-            .build();
         Self {
             wasi,
             table: ResourceTable::new(),
-            limits,
+            limits: Limits::default(),
             host,
         }
     }
@@ -951,5 +1026,68 @@ mod tests {
             slider(0.0, 10.0, 99.0),
             Some(PluginWidget::Slider { value, .. }) if value == 10.0
         ));
+    }
+
+    /// A component of `count` core instances, each of them with a memory of
+    /// `pages` pages (of 64 KiB, up to 2048) and a table of `elements`.
+    fn component(count: u8, pages: u16, elements: u32) -> Vec<u8> {
+        fn number(mut value: u32, into: &mut Vec<u8>) {
+            loop {
+                let low = u8::try_from(value & 0x7f).unwrap();
+                value >>= 7;
+                into.push(if value == 0 { low } else { low | 0x80 });
+                if value == 0 {
+                    return;
+                }
+            }
+        }
+        fn section(id: u8, body: &[u8], into: &mut Vec<u8>) {
+            into.push(id);
+            number(u32::try_from(body.len()).unwrap(), into);
+            into.extend(body);
+        }
+        // (module (table elements funcref) (memory pages))
+        let mut module = b"\0asm\x01\0\0\0".to_vec();
+        let mut table = vec![1, 0x70, 0];
+        number(elements, &mut table);
+        section(4, &table, &mut module);
+        let mut memory = vec![1, 0];
+        number(pages.into(), &mut memory);
+        section(5, &memory, &mut module);
+        // And that module, made an instance of `count` times.
+        let mut bytes = b"\0asm\x0d\0\x01\0".to_vec();
+        section(1, &module, &mut bytes);
+        let mut instances = vec![count];
+        for _ in 0..count {
+            instances.extend([0, 0, 0]);
+        }
+        section(2, &instances, &mut bytes);
+        bytes
+    }
+
+    #[test]
+    fn the_limits_are_for_all_of_a_plugins_memories_together() {
+        let load = |count, pages, elements| {
+            let engine = engine().expect("an engine");
+            let component =
+                Component::new(engine, component(count, pages, elements)).expect("it compiles");
+            let mut store = Store::new(engine, Limits::default());
+            store.limiter(|limits| limits);
+            store.set_fuel(FUEL_PER_CALL).expect("fuel");
+            Linker::new(engine)
+                .instantiate(&mut store, &component)
+                .map(drop)
+                .map_err(|error| failure("could not be loaded", &error))
+        };
+        // 64 MiB at once, and in parts.
+        assert_eq!(load(1, 1024, 0), Ok(()));
+        assert_eq!(load(4, 256, 0), Ok(()));
+        for (count, pages) in [(1, 1025), (2, 1024), (5, 256), (16, 1024)] {
+            let refused = load(count, pages, 0).expect_err("too much");
+            assert!(refused.contains("more memory"), "{refused}");
+            assert!(refused.contains("64 MiB"), "{refused}");
+        }
+        assert_eq!(load(2, 1, 50_000), Ok(()));
+        load(3, 1, 50_000).expect_err("too many elements");
     }
 }

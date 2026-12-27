@@ -199,7 +199,7 @@ azmusic and may change.
   plugin.
 - **Each call has a minute.** A plugin that has not returned from a call
   by then, because it waits on something, is switched off.
-- **Memory:** 64 MiB.
+- **Memory:** 64 MiB, for everything the plugin keeps while it runs.
 - **Storage:** 256 KiB for all keys and values together.
 - **Requests:** HTTPS only, only to hosts in the manifest, no redirects
   followed, ten seconds at most, and a reply of at most 4 MiB. The call
