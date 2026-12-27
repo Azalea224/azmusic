@@ -48,6 +48,15 @@ const LET_GO_LIMIT: Duration = Duration::from_secs(1);
 /// Messages the engine sends its own event thread by way of mpv, so that
 /// they arrive in order among mpv's events: what mpv reports between the
 /// two is the engine clearing up, and no stream's.
+/// What mpv keeps of a broadcast: [`AHEAD_OF_A_BROADCAST`] read ahead
+/// and [`BEHIND_A_BROADCAST`] of what was played. Left to itself it keeps
+/// 150 MiB and 50 MiB, and gives the first to the second when nothing is
+/// read ahead, as of a station that sends no faster than it plays: a
+/// broadcast left on then holds 200 MiB for good, to go back in a
+/// stream nobody can seek in.
+const AHEAD_OF_A_BROADCAST: i64 = 8 << 20;
+const BEHIND_A_BROADCAST: i64 = 1 << 20;
+
 const CLEARING: &str = "azmusic-clearing";
 const CLEARED: &str = "azmusic-cleared";
 
@@ -99,9 +108,21 @@ pub struct MpvEngine {
     /// several commands, and a part opened between two goes out without
     /// some of them.
     held_headers: Mutex<Option<Held>>,
+    /// What mpv keeps of a stream when left to itself, and whether it is
+    /// at the moment told to keep less, as for a broadcast.
+    keeps: Keeps,
+    for_a_broadcast: AtomicBool,
     thread: Mutex<Option<JoinHandle<()>>>,
     /// The output mpv was told to use, if it was told.
     asked_output: Option<String>,
+}
+
+/// How much mpv keeps of a stream by itself, in bytes: read ahead, and
+/// of what was played. `None` where it would not say.
+#[derive(Debug, Clone, Copy)]
+struct Keeps {
+    ahead: Option<i64>,
+    behind: Option<i64>,
 }
 
 impl std::fmt::Debug for MpvEngine {
@@ -174,6 +195,11 @@ impl MpvEngine {
         observe("paused-for-cache", Format::Flag, 4)?;
         observe("idle-active", Format::Flag, 5)?;
 
+        let keeps = Keeps {
+            ahead: mpv.get_property::<i64>("demuxer-max-bytes").ok(),
+            behind: mpv.get_property::<i64>("demuxer-max-back-bytes").ok(),
+        };
+
         let mpv = Arc::new(mpv);
         let (events, _) = broadcast::channel(256);
         let loaded = Arc::new(AtomicBool::new(false));
@@ -197,6 +223,8 @@ impl MpvEngine {
             stopping,
             queued,
             held_headers: Mutex::new(None),
+            keeps,
+            for_a_broadcast: AtomicBool::new(false),
             thread: Mutex::new(Some(thread)),
             asked_output: options.audio_output.clone(),
         })
@@ -252,6 +280,34 @@ impl MpvEngine {
         // The format is known only once the file is open. mpv being on
         // the same entry before and after says it is that entry's.
         self.mpv.get_property::<String>("file-format").is_ok() && playing() == Some(on)
+    }
+
+    /// Tells mpv how much to keep of the stream it is about to open: little
+    /// of a broadcast, and of anything else what it keeps by itself. An
+    /// mpv that does not take one of these keeps what it kept, which is
+    /// no fault. And one that would not say what it keeps by itself is
+    /// not told to keep less of a broadcast either: there would be
+    /// nothing to put back for the songs after it.
+    fn keep_as_for(&self, stream: &StreamDescriptor) {
+        if self.for_a_broadcast.swap(stream.live, Ordering::AcqRel) == stream.live {
+            return;
+        }
+        let for_this = |of_a_broadcast: i64, by_itself: Option<i64>| {
+            by_itself.map(|by_itself| {
+                if stream.live {
+                    of_a_broadcast
+                } else {
+                    by_itself
+                }
+            })
+        };
+        if let Some(ahead) = for_this(AHEAD_OF_A_BROADCAST, self.keeps.ahead) {
+            let _ = self.mpv.set_property("demuxer-max-bytes", ahead);
+        }
+        if let Some(behind) = for_this(BEHIND_A_BROADCAST, self.keeps.behind) {
+            let _ = self.mpv.set_property("demuxer-max-back-bytes", behind);
+        }
+        let _ = self.mpv.set_property("demuxer-donate-buffer", !stream.live);
     }
 
     /// Has mpv close everything it has open, what it reads ahead of time
@@ -397,6 +453,7 @@ impl AudioEngine for MpvEngine {
         }
         // Headers apply to the next file opened, so set them first.
         self.use_headers(&mut held, stream).map_err(stream_error)?;
+        self.keep_as_for(stream);
         self.mpv
             .set_property("pause", !autoplay)
             .map_err(stream_error)?;
@@ -487,6 +544,13 @@ impl AudioEngine for MpvEngine {
             return Ok(());
         };
         self.require_loaded()?;
+        // How much mpv keeps of a stream is set for all it has open, so a
+        // broadcast cannot be behind a song, nor anything behind one.
+        if stream.live || self.for_a_broadcast.load(Ordering::Acquire) {
+            return Err(AudioError::Stream(
+                "a broadcast is loaded by itself, and nothing behind one".into(),
+            ));
+        }
         let address = address_of(stream)?;
         let mut held = lock(&self.held_headers);
         if self.would_mix_headers(&mut held, stream) {
@@ -1282,6 +1346,39 @@ mod tests {
         assert!(head.contains("?second"), "{head}");
         assert!(head.contains("x-second: two"), "{head}");
         assert!(!head.contains("x-first"), "{head}");
+    }
+
+    #[test]
+    fn little_is_kept_of_a_broadcast_and_the_usual_of_what_follows() {
+        let tone = Tone::new("broadcast");
+        let engine = silent_engine();
+        let kept = || {
+            let bytes = |name: &str| engine.mpv.get_property::<i64>(name).unwrap();
+            (
+                bytes("demuxer-max-bytes"),
+                bytes("demuxer-max-back-bytes"),
+                engine
+                    .mpv
+                    .get_property::<bool>("demuxer-donate-buffer")
+                    .unwrap(),
+            )
+        };
+        let usual = kept();
+        assert!(usual.0 > AHEAD_OF_A_BROADCAST && usual.1 > BEHIND_A_BROADCAST && usual.2);
+
+        let mut live = tone.stream();
+        live.live = true;
+        engine.load(&live, false).unwrap();
+        assert_eq!(kept(), (AHEAD_OF_A_BROADCAST, BEHIND_A_BROADCAST, false));
+        // What is set is set for all mpv has open: nothing goes behind a
+        // broadcast, and no broadcast behind a song.
+        assert!(engine.queue_next(Some(&tone.stream())).is_err());
+
+        engine.load(&tone.stream(), false).unwrap();
+        assert_eq!(kept(), usual);
+        assert!(engine.queue_next(Some(&live)).is_err());
+        assert_eq!(kept(), usual);
+        engine.queue_next(Some(&tone.stream())).unwrap();
     }
 
     #[test]

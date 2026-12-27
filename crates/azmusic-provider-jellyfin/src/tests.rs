@@ -1,10 +1,14 @@
 // SPDX-FileCopyrightText: 2026 Azalea224 and azmusic contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Tests of the provider against a stand-in for a Jellyfin server.
+//! Tests of the provider against a stand-in for a Jellyfin server, or for
+//! an Emby one: most tests run against both ([`against_both`]).
 //!
 //! The stand-in answers in the shapes of Jellyfin's published API
-//! description (12.4.0). The people and the music are made up. It holds
+//! description (12.4.0) and Emby's (4.10.2). What an Emby server is asked
+//! is held to that description and then put in Jellyfin's words
+//! ([`in_jellyfins_words`]), so that one stand-in answers both.
+//! The people and the music are made up. It holds
 //! the provider to the rules a real server has: a request without the
 //! right header is refused, and lists come in the parts asked for.
 
@@ -17,7 +21,7 @@ use std::time::Duration;
 
 use azmusic_model::{Artwork, LyricsBody, SearchFilter};
 use azmusic_provider::testkit::{check_account, check_members_only};
-use azmusic_provider::{MemorySecrets, SecretError};
+use azmusic_provider::{MemorySecrets, SecretError, ServerSignIn};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::Notify;
@@ -116,20 +120,129 @@ fn song() -> Vec<u8> {
     b"fLaC".iter().copied().chain(sound).collect()
 }
 
-/// One request the stand-in was sent.
+/// Runs each of these tests against a Jellyfin server and an Emby one.
+macro_rules! against_both {
+    ($($test:ident),* $(,)?) => {
+        mod jellyfin {
+            use super::Flavour;
+            $(#[tokio::test]
+            async fn $test() {
+                super::$test(Flavour::Jellyfin).await;
+            })*
+        }
+        mod emby {
+            use super::Flavour;
+            $(#[tokio::test]
+            async fn $test() {
+                super::$test(Flavour::Emby).await;
+            })*
+        }
+    };
+}
+
+against_both!(
+    follows_the_rules_for_a_service_with_members_only,
+    signing_in_keeps_the_token_and_not_the_password,
+    a_wrong_password_signs_nobody_in,
+    the_address_is_looked_at_before_a_password_is_sent,
+    no_password_goes_where_a_server_points,
+    no_key_goes_where_a_server_points,
+    a_server_that_is_away_is_a_network_problem_and_not_a_sign_out,
+    a_token_the_server_drops_is_an_expired_sign_in,
+    a_late_refusal_says_nothing_about_a_newer_sign_in,
+    two_requests_refused_at_once_both_find_the_sign_in_run_out,
+    a_kept_sign_in_refused_late_does_not_end_a_newer_one,
+    searches,
+    opens_an_album_an_artist_and_a_playlist,
+    a_long_library_is_read_in_parts_and_not_without_end,
+    a_like_is_a_favourite_and_takes_a_dislike_back,
+    edits_a_playlist,
+    only_a_playlist_of_the_users_is_ever_deleted,
+    an_unlisted_playlist_is_made_for_its_owner_alone,
+    a_stream_carries_the_token_in_a_header_and_not_in_its_address,
+    a_play_is_counted_and_in_the_history,
+    a_radio_does_not_begin_with_its_seed,
+    signing_out_forgets_and_tells_the_server,
+    moving_to_another_server_ends_the_session_on_the_first,
+    without_a_keyring_the_sign_in_lasts_until_the_program_ends,
+);
+
+/// One request the stand-in was sent, in Jellyfin's words.
 #[derive(Debug, Clone)]
 struct Seen {
     method: String,
     path: String,
     query: HashMap<String, String>,
+    /// The path and query as they came.
     target: String,
-    authorization: String,
+    /// Who the request says is asking.
+    client: String,
+    /// The key, from the header it belongs in.
+    key: Option<String>,
     body: Value,
+}
+
+/// Holds a request to what Emby's API description says and puts it as
+/// Jellyfin has it. `None` for a path that Emby has nothing at.
+fn in_jellyfins_words(mut seen: Seen, only_at_the_root: bool) -> Option<Seen> {
+    if !only_at_the_root {
+        seen.path = seen.path.strip_prefix("/emby")?.to_owned();
+    }
+    seen.query = seen
+        .query
+        .into_iter()
+        .map(|(name, value)| {
+            let mut letters = name.chars();
+            let first = letters.next().expect("a name");
+            assert!(first.is_ascii_uppercase(), "{name} is not spelled so");
+            (
+                format!("{}{}", first.to_ascii_lowercase(), letters.as_str()),
+                value,
+            )
+        })
+        .collect();
+    let path: Vec<&str> = seen.path.trim_matches('/').split('/').collect();
+    let path = match (seen.method.as_str(), path.as_slice()) {
+        ("GET", ["Users", USER]) => "/Users/Me".into(),
+        ("GET", ["Users", USER, "Items", id]) => format!("/Items/{id}"),
+        ("POST" | "DELETE", ["Users", USER, "FavoriteItems", id]) => {
+            format!("/UserFavoriteItems/{id}")
+        }
+        ("POST" | "DELETE", ["Users", USER, "Items", id, "Rating"]) => {
+            format!("/UserItems/{id}/Rating")
+        }
+        // What Jellyfin has and Emby has not.
+        ("GET", ["Users", "Me"] | ["Items", _]) => return None,
+        (_, ["UserFavoriteItems" | "UserItems" | "UserImage", ..]) => return None,
+        ("GET", ["Playlists", _, "Users", ..]) => return None,
+        ("GET", ["Audio", _, "Lyrics"]) => return None,
+        ("POST", ["Playlists", _]) => return None,
+        (_, ["Items", _, "Download" | "File"] | ["Sync", ..]) => {
+            panic!("Emby sells downloads, so nothing may ask for one")
+        }
+        ("POST", ["Playlists"]) => {
+            assert!(seen.body.is_null(), "a new playlist is in the address");
+            let ids: Vec<&str> = seen
+                .query
+                .get("ids")
+                .map(|ids| ids.split(',').collect())
+                .unwrap_or_default();
+            assert!(ids.len() <= IDS_AT_A_TIME);
+            assert_eq!(seen.query["mediaType"], "Audio");
+            seen.body = json!({ "Name": seen.query["name"], "Ids": ids });
+            seen.path.clone()
+        }
+        _ => seen.path.clone(),
+    };
+    seen.path = path;
+    Some(seen)
 }
 
 struct List {
     name: String,
     owner: bool,
+    /// Whether everyone sees it, once someone has said.
+    public: Option<bool>,
     /// The place on the playlist, and the track there.
     entries: Vec<(String, String)>,
 }
@@ -145,6 +258,19 @@ struct Held {
 
 /// The server's side of things.
 struct World {
+    flavour: Flavour,
+    /// Whether an Emby server has its API only where the address leads,
+    /// and not under `/emby`, as behind a proxy that adds it.
+    only_at_the_root: bool,
+    /// What comes for anything under `/emby`, if not the server's answer.
+    under_emby: Option<Raw>,
+    /// Whether the user is not let in at this time of day.
+    out_of_hours: bool,
+    /// The status that comes for saying who sees a playlist, if not 200.
+    refuses_to_share: Option<u16>,
+    /// What comes for every request that is made with a key, if not what
+    /// was asked for.
+    insists: Option<Raw>,
     /// How many tracks the library holds.
     tracks: usize,
     tokens: BTreeSet<String>,
@@ -171,11 +297,17 @@ struct Server {
 }
 
 impl Server {
-    async fn start() -> Self {
+    async fn start(flavour: Flavour) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.expect("a port");
         let address = format!("http://{}", listener.local_addr().expect("an address"));
         let entry = |place: &str, track: &str| (place.to_owned(), track.to_owned());
         let world = Arc::new(Mutex::new(World {
+            flavour,
+            only_at_the_root: false,
+            under_emby: None,
+            out_of_hours: false,
+            refuses_to_share: None,
+            insists: None,
             tracks: 3,
             tokens: BTreeSet::new(),
             signed_in: 0,
@@ -187,6 +319,7 @@ impl Server {
                     List {
                         name: "A stranger's list".into(),
                         owner: false,
+                        public: Some(true),
                         entries: vec![entry("p1", KELP)],
                     },
                 ),
@@ -195,6 +328,7 @@ impl Server {
                     List {
                         name: "A mixed bag".into(),
                         owner: true,
+                        public: Some(false),
                         entries: vec![
                             entry("p2", KELP),
                             entry("p3", FILM),
@@ -207,7 +341,10 @@ impl Server {
             made: 0,
             played: Vec::new(),
             deleted: Vec::new(),
-            version: "12.4.0".into(),
+            version: match flavour {
+                Flavour::Jellyfin => "12.4.0".into(),
+                Flavour::Emby => "4.10.2.0".into(),
+            },
             sends: Raw::song(),
             cover: Some(PICTURE.to_vec()),
             holds: None,
@@ -223,6 +360,14 @@ impl Server {
             }
         });
         Self { address, world }
+    }
+
+    /// Where its API is.
+    fn base(&self) -> String {
+        match self.world().flavour {
+            Flavour::Jellyfin => self.address.clone(),
+            Flavour::Emby => format!("{}/emby", self.address),
+        }
     }
 
     fn world(&self) -> MutexGuard<'_, World> {
@@ -296,13 +441,56 @@ async fn serve(mut stream: TcpStream, world: &Mutex<World>) -> std::io::Result<(
         bytes.extend_from_slice(&chunk[..got]);
     }
     let url = Url::parse(&format!("http://stand-in{target}")).expect("a request has a target");
-    let seen = Seen {
+    let (flavour, only_at_the_root) = {
+        let world = world.lock().expect("no test panicked holding it");
+        (world.flavour, world.only_at_the_root)
+    };
+    // Where it was before it moved.
+    if let Some(now) = target.strip_prefix("/old/") {
+        let mut raw = Raw::new(307, "text/plain", 0, b"");
+        raw.head += &format!("Location: /{now}\r\n");
+        return raw.send(&mut stream).await;
+    }
+    let instead = world
+        .lock()
+        .expect("no test panicked holding it")
+        .under_emby
+        .clone()
+        .filter(|_| target.starts_with("/emby/"));
+    if let Some(raw) = instead {
+        return raw.send(&mut stream).await;
+    }
+    let header = |name: &str| headers.get(name).cloned();
+    let (client, key) = match flavour {
+        Flavour::Jellyfin => {
+            assert!(headers.keys().all(|name| !name.starts_with("x-emby")));
+            let client = header("authorization").unwrap_or_default();
+            let key = client
+                .split_once("Token=\"")
+                .and_then(|(_, rest)| Some(rest.split_once('"')?.0.to_owned()));
+            (client, key)
+        }
+        Flavour::Emby => {
+            assert_eq!(header("authorization"), None);
+            let client = header("x-emby-authorization").unwrap_or_default();
+            assert!(!client.contains("Token") && !client.contains("t0ken"));
+            (client, header("x-emby-token"))
+        }
+    };
+    let mut seen = Some(Seen {
         method,
         path: url.path().to_owned(),
         query: url.query_pairs().into_owned().collect(),
         target,
-        authorization: headers.get("authorization").cloned().unwrap_or_default(),
+        client,
+        key,
         body: serde_json::from_slice(&bytes[head_end..]).unwrap_or(Value::Null),
+    });
+    if flavour == Flavour::Emby {
+        seen = seen.and_then(|seen| in_jellyfins_words(seen, only_at_the_root));
+    }
+    let Some(seen) = seen else {
+        return Raw::new(404, "text/plain", 0, b"").send(&mut stream).await;
     };
     let held = {
         let mut world = world.lock().expect("no test panicked holding it");
@@ -352,22 +540,27 @@ fn status(code: u16) -> Answer {
     (code, String::new(), Value::Null)
 }
 
-impl World {
-    fn token(seen: &Seen) -> Option<String> {
-        let (_, rest) = seen.authorization.split_once("Token=\"")?;
-        Some(rest.split_once('"')?.0.to_owned())
-    }
+/// How Emby refuses a user who is not let in at this time of day.
+fn out_of_hours() -> Answer {
+    let why = "X-Application-Error-Code: ParentalControl\r\n";
+    (401, why.into(), Value::Null)
+}
 
+impl World {
     fn user_data(&self, id: &str) -> Value {
-        json!({
+        let mut data = json!({
             "PlaybackPositionTicks": 0,
             "PlayCount": 0,
             "IsFavorite": self.favourites.contains(id),
-            "Likes": self.thumbs.get(id),
             "Played": false,
             "Key": id,
             "ItemId": id,
-        })
+        });
+        // Emby takes a thumbs-down and does not give it back.
+        if self.flavour == Flavour::Jellyfin {
+            data["Likes"] = json!(self.thumbs.get(id));
+        }
+        data
     }
 
     fn track(&self, id: &str) -> Option<Value> {
@@ -418,6 +611,8 @@ impl World {
             ALBUM => Some(json!({
                 "Name": "Low Tide", "Id": ALBUM, "Type": "MusicAlbum", "IsFolder": true,
                 "ProductionYear": 2019, "AlbumArtist": "The Paper Boats",
+                // As for someone who looks after the server.
+                "CanDelete": true,
                 "AlbumArtists": [{ "Name": "The Paper Boats", "Id": ARTIST }],
                 "ImageTags": { "Primary": "a1b2" },
             })),
@@ -451,7 +646,10 @@ impl World {
     /// is made with the key.
     fn file(&self, seen: &Seen) -> Option<Raw> {
         let path: Vec<&str> = seen.path.trim_matches('/').split('/').collect();
-        Self::token(seen).filter(|token| self.tokens.contains(token))?;
+        seen.key.as_ref().filter(|key| self.tokens.contains(*key))?;
+        if self.insists.is_some() {
+            return self.insists.clone();
+        }
         match path.as_slice() {
             ["Items", KELP, "Download"] => Some(self.sends.clone()),
             ["Items", ALBUM, "Images", "Primary"] => Some(match &self.cover {
@@ -467,20 +665,30 @@ impl World {
         let query = |name: &str| seen.query.get(name).map(String::as_str);
         match (seen.method.as_str(), path.as_slice()) {
             ("GET", ["System", "Info", "Public"]) => {
-                return ok(json!({
+                let mut info = json!({
                     "LocalAddress": "http://192.0.2.1:8096",
                     "ServerName": "attic",
                     "Version": self.version,
-                    "ProductName": "Jellyfin Server",
                     "Id": "5e4f",
-                    "StartupWizardCompleted": true,
-                }));
+                });
+                if self.flavour == Flavour::Jellyfin {
+                    info["ProductName"] = "Jellyfin Server".into();
+                    info["StartupWizardCompleted"] = true.into();
+                }
+                return ok(info);
             }
             ("POST", ["Users", "AuthenticateByName"]) => {
-                for part in ["MediaBrowser Client=\"azmusic\"", "Device=\"", "Version=\""] {
-                    assert!(seen.authorization.contains(part), "{part} is missing");
+                let scheme = match self.flavour {
+                    Flavour::Jellyfin => "MediaBrowser Client=\"azmusic\"",
+                    Flavour::Emby => "Emby Client=\"azmusic\"",
+                };
+                for part in [scheme, "Device=\"", "DeviceId=\"", "Version=\""] {
+                    assert!(seen.client.contains(part), "{part} is missing");
                 }
-                assert!(!seen.authorization.contains("Token"));
+                assert_eq!(seen.key, None);
+                if self.out_of_hours {
+                    return out_of_hours();
+                }
                 if seen.body["Username"] != "robin" || seen.body["Pw"] != PASSWORD {
                     return status(401);
                 }
@@ -495,9 +703,12 @@ impl World {
             }
             _ => {}
         }
-        let Some(token) = Self::token(seen).filter(|token| self.tokens.contains(token)) else {
+        let Some(token) = seen.key.clone().filter(|key| self.tokens.contains(key)) else {
             return status(401);
         };
+        if self.out_of_hours {
+            return out_of_hours();
+        }
         match (seen.method.as_str(), path.as_slice()) {
             ("GET", ["Users", "Me"]) => {
                 ok(json!({ "Name": "robin", "Id": USER, "PrimaryImageTag": "face" }))
@@ -509,6 +720,7 @@ impl World {
             ("GET", ["Items"]) => {
                 assert_eq!(query("recursive"), Some("true"));
                 let ids: Vec<String> = match query("includeItemTypes") {
+                    None if query("ids").is_some() => (1..=self.tracks).map(track_id).collect(),
                     Some("Audio") => (1..=self.tracks).map(track_id).collect(),
                     Some("MusicAlbum") => vec![ALBUM.into()],
                     Some("Playlist") => self.playlists.keys().cloned().collect(),
@@ -520,7 +732,13 @@ impl World {
                     .filter(|id| {
                         query("isFavorite").is_none() || self.favourites.contains(id.as_str())
                     })
-                    .filter(|id| query("filters").is_none() || self.played.contains(id))
+                    .filter(|id| match query("filters") {
+                        None => true,
+                        Some("IsPlayed") => self.played.contains(id),
+                        Some("Dislikes") => self.thumbs.get(id.as_str()) == Some(&false),
+                        Some(other) => panic!("nothing filters by {other}"),
+                    })
+                    .filter(|id| query("ids").is_none_or(|only| only == id.as_str()))
                     .filter(|_| query("parentId").is_none_or(|parent| parent == ALBUM))
                     .filter_map(|id| self.item(id))
                     .filter(|item| {
@@ -538,6 +756,26 @@ impl World {
                 self.deleted.push((*id).to_owned());
                 self.playlists.remove(*id);
                 status(204)
+            }
+            ("POST", ["Items", id]) if self.flavour == Flavour::Emby => {
+                let before = self.item(id).expect("it is there");
+                let list = self.playlists.get_mut(*id).expect("only these are written");
+                list.name = seen.body["Name"].as_str().expect("a name").to_owned();
+                // Whatever is left out would be lost.
+                let mut expected = before;
+                expected["Name"] = json!(list.name);
+                assert_eq!(seen.body, expected);
+                status(200)
+            }
+            ("POST", ["Items", id, how @ ("MakePublic" | "MakePrivate")])
+                if self.flavour == Flavour::Emby =>
+            {
+                let Some(shared) = self.refuses_to_share else {
+                    let list = self.playlists.get_mut(*id).expect("it was made");
+                    list.public = Some(*how == "MakePublic");
+                    return status(200);
+                };
+                status(shared)
             }
             ("GET", ["Items", id, "InstantMix"]) => {
                 let mut items = vec![self.item(id).expect("a mix is made from an item")];
@@ -583,7 +821,10 @@ impl World {
         let query = |name: &str| seen.query.get(name).map(String::as_str);
         if path.len() == 1 {
             assert_eq!(seen.method, "POST");
-            assert!(seen.body["IsPublic"].is_boolean(), "it is always said");
+            let public = seen.body["IsPublic"].as_bool();
+            if self.flavour == Flavour::Jellyfin {
+                assert!(public.is_some(), "it is always said");
+            }
             self.made += 1;
             let id = format!("{:032x}", 0xd10 + self.made);
             let entries = seen.body["Ids"]
@@ -596,6 +837,7 @@ impl World {
             let list = List {
                 name: seen.body["Name"].as_str().expect("a name").to_owned(),
                 owner: true,
+                public,
                 entries,
             };
             self.playlists.insert(id.clone(), list);
@@ -646,14 +888,23 @@ impl World {
     }
 }
 
-fn provider() -> (JellyfinProvider, Arc<MemorySecrets>) {
+/// A provider that keeps its sign-in in `secrets`.
+fn with(flavour: Flavour, secrets: Arc<dyn SecretStore>) -> JellyfinProvider {
+    match flavour {
+        Flavour::Jellyfin => JellyfinProvider::new(secrets),
+        Flavour::Emby => JellyfinProvider::emby(secrets),
+    }
+    .expect("a provider")
+}
+
+fn provider(flavour: Flavour) -> (JellyfinProvider, Arc<MemorySecrets>) {
     let secrets = Arc::new(MemorySecrets::new());
-    let provider = JellyfinProvider::new(secrets.clone()).expect("a provider");
-    (provider, secrets)
+    (with(flavour, secrets.clone()), secrets)
 }
 
 async fn signed_in(server: &Server) -> JellyfinProvider {
-    let (provider, _) = provider();
+    let flavour = server.world().flavour;
+    let (provider, _) = provider(flavour);
     provider
         .sign_in(server.credentials())
         .await
@@ -661,52 +912,81 @@ async fn signed_in(server: &Server) -> JellyfinProvider {
     provider
 }
 
-fn id<T: std::str::FromStr>(raw: &str) -> T
+fn id<T: std::str::FromStr>(flavour: Flavour, raw: &str) -> T
 where
     T::Err: std::fmt::Debug,
 {
-    format!("jellyfin:{raw}").parse().expect("an id")
+    format!("{}:{raw}", flavour.id()).parse().expect("an id")
 }
 
-async fn kept(secrets: &MemorySecrets) -> String {
+async fn kept(flavour: Flavour, secrets: &MemorySecrets) -> String {
     secrets
-        .load(PROVIDER_ID)
+        .load(flavour.id())
         .await
         .expect("it loads")
         .expect("something is kept")
 }
 
-#[tokio::test]
-async fn follows_the_rules_for_a_service_with_members_only() {
-    let server = Server::start().await;
-    let (provider, _) = provider();
-    check_members_only(&provider, server.credentials(), &id(KELP)).await;
-    check_account(&provider, server.credentials(), &id(KELP)).await;
+async fn follows_the_rules_for_a_service_with_members_only(flavour: Flavour) {
+    let server = Server::start(flavour).await;
+    let (provider, _) = provider(flavour);
+    check_members_only(&provider, server.credentials(), &id(flavour, KELP)).await;
+    check_account(&provider, server.credentials(), &id(flavour, KELP)).await;
+
+    // A user name, a password that may be empty, and a key kept in the
+    // password's place: what a provider that says nothing is taken for.
+    assert_eq!(provider.server_sign_in(), ServerSignIn::default());
+    // Each part of the library it lists opens, and each it leaves out
+    // is one the server does not have.
+    let listed = provider.library_sections();
+    assert_eq!(
+        listed,
+        [
+            LibrarySection::Playlists,
+            LibrarySection::Tracks,
+            LibrarySection::Albums,
+            LibrarySection::Artists,
+            LibrarySection::Liked,
+            LibrarySection::History,
+        ]
+    );
+    provider
+        .sign_in(server.credentials())
+        .await
+        .expect("it signs in");
+    for section in LibrarySection::ALL {
+        let opened = provider.library(section).await;
+        assert_eq!(
+            opened.is_ok(),
+            listed.contains(&section),
+            "{section:?}: {opened:?}"
+        );
+    }
 }
 
-#[tokio::test]
-async fn signing_in_keeps_the_token_and_not_the_password() {
-    let server = Server::start().await;
-    let (provider, secrets) = provider();
+async fn signing_in_keeps_the_token_and_not_the_password(flavour: Flavour) {
+    let server = Server::start(flavour).await;
+    let (provider, secrets) = provider(flavour);
     let account = provider
         .sign_in(server.credentials())
         .await
         .expect("it signs in");
     assert_eq!(account.name, "robin");
+    let face = match flavour {
+        Flavour::Jellyfin => format!("UserImage?userId={USER}&tag=face"),
+        Flavour::Emby => format!("Users/{USER}/Images/Primary?Tag=face"),
+    };
     assert_eq!(
         account.avatar_url,
-        Some(format!(
-            "{}/UserImage?userId={USER}&tag=face",
-            server.address
-        ))
+        Some(format!("{}/{face}", server.base()))
     );
-    let text = kept(&secrets).await;
+    let text = kept(flavour, &secrets).await;
     assert!(text.contains("t0ken1"));
     assert!(!text.contains(PASSWORD));
 
     // The next run takes it up, and asks the server once whether it holds.
     server.world().seen.clear();
-    let next = JellyfinProvider::new(secrets.clone()).expect("a provider");
+    let next = with(flavour, secrets.clone());
     for _ in 0..3 {
         assert_eq!(
             next.auth_state().await,
@@ -724,17 +1004,12 @@ async fn signing_in_keeps_the_token_and_not_the_password() {
     let device: Value = serde_json::from_str(&text).expect("JSON");
     let device = device["device_id"].as_str().expect("a device id");
     assert_eq!(device.len(), 32);
-    assert!(
-        seen[0]
-            .authorization
-            .contains(&format!("DeviceId=\"{device}\""))
-    );
+    assert!(seen[0].client.contains(&format!("DeviceId=\"{device}\"")));
 }
 
-#[tokio::test]
-async fn a_wrong_password_signs_nobody_in() {
-    let server = Server::start().await;
-    let (provider, secrets) = provider();
+async fn a_wrong_password_signs_nobody_in(flavour: Flavour) {
+    let server = Server::start(flavour).await;
+    let (provider, secrets) = provider(flavour);
     let error = provider
         .sign_in(server.credentials_with("hunter2"))
         .await
@@ -743,13 +1018,12 @@ async fn a_wrong_password_signs_nobody_in() {
     assert!(error.contains("user name and password"), "{error}");
     assert!(!error.contains("hunter2"));
     assert_eq!(provider.auth_state().await, AuthState::SignedOut);
-    assert_eq!(secrets.load(PROVIDER_ID).await, Ok(None));
+    assert_eq!(secrets.load(flavour.id()).await, Ok(None));
 }
 
-#[tokio::test]
-async fn the_address_is_looked_at_before_a_password_is_sent() {
-    let server = Server::start().await;
-    let (provider, _) = provider();
+async fn the_address_is_looked_at_before_a_password_is_sent(flavour: Flavour) {
+    let server = Server::start(flavour).await;
+    let (provider, _) = provider(flavour);
     let port = server.address.rsplit(':').next().expect("a port");
 
     // With no scheme, https is tried and http taken for this computer.
@@ -773,28 +1047,29 @@ async fn the_address_is_looked_at_before_a_password_is_sent() {
     }
 
     server.world().seen.clear();
-    server.world().version = "10.8.13".into();
+    let (old, oldest) = match flavour {
+        Flavour::Jellyfin => ("10.8.13", "10.9"),
+        Flavour::Emby => ("3.5.3.0", "4.1"),
+    };
+    server.world().version = old.into();
     let error = provider
         .sign_in(server.credentials())
         .await
         .expect_err("too old");
-    assert!(error.to_string().contains("10.9"), "{error}");
+    assert!(error.to_string().contains(oldest), "{error}");
     assert!(server.take("/Users/AuthenticateByName").is_empty());
 
-    // Something that is there and is not Jellyfin.
+    // Something that is there and is not the server looked for.
     let error = provider
         .sign_in(with(format!("{}/nowhere", server.address)))
         .await
         .expect_err("not a server");
-    assert!(error.to_string().contains("no Jellyfin server"), "{error}");
+    let words = format!("no {} server", flavour.name());
+    assert!(error.to_string().contains(&words), "{error}");
 }
 
-#[tokio::test]
-async fn no_password_goes_where_a_server_points() {
-    // One that sends everybody on to a server over http, under another
-    // host's name.
-    let server = Server::start().await;
-    let elsewhere = server.address.replace("127.0.0.1", "localhost");
+/// A server that sends everyone on to `to`.
+async fn one_that_redirects(to: String) -> String {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("a port");
     let address = format!("http://{}", listener.local_addr().expect("an address"));
     tokio::spawn(async move {
@@ -802,29 +1077,53 @@ async fn no_password_goes_where_a_server_points() {
             let mut bytes = [0; 4096];
             let _ = stream.read(&mut bytes).await;
             let reply = format!(
-                "HTTP/1.1 307 Moved\r\nLocation: {elsewhere}/System/Info/Public\r\n\
+                "HTTP/1.1 307 Moved\r\nLocation: {to}\r\n\
                  Content-Length: 0\r\nConnection: close\r\n\r\n"
             );
             let _ = stream.write_all(reply.as_bytes()).await;
         }
     });
-    let (provider, _) = provider();
-    let error = provider
-        .sign_in(Credentials::Server {
-            address,
-            username: "robin".into(),
-            password: PASSWORD.into(),
-        })
-        .await
-        .expect_err("refused");
-    assert!(error.to_string().contains("not safe"), "{error}");
-    assert!(server.world().seen.is_empty());
+    address
 }
 
-#[tokio::test]
-async fn a_server_that_is_away_is_a_network_problem_and_not_a_sign_out() {
-    let (provider, secrets) = provider();
-    let server = Server::start().await;
+async fn no_password_goes_where_a_server_points(flavour: Flavour) {
+    let server = Server::start(flavour).await;
+    let (provider, secrets) = provider(flavour);
+    let with = |address: String| Credentials::Server {
+        address,
+        username: "robin".into(),
+        password: PASSWORD.into(),
+    };
+    // Under another host's name, with https and without, and on another
+    // port of the same one.
+    let elsewhere = server.address.replace("127.0.0.1", "localhost");
+    let port = server.address.rsplit(':').next().expect("a port");
+    for (to, named) in [
+        (elsewhere.clone(), "another host, localhost."),
+        (
+            elsewhere.replace("http:", "https:"),
+            "another host, localhost.",
+        ),
+        (server.address.clone(), &format!("port {port} of the same")),
+    ] {
+        let address = one_that_redirects(format!("{to}/System/Info/Public?key=1")).await;
+        let error = provider.sign_in(with(address)).await;
+        let error = error.expect_err("refused").to_string();
+        assert!(error.contains(named), "{error}");
+        assert!(!error.contains("System") && !error.contains("key"));
+        assert!(server.world().seen.is_empty());
+    }
+
+    // On the same host it is followed first and signed in to there.
+    let old = format!("{}/old", server.address);
+    provider.sign_in(with(old)).await.expect("it signs in");
+    let kept = kept(flavour, &secrets).await;
+    assert!(kept.contains(&server.base()) && !kept.contains("/old"));
+}
+
+async fn a_server_that_is_away_is_a_network_problem_and_not_a_sign_out(flavour: Flavour) {
+    let (provider, secrets) = provider(flavour);
+    let server = Server::start(flavour).await;
     provider
         .sign_in(server.credentials())
         .await
@@ -833,10 +1132,12 @@ async fn a_server_that_is_away_is_a_network_problem_and_not_a_sign_out() {
     let gone = TcpListener::bind("127.0.0.1:0").await.expect("a port");
     let address = format!("http://{}", gone.local_addr().expect("an address"));
     drop(gone);
-    let text = kept(&secrets).await.replace(&server.address, &address);
-    secrets.save(PROVIDER_ID, &text).await.expect("it saves");
+    let text = kept(flavour, &secrets)
+        .await
+        .replace(&server.address, &address);
+    secrets.save(flavour.id(), &text).await.expect("it saves");
 
-    let next = JellyfinProvider::new(secrets).expect("a provider");
+    let next = with(flavour, secrets);
     assert!(matches!(next.auth_state().await, AuthState::SignedIn(_)));
     let error = next.home().await.expect_err("nothing there");
     assert!(matches!(error, ProviderError::Network(_)), "{error:?}");
@@ -844,10 +1145,9 @@ async fn a_server_that_is_away_is_a_network_problem_and_not_a_sign_out() {
     assert!(!shown.contains("127.0.0.1") && !shown.contains("t0ken"));
 }
 
-#[tokio::test]
-async fn a_token_the_server_drops_is_an_expired_sign_in() {
-    let server = Server::start().await;
-    let (provider, secrets) = provider();
+async fn a_token_the_server_drops_is_an_expired_sign_in(flavour: Flavour) {
+    let server = Server::start(flavour).await;
+    let (provider, secrets) = provider(flavour);
     provider
         .sign_in(server.credentials())
         .await
@@ -865,7 +1165,7 @@ async fn a_token_the_server_drops_is_an_expired_sign_in() {
     ));
 
     // So it is found to be on the next start.
-    let next = JellyfinProvider::new(secrets).expect("a provider");
+    let next = with(flavour, secrets);
     assert_eq!(next.auth_state().await, AuthState::Expired);
 
     provider
@@ -894,9 +1194,8 @@ async fn sign_in_meanwhile<T>(
     tokio::join!(asking, meanwhile).0
 }
 
-#[tokio::test]
-async fn a_late_refusal_says_nothing_about_a_newer_sign_in() {
-    let server = Server::start().await;
+async fn a_late_refusal_says_nothing_about_a_newer_sign_in(flavour: Flavour) {
+    let server = Server::start(flavour).await;
     let provider = signed_in(&server).await;
     let asking = provider.library(LibrarySection::Tracks);
     let error = sign_in_meanwhile(&server, &provider, "/Items", asking)
@@ -905,7 +1204,8 @@ async fn a_late_refusal_says_nothing_about_a_newer_sign_in() {
     // Not that the sign-in has run out: that would be taken to be about
     // the one there is now.
     assert!(matches!(error, ProviderError::Other(_)), "{error:?}");
-    assert!(error.to_string().contains("Jellyfin server"), "{error}");
+    let words = format!("{} server", flavour.name());
+    assert!(error.to_string().contains(&words), "{error}");
     assert!(matches!(
         provider.auth_state().await,
         AuthState::SignedIn(_)
@@ -925,9 +1225,8 @@ async fn a_late_refusal_says_nothing_about_a_newer_sign_in() {
     assert_eq!(provider.auth_state().await, AuthState::SignedOut);
 }
 
-#[tokio::test]
-async fn two_requests_refused_at_once_both_find_the_sign_in_run_out() {
-    let server = Server::start().await;
+async fn two_requests_refused_at_once_both_find_the_sign_in_run_out(flavour: Flavour) {
+    let server = Server::start(flavour).await;
     let provider = signed_in(&server).await;
     server.world().tokens.clear();
     let held = server.hold("/Items");
@@ -942,15 +1241,14 @@ async fn two_requests_refused_at_once_both_find_the_sign_in_run_out() {
     assert!(matches!(late, Err(ProviderError::AuthExpired)));
 }
 
-#[tokio::test]
-async fn a_kept_sign_in_refused_late_does_not_end_a_newer_one() {
-    let server = Server::start().await;
-    let (first, secrets) = provider();
+async fn a_kept_sign_in_refused_late_does_not_end_a_newer_one(flavour: Flavour) {
+    let server = Server::start(flavour).await;
+    let (first, secrets) = provider(flavour);
     let account = first
         .sign_in(server.credentials())
         .await
         .expect("signed in");
-    let next = JellyfinProvider::new(secrets).expect("a provider");
+    let next = with(flavour, secrets);
     server.take("");
     let state = sign_in_meanwhile(&server, &next, "/Users/Me", next.auth_state()).await;
     assert_eq!(state, AuthState::SignedIn(account.clone()));
@@ -959,9 +1257,8 @@ async fn a_kept_sign_in_refused_late_does_not_end_a_newer_one() {
     next.home().await.expect("it is signed in");
 }
 
-#[tokio::test]
-async fn searches() {
-    let server = Server::start().await;
+async fn searches(flavour: Flavour) {
+    let server = Server::start(flavour).await;
     let provider = signed_in(&server).await;
     let found = provider
         .search(&SearchQuery::new("tide"))
@@ -988,42 +1285,55 @@ async fn searches() {
     assert_eq!(nothing.expect("an answer"), SearchResults::default());
 }
 
-#[tokio::test]
-async fn opens_an_album_an_artist_and_a_playlist() {
-    let server = Server::start().await;
+async fn opens_an_album_an_artist_and_a_playlist(flavour: Flavour) {
+    let server = Server::start(flavour).await;
     let provider = signed_in(&server).await;
 
-    let (album, tracks) = provider.album(&id(ALBUM)).await.expect("it opens");
+    let (album, tracks) = provider.album(&id(flavour, ALBUM)).await.expect("it opens");
     assert_eq!((album.title.as_str(), album.year), ("Low Tide", Some(2019)));
     assert_eq!(tracks.len(), 3);
     let cover = &album.artwork.best_for(500).expect("a cover").url;
-    assert!(cover.starts_with(&format!("{}/Items/{ALBUM}/Images/Primary", server.address)));
+    assert!(cover.starts_with(&format!("{}/Items/{ALBUM}/Images/Primary", server.base())));
     assert!(!cover.contains("t0ken"));
 
-    let (artist, page) = provider.artist(&id(ARTIST)).await.expect("it opens");
+    let (artist, page) = provider
+        .artist(&id(flavour, ARTIST))
+        .await
+        .expect("it opens");
     assert_eq!(artist.name, "The Paper Boats");
-    assert_eq!(page.shelves[0].title, "Songs");
+    let titles: Vec<&str> = page.shelves.iter().map(|s| s.title.as_str()).collect();
+    match flavour {
+        Flavour::Jellyfin => assert_eq!(titles, ["Songs", "Albums", "Appears on"]),
+        // Asked for whom an album is by and who is on it, the server gives
+        // this one twice.
+        Flavour::Emby => assert_eq!(titles, ["Songs", "Albums"]),
+    }
 
-    let (theirs, _) = provider.playlist(&id(THEIRS)).await.expect("it opens");
+    let (theirs, _) = provider
+        .playlist(&id(flavour, THEIRS))
+        .await
+        .expect("it opens");
     assert!(!theirs.editable);
-    let (mine, tracks) = provider.playlist(&id(MIXED)).await.expect("it opens");
+    let (mine, tracks) = provider
+        .playlist(&id(flavour, MIXED))
+        .await
+        .expect("it opens");
     assert!(mine.editable);
     // The film on it is not music.
     assert_eq!(tracks.len(), 3);
 
     // An id of the wrong kind is not found, nor is one that is no id.
     for error in [
-        provider.album(&id(ARTIST)).await.err(),
-        provider.album(&id("../Users/Me")).await.err(),
-        provider.album(&id(&track_id(99))).await.err(),
+        provider.album(&id(flavour, ARTIST)).await.err(),
+        provider.album(&id(flavour, "../Users/Me")).await.err(),
+        provider.album(&id(flavour, &track_id(99))).await.err(),
     ] {
         assert!(matches!(error, Some(ProviderError::NotFound(_))));
     }
 }
 
-#[tokio::test]
-async fn a_long_library_is_read_in_parts_and_not_without_end() {
-    let server = Server::start().await;
+async fn a_long_library_is_read_in_parts_and_not_without_end(flavour: Flavour) {
+    let server = Server::start(flavour).await;
     let provider = signed_in(&server).await;
     server.world().tracks = 450;
     server.world().seen.clear();
@@ -1048,11 +1358,10 @@ async fn a_long_library_is_read_in_parts_and_not_without_end() {
     assert_eq!(server.take("/Items").len(), MOST_OF_LIBRARY / PAGE);
 }
 
-#[tokio::test]
-async fn a_like_is_a_favourite_and_takes_a_dislike_back() {
-    let server = Server::start().await;
+async fn a_like_is_a_favourite_and_takes_a_dislike_back(flavour: Flavour) {
+    let server = Server::start(flavour).await;
     let provider = signed_in(&server).await;
-    let kelp: TrackId = id(KELP);
+    let kelp: TrackId = id(flavour, KELP);
     let now = async || provider.track(&kelp).await.expect("a track").like;
 
     provider.rate(&kelp, LikeStatus::Liked).await.expect("ok");
@@ -1064,7 +1373,13 @@ async fn a_like_is_a_favourite_and_takes_a_dislike_back() {
         .rate(&kelp, LikeStatus::Disliked)
         .await
         .expect("ok");
-    assert_eq!(now().await, LikeStatus::Disliked);
+    assert_eq!(server.world().thumbs.get(KELP), Some(&false));
+    let shown = match flavour {
+        Flavour::Jellyfin => LikeStatus::Disliked,
+        // The server does not say.
+        Flavour::Emby => LikeStatus::Indifferent,
+    };
+    assert_eq!(now().await, shown);
     assert!(server.world().favourites.is_empty());
 
     provider.rate(&kelp, LikeStatus::Liked).await.expect("ok");
@@ -1080,15 +1395,14 @@ async fn a_like_is_a_favourite_and_takes_a_dislike_back() {
     assert_eq!(server.world().thumbs.get(KELP), Some(&true));
 }
 
-#[tokio::test]
-async fn edits_a_playlist() {
-    let server = Server::start().await;
+async fn edits_a_playlist(flavour: Flavour) {
+    let server = Server::start(flavour).await;
     let provider = signed_in(&server).await;
-    let mixed: PlaylistId = id(MIXED);
+    let mixed: PlaylistId = id(flavour, MIXED);
 
     // It is on there twice, and goes from both places.
     provider
-        .playlist_remove(&mixed, &[id(KELP)])
+        .playlist_remove(&mixed, &[id(flavour, KELP)])
         .await
         .expect("it is removed");
     let places = |server: &Server| -> Vec<String> {
@@ -1104,7 +1418,7 @@ async fn edits_a_playlist() {
     // More than fit in one address go in several.
     server.world().tracks = 250;
     server.world().seen.clear();
-    let many: Vec<TrackId> = (1..=250).map(|n| id(&track_id(n))).collect();
+    let many: Vec<TrackId> = (1..=250).map(|n| id(flavour, &track_id(n))).collect();
     provider.playlist_add(&mixed, &many).await.expect("added");
     assert_eq!(places(&server).len(), 252);
     assert_eq!(server.take(&format!("/Playlists/{MIXED}/Items")).len(), 3);
@@ -1122,80 +1436,116 @@ async fn edits_a_playlist() {
 
     // Someone else's.
     let error = provider
-        .playlist_add(&id(THEIRS), &[id(KELP)])
+        .playlist_add(&id(flavour, THEIRS), &[id(flavour, KELP)])
         .await
         .expect_err("not theirs to change");
     assert!(matches!(error, ProviderError::Other(_)), "{error:?}");
 }
 
-#[tokio::test]
-async fn only_a_playlist_of_the_users_is_ever_deleted() {
-    let server = Server::start().await;
+async fn only_a_playlist_of_the_users_is_ever_deleted(flavour: Flavour) {
+    let server = Server::start(flavour).await;
     let provider = signed_in(&server).await;
     // The server would delete the files of any of these.
     for not_mine in [ALBUM, KELP, ARTIST, FILM, THEIRS] {
         provider
-            .playlist_delete(&id(not_mine))
+            .playlist_delete(&id(flavour, not_mine))
             .await
             .expect_err("refused");
     }
     assert!(server.world().deleted.is_empty());
-    provider.playlist_delete(&id(MIXED)).await.expect("deleted");
+    provider
+        .playlist_delete(&id(flavour, MIXED))
+        .await
+        .expect("deleted");
     assert_eq!(server.world().deleted, [MIXED]);
 }
 
-#[tokio::test]
-async fn an_unlisted_playlist_is_made_for_its_owner_alone() {
-    let server = Server::start().await;
+async fn an_unlisted_playlist_is_made_for_its_owner_alone(flavour: Flavour) {
+    let server = Server::start(flavour).await;
     let provider = signed_in(&server).await;
     for (privacy, public) in [
         (PlaylistPrivacy::Private, false),
         (PlaylistPrivacy::Unlisted, false),
         (PlaylistPrivacy::Public, true),
     ] {
-        server.world().seen.clear();
         let new = NewPlaylist {
             title: "New".into(),
             privacy,
             ..NewPlaylist::default()
         };
-        provider.playlist_create(&new).await.expect("made");
-        assert_eq!(server.take("/Playlists")[0].body["IsPublic"], public);
+        let made = provider.playlist_create(&new).await.expect("made");
+        let world = server.world();
+        assert_eq!(world.playlists[made.id.raw()].public, Some(public));
     }
 }
 
-async fn stream(provider: &JellyfinProvider, quality: AudioQuality) -> StreamDescriptor {
+async fn stream(
+    flavour: Flavour,
+    provider: &JellyfinProvider,
+    quality: AudioQuality,
+) -> StreamDescriptor {
     let options = ResolveOptions {
         quality,
         ..ResolveOptions::default()
     };
-    match provider.playback(&id(KELP), &options).await {
+    match provider.playback(&id(flavour, KELP), &options).await {
         Ok(Playback::Stream(stream)) => stream,
         other => panic!("expected a stream, got {other:?}"),
     }
 }
 
-#[tokio::test]
-async fn a_stream_carries_the_token_in_a_header_and_not_in_its_address() {
-    let server = Server::start().await;
+async fn a_stream_carries_the_token_in_a_header_and_not_in_its_address(flavour: Flavour) {
+    let server = Server::start(flavour).await;
     let provider = signed_in(&server).await;
-    let file = stream(&provider, AudioQuality::Normal).await;
+    // The query's names in Jellyfin's spelling, whichever server it is for.
+    let queried = |stream: &StreamDescriptor| -> HashMap<String, String> {
+        let url = Url::parse(&stream.url).expect("an address");
+        url.query_pairs()
+            .map(|(name, value)| {
+                let emby = name.starts_with(|first: char| first.is_ascii_uppercase());
+                assert_eq!(emby, flavour == Flavour::Emby, "{name}");
+                (name[..1].to_ascii_lowercase() + &name[1..], value.into())
+            })
+            .collect()
+    };
+    let file = stream(flavour, &provider, AudioQuality::Normal).await;
     assert!(
         file.url
-            .starts_with(&format!("{}/Audio/{KELP}/stream?", server.address))
+            .starts_with(&format!("{}/Audio/{KELP}/stream?", server.base()))
     );
-    assert!(file.url.contains("static=true"));
+    assert_eq!(queried(&file)["static"], "true");
+    assert_eq!(queried(&file)["mediaSourceId"], KELP);
     assert_eq!(file.codec.as_deref(), Some("flac"));
     assert_eq!(file.bitrate_kbps, Some(900));
     assert_eq!(file.duration, Some(std::time::Duration::from_secs(180)));
 
-    let small = stream(&provider, AudioQuality::Low).await;
+    let small = stream(flavour, &provider, AudioQuality::Low).await;
     assert!(small.url.contains(&format!("/Audio/{KELP}/universal?")));
-    assert!(small.url.contains("maxStreamingBitrate=128000"));
+    let asked = queried(&small);
+    assert_eq!(asked["maxStreamingBitrate"], "128000");
+    if flavour == Flavour::Emby {
+        // What its documentation has as required, but for the key.
+        for name in ["userId", "deviceId", "playSessionId"] {
+            assert!(!asked[name].is_empty(), "{name}");
+        }
+        assert_eq!(asked["enableRedirection"], "false");
+        let again = stream(flavour, &provider, AudioQuality::Low).await;
+        assert_ne!(queried(&again)["playSessionId"], asked["playSessionId"]);
+    }
 
     for stream in [file, small] {
-        assert!(!stream.url.contains("t0ken"));
-        assert!(stream.headers["Authorization"].contains("Token=\"t0ken1\""));
+        assert!(!stream.url.contains("t0ken") && !stream.url.contains("api_key"));
+        let headers: Vec<&str> = stream.headers.keys().map(String::as_str).collect();
+        match flavour {
+            Flavour::Jellyfin => {
+                assert_eq!(headers, ["Authorization"]);
+                assert!(stream.headers["Authorization"].contains("Token=\"t0ken1\""));
+            }
+            Flavour::Emby => {
+                assert_eq!(headers, ["X-Emby-Authorization", "X-Emby-Token"]);
+                assert_eq!(stream.headers["X-Emby-Token"], "t0ken1");
+            }
+        }
         assert!(!format!("{stream:?}").contains("t0ken1"));
     }
     // Nor does any other request put it in the address.
@@ -1208,16 +1558,18 @@ async fn a_stream_carries_the_token_in_a_header_and_not_in_its_address() {
     );
 }
 
-#[tokio::test]
-async fn a_play_is_counted_and_in_the_history() {
-    let server = Server::start().await;
+async fn a_play_is_counted_and_in_the_history(flavour: Flavour) {
+    let server = Server::start(flavour).await;
     let provider = signed_in(&server).await;
     let history = async || {
         let items = provider.library(LibrarySection::History).await;
         items.expect("it opens").len()
     };
     assert_eq!(history().await, 0);
-    provider.report_played(&id(KELP)).await.expect("taken");
+    provider
+        .report_played(&id(flavour, KELP))
+        .await
+        .expect("taken");
     assert_eq!(history().await, 1);
     let home = provider.home().await.expect("it opens");
     let titles: Vec<&str> = home.shelves.iter().map(|s| s.title.as_str()).collect();
@@ -1225,26 +1577,237 @@ async fn a_play_is_counted_and_in_the_history() {
 }
 
 #[tokio::test]
-async fn lyrics_and_radio() {
-    let server = Server::start().await;
+async fn gives_lyrics() {
+    let server = Server::start(Flavour::Jellyfin).await;
     let provider = signed_in(&server).await;
-    let lyrics = provider.lyrics(&id(KELP)).await.expect("an answer");
+    let lyrics = provider
+        .lyrics(&id(Flavour::Jellyfin, KELP))
+        .await
+        .expect("an answer");
     let Some(LyricsBody::Synced(lines)) = lyrics.map(|lyrics| lyrics.body) else {
         panic!("the lyrics are timed");
     };
     assert_eq!(lines[1].start, std::time::Duration::from_millis(2500));
     assert_eq!(
-        provider.lyrics(&id(&track_id(2))).await.expect("an answer"),
+        provider
+            .lyrics(&id(Flavour::Jellyfin, &track_id(2)))
+            .await
+            .expect("an answer"),
         None
     );
-    let radio = provider.radio(&id(KELP)).await.expect("a mix");
+}
+
+async fn a_radio_does_not_begin_with_its_seed(flavour: Flavour) {
+    let server = Server::start(flavour).await;
+    let provider = signed_in(&server).await;
+    let radio = provider.radio(&id(flavour, KELP)).await.expect("a mix");
     assert_eq!(radio.len(), 2);
 }
 
+async fn no_key_goes_where_a_server_points(flavour: Flavour) {
+    let (server, elsewhere) = (Server::start(flavour).await, Server::start(flavour).await);
+    let provider = signed_in(&server).await;
+    let mut moved = Raw::new(302, "text/plain", 0, b"");
+    moved.head += &format!("Location: {}/Items\r\n", elsewhere.base());
+    server.world().insists = Some(moved);
+    let error = provider.home().await.expect_err("it has moved").to_string();
+    assert!(error.contains("has moved"), "{error}");
+    assert!(elsewhere.world().seen.is_empty());
+}
+
 #[tokio::test]
-async fn signing_out_forgets_and_tells_the_server() {
-    let server = Server::start().await;
-    let (provider, secrets) = provider();
+async fn emby_is_not_asked_for_what_it_sells() {
+    let server = Server::start(Flavour::Emby).await;
+    let provider = signed_in(&server).await;
+    server.world().seen.clear();
+    let caps = provider.capabilities();
+    assert!(!caps.has(Capability::Saving) && !caps.has(Capability::Lyrics));
+    let error = cannot_save(&provider).await;
+    assert!(matches!(
+        error,
+        ProviderError::Unsupported(Capability::Saving)
+    ));
+    let lyrics = provider.lyrics(&id(Flavour::Emby, KELP)).await;
+    assert!(matches!(
+        lyrics,
+        Err(ProviderError::Unsupported(Capability::Lyrics))
+    ));
+    assert!(server.world().seen.is_empty());
+}
+
+#[tokio::test]
+async fn emby_is_found_wherever_its_api_is() {
+    // Someone copies the address out of the browser, or knows of `/emby`.
+    let server = Server::start(Flavour::Emby).await;
+    for typed in ["", "/emby", "/emby/", "/web/index.html#!/home"] {
+        let (provider, secrets) = provider(Flavour::Emby);
+        let credentials = Credentials::Server {
+            address: format!("{}{typed}", server.address),
+            username: "robin".into(),
+            password: PASSWORD.into(),
+        };
+        provider.sign_in(credentials).await.expect("it signs in");
+        let kept = kept(Flavour::Emby, &secrets).await;
+        assert!(kept.contains(&format!("{}\"", server.base())), "{typed}");
+        provider.home().await.expect("it opens");
+    }
+
+    let server = Server::start(Flavour::Emby).await;
+    server.world().only_at_the_root = true;
+    signed_in(&server).await.home().await.expect("it opens");
+}
+
+#[tokio::test]
+async fn trouble_under_emby_does_not_hide_the_server_beside_it() {
+    let server = Server::start(Flavour::Emby).await;
+    server.world().only_at_the_root = true;
+    let mut away = Raw::new(302, "text/plain", 0, b"");
+    away.head += "Location: https://elsewhere.invalid/\r\n";
+    for trouble in [away, Raw::new(502, "text/plain", 0, b"")] {
+        server.world().under_emby = Some(trouble);
+        signed_in(&server).await.home().await.expect("it opens");
+    }
+    // With nothing at either, the trouble is what there is to tell.
+    let (provider, _) = provider(Flavour::Emby);
+    server.world().only_at_the_root = false;
+    let error = provider.sign_in(server.credentials()).await;
+    let error = error.expect_err("not there");
+    assert!(error.to_string().contains("not ready"), "{error}");
+}
+
+#[tokio::test]
+async fn each_server_is_only_taken_for_what_it_is() {
+    let server = Server::start(Flavour::Jellyfin).await;
+    let (emby, _) = provider(Flavour::Emby);
+    let error = emby
+        .sign_in(server.credentials())
+        .await
+        .expect_err("another server");
+    assert!(error.to_string().contains("no Emby server"), "{error}");
+    assert!(server.take("/Users/AuthenticateByName").is_empty());
+}
+
+#[tokio::test]
+async fn the_two_keep_their_sign_ins_apart() {
+    let (jellyfin, emby) = (
+        Server::start(Flavour::Jellyfin).await,
+        Server::start(Flavour::Emby).await,
+    );
+    let secrets = Arc::new(MemorySecrets::new());
+    for server in [&jellyfin, &emby] {
+        let provider = with(server.world().flavour, secrets.clone());
+        assert_eq!(provider.auth_state().await, AuthState::SignedOut);
+        let signed_in = provider.sign_in(server.credentials()).await;
+        signed_in.expect("it signs in");
+    }
+    let leaving = with(Flavour::Emby, secrets.clone());
+    leaving.sign_out().await.expect("it signs out");
+    let staying = with(Flavour::Jellyfin, secrets);
+    assert!(matches!(staying.auth_state().await, AuthState::SignedIn(_)));
+}
+
+#[tokio::test]
+async fn a_user_emby_lets_in_later_is_not_told_to_sign_in_again() {
+    let server = Server::start(Flavour::Emby).await;
+    let (provider, secrets) = provider(Flavour::Emby);
+    let signed_in = provider.sign_in(server.credentials()).await;
+    signed_in.expect("it signs in");
+    server.world().out_of_hours = true;
+    let error = provider.home().await.expect_err("not now");
+    assert!(error.to_string().contains("time of day"), "{error:?}");
+    let next = with(Flavour::Emby, secrets);
+    for provider in [&provider, &next] {
+        assert!(matches!(
+            provider.auth_state().await,
+            AuthState::SignedIn(_)
+        ));
+    }
+    let error = provider
+        .sign_in(server.credentials())
+        .await
+        .expect_err("nor is anyone signed in now");
+    assert!(error.to_string().contains("time of day"), "{error:?}");
+    server.world().out_of_hours = false;
+    next.home().await.expect("it opens");
+}
+
+#[tokio::test]
+async fn only_a_playlist_is_ever_written_on_emby() {
+    let server = Server::start(Flavour::Emby).await;
+    let provider = signed_in(&server).await;
+    server.world().seen.clear();
+    // Writing would go over all that is known of any of these.
+    for not_mine in [ALBUM, KELP, ARTIST, FILM, THEIRS] {
+        provider
+            .playlist_edit(&id(Flavour::Emby, not_mine), Some("Mine"), None)
+            .await
+            .expect_err("refused");
+    }
+    let world = server.world();
+    assert!(world.seen.iter().all(|seen| seen.method == "GET"));
+}
+
+#[tokio::test]
+async fn a_long_playlist_is_made_whole_on_emby() {
+    let server = Server::start(Flavour::Emby).await;
+    let provider = signed_in(&server).await;
+    server.world().tracks = 250;
+    let new = NewPlaylist {
+        title: "Long & winding".into(),
+        tracks: (1..=250).map(|n| id(Flavour::Emby, &track_id(n))).collect(),
+        ..NewPlaylist::default()
+    };
+    let made = provider.playlist_create(&new).await.expect("made");
+    assert_eq!(made.track_count, Some(250));
+    let (list, tracks) = provider.playlist(&made.id).await.expect("it opens");
+    assert_eq!(list.title, "Long & winding");
+    let ids: Vec<TrackId> = tracks.into_iter().map(|track| track.id).collect();
+    assert_eq!(ids, new.tracks);
+}
+
+#[tokio::test]
+async fn emby_not_taking_who_sees_a_playlist_is_told() {
+    let server = Server::start(Flavour::Emby).await;
+    let provider = signed_in(&server).await;
+    let new = NewPlaylist {
+        title: "New".into(),
+        ..NewPlaylist::default()
+    };
+    // One that others may see although it was to be private is told, with
+    // all of its songs on it by then.
+    server.world().tracks = 250;
+    let long = NewPlaylist {
+        tracks: (1..=250).map(|n| id(Flavour::Emby, &track_id(n))).collect(),
+        ..new.clone()
+    };
+    for refusal in [403, 500] {
+        server.world().refuses_to_share = Some(refusal);
+        let before: Vec<String> = server.world().playlists.keys().cloned().collect();
+        let error = provider.playlist_create(&long).await.expect_err("told");
+        assert!(error.to_string().contains("was made"), "{error}");
+        let world = server.world();
+        let mut made = world
+            .playlists
+            .iter()
+            .filter(|(id, _)| !before.contains(id));
+        assert_eq!(made.next().expect("it is there").1.entries.len(), 250);
+        assert!(made.next().is_none());
+    }
+    // The other way round it is there and harms nobody.
+    let public = NewPlaylist {
+        privacy: PlaylistPrivacy::Public,
+        ..long
+    };
+    let made = provider.playlist_create(&public).await.expect("made");
+    assert_eq!(made.track_count, Some(250));
+    // A server too old to share any has nothing to be told.
+    server.world().refuses_to_share = Some(404);
+    provider.playlist_create(&new).await.expect("made");
+}
+
+async fn signing_out_forgets_and_tells_the_server(flavour: Flavour) {
+    let server = Server::start(flavour).await;
+    let (provider, secrets) = provider(flavour);
     provider
         .sign_in(server.credentials())
         .await
@@ -1252,18 +1815,17 @@ async fn signing_out_forgets_and_tells_the_server() {
     provider.sign_out().await.expect("it signs out");
     assert!(server.world().tokens.is_empty());
     assert_eq!(provider.auth_state().await, AuthState::SignedOut);
-    let text = kept(&secrets).await;
+    let text = kept(flavour, &secrets).await;
     for gone in ["t0ken", "robin", USER, "127.0.0.1"] {
         assert!(!text.contains(gone), "{gone} is still kept");
     }
     assert!(text.contains("device_id"));
-    let next = JellyfinProvider::new(secrets).expect("a provider");
+    let next = with(flavour, secrets);
     assert_eq!(next.auth_state().await, AuthState::SignedOut);
 }
 
-#[tokio::test]
-async fn moving_to_another_server_ends_the_session_on_the_first() {
-    let (first, second) = (Server::start().await, Server::start().await);
+async fn moving_to_another_server_ends_the_session_on_the_first(flavour: Flavour) {
+    let (first, second) = (Server::start(flavour).await, Server::start(flavour).await);
     let provider = signed_in(&first).await;
     provider
         .sign_in(second.credentials())
@@ -1293,7 +1855,7 @@ fn within(folder: &Path) -> Vec<String> {
 /// Saves a song into an empty folder that has to be empty again after.
 async fn cannot_save(provider: &JellyfinProvider) -> ProviderError {
     let folder = Scratch::new();
-    let track = plain_track(KELP);
+    let track = plain_track_of(provider.flavour, KELP);
     let saved = provider
         .save(&track, &target(folder.path()), &ResolveOptions::default())
         .await;
@@ -1303,8 +1865,12 @@ async fn cannot_save(provider: &JellyfinProvider) -> ProviderError {
 
 /// A track with nothing to it but its id.
 fn plain_track(raw: &str) -> Track {
+    plain_track_of(Flavour::Jellyfin, raw)
+}
+
+fn plain_track_of(flavour: Flavour, raw: &str) -> Track {
     Track {
-        id: id(raw),
+        id: id(flavour, raw),
         title: "Kelp Garden".into(),
         artists: Vec::new(),
         album: None,
@@ -1317,10 +1883,10 @@ fn plain_track(raw: &str) -> Track {
 
 #[tokio::test]
 async fn saves_the_file_the_server_has_with_its_cover() {
-    let server = Server::start().await;
+    let server = Server::start(Flavour::Jellyfin).await;
     let provider = signed_in(&server).await;
     // An address that comes in from outside is not one to send the key to.
-    let stranger = Server::start().await;
+    let stranger = Server::start(Flavour::Jellyfin).await;
     let mut track = plain_track(KELP);
     track.artwork.0.push(azmusic_model::Thumbnail {
         url: format!("{}/Items/{ALBUM}/Images/Primary", stranger.address),
@@ -1355,7 +1921,7 @@ async fn saves_the_file_the_server_has_with_its_cover() {
     let seen = std::mem::take(&mut server.world().seen);
     assert_eq!(seen.len(), 3);
     for seen in &seen {
-        assert!(seen.authorization.contains("Token=\"t0ken1\""));
+        assert_eq!(seen.key.as_deref(), Some("t0ken1"));
         assert!(!seen.target.contains("t0ken"), "{}", seen.target);
     }
     assert_eq!(seen[1].target, format!("/Items/{KELP}/Download"));
@@ -1364,7 +1930,7 @@ async fn saves_the_file_the_server_has_with_its_cover() {
 
 #[tokio::test]
 async fn a_song_is_saved_without_the_cover_it_cannot_have() {
-    let server = Server::start().await;
+    let server = Server::start(Flavour::Jellyfin).await;
     let provider = signed_in(&server).await;
     for cover in [
         None,
@@ -1386,7 +1952,7 @@ async fn a_song_is_saved_without_the_cover_it_cannot_have() {
 
 #[tokio::test]
 async fn a_song_that_does_not_come_whole_leaves_nothing() {
-    let server = Server::start().await;
+    let server = Server::start(Flavour::Jellyfin).await;
     let mut provider = signed_in(&server).await;
     provider.limits.stall = Duration::from_millis(300);
 
@@ -1419,7 +1985,7 @@ async fn a_song_that_does_not_come_whole_leaves_nothing() {
 
 #[tokio::test]
 async fn a_server_that_sends_too_much_does_not_fill_the_disk() {
-    let server = Server::start().await;
+    let server = Server::start(Flavour::Jellyfin).await;
     let mut provider = signed_in(&server).await;
     provider.limits.most = 300_000;
     let song = song();
@@ -1450,7 +2016,7 @@ async fn a_server_that_sends_too_much_does_not_fill_the_disk() {
 
 #[tokio::test]
 async fn a_save_that_is_dropped_leaves_nothing() {
-    let server = Server::start().await;
+    let server = Server::start(Flavour::Jellyfin).await;
     let provider = signed_in(&server).await;
     server.world().sends = Raw::that_hangs();
     let folder = Scratch::new();
@@ -1471,7 +2037,7 @@ async fn a_save_that_is_dropped_leaves_nothing() {
 
 #[tokio::test]
 async fn what_is_not_the_song_is_not_saved_as_one() {
-    let server = Server::start().await;
+    let server = Server::start(Flavour::Jellyfin).await;
     let provider = signed_in(&server).await;
     for (kind, body) in [
         ("text/html", &b"<html>Welcome</html>"[..]),
@@ -1497,7 +2063,7 @@ async fn what_is_not_the_song_is_not_saved_as_one() {
 
 #[tokio::test]
 async fn an_account_that_may_not_download_is_told_so_and_stays_signed_in() {
-    let server = Server::start().await;
+    let server = Server::start(Flavour::Jellyfin).await;
     let provider = signed_in(&server).await;
     server.world().sends = Raw::new(403, "text/plain", 0, b"");
     server.world().seen.clear();
@@ -1519,7 +2085,10 @@ async fn an_account_that_may_not_download_is_told_so_and_stays_signed_in() {
 
 #[tokio::test]
 async fn a_save_does_not_go_where_a_server_points() {
-    let (server, elsewhere) = (Server::start().await, Server::start().await);
+    let (server, elsewhere) = (
+        Server::start(Flavour::Jellyfin).await,
+        Server::start(Flavour::Jellyfin).await,
+    );
     let provider = signed_in(&server).await;
     let mut sends = Raw::new(302, "audio/flac", 0, b"");
     sends.head += &format!("Location: {}/Items/{KELP}/Download\r\n", elsewhere.address);
@@ -1531,8 +2100,8 @@ async fn a_save_does_not_go_where_a_server_points() {
 
 #[tokio::test]
 async fn only_who_is_signed_in_saves() {
-    let server = Server::start().await;
-    let (nobody, _) = provider();
+    let server = Server::start(Flavour::Jellyfin).await;
+    let (nobody, _) = provider(Flavour::Jellyfin);
     let error = cannot_save(&nobody).await;
     assert!(matches!(error, ProviderError::AuthRequired), "{error:?}");
 
@@ -1567,8 +2136,120 @@ impl Write for Log {
     }
 }
 
+/// Makes every request there is but for saving, and shows what comes.
+async fn everything(provider: &JellyfinProvider) -> Vec<String> {
+    /// A value, or an error with all there is to it.
+    fn show<T: std::fmt::Debug>(result: Result<T>) -> String {
+        match result {
+            Ok(value) => format!("{value:?}"),
+            Err(error) => {
+                let source = std::error::Error::source(&error).map(ToString::to_string);
+                format!("{error} {error:?} {source:?}")
+            }
+        }
+    }
+    let flavour = provider.flavour;
+    let (kelp, mixed): (TrackId, PlaylistId) = (id(flavour, KELP), id(flavour, MIXED));
+    let low = ResolveOptions {
+        quality: AudioQuality::Low,
+        ..ResolveOptions::default()
+    };
+    let new = NewPlaylist {
+        title: "New".into(),
+        tracks: vec![kelp.clone()],
+        ..NewPlaylist::default()
+    };
+    vec![
+        format!("{provider:?} {:?}", provider.auth_state().await),
+        show(provider.home().await),
+        show(provider.search(&SearchQuery::new("tide")).await),
+        show(provider.track(&kelp).await),
+        show(provider.album(&id(flavour, ALBUM)).await),
+        show(provider.artist(&id(flavour, ARTIST)).await),
+        show(provider.playlist(&mixed).await),
+        show(provider.library(LibrarySection::Playlists).await),
+        show(provider.playback(&kelp, &ResolveOptions::default()).await),
+        show(provider.playback(&kelp, &low).await),
+        show(provider.rate(&kelp, LikeStatus::Disliked).await),
+        show(provider.rate(&kelp, LikeStatus::Indifferent).await),
+        show(provider.radio(&kelp).await),
+        show(provider.lyrics(&kelp).await),
+        show(provider.report_played(&kelp).await),
+        show(
+            provider
+                .playlist_add(&mixed, std::slice::from_ref(&kelp))
+                .await,
+        ),
+        show(
+            provider
+                .playlist_remove(&mixed, std::slice::from_ref(&kelp))
+                .await,
+        ),
+        show(provider.playlist_edit(&mixed, Some("Again"), None).await),
+        show(provider.playlist_create(&new).await),
+        show(provider.playlist_delete(&mixed).await),
+    ]
+}
+
+async fn what_a_server_that_behaves_gives(flavour: Flavour) -> Vec<String> {
+    let server = Server::start(flavour).await;
+    let provider = signed_in(&server).await;
+    let mut shown = everything(&provider).await;
+    shown.push(format!("{:?}", provider.sign_out().await));
+    shown
+}
+
+/// The errors from servers that repeat what they were asked, key and all,
+/// that point elsewhere, that refuse, and that are away.
+async fn what_misbehaving_servers_lead_to(flavour: Flavour) -> Vec<String> {
+    let mut shown = Vec::new();
+    let server = Server::start(flavour).await;
+    let provider = signed_in(&server).await;
+    let repeats = format!("{{\"refused\": \"{SERVERS_WORDS} t0ken1 {PASSWORD}\"}}");
+    let repeats = repeats.as_bytes();
+    let mut moved = Raw::new(302, "text/html", repeats.len(), repeats);
+    moved.head += &format!("Location: {}/?key=t0ken1\r\n", server.address);
+    let mut answers = vec![moved];
+    answers.extend(
+        [200, 400, 403, 404, 429, 500, 503]
+            .map(|status| Raw::new(status, "application/json", repeats.len(), repeats)),
+    );
+    // One that breaks off.
+    answers.push(Raw::new(200, "application/json", 1000, repeats));
+    for answer in answers {
+        server.world().insists = Some(answer);
+        // The first says who is signed in, which is no error.
+        shown.extend(everything(&provider).await.split_off(1));
+    }
+    server.world().insists = None;
+
+    // A wrong password, a late refusal, and a key that has run out.
+    let wrong = provider.sign_in(server.credentials_with("t0ken-ish")).await;
+    shown.push(format!("{:?}", wrong.expect_err("refused")));
+    let asking = provider.library(LibrarySection::Tracks);
+    let late = sign_in_meanwhile(&server, &provider, "/Items", asking).await;
+    shown.push(format!("{:?}", late.expect_err("refused")));
+    server.world().tokens.clear();
+    shown.extend(everything(&provider).await.split_off(1));
+
+    // And nobody there.
+    let gone = TcpListener::bind("127.0.0.1:0").await.expect("a port");
+    let address = format!("http://{}", gone.local_addr().expect("an address"));
+    drop(gone);
+    let (away, secrets) = self::provider(flavour);
+    let signed_in = away.sign_in(server.credentials()).await;
+    signed_in.expect("it signs in");
+    let text = kept(flavour, &secrets).await;
+    assert!(text.contains("t0ken"), "the key is what is looked for");
+    let text = text.replace(&server.address, &address);
+    secrets.save(flavour.id(), &text).await.expect("it saves");
+    let away = with(flavour, secrets);
+    shown.extend(everything(&away).await.split_off(1));
+    shown
+}
+
 #[tokio::test]
-async fn nothing_a_save_shows_or_logs_holds_the_key() {
+async fn nothing_shown_or_logged_holds_the_key() {
     let log = Log::default();
     let writer = log.clone();
     let subscriber = tracing_subscriber::fmt()
@@ -1581,7 +2262,7 @@ async fn nothing_a_save_shows_or_logs_holds_the_key() {
     // listener for one thread alone can miss what another settled first.
     tracing::subscriber::set_global_default(subscriber).expect("the only one");
 
-    let server = Server::start().await;
+    let server = Server::start(Flavour::Jellyfin).await;
     let mut provider = signed_in(&server).await;
     provider.limits.stall = Duration::from_millis(300);
     let folder = Scratch::new();
@@ -1620,12 +2301,17 @@ async fn nothing_a_save_shows_or_logs_holds_the_key() {
     let gone = TcpListener::bind("127.0.0.1:0").await.expect("a port");
     let address = format!("http://{}", gone.local_addr().expect("an address"));
     drop(gone);
-    let (away, secrets) = self::provider();
+    let (away, secrets) = self::provider(Flavour::Jellyfin);
     away.sign_in(server.credentials()).await.expect("signed in");
-    let text = kept(&secrets).await.replace(&server.address, &address);
+    let text = kept(Flavour::Jellyfin, &secrets)
+        .await
+        .replace(&server.address, &address);
     assert!(text.contains("t0ken2"), "the key is what is looked for");
-    secrets.save(PROVIDER_ID, &text).await.expect("it saves");
-    let away = JellyfinProvider::new(secrets).expect("a provider");
+    secrets
+        .save(Flavour::Jellyfin.id(), &text)
+        .await
+        .expect("it saves");
+    let away = with(Flavour::Jellyfin, secrets);
     fail(cannot_save(&away).await);
     // And with an answer that comes when the user has signed in afresh.
     let provider = signed_in(&server).await;
@@ -1633,12 +2319,17 @@ async fn nothing_a_save_shows_or_logs_holds_the_key() {
     let late = sign_in_meanwhile(&server, &provider, "/Items", asking).await;
     fail(late.expect_err("refused"));
 
+    for flavour in [Flavour::Jellyfin, Flavour::Emby] {
+        shown.extend(what_misbehaving_servers_lead_to(flavour).await);
+    }
+
     assert!(
         shown.iter().any(|text| text.contains("save songs")),
         "the 403 is among them"
     );
     for text in &shown {
-        for not_said in ["127.0.0.1", SERVERS_WORDS, "Authorization", "Token"] {
+        let words = ["Authorization", "Token", "X-Emby"];
+        for not_said in ["127.0.0.1", SERVERS_WORDS].into_iter().chain(words) {
             assert!(!text.contains(not_said), "{not_said} is in: {text}");
         }
     }
@@ -1651,9 +2342,14 @@ async fn nothing_a_save_shows_or_logs_holds_the_key() {
         logged.contains("no longer used"),
         "the late refusal is as well"
     );
+    assert!(logged.contains("Emby"), "its lines are among them");
     shown.push(logged);
+    for flavour in [Flavour::Jellyfin, Flavour::Emby] {
+        shown.extend(what_a_server_that_behaves_gives(flavour).await);
+    }
     for text in &shown {
         assert!(!text.contains("t0ken"), "the key is in: {text}");
+        assert!(!text.contains(PASSWORD), "the password is in: {text}");
     }
 }
 
@@ -1679,10 +2375,9 @@ impl SecretStore for NoSecrets {
     }
 }
 
-#[tokio::test]
-async fn without_a_keyring_the_sign_in_lasts_until_the_program_ends() {
-    let server = Server::start().await;
-    let provider = JellyfinProvider::new(Arc::new(NoSecrets)).expect("a provider");
+async fn without_a_keyring_the_sign_in_lasts_until_the_program_ends(flavour: Flavour) {
+    let server = Server::start(flavour).await;
+    let provider = with(flavour, Arc::new(NoSecrets));
     assert_eq!(provider.auth_state().await, AuthState::SignedOut);
     provider
         .sign_in(server.credentials())

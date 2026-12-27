@@ -198,7 +198,8 @@ impl View {
             can_go_previous: has_queue,
             can_play: has_queue,
             can_pause: has_track,
-            can_seek: has_track,
+            // There is nowhere in a broadcast to seek to.
+            can_seek: has_track && !snapshot.live,
         }
     }
 
@@ -271,13 +272,23 @@ fn metadata(snapshot: &PlayerSnapshot) -> Metadata {
         metadata = metadata.album(album.title.as_str());
     }
     // What the engine measured, or what the catalogue says until then.
-    if let Some(length) = snapshot.duration.or(track.duration) {
+    // A broadcast has none, whatever either says.
+    if let Some(length) = length_of(snapshot, track) {
         metadata = metadata.length(time(length));
     }
     if let Some(art) = track.artwork.best_for(ART_SIZE_PX) {
         metadata = metadata.art_url(art.url.as_str());
     }
     metadata.build()
+}
+
+/// How long the current track is, as far as is known. A broadcast has no
+/// length.
+fn length_of(snapshot: &PlayerSnapshot, track: &azmusic_model::Track) -> Option<Duration> {
+    if snapshot.live {
+        return None;
+    }
+    snapshot.duration.or(track.duration)
 }
 
 /// The D-Bus object path that stands for a track.
@@ -501,7 +512,12 @@ impl PlayerInterface for Service {
         let Some(track) = &snapshot.track else {
             return Ok(());
         };
-        let length = snapshot.duration.or(track.duration);
+        // `CanSeek` is false for a broadcast, and such a request is then
+        // to be ignored.
+        if snapshot.live {
+            return Ok(());
+        }
+        let length = length_of(&snapshot, track);
         match seek_target(snapshot.position, length, offset.as_micros()) {
             SeekTarget::Position(position) => self.send(Command::Seek(position)),
             SeekTarget::Next => self.send(Command::Next),
@@ -520,7 +536,10 @@ impl PlayerInterface for Service {
             return Ok(());
         };
         let position = Duration::from_micros(micros);
-        let length = snapshot.duration.or(track.duration);
+        if snapshot.live {
+            return Ok(());
+        }
+        let length = length_of(&snapshot, track);
         if track_id == self::track_id(&track.id) && length.is_none_or(|length| position <= length) {
             self.send(Command::Seek(position));
         }
@@ -686,6 +705,7 @@ mod tests {
             volume: 1.0,
             speed: 1.0,
             own_player: false,
+            live: false,
             queue_index: Some(0),
             queue_len: 3,
             repeat: RepeatMode::Off,
@@ -736,6 +756,28 @@ mod tests {
         let view = View::of(&snapshot, false);
         assert_eq!(view.playback_status, PlaybackStatus::Playing);
         assert_eq!(view.metadata.length(), Some(Time::from_millis(201_500)));
+    }
+
+    #[test]
+    fn a_broadcast_has_no_length_and_nowhere_to_seek_to() {
+        let mut snapshot = playing();
+        snapshot.live = true;
+        // Neither what an engine made of it nor what a catalogue said.
+        snapshot.duration = Some(Duration::from_secs(7));
+        let view = View::of(&snapshot, false);
+        assert_eq!(view.playback_status, PlaybackStatus::Playing);
+        assert!(view.can_play && view.can_pause);
+        assert!(!view.can_seek);
+        assert_eq!(view.metadata.length(), None);
+        assert_eq!(view.metadata.title(), Some("Lantern Light"));
+
+        // The change is told: a desktop greys out its seek bar by it.
+        let before = View::of(&playing(), false);
+        assert!(
+            view.changes_since(&before)
+                .iter()
+                .any(|change| matches!(change, Property::CanSeek(false)))
+        );
     }
 
     #[test]

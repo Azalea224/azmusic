@@ -1,0 +1,32 @@
+[package]
+name = "azmusic-provider-upnp"
+description = "The built-in provider for UPnP/DLNA media servers on the user's own network"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+azmusic-model.workspace = true
+azmusic-provider.workspace = true
+async-trait.workspace = true
+# A streaming XML reader with nothing switched on: it resolves no external
+# entity and expands none a document declares. The same crate the podcast
+# source reads feeds with, written the same way so the lock holds one.
+quick-xml = { version = "0.43", default-features = false }
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tokio = { workspace = true, features = ["macros", "net", "rt", "sync", "time"] }
+tracing.workspace = true
+url.workspace = true
+
+[dev-dependencies]
+azmusic-provider = { workspace = true, features = ["testkit"] }
+tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "time"] }

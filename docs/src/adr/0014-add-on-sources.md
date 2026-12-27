@@ -143,17 +143,35 @@ waiting: `capabilities`, `sign_in_methods`, `save_notice`,
 `track_url` (a pattern with `{id}` in it, or none) and `links` (the
 addresses of the service's own pages: for each a host, a path that
 starts so, and whether it is a track, an album, an artist or a
-playlist; what follows the path is the id). `plays_folders` and
-`application` are not offered to an add-on.
+playlist; what follows the path is the id). Three more may be said and
+are taken as the provider interface's own answers when they are not:
+`server_sign_in` (whether a server of the source takes a user name and
+a password, each `required`, `optional` or `unused`, and whether the
+password itself is kept: `password_kept`), `library_sections` (the
+parts its library has, in order) and `categories_name` (what its
+categories are where they are not moods and genres, at most 40 letters).
+`plays_folders` and `application` are not offered to an add-on.
 
 A call is named after the method (`playback`, `save`, `auth_state`,
-`sign_in`, `sign_out`, `sign_in_link`, `sign_in_page`, `requirements`, `home`,
+`sign_in`, `sign_out`, `sign_in_link`, `sign_in_page`, `sign_in_choices`,
+`requirements`, `home`,
 `explore`, `moods`, `category`, `search`, `search_suggestions`, `track`,
 `album`, `artist`, `playlist`, `library`, `rate`, `playlist_add`,
 `playlist_remove`, `playlist_create`, `playlist_edit`,
 `playlist_delete`, `report_played`, `lyrics`, `comments`, `podcast`,
 `radio`), and its arguments and its answer are the method's own, written
 as serde writes them.
+
+Since 2026-12-27 there are four more calls, for a source that keeps a
+list of the podcasts the user follows and how far they got in an
+episode: `set_subscribed`, `resume_at`, `note_position` (whose `heard`
+is `{"so_far": …}`, `{"left_at": …}` or `"to_the_end"`) and
+`import_subscriptions` (the bytes of an OPML file the user picked,
+which azmusic read as far as two mebibytes). `hello` and `changed`
+also carry `search_hint`: a line the search field shows while it is
+empty, or none. A place azmusic is told to go on from is believed up
+to seven days into a track, and the hint as any name of the add-on's
+is: one line of plain words.
 
 - **`playback` answers a stream, never a player of the add-on's own.**
   A stream may come in pieces (`StreamDescriptor::pieces`): a beginning

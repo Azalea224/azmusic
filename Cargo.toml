@@ -17,10 +17,15 @@ publish = false
 # Internal crates
 azmusic-model = { path = "crates/azmusic-model" }
 azmusic-provider = { path = "crates/azmusic-provider" }
+azmusic-provider-archive = { path = "crates/azmusic-provider-archive" }
 azmusic-provider-jellyfin = { path = "crates/azmusic-provider-jellyfin" }
 azmusic-provider-local = { path = "crates/azmusic-provider-local" }
+azmusic-provider-lyrion = { path = "crates/azmusic-provider-lyrion" }
+azmusic-provider-podcasts = { path = "crates/azmusic-provider-podcasts" }
+azmusic-provider-radio = { path = "crates/azmusic-provider-radio" }
 azmusic-provider-remote = { path = "crates/azmusic-provider-remote" }
 azmusic-provider-subsonic = { path = "crates/azmusic-provider-subsonic" }
+azmusic-provider-upnp = { path = "crates/azmusic-provider-upnp" }
 azmusic-provider-ytmusic = { path = "crates/azmusic-provider-ytmusic" }
 azmusic-audio = { path = "crates/azmusic-audio" }
 azmusic-core = { path = "crates/azmusic-core" }
@@ -33,6 +38,7 @@ azmusic-ui-qt = { path = "crates/azmusic-ui-qt" }
 # Third-party. Add a crate here only when a workspace member first uses it,
 # and record anything unusual about its licence in deny.toml.
 async-trait = "0.1"
+base64 = "0.23"
 # The tray icon (StatusNotifierItem). It builds on an older zbus than the
 # rest of the workspace, so two versions are compiled until it catches up.
 ksni = "0.3"

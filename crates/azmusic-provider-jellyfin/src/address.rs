@@ -28,18 +28,21 @@ pub(crate) struct Addresses {
 }
 
 /// Reads what the user typed. The error is in words for the user and does
-/// not repeat the address, which may hold a password.
-pub(crate) fn read(typed: &str) -> Result<Addresses, &'static str> {
+/// not repeat the address, which may hold a password. `server` is what
+/// people call the server that is looked for.
+pub(crate) fn read(typed: &str, server: &str) -> Result<Addresses, String> {
     const NOT_ONE: &str = "That is not the address of a server. Type one such as \
                            https://music.example.org or 192.168.1.20:8096.";
     let typed = typed.trim();
     if typed.is_empty() {
-        return Err("Type the address of your Jellyfin server.");
+        return Err(format!("Type the address of your {server} server."));
     }
     let guessed = match typed.split_once("://") {
         Some((scheme, _)) => {
             if !scheme.eq_ignore_ascii_case("https") && !scheme.eq_ignore_ascii_case("http") {
-                return Err("The address of a Jellyfin server starts with https:// or http://.");
+                return Err(format!(
+                    "The address of a {server} server starts with https:// or http://."
+                ));
             }
             false
         }
@@ -53,11 +56,12 @@ pub(crate) fn read(typed: &str) -> Result<Addresses, &'static str> {
     let mut first = Url::parse(&whole).map_err(|_| NOT_ONE)?;
     if !first.username().is_empty() || first.password().is_some() {
         return Err(
-            "Leave the user name and password out of the address and type them in their own fields.",
+            "Leave the user name and password out of the address and type them in their own fields."
+                .into(),
         );
     }
     if first.host().is_none() {
-        return Err(NOT_ONE);
+        return Err(NOT_ONE.into());
     }
     tidy(&mut first);
     let plain = (guessed && is_close_by(&first))
@@ -88,6 +92,58 @@ pub(crate) fn tidy(url: &mut Url) {
     url.set_path(&path);
 }
 
+/// Where a redirect met while looking for the server may be followed to.
+///
+/// The password goes to whatever is found, so it has to be the host the
+/// user typed: a redirect may have been written by anyone on the way, and
+/// `https` at another host only says that it is that other host. What may
+/// change is the path, and `http` to `https`. The port changes only with
+/// the latter, since one port hardly ever speaks both. The error is in
+/// words for the user and says where it led by the host alone.
+pub(crate) fn follow(from: &Url, to: Url) -> Result<Url, String> {
+    const NOT_SAFE: &str = "The server sends azmusic on to an address that is not safe to follow.";
+    let Some(host) = to
+        .host_str()
+        .filter(|_| matches!(to.scheme(), "https" | "http"))
+    else {
+        return Err(NOT_SAFE.into());
+    };
+    if to.host() != from.host() {
+        return Err(format!(
+            "The server sends azmusic on to another host, {}. If that is where your server is, \
+             type that address yourself.",
+            shown(host)
+        ));
+    }
+    let encrypted = |url: &Url| url.scheme() == "https";
+    if (encrypted(from) && !encrypted(&to)) || !to.username().is_empty() || to.password().is_some()
+    {
+        return Err(NOT_SAFE.into());
+    }
+    if encrypted(from) == encrypted(&to)
+        && let (was, Some(port)) = (from.port_or_known_default(), to.port_or_known_default())
+        && was != Some(port)
+    {
+        return Err(format!(
+            "The server sends azmusic on to port {port} of the same host. If that is where your \
+             server is, type the address with that port."
+        ));
+    }
+    Ok(to)
+}
+
+/// A host as it is put into words. A long one loses its beginning: whose
+/// it is stands at the end, and the beginning may be made to look like
+/// anything.
+fn shown(host: &str) -> String {
+    const MOST: usize = 60;
+    let plain: Vec<char> = host.chars().filter(char::is_ascii_graphic).collect();
+    match plain.len().checked_sub(MOST) {
+        None | Some(0) => plain.into_iter().collect(),
+        Some(over) => format!("\u{2026}{}", plain[over..].iter().collect::<String>()),
+    }
+}
+
 /// Whether the host is this computer or one on a network of the user's
 /// own, by its name or number alone. A name with no dot in it could be
 /// anything the network's name server likes, so it does not count.
@@ -106,6 +162,10 @@ fn is_close_by(url: &Url) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn read(typed: &str) -> Result<Addresses, String> {
+        super::read(typed, "Jellyfin")
+    }
 
     fn first(typed: &str) -> String {
         read(typed).expect("an address").first.to_string()
@@ -223,5 +283,72 @@ mod tests {
             first("https://music.example/myweb"),
             "https://music.example/myweb"
         );
+    }
+
+    fn follow(from: &str, to: &str) -> Result<String, String> {
+        let url = |text: &str| Url::parse(text).expect("an address");
+        super::follow(&url(from), url(to)).map(|url| url.to_string())
+    }
+
+    #[test]
+    fn a_redirect_is_followed_on_the_same_host_alone() {
+        for (from, to) in [
+            ("http://music.example/a", "http://music.example/b/a"),
+            ("https://music.example/a", "https://music.example:443/b/a"),
+            // To https the port changes as a rule.
+            ("http://music.example/a", "https://music.example/a"),
+            ("http://music.example:8096/a", "https://music.example/a"),
+            (
+                "http://music.example:8096/a",
+                "https://MUSIC.example:8920/a",
+            ),
+        ] {
+            assert!(follow(from, to).is_ok(), "{from} to {to}");
+        }
+        for (from, to) in [
+            ("https://music.example/a", "http://music.example/a"),
+            ("http://music.example/a", "http://robin@music.example/a"),
+            ("http://music.example/a", "https://:x@music.example/a"),
+            ("http://music.example/a", "ftp://music.example/a"),
+            ("http://music.example/a", "javascript:alert(1)"),
+        ] {
+            let error = follow(from, to).expect_err("refused");
+            assert!(error.contains("not safe"), "{from} to {to}: {error}");
+        }
+        for (from, to) in [
+            ("http://music.example:8096/a", "http://music.example:9999/a"),
+            ("https://music.example/a", "https://music.example:9999/a"),
+        ] {
+            let error = follow(from, to).expect_err("refused");
+            assert!(error.contains("port 9999"), "{from} to {to}: {error}");
+        }
+    }
+
+    #[test]
+    fn a_redirect_to_another_host_is_refused_by_its_name_alone() {
+        for from in ["http://music.example:8096/a", "https://music.example/a"] {
+            for scheme in ["http", "https"] {
+                let to = format!("{scheme}://robin:hunter2@elsewhere.example/path?key=1#part");
+                let error = follow(from, &to).expect_err("refused");
+                assert!(
+                    error.contains("another host, elsewhere.example."),
+                    "{error}"
+                );
+                for left_out in ["robin", "hunter2", "path", "key", "part"] {
+                    assert!(!error.contains(left_out), "{error}");
+                }
+            }
+        }
+        // A name inside another is another, and a long one keeps its end.
+        let to = format!("https://music.example.{}evil.example/", "a.".repeat(100));
+        let error = follow("http://music.example/", &to).expect_err("refused");
+        assert!(error.contains("a.evil.example."), "{error}");
+        assert!(
+            !error.contains("music.example.a") && error.len() < 250,
+            "{error}"
+        );
+        // Letters that look like others are shown for what they are.
+        let error = follow("http://music.example/", "https://mus\u{0456}c.example/");
+        assert!(error.expect_err("refused").contains("xn--"));
     }
 }

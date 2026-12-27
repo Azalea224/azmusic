@@ -1,0 +1,199 @@
+{
+ "created": 1798300848,
+ "dir": "/35/items/gd1987-05-03.sbd.wrenn.16175.sbeok.shnf",
+ "files": [
+  {
+   "name": "__ia_thumb.jpg",
+   "source": "original",
+   "format": "Item Tile",
+   "size": "2595"
+  },
+  {
+   "name": "gd1987-05-03.sbd.wrenn.16175.sbeok.shnf_archive.torrent",
+   "source": "original",
+   "format": "Archive BitTorrent",
+   "size": "12",
+   "private": "true"
+  },
+  {
+   "name": "gd1987-05-03.sbd.wrenn.16175.sbeok.shnf_files.xml",
+   "source": "metadata",
+   "format": "Metadata"
+  },
+  {
+   "name": "gd1987-05-03.sbd.wrenn.16175.sbeok.shnf_meta.xml",
+   "source": "metadata",
+   "format": "Metadata",
+   "size": "3077"
+  },
+  {
+   "name": "gd1987-05-03.sbd.wrenn.16175.sbeok.shnf_reviews.xml",
+   "source": "metadata",
+   "format": "Metadata",
+   "size": "658"
+  },
+  {
+   "name": "gd1987-05-03d1t01.afpk",
+   "source": "derivative",
+   "format": "Columbia Peaks",
+   "original": "gd1987-05-03d1t01.shn",
+   "size": "25160",
+   "private": "true"
+  },
+  {
+   "name": "gd1987-05-03d1t01.mp3",
+   "source": "derivative",
+   "format": "VBR MP3",
+   "original": "gd1987-05-03d1t01.shn",
+   "title": "Tuning",
+   "creator": "Grateful Dead",
+   "album": "1987-05-03 - Frost Amphitheatre - Stanford University",
+   "track": "01",
+   "length": "02:20",
+   "bitrate": "199",
+   "size": "3483136"
+  },
+  {
+   "name": "gd1987-05-03d1t01.ogg",
+   "source": "derivative",
+   "format": "Ogg Vorbis",
+   "original": "gd1987-05-03d1t01.shn",
+   "length": "139.97",
+   "size": "1875871"
+  },
+  {
+   "name": "gd1987-05-03d1t01.png",
+   "source": "derivative",
+   "format": "PNG",
+   "original": "gd1987-05-03d1t01.shn",
+   "size": "8382"
+  },
+  {
+   "name": "gd1987-05-03d1t01.shn",
+   "source": "original",
+   "format": "Shorten",
+   "title": "Tuning",
+   "creator": "Grateful Dead",
+   "album": "1987-05-03 - Frost Amphitheatre - Stanford University",
+   "track": "01",
+   "length": "70.36",
+   "size": "12412489",
+   "private": "true"
+  },
+  {
+   "name": "gd1987-05-03d1t02.afpk",
+   "source": "derivative",
+   "format": "Columbia Peaks",
+   "original": "gd1987-05-03d1t02.shn",
+   "size": "67336",
+   "private": "true"
+  },
+  {
+   "name": "gd1987-05-03d1t02.mp3",
+   "source": "derivative",
+   "format": "VBR MP3",
+   "original": "gd1987-05-03d1t02.shn",
+   "title": "Touch Of Grey >",
+   "creator": "Grateful Dead",
+   "album": "1987-05-03 - Frost Amphitheatre - Stanford University",
+   "track": "02",
+   "length": "06:16",
+   "bitrate": "192",
+   "size": "9057792"
+  },
+  {
+   "name": "gd1987-05-03d1t02.ogg",
+   "source": "derivative",
+   "format": "Ogg Vorbis",
+   "original": "gd1987-05-03d1t02.shn",
+   "length": "376.52",
+   "size": "4639904"
+  },
+  {
+   "name": "gd1987-05-03d1t02.png",
+   "source": "derivative",
+   "format": "PNG",
+   "original": "gd1987-05-03d1t02.shn",
+   "size": "10461"
+  },
+  {
+   "name": "gd1987-05-03d1t02.shn",
+   "source": "original",
+   "format": "Shorten",
+   "title": "Touch Of Grey >",
+   "creator": "Grateful Dead",
+   "album": "1987-05-03 - Frost Amphitheatre - Stanford University",
+   "track": "02",
+   "length": "229.72",
+   "size": "40523061",
+   "private": "true"
+  },
+  {
+   "name": "gd1987-05-03d2t01.afpk",
+   "source": "derivative",
+   "format": "Columbia Peaks",
+   "original": "gd1987-05-03d2t01.shn",
+   "size": "14504",
+   "private": "true"
+  },
+  {
+   "name": "gd1987-05-03d2t01.mp3",
+   "source": "derivative",
+   "format": "VBR MP3",
+   "original": "gd1987-05-03d2t01.shn",
+   "title": "Tuning",
+   "creator": "Grateful Dead",
+   "album": "1987-05-03 - Frost Amphitheatre - Stanford University",
+   "track": "10",
+   "length": "01:16",
+   "bitrate": "203",
+   "size": "1948160"
+  },
+  {
+   "name": "gd1987-05-03d2t01.ogg",
+   "source": "derivative",
+   "format": "Ogg Vorbis",
+   "original": "gd1987-05-03d2t01.shn",
+   "length": "76.59",
+   "size": "1062878"
+  },
+  {
+   "name": "gd1987-05-03d2t01.png",
+   "source": "derivative",
+   "format": "PNG",
+   "original": "gd1987-05-03d2t01.shn",
+   "size": "7529"
+  },
+  {
+   "name": "gd1987-05-03d2t01.shn",
+   "source": "original",
+   "format": "Shorten",
+   "title": "Tuning",
+   "creator": "Grateful Dead",
+   "album": "1987-05-03 - Frost Amphitheatre - Stanford University",
+   "track": "10",
+   "length": "39.21",
+   "size": "6917845",
+   "private": "true"
+  }
+ ],
+ "files_count": 20,
+ "metadata": {
+  "identifier": "gd1987-05-03.sbd.wrenn.16175.sbeok.shnf",
+  "title": "Grateful Dead Live at Frost Amphitheatre - Stanford University on 1987-05-03",
+  "creator": "Grateful Dead",
+  "mediatype": "etree",
+  "collection": [
+   "GratefulDead",
+   "etree",
+   "stream_only"
+  ],
+  "date": "1987-05-03",
+  "year": "1987",
+  "access-restricted-item": "true",
+  "venue": "Frost Amphitheatre - Stanford University",
+  "runtime": "153:07",
+  "uploader": "robin@example.org",
+  "transferer": "Robin Wrenn"
+ }
+}

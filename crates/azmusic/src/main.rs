@@ -7,6 +7,7 @@
 mod add_ons;
 mod diagnostics;
 mod local;
+mod podcasts;
 mod signals;
 
 use std::path::PathBuf;
@@ -25,9 +26,14 @@ use azmusic_integrations::updater;
 use azmusic_plugin_host::{PluginDirs, PluginHost};
 use azmusic_provider::testkit::FakeProvider;
 use azmusic_provider::{Provider, SecretError, SecretStore};
+use azmusic_provider_archive::ArchiveProvider;
 use azmusic_provider_jellyfin::JellyfinProvider;
 use azmusic_provider_local::LocalFiles;
+use azmusic_provider_lyrion::LyrionProvider;
+use azmusic_provider_podcasts::PodcastsProvider;
+use azmusic_provider_radio::RadioProvider;
 use azmusic_provider_subsonic::SubsonicProvider;
+use azmusic_provider_upnp::UpnpProvider;
 use azmusic_provider_ytmusic::{YtDlpResolver, YtMusicProvider};
 
 const HELP: &str = "\
@@ -154,6 +160,7 @@ fn main() -> ExitCode {
         engine,
         local,
         add_ons,
+        podcasts,
     } = if demo { demo_backends() } else { backends() };
     // The source the window shows where the settings name none that is
     // there: the first one.
@@ -211,6 +218,11 @@ fn main() -> ExitCode {
     // The folders of local music are the settings' to name and the
     // provider's to read: this joins the two.
     runtime.spawn(local::run(app.clone(), local));
+    // New episodes of the podcasts that are followed are looked for
+    // while that source is on show, and at no other time.
+    if let Some(podcasts) = podcasts {
+        runtime.spawn(podcasts::run(app.clone(), podcasts));
+    }
     // An add-on source's program runs only while its source is on.
     runtime.spawn(add_ons::run(app.clone(), add_ons.clone()));
     if let Some(file) = settings_file.clone() {
@@ -374,6 +386,13 @@ fn restart_was_asked(events: &mut tokio::sync::broadcast::Receiver<Event>) -> bo
 /// service's made-up songs, which must not turn up among the real ones,
 /// and an ordinary run may have the real folder open at the same moment.
 fn offline_dir(demo: bool) -> Option<PathBuf> {
+    data_dir(if demo { "demo-offline" } else { "offline" })
+}
+
+/// A folder of azmusic's own under `XDG_DATA_HOME`, for what is the
+/// user's and is to be kept: `azmusic/<name>` there. `None` when the user
+/// has no home directory to hold it. Nothing is made here.
+fn data_dir(name: &str) -> Option<PathBuf> {
     let data = std::env::var_os("XDG_DATA_HOME")
         .map(PathBuf::from)
         .filter(|dir| dir.is_absolute())
@@ -381,7 +400,6 @@ fn offline_dir(demo: bool) -> Option<PathBuf> {
             let home = std::env::var_os("HOME").filter(|home| !home.is_empty())?;
             Some(PathBuf::from(home).join(".local/share")).filter(|dir| dir.is_absolute())
         })?;
-    let name = if demo { "demo-offline" } else { "offline" };
     Some(data.join("azmusic").join(name))
 }
 
@@ -465,12 +483,46 @@ fn backends() -> Backends {
         Ok(jellyfin) => providers.push(Arc::new(jellyfin)),
         Err(error) => tracing::warn!(%error, "the Jellyfin source could not be set up"),
     }
+    // The same crate speaks to an Emby server, under an id of its own.
+    match JellyfinProvider::emby(secrets.clone()) {
+        Ok(emby) => providers.push(Arc::new(emby)),
+        Err(error) => tracing::warn!(%error, "the Emby source could not be set up"),
+    }
     // Its covers are fetched by the provider and kept as files, since a
     // cover's address on such a server has the sign-in in it.
     let covers = local::cache_of(azmusic_provider_subsonic::PROVIDER_ID);
     match SubsonicProvider::new(secrets.clone(), covers) {
         Ok(subsonic) => providers.push(Arc::new(subsonic)),
         Err(error) => tracing::warn!(%error, "the Subsonic source could not be set up"),
+    }
+    // Lyrion's covers are kept as files for the same reason: a server
+    // with a password wants it for a cover too.
+    let covers = local::cache_of(azmusic_provider_lyrion::PROVIDER_ID);
+    match LyrionProvider::new(secrets.clone(), covers) {
+        Ok(lyrion) => providers.push(Arc::new(lyrion)),
+        Err(error) => tracing::warn!(%error, "the Lyrion source could not be set up"),
+    }
+    // A media server on the user's own network. Making it sends nothing:
+    // the network is searched only when the user asks for it.
+    let covers = local::cache_of(azmusic_provider_upnp::PROVIDER_ID);
+    match UpnpProvider::new(secrets.clone(), covers) {
+        Ok(upnp) => providers.push(Arc::new(upnp)),
+        Err(error) => tracing::warn!(%error, "the UPnP/DLNA source could not be set up"),
+    }
+    // The sources nobody signs in to. The two that keep something (the
+    // stations kept, the shows followed) get a folder each; without a
+    // home directory to hold one they are left out. None asks anything,
+    // or makes its folder, before its source is on and asked something.
+    if let Some(folder) = data_dir("radio") {
+        providers.push(Arc::new(RadioProvider::new(folder)));
+    }
+    let podcasts = data_dir("podcasts").map(|folder| Arc::new(PodcastsProvider::new(folder)));
+    if let Some(podcasts) = &podcasts {
+        providers.push(podcasts.clone());
+    }
+    match ArchiveProvider::new() {
+        Ok(archive) => providers.push(Arc::new(archive)),
+        Err(error) => tracing::warn!(%error, "the Internet Archive source could not be set up"),
     }
     // The sources installed apart from azmusic come last. Each is read
     // from a file here; none of their programs is started yet.
@@ -483,6 +535,7 @@ fn backends() -> Backends {
         engine: mpv_engine(),
         local,
         add_ons,
+        podcasts,
     }
 }
 
@@ -500,6 +553,10 @@ struct Backends {
     /// None in a demo, which is for trying azmusic with nothing
     /// installed.
     add_ons: Vec<Arc<azmusic_provider_remote::RemoteProvider>>,
+    /// The podcasts source again, for the task that has it look for new
+    /// episodes. None in a demo, and none without a home directory to
+    /// keep the shows in.
+    podcasts: Option<Arc<PodcastsProvider>>,
 }
 
 /// The source that plays the music in folders on this computer. It reads
@@ -594,6 +651,7 @@ fn demo_backends() -> Backends {
         engine,
         local,
         add_ons: Vec::new(),
+        podcasts: None,
     }
 }
 

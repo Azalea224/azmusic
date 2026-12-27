@@ -214,9 +214,16 @@ choice was made. The shape to keep in mind:
   assumes one service.
 - **There are several sources, and the window shows one.** The binary
   registers YouTube Music, Local files (`azmusic-provider-local`),
-  Jellyfin (`azmusic-provider-jellyfin`) and Subsonic
-  (`azmusic-provider-subsonic`);
-  `--demo` has the made-up service and Local files.
+  Jellyfin and Emby (`azmusic-provider-jellyfin`), Subsonic
+  (`azmusic-provider-subsonic`), Lyrion (`azmusic-provider-lyrion`),
+  UPnP/DLNA (`azmusic-provider-upnp`), internet radio
+  (`azmusic-provider-radio`), podcasts (`azmusic-provider-podcasts`)
+  and the Internet Archive (`azmusic-provider-archive`);
+  `--demo` has the made-up service and Local files. **Making a
+  provider asks nothing and starts nothing**: no request, no name
+  looked up, no folder made, no thread, until its source is on and
+  asked something. Nine are made at every start-up, so one that did
+  would cost every user whatever they have switched on.
   `settings.sources.enabled` says which are on; where it names no provider
   there is, the first registered one is on, and the last one on cannot be
   switched off. **A source that is off is asked nothing**: not who is
@@ -281,8 +288,8 @@ choice was made. The shape to keep in mind:
   with no `..` on purpose: a new field of a model type, a new `Item` or
   a new answer type does not compile there until it is dealt with. Also:
   what is asked about the secret is answered one at a time with the
-  reader waiting, and `ytmusic`, `local`, `jellyfin`, `subsonic` and
-  `offline` are no add-on's id. **A call that runs out of time fails
+  reader waiting, and no built-in source's id is an add-on's
+  (`RESERVED` in `manifest.rs`: add a new built-in source's there). **A call that runs out of time fails
   by itself; the program is ended only when it is stuck**: a call
   waited its whole two minutes and not a line came from the program in
   them (`Pace` in `host.rs`), and no sign-in waits for the user on the
@@ -327,6 +334,67 @@ choice was made. The shape to keep in mind:
   binary's `local.rs` tells the Local files provider, passes its scan on
   as the source's note (`Command::SetSourceNote`) and asks for the pages
   to be read again when a scan ends (`NoteSourceRefreshed`).
+- **A provider also says what a server of it takes, what its library
+  has and what its categories are** (`server_sign_in`,
+  `library_sections`, `categories_name`; all three answer without
+  asking anything, and an add-on says them in its description and its
+  `source.toml`). The core carries them in `Source`, `Account.aim`
+  turns the first into `serverUser`, `serverPassword` (`required`,
+  `optional`, `unused`) and `passwordKept`, and `SignInDialog.qml`
+  shows, hides and requires its fields by them and **says of the
+  password what the provider says**: `password_kept` is for a provider
+  that has nothing but the password to keep, and a provider that keeps
+  it without saying so makes the window lie. `Account::sign_in_to_server`
+  drops what the source does not take (`server_credentials`). The
+  library's tabs are `Sources.librarySections`, the listed parts the
+  source can also do (`shown_sections` in `pages.rs`); the library
+  opens on the first, and a source with none has no Library in the
+  sidebar. A category row's line and the heading over the moods are
+  `categories_name` where there is one (`Sources.categoriesName`,
+  `category_line` in `items.rs`): a folder is not a mood. The podcasts
+  provider still lists every part, since another change owned that
+  crate when this was written.
+- **A source may be signed in to by picking from what it finds**
+  (`SignInMethod::Pick`, `Provider::sign_in_choices`,
+  `Credentials::Choice`). **A look may search the user's network, so it
+  is made only when asked**: `App::sign_in_choices` is called by
+  `Account.lookForChoices`, which `SignInDialog.qml` calls as it opens
+  for such a source and from *Look again*, and by nothing else. Not at
+  start-up, not on a timer, and never of a source that is off
+  (`CoreError::SourceOff`) or not agreed to. Closing the window gives up
+  a look under way (`forgetChoices`), and a late answer is dropped by
+  its number. What was found is plain, at most 256 letters a text and
+  64 rows (`SignInChoice::LONGEST`, `MOST`), in the provider, again in `answers.rs` for an add-on, and again
+  in `choices_shown`. In the window the found are a list that is one Tab
+  stop, a row is never disabled, and *Look again* stays enabled while
+  it looks so that it keeps the keyboard.
+- **Lyrion keeps the password itself**, where a server asks for one:
+  it has HTTP Basic and nothing to keep in a password's place. The
+  crate says so (`server_sign_in`), the window tells the user before
+  they type it, and the server's refusal says it again. Most servers
+  ask nobody who they are, so both fields may be left empty, and what
+  is typed for such a server is neither sent nor kept. Looking for the
+  server follows a redirect only on the host the user typed (another
+  path, or `http` to `https`), since the password goes to what is found.
+  It has met one real server, Lyrion Music Server 9.1.1.
+- **UPnP/DLNA has no accounts: signing in is choosing a server**, from
+  the list or by its address, and the user name and password are
+  `unused`. **A server found again by its id is taken only at the
+  address it was kept at**, on whatever port; one that answers from
+  another address is asked nothing, and the user is to choose again. Until
+  they do, the kept address is looked at again when something is asked
+  after `HOLD_OFF`, so a server that was only away for a moment comes
+  back by itself.
+  Its folders are `Item::Category`, named "Folders". It has
+  met one real server (MiniDLNA 1.3.3 in a container) and no device on
+  a real network; the window has met it only with stand-ins. **To try
+  it headless** the search has to reach a stand-in without touching the
+  crate's address rules: `unshare --map-current-user -n -p -f
+  --mount-proc --kill-child --keep-caps`, then `ip link set lo up`,
+  `ip link set lo multicast on` and `ip route add 239.0.0.0/8 dev lo`
+  inside it, with a stand-in that joins 239.255.255.250 on 127.0.0.1,
+  port 1900, and answers with a `LOCATION` on 127.0.0.1. The process
+  namespace ends the portal helpers of the private bus with the run.
 - **Local files gives out only what it scanned.** A track id is a digest
   looked up among the scanned files, never a path, and a cover comes
   from inside a scanned folder or the provider's own cache
@@ -334,12 +402,20 @@ choice was made. The shape to keep in mind:
   from outside must not make it open a file.
 - **Jellyfin's key goes in the `Authorization` header and nowhere else**,
   audio included (`StreamDescriptor` headers; its `Debug` hides header
-  values). A redirect is never followed with a password or a key, plain
+  values). A redirect is never followed with a password or a key, and
+  while looking for the server only on the host the user typed
+  (`follow` in `address.rs`, for both flavours). Plain
   `http` is tried unasked only for this computer, a private address or a
   `.local` name (`address.rs`), and a playlist is deleted only after the
   server says it is one the user may edit. It has never met a real
   server (2026-12-24): its tests and the headless window met stand-ins
   written from the same API description. Say so when changing it.
+  **Emby is a second flavour of the same crate**
+  (`JellyfinProvider::emby`, id `emby`; `flavour.rs` says where the two
+  differ), held to the same rules and never tried on a real server
+  either (2026-12-26). Its key goes in `X-Emby-Token` and nowhere else,
+  though Emby's page on audio asks for `api_key` in the address. It
+  neither saves nor gives lyrics: Emby sells both as Emby Premiere.
 - **A Subsonic address is as good as a password.** The API has no
   header for a sign-in: `u`, a salt and the MD5 of password and salt go
   in the query of every request, the audio's included. So: one salt and
@@ -359,7 +435,35 @@ choice was made. The shape to keep in mind:
   MPRIS field that carries a stream address. The leak test in the
   crate's `tests.rs` reads every value, error and log line at TRACE for
   the token, the salt and the password; a new request goes through it.
-  It has never met a real server (2026-12-24).
+  It met Navidrome, Gonic, Koel, Ampache and Funkwhale on 2026-12-26,
+  each in a container (`tests/real_server.rs`, ignored, is how:
+  `AZMUSIC_TRY_SUBSONIC_URL`, `_USER`, `_PASSWORD`);
+  `docs/src/user/subsonic-servers.md` says what each does differently,
+  and the workarounds for Ampache are there on purpose.
+- **The Internet Archive source is two collections and no more**
+  (`etree`, the live music archive, and `netlabels`): what may be done
+  with the rest of the archive differs item by item. The crate holds
+  both what it asks for and what it is answered to those two, so an id
+  from a link or an old queue that is of neither is refused. A
+  recording the archive gives for listening only plays and answers
+  `ProviderError::NotForSaving`, which the core tells the user and
+  counts against no source (`only_this` in `app/saving.rs`): use it
+  for any song a source can play and may not save.
+- **The radio directory is asked at one of several servers, found by
+  one name lookup** (`all.api.radio-browser.info`, shuffled, the next
+  one on a failure, looked up again after an hour), as its own
+  documentation asks; a station's address is the directory's word and
+  is taken only as `http` or `https` with no user in it and no host on
+  the listener's own network. **That rule is held on the address handed
+  to the engine and no further**: mpv follows a redirect and opens the
+  entries of a playlist it is served, so a station, or the UPnP server
+  the user chose, can still have it ask another machine for something
+  (unheard, as a page in a browser can); nothing that works on both
+  mpv 0.37 and 0.42 holds it back, and the docs must not promise it. The stations a listener keeps are whole
+  in `stations.json` under the data folder, so they play with the
+  directory out of reach. The count of listens goes through
+  `report_played`, so `playback.report_plays` governs it. No real
+  station had been played when it was built (2026-12-26).
 - **Discord is sent a cover only for a track with a public link**
   (`Provider::track_url`), or a local or Jellyfin song would publish the
   user's own server's address.
@@ -714,6 +818,18 @@ choice was made. The shape to keep in mind:
   handed a stream, or stopped a moment after the state was changed, with
   its turn held (`engine_turn`, `silence`), never the state: a load may
   take it a second.
+- **A broadcast is a stream that says `live`** (`StreamDescriptor::live`,
+  carried to `PlayerSnapshot::live` as `own_player` is). It has no
+  length whatever the engine reports, a `Seek` is dropped in
+  `App::steer`, and it plays at normal speed, the set speed coming back
+  with the next song. While one plays nothing is found or handed over
+  to follow it, and one that follows a song is found ahead but never
+  given to `queue_next`: what comes after a broadcast is the user's to
+  ask for. Its end is a failure (`broadcast_ended`): playback stops,
+  the queue stays where it is and the user is told once; a play (Space,
+  MPRIS) loads the station again, the bar's button being off while
+  nothing is loaded. The window shows "Live" where the length would be and
+  MPRIS says `CanSeek` false and no `mpris:length`.
 - **A stream in pieces is played as an EDL the engine writes**
   (`StreamDescriptor::pieces`, `pieces.rs` in `azmusic-audio`, mpv's
   `!mp4_dash` header); a provider never writes one, `url` is then only
@@ -749,10 +865,62 @@ choice was made. The shape to keep in mind:
   `ytdlp.rs`; every selector must end in a fallback.
 - **The service is told what was played by the core, once per load that
   reaches "playing"** (`track_started`, `State::play_noted`): behind
-  `Capability::PlayReporting`, only signed in, only with
+  `Capability::PlayReporting`, only signed in (or to a source with no
+  `Capability::Auth`, as the radio directory's count of listens), only with
   `playback.report_plays` on, on a task of its own, and a failure is
   logged at debug and nothing more. It asks the provider nothing about
   streams; keep it out of `stream_for` and `prepare_next`.
+- **How far the listener got in an episode is the source's to keep,
+  and the core's to tell** (`app/listening.rs`, `Capability::Positions`,
+  `Listened`). For a track of a source that keeps places, `follow_place`
+  asks `resume_at` beside the load, never in it: no load waits for the
+  answer, and the track is sent there when it starts to play or when the
+  answer comes, whichever is later. The source is told `SoFar` at most
+  every fifteen seconds while the track plays, `LeftAt` when it is
+  paused or left (`State::leave`, called by `begin_load`,
+  `engine_unloaded`, `own_player_over` and `shut_down`, before the
+  position is another track's), and `ToTheEnd` when it ended
+  (`leave_at_the_end`), unless the end came more than half a minute
+  short of its length, which is a stream that broke off. **Nothing is
+  told of a track that never got as far as playing**, of one whose
+  place could not be learned, or of one still on its way to its place
+  (`settling`), so a load that was replaced leaves the kept place
+  alone. Everything goes through one task in order (`keep_places`), the
+  asking included, so a place is never asked before the one the track
+  was just left at was told; `shut_down` waits three seconds for it and
+  then closes it. A track of any other source costs one look at its
+  capabilities a load and nothing while it plays: keep that. A
+  broadcast has no place.
+- **A podcast is followed at its own source** (`Capability::Subscriptions`,
+  `Command::SetSubscribed`, `Event::SubscriptionChanged`), and a page
+  says whether it is in `Podcast::subscribed`, which costs no request.
+  `PageModel` shows the button only where the page's provider has the
+  capability (`canSubscribe`), mends the kept page and drops the lists
+  of what is followed. A show whose page cannot be read is still let go
+  of: `show` takes `subscribed` from the row that led there. A list of
+  shows (`Command::ImportSubscriptions`, `Capability::SubscriptionImport`)
+  is read by the core, two mebibytes at most, and handed over as bytes;
+  the window says how it went through `App.listImported`. What a source
+  has the search field say (`Provider::search_hint`) is drawn by a
+  `Label` of its own in `SearchPage.qml`, since a field's placeholder
+  cannot be held to plain text.
+  **What a stranger names (a redirect, a page, a feed's new address, a
+  link) is asked as `Place::strangers`**, by a client whose name lookup
+  drops numbers on the user's own network; only the host the user typed,
+  or a list they imported, may lead there, and behind a proxy only the
+  spelling of the address is judged. An address typed without a scheme
+  goes out over plain `http` only when no connection was taken at all
+  (`no_connection` in `http.rs`), never after a failed handshake or
+  certificate. An episode's audio is opened by the player, which goes
+  wherever it is led: the docs must not promise otherwise.
+- **New episodes are looked for by the binary, and only while Podcasts
+  is on show** (`podcasts.rs`, beside `local.rs`): when it comes on
+  show, a little over half an hour after each look has ended while it
+  stays, and once a list was imported.
+  Nothing keeps time while another source is on show. A feed that could
+  not be asked is the source's note, counted from what the provider
+  keeps, never an error. The FakeProvider follows nothing until asked
+  to, and only signed in.
 - **A track that does not say its length is taken for a long one** when
   a kept stream is judged (`UNKNOWN_LENGTH` in `streams.rs`, two hours):
   what says nothing is as a rule a podcast episode. And no track asks for

@@ -8,7 +8,13 @@ sources**, a switch for each:
 | YouTube Music | The service's catalogue and, signed in, your library | [Your browser's cookies](signing-in.md) |
 | Local files | Music in folders on this computer | None |
 | Jellyfin | The music on a Jellyfin server of yours | The server's address, your user name and password |
+| Emby | The music on an [Emby server](#emby) of yours | The server's address, your user name and password |
 | Subsonic | The music on a server that speaks the Subsonic API, such as Navidrome or Gonic | The server's address, your user name and password |
+| Lyrion Music Server | The music library of a [Lyrion Music Server](#lyrion-music-server) of yours | The server's address, and a user name and password only if the server asks for them |
+| UPnP/DLNA | The music on a [media server on your network](#upnpdlna-media-servers) | None: you pick the server from the ones found |
+| Internet radio | [Radio stations](#internet-radio) from the Radio Browser directory | None |
+| Podcasts | [Podcasts](#podcasts) by their feeds' addresses | None |
+| Internet Archive | The [live music archive and the netlabels](#internet-archive) of the Internet Archive | None |
 | Offline | The songs [saved on this computer](offline.md) and the offline playlists, which mix songs of every source | None |
 
 YouTube Music is on to begin with and the others are off; Offline
@@ -27,7 +33,7 @@ comes from, so a like button is only there for a song whose source has
 likes and is signed in to.
 
 Radio and autoplay come from the source of the song they start from,
-where it has them: YouTube Music, Jellyfin and Subsonic do, Local
+where it has them: YouTube Music, Jellyfin, Emby and Subsonic do, Local
 files does not.
 Lyrics from NetEase and LRCLIB, Discord and the media keys work with every
 source. On Discord, a song with no public page of its own (a local file, a
@@ -115,6 +121,29 @@ does not trust is refused, as a browser would refuse it.
 > [log and diagnostics page](index.md#the-log-and-diagnostics-page) and a
 > bug report are the way forward.
 
+## Emby
+
+The Emby source is the Jellyfin one speaking to an Emby server, which
+Jellyfin began as: switch **Emby** on, press **Sign in**, and give the
+server's address, your user name and your password. As with Jellyfin the
+password is used once and not kept; what is kept is the key the server
+gives in return.
+
+What works is what works with Jellyfin: home, search, albums, artists and
+playlists, favourites, making and changing playlists, a radio from a
+song, and telling the server what was played. Two things are missing,
+because Emby sells them as Emby Premiere:
+
+- **Songs cannot be saved** to play offline.
+- **No lyrics** come from the server. Lyrics from NetEase and LRCLIB work
+  as with every source.
+
+> The Emby source was written from Emby's published API and a stand-in
+> server, and **has never met a real Emby server** (2026-12-26). If
+> something does not work with yours, the
+> [log and diagnostics page](index.md#the-log-and-diagnostics-page) and a
+> bug report are the way forward.
+
 ## Subsonic
 
 *Subsonic* is for a server that speaks the Subsonic API: Navidrome,
@@ -157,8 +186,178 @@ Things worth knowing:
 - There is no dislike: it only takes a star back.
 
 > The Subsonic source was written from the published descriptions of the
-> Subsonic API and OpenSubsonic and tried against a stand-in server. It
-> **had not met a real server** when it was built (2026-12-24).
+> Subsonic API and OpenSubsonic. On 26 December 2026 it was tried against
+> Navidrome, Gonic, Koel, Ampache and Funkwhale, each with a small
+> made-up library: [what worked on each](subsonic-servers.md).
+
+## Lyrion Music Server
+
+*Lyrion Music Server* is for the server that was Logitech Media Server
+and SqueezeCenter before. azmusic uses it as a place music comes from; it
+controls none of the server's players. Switch it on and press **Sign
+in**. The window asks for:
+
+- **The server's address**, such as `192.168.1.20:9000`, with the same
+  rule for addresses as [Jellyfin](#jellyfin) has: plain `http` is tried
+  unasked only for this computer, an address in a private range or a
+  `.local` name.
+- **A user name and a password, only if the server asks for them.** Most
+  servers ask nobody who they are: leave both empty, and what is typed
+  there anyway is neither sent nor kept. A server whose owner has set a
+  password says so when you try without one.
+
+**A password is kept as it is.** Lyrion has no other kind of sign-in: no
+key the server gives out to keep in the password's place. So for a
+server that asks for one, azmusic keeps the address, the user name and
+the password itself, in your desktop keyring or in a file only you can
+read where there is no keyring, until you sign out, and sends the
+password to that server with every request, the audio's included. The
+sign-in window says so before you type it. A password goes over plain
+`http` only to this computer, an address in a private range or a
+`.local` name; to a server anywhere else it goes over `https` or not at
+all, whatever is typed in front of the address.
+
+Signed in, you have the server's music: recently added and other albums
+on the home page, search, playlists, songs, albums and artists in the
+library, favourites as likes under *Liked*, making and changing
+playlists, lyrics the server has, and [saving](offline.md). A song is
+played as the file the server has. A song that is a part of a longer
+file, as a cue sheet has it, is played as an MP3 the server makes of
+that part, and cannot be saved.
+
+It has no radio and no list of what was played, and there is no dislike:
+it only takes a favourite back.
+
+> The Lyrion source was written against Lyrion Music Server 9.1.1, whose
+> replies its tests read, and tried with that one server. It **has met
+> no other version and no other server** (2026-12-26).
+
+## UPnP/DLNA media servers
+
+*UPnP/DLNA* plays the music of a media server on your own network: a
+NAS, a router with a disk, MiniDLNA and the like. Such a server has no
+accounts, so there is no user name and no password; "signing in" is
+picking the server. Switch *UPnP/DLNA* on and press **Sign in**:
+
+- azmusic **looks for media servers on your network** and lists the ones
+  that answered, each with its name and the address it answered from.
+  Press one to use it. **Look again** searches once more.
+- A server that answers no search can be **given by its address** in the
+  field under the list: a computer's address, such as `192.168.1.20`,
+  or the whole address of the server's description.
+
+A look is a question sent to every device on your network, so azmusic
+sends one only when the sign-in window opens and when you press *Look
+again*: never as it starts, and never while the source is switched off.
+Which server you picked is kept until you sign out, and if the server
+has moved to another address when azmusic next needs it, it is searched
+for by its own id, once.
+
+The home page is the server's top folders, and a folder opens to what is
+in it, down to the songs. The library has *Albums*, *Artists*,
+*Playlists* and *Songs*, and there is search; all of those are the
+server's own search, so a server that cannot search has folders only.
+Only sound is listed, whatever else the server holds.
+
+There are no likes, no playlists of your own, no radio and no saving
+here. Everything is asked of the server at the address it was found at
+and nowhere else: an address a server names on another machine is
+dropped, a song's audio and a cover included.
+
+> The UPnP/DLNA source was written from the UPnP Device Architecture and
+> the ContentDirectory service description. It **has met one real
+> server**: MiniDLNA 1.3.3, in a container on the computer it was
+> written on (2026-12-26), and no device on a real network. The window's
+> list of servers was tried only against stand-ins on that computer.
+
+## Internet radio
+
+Switch **Internet radio** on for radio stations from
+[Radio Browser](https://www.radio-browser.info/), a directory kept by
+volunteers. There is nothing to sign in to.
+
+- **Home** lists the stations most listened to and most voted for, and
+  those popular in your country, which azmusic takes from your system's
+  language setting and sends to the directory as two letters.
+- **Search** finds stations by name. Under *Explore*, **Genres &
+  countries** lists stations by either.
+- **The heart keeps a station.** Kept stations are in the library and at
+  the top of the home page, and are stored on this computer, so they
+  play even when the directory cannot be reached.
+
+A station is a broadcast, not a song: it has no length, so the player
+shows **Live** where the length would be, the seek bar does nothing, and
+it plays at normal speed whatever speed is set. Nothing plays after it by
+itself; pick what comes next. If a station stops sending, azmusic stops
+and says so, and starting it again loads it afresh.
+
+With *Add what I play to my history* on, the directory is told when you
+start a station, which is how it counts listeners; it counts one a day
+for each station from one address. Switch that setting off and it is told
+nothing.
+
+> Seen working against a stand-in for the directory. **No real station
+> had been played** when it was built (2026-12-26), and the title of the
+> song a station is playing is not shown.
+
+## Internet Archive
+
+Switch **Internet Archive** on for two collections of
+[archive.org](https://archive.org/): the **live music archive**,
+concert recordings put there with the bands' leave, and the
+**netlabels**, releases their labels gave away. Nothing else of the
+archive is searched or played, since what may be done with the rest
+differs from item to item. There is nothing to sign in to.
+
+Home, search, an artist's page and a recording's page work. A recording
+plays as the MP3 the archive made of it. Most can be saved to play
+offline; one the archive marks as for listening only plays and is not
+saved.
+
+The archive's terms say its collections are offered for scholarship and
+research. The recordings are for listening, not for selling or passing on
+as your own.
+
+> Tried once against the real archive when it was built (2026-12-26):
+> home, a search, an artist and three recordings, each played for a
+> moment.
+
+## Podcasts
+
+The Podcasts source plays shows by the addresses of their feeds. **No
+directory is searched**: azmusic asks the feeds you name and nobody
+else, so no company learns what you look for or listen to.
+
+- **Add a show** by pasting its feed's address into *Search* and
+  pressing Enter. Most shows give the address on their own page as
+  "RSS"; a page that names its feed works too. Words typed there search
+  the shows you follow and their episodes. An address typed without
+  `https://` is asked with encryption; if the show is only to be had
+  without, put `http://` in front of it yourself.
+- **Follow** it with the button on its page. The shows you follow are
+  under *Library → Podcasts* and on *Home*, with their newest episodes.
+  The same button, which then reads *Following*, lets go of it. A show
+  whose feed has gone can still be opened from the library to let go
+  of it.
+- **An episode goes on where you left it.** How far you got is kept
+  when you pause, play something else or close azmusic, and a few times
+  a minute while it plays. An episode played to its end is marked played
+  and begins from the start the next time. *Home* lists what you have
+  begun under *Continue listening*.
+- **New episodes** are looked for when Podcasts comes on show, and about
+  every half hour while it stays there; never while it is switched off or
+  another source is on show. A feed that could not be reached is said
+  under the source's switch in the settings, not in a notice.
+- **Import the shows another program follows**: have it export them as
+  an OPML file, then use *Import podcasts from a file...* under the
+  source's switch in *Settings*. Nothing is asked of the shows' servers
+  for that; their episodes are fetched when the source is next looked
+  at, which is at once if it is on show.
+
+Everything is kept on this computer, in
+`~/.local/share/azmusic/podcasts`. Following and resuming also work at
+any other source that says it keeps them; YouTube Music's podcasts are
+not followed from azmusic.
 
 ## Tidal
 

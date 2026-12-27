@@ -180,8 +180,9 @@ ApplicationWindow {
                     textFormat: Text.PlainText
                     Layout.fillWidth: true
                     horizontalAlignment: Text.AlignRight
-                    visible: Player.hasTrack && Player.duration > 0
-                    text: qsTr("%1 / %2").arg(Player.positionText).arg(Player.durationText)
+                    visible: Player.hasTrack && (Player.duration > 0 || Player.live)
+                    // A broadcast has no length to set beside the time.
+                    text: Player.live ? qsTr("Live") : qsTr("%1 / %2").arg(Player.positionText).arg(Player.durationText)
                     color: Theme.textMuted
                     elide: Text.ElideLeft
                     font.pixelSize: Theme.baseSize * 0.85
@@ -189,7 +190,7 @@ ApplicationWindow {
 
                 Item {
                     Layout.fillWidth: true
-                    visible: !(Player.hasTrack && Player.duration > 0)
+                    visible: !(Player.hasTrack && (Player.duration > 0 || Player.live))
                 }
 
                 TransportButton {

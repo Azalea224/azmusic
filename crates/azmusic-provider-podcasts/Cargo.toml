@@ -1,0 +1,38 @@
+[package]
+name = "azmusic-provider-podcasts"
+description = "The built-in Podcasts provider: shows followed by the addresses of their feeds"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+azmusic-model.workspace = true
+azmusic-provider.workspace = true
+async-trait.workspace = true
+# Feeds that are not in UTF-8. Already in the tree through reqwest.
+encoding_rs = "0.8"
+# Unicode normalisation, for a search that ignores accents. Already in the
+# tree through `url`.
+icu_normalizer = { version = "2", default-features = false, features = ["compiled_data"] }
+# Reads a feed piece by piece. Pure Rust; it knows nothing of external
+# entities and expands none that a document declares.
+quick-xml = { version = "0.43", default-features = false }
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tokio = { workspace = true, features = ["macros", "net", "rt", "sync", "time"] }
+tracing.workspace = true
+# Kept with the subscriptions, so it has to be read back.
+url = { workspace = true, features = ["serde"] }
+
+[dev-dependencies]
+azmusic-provider = { workspace = true, features = ["testkit"] }
+tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "rt-multi-thread"] }
+tracing-subscriber.workspace = true

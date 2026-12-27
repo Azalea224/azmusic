@@ -73,6 +73,24 @@ nothing else.
    `LibrarySection::Uploads` part of the library. The suite checks each
    one you advertise, and that the ones you do not answer `Unsupported`.
 
+   Three more are for a source that keeps what a listener of podcasts
+   expects kept. `Subscriptions` (`set_subscribed`) is a list of the
+   shows the user follows: a show says whether it is on it in
+   `Podcast::subscribed`, wherever you hand one out, and the
+   `LibrarySection::Podcasts` part of the library lists them.
+   `Positions` (`resume_at`, `note_position`) is how far the listener
+   got in a track: the core asks where to go on from each time it loads
+   one of yours, and tells you `Listened::SoFar` every quarter of a
+   minute while it plays, `LeftAt` when it is paused or left, and
+   `ToTheEnd` when it was heard out, after which it has no place. Keep
+   `SoFar` cheap and write what `LeftAt` says at once: azmusic may be
+   closing. A track you keep no place for answers `None` and takes a
+   note without complaint. `SubscriptionImport` (`import_subscriptions`)
+   takes the bytes of an OPML file the user picked. `search_hint`, which
+   needs no capability, is one line for the search field to show while
+   it is empty, if you take something there that is not words to look
+   for.
+
    A provider with accounts also runs `check_account`, with credentials
    your test configuration accepts:
 
@@ -95,8 +113,17 @@ nothing else.
    Say how you are signed in to with `sign_in_methods`: a browser's
    cookies, a cookies file, a server's address with a name and password,
    a link the user finishes in a web browser (`sign_in_link`), or a page
-   whose last address they copy back (`sign_in_page`). The
-   sign-in window draws its form from that. If you play from folders the
+   whose last address they copy back (`sign_in_page`), or a pick among
+   what you find (`SignInMethod::Pick`: `sign_in_choices` lists, and one
+   comes back as `Credentials::Choice`; it is called only when the user
+   opens the sign-in window or asks you to look again, so it may search
+   the network). The
+   sign-in window draws its form from that. For a server, say what it
+   takes beside the address with `server_sign_in`, and above all
+   whether you keep the password itself: the window tells the user
+   what you say. Say which parts your library has with
+   `library_sections`, and what your categories are with
+   `categories_name` if they are not moods and genres. If you play from folders the
    user names, answer `plays_folders` and let the executable tell you
    which.
 

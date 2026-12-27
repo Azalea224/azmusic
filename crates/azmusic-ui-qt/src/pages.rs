@@ -21,7 +21,7 @@ use azmusic_core::{
     Capability, Command, CoreError, Event, Heard, LibrarySection, PageRef, ProviderError, SaveState,
 };
 use azmusic_model::{
-    CategoryId, Item, LikeStatus, Playlist, PlaylistId, ProviderId, Track, TrackId,
+    CategoryId, Item, LikeStatus, Playlist, PlaylistId, PodcastId, ProviderId, Track, TrackId,
 };
 use cxx_qt::{CxxQtType, Threading};
 use cxx_qt_lib::{
@@ -104,6 +104,11 @@ pub mod qobject {
         /// at all. The rows of `moods` are drawn as a grid of buttons
         /// under the headings in `groups`, which are the rows' `section`s
         /// in order; `groups` is empty on every other kind of page.
+        ///
+        /// On a `podcast` page `canSubscribe` says whether its source
+        /// keeps a list of the shows the user follows, and `subscribed`
+        /// whether this one is on it; `follow` changes that. Both are
+        /// false on every other page.
         #[qobject]
         #[base = QAbstractListModel]
         #[qml_element = "PageModel"]
@@ -123,6 +128,8 @@ pub mod qobject {
         #[qproperty(bool, has_moods, cxx_name = "hasMoods")]
         #[qproperty(QStringList, groups)]
         #[qproperty(QString, description)]
+        #[qproperty(bool, subscribed)]
+        #[qproperty(bool, can_subscribe, cxx_name = "canSubscribe")]
         type PageModel = super::PageModelRust;
 
         /// Opens a page. For `album`, `artist`, `playlist` and `podcast`,
@@ -184,6 +191,12 @@ pub mod qobject {
         #[cxx_name = "pageGone"]
         fn page_gone(self: Pin<&mut PageModel>);
 
+        /// Follows the podcast whose page is open, or stops following
+        /// it. `subscribed` changes once its source has taken that; a
+        /// failure is told as any other is.
+        #[qinvokable]
+        fn follow(self: Pin<&mut PageModel>, on: bool);
+
         /// Saves the track on `row` to play offline.
         #[qinvokable]
         #[cxx_name = "saveRow"]
@@ -227,11 +240,6 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "copyToOffline"]
         fn copy_to_offline(self: Pin<&mut PageModel>, title: &QString);
-
-        /// Whether the service has the part of the library that `open`
-        /// takes by this name. A part it has not is not offered.
-        #[qinvokable]
-        fn offers(self: &PageModel, section: &QString) -> bool;
 
         #[qinvokable]
         #[cxx_override]
@@ -321,6 +329,8 @@ pub struct PageModelRust {
     has_moods: bool,
     groups: QStringList,
     description: QString,
+    subscribed: bool,
+    can_subscribe: bool,
     rows: Vec<Row>,
     /// The page that is open or being opened.
     current: Option<Open>,
@@ -344,6 +354,8 @@ struct Shown {
     editable: bool,
     /// What a podcast says about itself.
     description: String,
+    /// Whether it is a podcast the user follows.
+    subscribed: bool,
 }
 
 /// How long a page is shown again without the service being asked.
@@ -491,8 +503,35 @@ impl PageCache {
     }
 }
 
+impl PageCache {
+    /// Follows a podcast being followed or let go of: its own page says
+    /// so where it is kept, and the lists of what is followed, which are
+    /// the source's home and the podcasts of its library, are asked for
+    /// afresh the next time they are opened. `listed_here` says whether
+    /// the podcast is of the source on show, whose lists are the ones
+    /// kept.
+    fn followed(&mut self, podcast: &PodcastId, on: bool, listed_here: bool) {
+        // A page being fetched was asked for before this: it is shown,
+        // and not kept.
+        self.epoch += 1;
+        if listed_here {
+            self.forget(&Open::Home);
+            self.forget(&PODCASTS);
+        }
+        let own = Open::Catalogue(PageRef::Podcast(podcast.clone()));
+        for kept in &mut self.pages {
+            if kept.page == own {
+                kept.shown.subscribed = on;
+            }
+        }
+    }
+}
+
 /// The library's list of playlists.
 const PLAYLISTS: Open = Open::Library(LibrarySection::Playlists);
+
+/// The library's list of the podcasts that are followed.
+const PODCASTS: Open = Open::Library(LibrarySection::Podcasts);
 
 /// The parts of the library and the names QML uses for them.
 const SECTIONS: [(&str, LibrarySection); 8] = [
@@ -517,6 +556,63 @@ fn needed_for(section: LibrarySection) -> &'static [Capability] {
         LibrarySection::Liked => &[Capability::Library, Capability::Rating],
         _ => &[Capability::Library],
     }
+}
+
+/// The name QML uses for a part of the library.
+pub(crate) fn section_name(section: LibrarySection) -> &'static str {
+    SECTIONS
+        .iter()
+        .find(|(_, known)| *known == section)
+        .map_or("", |(name, _)| name)
+}
+
+/// The parts of a library that are shown, of the ones its source lists
+/// and in that order: each once, and only where the source can do what
+/// the part needs.
+fn shown_of(listed: Vec<LibrarySection>, can: impl Fn(Capability) -> bool) -> Vec<LibrarySection> {
+    let mut shown: Vec<LibrarySection> = Vec::new();
+    for section in listed {
+        let able = needed_for(section).iter().all(|needed| can(*needed));
+        if able && !shown.contains(&section) {
+            shown.push(section);
+        }
+    }
+    shown
+}
+
+/// The parts of a source's library that are shown, in order. None for a
+/// source with no library.
+pub(crate) fn shown_sections(app: &azmusic_core::App, source: &ProviderId) -> Vec<LibrarySection> {
+    shown_of(app.library_sections(source), |capability| {
+        app.can(source, capability)
+    })
+}
+
+/// The page a kind and an id from QML stand for, of a source whose
+/// library has these parts: the library with no part named, or one this
+/// source does not show, opens on the first it has.
+fn page_asked(kind: &str, id: &str, sections: &[LibrarySection]) -> Option<Open> {
+    let page = page_named(kind, id)?;
+    let (Open::Library(section), Some(first)) = (&page, sections.first()) else {
+        return Some(page);
+    };
+    // Where no part was named `page_named` says the playlists, which is
+    // then nobody's wish.
+    let named = SECTIONS.iter().any(|(name, _)| *name == id);
+    Some(if named && sections.contains(section) {
+        page
+    } else {
+        Open::Library(*first)
+    })
+}
+
+/// [`page_asked`] of the source on show.
+fn page_here(kind: &str, id: &str) -> Option<Open> {
+    let sections = match (kind, context::get()) {
+        ("library", Some(context)) => shown_sections(&context.app, &context.source()),
+        _ => Vec::new(),
+    };
+    page_asked(kind, id, &sections)
 }
 
 /// The name QML uses for a kind of page.
@@ -676,6 +772,7 @@ fn podcast_page(podcast: azmusic_model::Podcast, episodes: Vec<azmusic_model::Ep
         ]),
         art: items::art_url(&podcast.artwork, HEADER_ART_PX),
         description: podcast.description.unwrap_or_default(),
+        subscribed: podcast.subscribed,
         rows: episodes
             .into_iter()
             .map(|episode| Row {
@@ -758,6 +855,7 @@ async fn load(context: &Context, page: &Open) -> Result<Shown, CoreError> {
                 rows: track_rows(tracks),
                 editable: false,
                 description: String::new(),
+                subscribed: false,
             }
         }
         PageRef::Artist(id) => {
@@ -769,6 +867,7 @@ async fn load(context: &Context, page: &Open) -> Result<Shown, CoreError> {
                 rows: items::rows_of(page.shelves),
                 editable: false,
                 description: String::new(),
+                subscribed: false,
             }
         }
         PageRef::Playlist(id) => {
@@ -789,6 +888,7 @@ async fn load(context: &Context, page: &Open) -> Result<Shown, CoreError> {
                 rows: track_rows(tracks),
                 editable: playlist.editable,
                 description: String::new(),
+                subscribed: false,
             }
         }
         PageRef::Podcast(id) => {
@@ -801,7 +901,7 @@ async fn load(context: &Context, page: &Open) -> Result<Shown, CoreError> {
 impl qobject::PageModel {
     /// Opens a page. See the bridge declaration.
     pub fn open(mut self: Pin<&mut Self>, kind: &QString, id: &QString) {
-        let Some(page) = page_named(&kind.to_string(), &id.to_string()) else {
+        let Some(page) = page_here(&kind.to_string(), &id.to_string()) else {
             tracing::warn!(kind = %kind, id = %id, "not a page that can be opened");
             return;
         };
@@ -850,6 +950,7 @@ impl qobject::PageModel {
         self.as_mut().set_busy(false);
         self.as_mut().set_error(QString::default());
         self.as_mut().set_needs_sign_in(false);
+        self.as_mut().set_can_subscribe(false);
         self.as_mut().put(Shown::default());
     }
 
@@ -859,6 +960,12 @@ impl qobject::PageModel {
         let generation = self.generation + 1;
         let can_go_back = !self.history.is_empty();
         let (section, id) = names_of(&page);
+        // The page that is up asked for again, as by *Try again*: the
+        // rows that led here are gone by now, and what it said of itself
+        // still holds.
+        let said_before = *self.subscribed()
+            && self.kind().to_string() == kind_name(&page)
+            && self.page_id().to_string() == id;
         self.as_mut().rust_mut().generation = generation;
         self.as_mut().rust_mut().current = Some(page.clone());
         self.as_mut().set_kind(QString::from(kind_name(&page)));
@@ -867,6 +974,21 @@ impl qobject::PageModel {
         self.as_mut().set_can_go_back(can_go_back);
         self.as_mut().set_error(QString::default());
         self.as_mut().set_needs_sign_in(false);
+        // What the row that led here said of a podcast, which is all
+        // there is to go by where its page cannot be read: a show whose
+        // feed has gone is let go of from that page.
+        let (can_follow, followed) = match &page {
+            Open::Catalogue(PageRef::Podcast(id)) => {
+                let can = Capability::Subscriptions;
+                let led_here = |row: &Row| matches!(&row.item, Item::Podcast(show) if &show.id == id && show.subscribed);
+                (
+                    context::get().is_some_and(|context| context.app.can(id.provider(), can)),
+                    said_before || self.rows.iter().any(led_here),
+                )
+            }
+            _ => (false, false),
+        };
+        self.as_mut().set_can_subscribe(can_follow);
         let kept = self.as_mut().rust_mut().cache.get(&page, Instant::now());
         if let Some(shown) = kept {
             // An answer still on its way for the page before is dropped by
@@ -882,6 +1004,7 @@ impl qobject::PageModel {
         tracing::debug!(?page, "asking the service for the page");
         // Nothing of the page before stays up under the new page's name.
         self.as_mut().put(Shown::default());
+        self.as_mut().set_subscribed(followed);
 
         let Some(context) = context::get() else {
             return;
@@ -935,6 +1058,7 @@ impl qobject::PageModel {
         self.as_mut().set_art(QString::from(shown.art));
         self.as_mut()
             .set_description(QString::from(shown.description));
+        self.as_mut().set_subscribed(shown.subscribed);
         let playable = shown.rows.iter().any(|row| row.item.track().is_some());
         self.as_mut().set_playable(playable);
         self.as_mut().set_editable(shown.editable);
@@ -1037,7 +1161,7 @@ impl qobject::PageModel {
                 // its place: the window goes there too (`Sources.landing`).
                 if self.as_mut().rust_mut().current.take().is_some() {
                     let landing = crate::sources::Pages::of(&context.app, &source).landing();
-                    match page_named(landing, "") {
+                    match page_here(landing, "") {
                         Some(page) => self.show(page),
                         None => self.close(),
                     }
@@ -1059,6 +1183,38 @@ impl qobject::PageModel {
                 // folders they did not ask for.
                 let lists = matches!(self.current, Some(Open::Home | Open::Library(_)));
                 if lists && !self.busy {
+                    self.reload();
+                }
+            }
+            Event::SubscriptionChanged { podcast, on } => {
+                let listed_here = on_show(podcast.provider());
+                self.as_mut()
+                    .rust_mut()
+                    .cache
+                    .followed(&podcast, on, listed_here);
+                let own = Open::Catalogue(PageRef::Podcast(podcast));
+                if self.current == Some(own) {
+                    self.set_subscribed(on);
+                } else if listed_here
+                    && matches!(self.current, Some(Open::Home | PODCASTS))
+                    && !self.busy
+                {
+                    // Followed or let go of from somewhere else than
+                    // its page, with a list of what is followed open.
+                    self.reload();
+                }
+            }
+            Event::SubscriptionsImported { provider, .. } => {
+                let Some(context) = context::get() else {
+                    return;
+                };
+                let on_show = context.source();
+                self.as_mut()
+                    .rust_mut()
+                    .cache
+                    .forget_source(&provider, &on_show);
+                let lists = matches!(self.current, Some(Open::Home | Open::Library(_)));
+                if provider == on_show && lists && !self.busy {
                     self.reload();
                 }
             }
@@ -1377,17 +1533,16 @@ impl qobject::PageModel {
         }
     }
 
-    /// Whether a part of the library is there. See the bridge declaration.
-    pub fn offers(&self, section: &QString) -> bool {
-        let name = section.to_string();
-        let Some((_, section)) = SECTIONS.iter().find(|(known, _)| *known == name) else {
-            return false;
-        };
-        context::get().is_some_and(|context| {
-            needed_for(*section)
-                .iter()
-                .all(|capability| context.app.can(&context.source(), *capability))
-        })
+    /// Follows the open podcast or lets go of it. See the bridge
+    /// declaration.
+    pub fn follow(self: Pin<&mut Self>, on: bool) {
+        if !self.can_subscribe {
+            return;
+        }
+        if let Some(Open::Catalogue(PageRef::Podcast(podcast))) = &self.current {
+            let podcast = podcast.clone();
+            items::send(vec![Command::SetSubscribed { podcast, on }]);
+        }
     }
 
     fn data(&self, index: &QModelIndex, role: i32) -> QVariant {
@@ -1431,7 +1586,9 @@ impl cxx_qt::Initialize for qobject::PageModel {
                         | Event::PlaylistDeleted(_)
                         | Event::AccountChanged(_)
                         | Event::SourceChanged
-                        | Event::SourceRefreshed(_)),
+                        | Event::SourceRefreshed(_)
+                        | Event::SubscriptionChanged { .. }
+                        | Event::SubscriptionsImported { .. }),
                     )) => qt_thread.queue(move |model| model.heard(event)),
                     Some(Heard::Event(_)) => continue,
                     // All of the above but how songs stand with being
@@ -1884,6 +2041,7 @@ mod tests {
             author: Some("Vale & Finch".into()),
             description: description.map(str::to_owned),
             artwork: azmusic_model::Artwork::default(),
+            subscribed: false,
         };
 
         let shown = podcast_page(
@@ -1896,7 +2054,7 @@ mod tests {
             "Podcast \u{2022} Vale & Finch \u{2022} 2 episodes"
         );
         assert_eq!(shown.description, "About sound.");
-        assert!(!shown.editable);
+        assert!(!shown.editable && !shown.subscribed);
         assert_eq!(shown.rows.len(), 2);
         // Play and "play all" both find them.
         let (tracks, start) = items::tracks_around(&shown.rows, 1).expect("plays");
@@ -1907,6 +2065,120 @@ mod tests {
         assert_eq!(empty.subtitle, "Podcast \u{2022} Vale & Finch");
         assert_eq!(empty.description, "");
         assert_eq!(episode_count(1), "1 episode");
+    }
+
+    #[test]
+    fn a_library_shows_the_parts_its_source_lists_and_can_do_in_that_order() {
+        use LibrarySection::{
+            Albums, Artists, History, Liked, Playlists, Podcasts, Tracks, Uploads,
+        };
+        let everything = |_| true;
+        // A source that says nothing lists every part, and has the ones
+        // it can do: as before sources said.
+        let music = |capability| {
+            matches!(
+                capability,
+                Capability::Library | Capability::Rating | Capability::History
+            )
+        };
+        assert_eq!(
+            shown_of(LibrarySection::ALL.to_vec(), music),
+            [Playlists, Tracks, Albums, Artists, Liked, History]
+        );
+        assert_eq!(
+            shown_of(LibrarySection::ALL.to_vec(), everything),
+            LibrarySection::ALL
+        );
+        // The stations a listener keeps, and nothing beside them.
+        let radio = |capability| matches!(capability, Capability::Library | Capability::Rating);
+        assert_eq!(shown_of(vec![Liked], radio), [Liked]);
+        // A media server's, in its own order.
+        let server = |capability| capability == Capability::Library;
+        assert_eq!(
+            shown_of(vec![Albums, Artists, Playlists, Tracks], server),
+            [Albums, Artists, Playlists, Tracks]
+        );
+        // A part it lists and cannot do is not shown, and none is shown
+        // twice, whatever a source says.
+        assert_eq!(
+            shown_of(vec![Podcasts, Uploads, Liked, Albums, Albums], server),
+            [Albums]
+        );
+        // Nothing listed, or no library at all: no parts.
+        assert!(shown_of(Vec::new(), everything).is_empty());
+        assert!(shown_of(LibrarySection::ALL.to_vec(), |_| false).is_empty());
+    }
+
+    #[test]
+    fn the_library_opens_on_the_first_part_its_source_has() {
+        use LibrarySection::{Albums, Artists, Liked, Playlists, Tracks};
+        let library = |section| Some(Open::Library(section));
+        // The stations: the one part, whatever was asked for.
+        assert_eq!(page_asked("library", "", &[Liked]), library(Liked));
+        assert_eq!(page_asked("library", "playlists", &[Liked]), library(Liked));
+        assert_eq!(page_asked("library", "liked", &[Liked]), library(Liked));
+        // A media server: its first, and any other it has by name.
+        let server = [Albums, Artists, Playlists, Tracks];
+        assert_eq!(page_asked("library", "", &server), library(Albums));
+        assert_eq!(page_asked("library", "songs", &server), library(Tracks));
+        assert_eq!(
+            page_asked("library", "playlists", &server),
+            library(Playlists)
+        );
+        assert_eq!(page_asked("library", "history", &server), library(Albums));
+        assert_eq!(
+            page_asked("library", "no such part", &server),
+            library(Albums)
+        );
+        // With no part known to be shown it is as it was: the playlists.
+        assert_eq!(page_asked("library", "", &[]), library(Playlists));
+        assert_eq!(page_asked("library", "albums", &[]), library(Albums));
+        // Every other page is what its name says.
+        assert_eq!(page_asked("home", "", &server), Some(Open::Home));
+        assert_eq!(page_asked("moods", "", &[Liked]), Some(Open::Moods));
+        assert_eq!(
+            page_asked("album", "fake:al1", &[Liked]),
+            page_named("album", "fake:al1")
+        );
+        assert_eq!(page_asked("nothing", "", &server), None);
+    }
+
+    #[test]
+    fn the_pages_kept_follow_a_podcast_being_followed() {
+        let provider = azmusic_model::ProviderId::new("fake").expect("a provider id");
+        let show = azmusic_model::PodcastId::new(provider.clone(), "pc1").expect("an id");
+        let other = azmusic_model::PodcastId::new(provider, "pc2").expect("an id");
+        let own = |id: &azmusic_model::PodcastId| Open::Catalogue(PageRef::Podcast(id.clone()));
+        let now = Instant::now();
+        let mut cache = PageCache::default();
+        let fill = |cache: &mut PageCache| {
+            cache.keep(Open::Home, page("Home", Vec::new()), now);
+            cache.keep(PODCASTS, page("Library", Vec::new()), now);
+            cache.keep(PLAYLISTS, page("Library", Vec::new()), now);
+            cache.keep(own(&show), page("Signal and Noise", Vec::new()), now);
+            cache.keep(own(&other), page("Another", Vec::new()), now);
+        };
+        fill(&mut cache);
+        let before = cache.epoch();
+
+        // Its page says so without being asked for again, and the lists
+        // of what is followed are dropped.
+        cache.followed(&show, true, true);
+        assert!(cache.get(&own(&show), now).expect("kept").subscribed);
+        assert!(!cache.get(&own(&other), now).expect("kept").subscribed);
+        assert_eq!(cache.get(&Open::Home, now), None);
+        assert_eq!(cache.get(&PODCASTS, now), None);
+        assert!(cache.get(&PLAYLISTS, now).is_some());
+        assert!(cache.epoch() > before, "an answer on its way is not kept");
+        cache.followed(&show, false, true);
+        assert!(!cache.get(&own(&show), now).expect("kept").subscribed);
+
+        // The lists kept are another source's: they stay.
+        fill(&mut cache);
+        cache.followed(&show, true, false);
+        assert!(cache.get(&own(&show), now).expect("kept").subscribed);
+        assert!(cache.get(&Open::Home, now).is_some());
+        assert!(cache.get(&PODCASTS, now).is_some());
     }
 
     #[test]
@@ -1937,6 +2209,9 @@ mod tests {
             page_named("library", ""),
             Some(Open::Library(LibrarySection::Playlists))
         );
+        for (name, section) in SECTIONS {
+            assert_eq!(section_name(section), name);
+        }
         assert_eq!(page_named("moods", ""), Some(Open::Moods));
         assert_eq!(kind_name(&Open::Moods), "moods");
         assert_eq!(names_of(&Open::Moods), ("", String::new()));

@@ -1,0 +1,46 @@
+{
+  "songinfo_loop": [
+    {
+      "id": 16
+    },
+    {
+      "title": "Two Voices"
+    },
+    {
+      "url": "file:///music/Duets/1.flac"
+    },
+    {
+      "albumartist": "Nell Orr"
+    },
+    {
+      "trackartist": "Nell Orr, Bo Pike"
+    },
+    {
+      "albumartist_ids": "8"
+    },
+    {
+      "trackartist_ids": "8, 9"
+    },
+    {
+      "album": "Duets"
+    },
+    {
+      "album_id": "7"
+    },
+    {
+      "duration": 5
+    },
+    {
+      "remote": "0"
+    },
+    {
+      "type": "flc"
+    },
+    {
+      "bitrate": "121kbps VBR"
+    },
+    {
+      "lyrics": "A made-up line\nAnd another"
+    }
+  ]
+}

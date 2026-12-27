@@ -159,6 +159,11 @@ pub struct Podcast {
     pub description: Option<String>,
     /// Cover art.
     pub artwork: Artwork,
+    /// Whether the user follows the show, at a provider that keeps such
+    /// a list. `false` everywhere else, and where the provider did not
+    /// say.
+    #[serde(default)]
+    pub subscribed: bool,
 }
 
 /// One episode of a podcast.

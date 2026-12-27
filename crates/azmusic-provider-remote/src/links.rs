@@ -9,7 +9,7 @@
 //! outside: neither is believed further than it is checked here.
 
 use azmusic_model::{AlbumId, ArtistId, PlaylistId, ProviderId, TrackId};
-use azmusic_provider::{Capability, LinkTarget, SignInMethod};
+use azmusic_provider::{Capability, LinkTarget, Needed, ServerSignIn, SignInMethod};
 
 use crate::answers::{Words, plain};
 use crate::wire::{Description, LinkKind, LinkPattern};
@@ -179,6 +179,14 @@ pub(crate) fn notice(words: String) -> Option<String> {
     Some(words).filter(|words| !words.is_empty())
 }
 
+/// What a source has the search field say, as far as it is one line of
+/// plain words, or `None` when nothing is left of it.
+fn hint(words: String) -> Option<String> {
+    let mut words = words.trim().to_owned();
+    plain(&mut words, Words::Name);
+    Some(words.trim().to_owned()).filter(|words| !words.is_empty())
+}
+
 /// A description with everything taken out that an add-on is not
 /// offered or that is not what it should be:
 ///
@@ -190,7 +198,12 @@ pub(crate) fn notice(words: String) -> Option<String> {
 ///   [`MOST_LINKS`];
 /// - anything in the notice about saving that is not plain words in
 ///   paragraphs, and what of it is past the length a notice may have
-///   ([`notice`]).
+///   ([`notice`]);
+/// - a password said to be kept where none is asked for, a part of the
+///   library that is listed twice, and anything in what the categories
+///   are called that is not a few plain words ([`heading`]).
+/// - anything in what the search field says that is not one line of
+///   plain words.
 pub(crate) fn tidied(said: Description) -> Description {
     let mut sign_in_methods = Vec::new();
     for method in said.sign_in_methods {
@@ -213,12 +226,38 @@ pub(crate) fn tidied(said: Description) -> Description {
             .filter(is_link_pattern)
             .take(MOST_LINKS)
             .collect(),
+        server_sign_in: ServerSignIn {
+            password_kept: said.server_sign_in.password_kept
+                && said.server_sign_in.password != Needed::Unused,
+            ..said.server_sign_in
+        },
+        library_sections: said.library_sections.map(|sections| {
+            let mut once = Vec::new();
+            for section in sections {
+                if !once.contains(&section) {
+                    once.push(section);
+                }
+            }
+            once
+        }),
+        categories_name: said.categories_name.and_then(heading),
+        search_hint: said.search_hint.and_then(hint),
     }
+}
+
+/// What an add-on calls its categories, as it is shown above them and
+/// under each: a few plain words on one line, or none when nothing is
+/// left of them.
+fn heading(words: String) -> Option<String> {
+    let mut words = words;
+    plain(&mut words, Words::Heading);
+    let words = words.trim().to_owned();
+    Some(words).filter(|words| !words.is_empty())
 }
 
 #[cfg(test)]
 mod tests {
-    use azmusic_provider::Capabilities;
+    use azmusic_provider::{Capabilities, LibrarySection};
 
     use super::*;
 
@@ -412,6 +451,18 @@ mod tests {
                     kind: LinkKind::Track,
                 },
             ],
+            server_sign_in: ServerSignIn {
+                user: Needed::Optional,
+                password: Needed::Unused,
+                password_kept: true,
+            },
+            library_sections: Some(vec![
+                LibrarySection::Liked,
+                LibrarySection::Tracks,
+                LibrarySection::Liked,
+            ]),
+            categories_name: Some(format!("Folders\u{1b}[31m\n{}", "x".repeat(200))),
+            search_hint: Some(" Paste an\naddress\u{202e} ".into()),
         };
         let tidy = tidied(said);
         assert_eq!(
@@ -425,5 +476,45 @@ mod tests {
         assert_eq!(tidy.save_notice, None);
         assert_eq!(tidy.track_url, None);
         assert_eq!(tidy.links.len(), 1);
+        // Picking from a list crosses the link, as a call of its own.
+        let picks = tidied(Description {
+            sign_in_methods: vec![SignInMethod::Pick, SignInMethod::Server],
+            ..Description::default()
+        });
+        assert_eq!(
+            picks.sign_in_methods,
+            [SignInMethod::Pick, SignInMethod::Server]
+        );
+        assert_eq!(
+            tidy.server_sign_in,
+            ServerSignIn {
+                user: Needed::Optional,
+                password: Needed::Unused,
+                password_kept: false,
+            }
+        );
+        assert_eq!(
+            tidy.library_sections,
+            Some(vec![LibrarySection::Liked, LibrarySection::Tracks])
+        );
+        let name = tidy.categories_name.expect("something is left of it");
+        assert!(name.starts_with("Folders [31m x"), "{name:?}");
+        assert!(!name.contains(char::is_control), "{name:?}");
+        assert_eq!(name.chars().count(), 41, "forty and the mark of a cut");
+        // Nothing but spaces is no name, and an empty list is a library
+        // with nothing to show: it is kept as said.
+        let bare = tidied(Description {
+            library_sections: Some(Vec::new()),
+            categories_name: Some(" \n ".into()),
+            ..Description::default()
+        });
+        assert_eq!(bare.library_sections, Some(Vec::new()));
+        assert_eq!(bare.categories_name, None);
+        assert_eq!(tidy.search_hint.as_deref(), Some("Paste an address"));
+        let blank = Description {
+            search_hint: Some(" \n".into()),
+            ..Description::default()
+        };
+        assert_eq!(tidied(blank).search_hint, None);
     }
 }

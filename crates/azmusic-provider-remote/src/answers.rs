@@ -39,8 +39,8 @@ use azmusic_model::{
     SearchResults, SearchSuggestion, Shelf, Thumbnail, Track, TrackId,
 };
 use azmusic_provider::{
-    Account, AuthState, LinkSignIn, ProviderError, Requirement, SavedFile, StreamDescriptor,
-    StreamPiece, StreamPieces,
+    Account, AuthState, Imported, LinkSignIn, ProviderError, Requirement, SavedFile, SignInChoice,
+    StreamDescriptor, StreamPiece, StreamPieces,
 };
 use serde::Deserialize;
 
@@ -141,6 +141,12 @@ pub(crate) enum Words {
     /// A line of the program's own log, of which no more is read than
     /// 2,000 bytes: one line.
     Log,
+    /// What the source's categories are called, above them and under
+    /// each: 40 characters on one line.
+    Heading,
+    /// The name or the whereabouts of something found to sign in to:
+    /// 256 characters on one line.
+    Choice,
 }
 
 impl Words {
@@ -152,6 +158,8 @@ impl Words {
             Self::Name => 200,
             Self::Code => 64,
             Self::Log => 2000,
+            Self::Heading => 40,
+            Self::Choice => SignInChoice::LONGEST,
         }
     }
 
@@ -202,6 +210,7 @@ pub(crate) fn said(mut error: ProviderError) -> ProviderError {
         | ProviderError::Network(words)
         | ProviderError::Incompatible(words)
         | ProviderError::Unplayable(words)
+        | ProviderError::NotForSaving(words)
         | ProviderError::Other(words) => plain(words, Words::Message),
         ProviderError::Unsupported(_)
         | ProviderError::AuthRequired
@@ -333,6 +342,8 @@ impl<'a> Check<'a> {
             author: _,
             description: _,
             artwork,
+            // Whether the user follows it is the add-on's to say.
+            subscribed: _,
         } = podcast;
         pictures(artwork);
         self.id(id)
@@ -455,6 +466,32 @@ as_it_is!(
     /// Lines of text and where they are from, in words.
     Option<Lyrics>,
 );
+
+/// The furthest into a track an add-on may say the listener got. What
+/// plays here is hours long at most.
+const FURTHEST_PLACE: std::time::Duration = std::time::Duration::from_secs(7 * 24 * 60 * 60);
+
+impl Answered for Option<std::time::Duration> {
+    /// Where to go on from in a track. The core seeks there: a place
+    /// further in than anything lasts is no place, and the track then
+    /// plays from its beginning.
+    fn checked(self, _: &mut Check<'_>) -> Result<Self, Refused> {
+        Ok(self.filter(|place| *place <= FURTHEST_PLACE))
+    }
+}
+
+impl Answered for Imported {
+    /// Three counts, which are shown as numbers in a sentence of
+    /// azmusic's own.
+    fn checked(self, _: &mut Check<'_>) -> Result<Self, Refused> {
+        let Self {
+            added: _,
+            already: _,
+            left_out: _,
+        } = &self;
+        Ok(self)
+    }
+}
 
 impl Answered for Track {
     fn checked(mut self, check: &mut Check<'_>) -> Result<Self, Refused> {
@@ -602,6 +639,9 @@ impl Answered for StreamDescriptor {
             duration: _,
             expires_at: _,
             pieces,
+            // An add-on may say that what it plays is a broadcast. It
+            // makes no address any more allowed than it was.
+            live: _,
         } = &self;
         let pieces_are_allowed = pieces.as_ref().is_none_or(|pieces| {
             let StreamPieces { init, parts } = pieces;
@@ -668,6 +708,27 @@ impl Answered for WebPage {
         } else {
             Err(Refused::Page)
         }
+    }
+}
+
+impl Answered for Vec<SignInChoice> {
+    /// What was found to sign in to is drawn as a list in the window,
+    /// in words that came from whatever answered the add-on's look: a
+    /// name and a whereabouts made [`plain`] and held to a length, and
+    /// no more rows than a look may answer with. The id goes back to
+    /// the add-on as it came, so it is taken or the row is not: it is
+    /// held to what any id's text is, and an empty one picks nothing.
+    fn checked(mut self, check: &mut Check<'_>) -> Result<Self, Refused> {
+        self.truncate(SignInChoice::MOST);
+        let before = self.len();
+        self.retain_mut(|choice| {
+            let SignInChoice { id, name, detail } = choice;
+            plain(name, Words::Choice);
+            plain(detail, Words::Choice);
+            !id.is_empty() && is_id(id)
+        });
+        check.dropped += before - self.len();
+        Ok(self)
     }
 }
 
@@ -782,6 +843,7 @@ mod tests {
             author: None,
             description: None,
             artwork: Artwork::default(),
+            subscribed: false,
         }
     }
 
@@ -1388,6 +1450,27 @@ mod tests {
     }
 
     #[test]
+    fn a_stream_may_say_it_is_live_and_is_held_to_the_same_addresses() {
+        let mut stream = StreamDescriptor::from_url("https://radio.example/stream");
+        stream.live = true;
+        assert_eq!(checked(stream.clone()).0, Ok(stream));
+        // Being a broadcast lets no address through that was not allowed.
+        let mut elsewhere = StreamDescriptor::from_url("http://radio.example/stream");
+        elsewhere.live = true;
+        assert_eq!(checked(elsewhere).0, Err(Refused::Stream));
+
+        // An add-on built before there were live streams says nothing of
+        // it, and its streams are not live.
+        let old = r#"{"url":"https://cdn.example/a","headers":{},"codec":null,
+            "bitrate_kbps":null,"duration":null,"expires_at":null}"#;
+        let read: StreamDescriptor = serde_json::from_str(old).expect("it is read");
+        assert!(!read.live);
+        let sent =
+            serde_json::to_value(StreamDescriptor { live: true, ..read }).expect("it is written");
+        assert_eq!(sent["live"], true);
+    }
+
+    #[test]
     fn a_header_of_a_stream_is_one_line() {
         let with = |name: &str, value: &str| {
             let mut stream = StreamDescriptor::from_url("https://cdn.example/a");
@@ -1580,6 +1663,57 @@ mod tests {
         let code = checked(link).0.unwrap().code.unwrap();
         assert!(code.starts_with("AB CDE"));
         assert_eq!(code.chars().count(), 65);
+    }
+
+    #[test]
+    fn what_was_found_to_sign_in_to_is_plain_of_a_length_and_has_an_id() {
+        let choice = |id: &str, name: &str, detail: &str| SignInChoice {
+            id: id.into(),
+            name: name.into(),
+            detail: detail.into(),
+        };
+        let spoilt = format!("Attic\nserver\u{1b}[2J\u{202e}{}", "a".repeat(400));
+        let found = vec![
+            choice(
+                "uuid:1",
+                "Music box",
+                "http://192.168.1.20:8200/rootDesc.xml",
+            ),
+            choice("uuid:2", &spoilt, &spoilt),
+            // An id that would spoil a line of the log, one that is too
+            // long, and none at all: the row is dropped. It is never
+            // tidied, since it has to go back as it came.
+            choice("uuid:3\nINFO signed in", "A", ""),
+            choice(&"u".repeat(300), "B", ""),
+            choice("", "C", ""),
+            // Nothing to show is still something to pick.
+            choice("uuid:4", "", ""),
+        ];
+        let (kept, dropped) = checked(found);
+        let kept = kept.unwrap();
+        assert_eq!(dropped, 3);
+        assert_eq!(
+            kept[0],
+            choice(
+                "uuid:1",
+                "Music box",
+                "http://192.168.1.20:8200/rootDesc.xml"
+            )
+        );
+        assert_eq!(kept[1].id, "uuid:2");
+        for words in [&kept[1].name, &kept[1].detail] {
+            assert_eq!(words, &tidied(&spoilt, Words::Choice));
+            assert!(words.starts_with("Attic server [2J a"), "{words:?}");
+            assert_eq!(words.chars().count(), SignInChoice::LONGEST + 1);
+        }
+        assert_eq!(kept[2], choice("uuid:4", "", ""));
+        assert_eq!(kept.len(), 3);
+
+        // And no more of them than one look may answer with.
+        let many: Vec<SignInChoice> = (0..500)
+            .map(|n| choice(&format!("uuid:{n}"), "A server", ""))
+            .collect();
+        assert_eq!(checked(many).0.unwrap().len(), SignInChoice::MOST);
     }
 
     #[test]

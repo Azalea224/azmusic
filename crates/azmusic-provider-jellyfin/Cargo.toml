@@ -1,6 +1,6 @@
 [package]
 name = "azmusic-provider-jellyfin"
-description = "The built-in Jellyfin provider"
+description = "The built-in Jellyfin and Emby providers"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

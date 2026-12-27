@@ -4,8 +4,8 @@
 > 2026), published as a pre-release: see
 > [The release candidate](#the-release-candidate) for how it was cut and
 > what that showed. The first release proper is `v0.5.0`, tagged by hand
-> the same way on 26 December 2026; the owner chose the number, for a
-> base about half done. It is the rehearsal of
+> the same way and published on 26 December 2026; the owner chose the
+> number, for a base about half done. It is the rehearsal of
 > [the roadmap's](https://github.com/Azalea224/azmusic/blob/main/ROADMAP.md)
 > milestone 6: fix this page with what it turns up. What has run:
 > `ci.yml`, the release workflow, and release-plz as a dry run on a

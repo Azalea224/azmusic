@@ -4,10 +4,13 @@
 //! Tests of [`App`](super::App): commands, playback, the queue and what
 //! the core keeps for its clients.
 
+mod listening;
+mod live;
 mod notice;
 mod offline;
 mod overlap;
 mod own_player;
+mod picking;
 mod slow;
 
 use azmusic_audio::NullEngine;

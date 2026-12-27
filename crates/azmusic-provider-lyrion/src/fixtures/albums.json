@@ -1,0 +1,86 @@
+{
+  "count": 7,
+  "albums_loop": [
+    {
+      "artist_ids": "7",
+      "album": "One File",
+      "favorites_title": "One File",
+      "id": 6,
+      "artist_id": 7,
+      "year": 0,
+      "artists": "Osk Lind",
+      "performance": "",
+      "artist": "Osk Lind",
+      "favorites_url": "db:album.title=One%20File&contributor.name=Osk%20Lind"
+    },
+    {
+      "album": "A Mixed Shore",
+      "favorites_url": "db:album.title=A%20Mixed%20Shore&contributor.name=Various%20Artists",
+      "artist": "Various Artists",
+      "performance": "",
+      "year": 2020,
+      "favorites_title": "A Mixed Shore",
+      "artist_id": 2,
+      "id": 1
+    },
+    {
+      "album": "Duets",
+      "artist_ids": "8",
+      "year": 2023,
+      "artist_id": 8,
+      "id": 7,
+      "favorites_title": "Duets",
+      "artist": "Nell Orr",
+      "favorites_url": "db:album.title=Duets&contributor.name=Nell%20Orr",
+      "performance": "",
+      "artists": "Nell Orr"
+    },
+    {
+      "album": "High Water",
+      "artist_ids": "5",
+      "artists": "The Paper Boats",
+      "favorites_url": "db:album.title=High%20Water&contributor.name=The%20Paper%20Boats",
+      "artist": "The Paper Boats",
+      "performance": "",
+      "favorites_title": "High Water",
+      "artist_id": 5,
+      "id": 2,
+      "year": 2022
+    },
+    {
+      "artists": "Wren Ashby",
+      "favorites_url": "db:album.title=Lanterns&contributor.name=Wren%20Ashby",
+      "artist": "Wren Ashby",
+      "performance": "",
+      "id": 5,
+      "favorites_title": "Lanterns",
+      "artist_id": 3,
+      "year": 2021,
+      "album": "Lanterns",
+      "artist_ids": "3"
+    },
+    {
+      "artwork_track_id": "4b64740f",
+      "artist": "The Paper Boats",
+      "artists": "The Paper Boats",
+      "artist_id": 5,
+      "favorites_title": "Low Tide",
+      "id": 3,
+      "album": "Low Tide",
+      "artist_ids": "5",
+      "favorites_url": "db:album.title=Low%20Tide&contributor.name=The%20Paper%20Boats",
+      "performance": "",
+      "year": 2019
+    },
+    {
+      "album": "No Album",
+      "artist": "Various Artists",
+      "favorites_url": "db:album.title=No%20Album&contributor.name=Various%20Artists",
+      "performance": "",
+      "id": 4,
+      "favorites_title": "No Album",
+      "artist_id": 2,
+      "year": 0
+    }
+  ]
+}

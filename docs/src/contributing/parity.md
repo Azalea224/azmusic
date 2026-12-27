@@ -140,6 +140,16 @@ Decided on 2026-12-23, beside the rows above that already say "after 1.0"
 | YouTube's captions as a source for the lyrics layer | NetEase and LRCLIB in the plugin, and the service's own lyrics |
 | azmusic downloading and updating yt-dlp | A check that says what is missing and how to get it |
 
+## More sources
+
+The Electron app played YouTube Music and nothing else. azmusic has
+further sources built in (Local files, Jellyfin, Emby, Subsonic, Lyrion
+Music Server, UPnP/DLNA media servers, internet radio, podcasts by their
+feeds and the Internet Archive's live music), none of which is part of
+what 1.0 is measured by. The
+[roadmap](https://github.com/Azalea224/azmusic/blob/main/ROADMAP.md)
+says what each has been tried against.
+
 ## Tidal
 
 The Electron app had no Tidal. The source azmusic had built in was taken

@@ -12,8 +12,8 @@ use azmusic_model::{
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Capabilities, Capability, Playback, ProviderError, Requirement, ResolveOptions, Result,
-    SaveTarget, SavedFile,
+    Capabilities, Capability, Imported, Listened, Playback, ProviderError, Requirement,
+    ResolveOptions, Result, SaveTarget, SavedFile,
 };
 
 /// The signed-in user, as far as the service tells us.
@@ -62,17 +62,23 @@ pub enum Credentials {
     /// [`Browser::id`] of one of [`Provider::sign_in_browsers`]. The
     /// provider reads the service's cookies out of it by itself.
     Browser(String),
-    /// A server of the user's own and an account on it, for a service
-    /// people host themselves.
+    /// A server of the user's own and, where it has accounts, an account
+    /// on it: for a service people host themselves. Which of the three
+    /// the provider wants is what [`Provider::server_sign_in`] says.
     Server {
         /// The server's address as the user typed it, such as
         /// `https://music.example.org` or `192.168.1.20:8096`. The
         /// provider decides what it accepts and tidies it.
         address: String,
-        /// Login name.
+        /// Login name. Empty where the provider does not ask for one
+        /// ([`Needed::Unused`]) or the user left one that is
+        /// [`Needed::Optional`] out.
         username: String,
-        /// Password. A provider keeps the token the server gives for it,
-        /// never the password itself.
+        /// Password, empty on the same terms. A provider keeps the token
+        /// the server gives for it and never the password itself, unless
+        /// it says otherwise in [`ServerSignIn::password_kept`]: a kind
+        /// of server that gives nothing to keep in a password's place
+        /// leaves a provider only the password to keep.
         password: String,
     },
     /// The sign-in the provider began with [`Provider::sign_in_link`],
@@ -85,6 +91,10 @@ pub enum Credentials {
     /// can listen at. It carries the code the sign-in is finished with,
     /// so it is as secret as a password until then.
     Address(String),
+    /// One of the things [`Provider::sign_in_choices`] found: its
+    /// [`SignInChoice::id`]. No secret; a provider takes only an id it
+    /// gave out itself, whatever it is handed.
+    Choice(String),
 }
 
 /// One of the ways a provider can be signed in to, for the window to
@@ -108,6 +118,75 @@ pub enum SignInMethod {
     /// A page to open, and the address it ends at to copy back:
     /// [`Provider::sign_in_page`], then [`Credentials::Address`].
     PastedLink,
+    /// One of a list the provider finds by looking, as servers on the
+    /// user's network: [`Provider::sign_in_choices`], then
+    /// [`Credentials::Choice`].
+    Pick,
+}
+
+/// Whether one field of a sign-in is to be filled in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Needed {
+    /// Nothing can be done without it.
+    Required,
+    /// Some servers want it and some do not: it may be left empty.
+    Optional,
+    /// The provider does not look at it, so it is not asked for.
+    Unused,
+}
+
+/// What signing in to a server ([`SignInMethod::Server`]) takes beside
+/// the server's address, and what becomes of the password: what
+/// [`Provider::server_sign_in`] answers, for the window to draw its
+/// fields from and to tell the user the truth with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct ServerSignIn {
+    /// The user name.
+    pub user: Needed,
+    /// The password.
+    pub password: Needed,
+    /// Whether the provider keeps the password itself for later
+    /// sessions, where another keeps a token the server gave for it.
+    /// The user is told so before they type one.
+    pub password_kept: bool,
+}
+
+impl Default for ServerSignIn {
+    /// A server with accounts that gives a token to keep: a user name,
+    /// and a password that may be empty since an account may have none.
+    fn default() -> Self {
+        Self {
+            user: Needed::Required,
+            password: Needed::Optional,
+            password_kept: false,
+        }
+    }
+}
+
+/// One of the things a provider found to sign in to
+/// ([`SignInMethod::Pick`]): a server on the user's network, as a rule.
+///
+/// What it says comes from whatever answered the look, so a provider
+/// hands it out as one line of plain text each and no longer than
+/// [`SignInChoice::LONGEST`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SignInChoice {
+    /// What to give back as [`Credentials::Choice`].
+    pub id: String,
+    /// What it calls itself, for showing.
+    pub name: String,
+    /// What tells it from another of the same name, for showing: where
+    /// it is, as a rule. May be empty.
+    pub detail: String,
+}
+
+impl SignInChoice {
+    /// The most characters of any one of its three texts.
+    pub const LONGEST: usize = 256;
+
+    /// The most of them one look may answer with.
+    pub const MOST: usize = 64;
 }
 
 /// A sign-in the user finishes in a web browser, on any device.
@@ -172,6 +251,8 @@ impl std::fmt::Debug for Credentials {
             ),
             Self::Link => f.write_str("Credentials::Link"),
             Self::Address(_) => f.write_str("Credentials::Address(<redacted>)"),
+            // Which of the things found is no secret either.
+            Self::Choice(id) => write!(f, "Credentials::Choice({id:?})"),
         }
     }
 }
@@ -198,6 +279,21 @@ pub enum LibrarySection {
     /// The songs the user uploaded to the service. A provider lists it
     /// with [`Capability::Uploads`].
     Uploads,
+}
+
+impl LibrarySection {
+    /// Every part there is, in the order the window shows them in when
+    /// a provider names no order of its own.
+    pub const ALL: [Self; 8] = [
+        Self::Playlists,
+        Self::Tracks,
+        Self::Albums,
+        Self::Artists,
+        Self::Liked,
+        Self::History,
+        Self::Podcasts,
+        Self::Uploads,
+    ];
 }
 
 /// Who may see a playlist.
@@ -519,5 +615,137 @@ pub trait Provider: Send + Sync {
     /// Tracks to keep playing after `seed`, most relevant first.
     async fn radio(&self, _seed: &TrackId) -> Result<Vec<Track>> {
         Err(ProviderError::Unsupported(Capability::Radio))
+    }
+
+    /// What signing in to a server ([`SignInMethod::Server`]) takes
+    /// beside its address, and whether the password itself is kept.
+    /// Answered without asking anything. Unless the provider says
+    /// otherwise: a user name, a password that may be empty, and a token
+    /// kept in the password's place.
+    fn server_sign_in(&self) -> ServerSignIn {
+        ServerSignIn::default()
+    }
+
+    /// Looks for what there is to sign in to ([`SignInMethod::Pick`])
+    /// and lists it, each to be given back as [`Credentials::Choice`].
+    ///
+    /// A look may be a search of the user's network, so this is called
+    /// when the user opens the window to sign in or asks it to look
+    /// again, and at no other time: not as azmusic starts, not on a
+    /// timer, and not of a source that is off. Nothing found is an
+    /// empty list, which is also the answer unless the provider says
+    /// otherwise.
+    async fn sign_in_choices(&self) -> Result<Vec<SignInChoice>> {
+        Ok(Vec::new())
+    }
+
+    /// The parts its library has, in the order to show them in; the
+    /// window opens the library on the first. A part that is listed is
+    /// still shown only where [`Self::capabilities`] covers it. None
+    /// means there is no library to show. Unless the provider says
+    /// otherwise, every part there is ([`LibrarySection::ALL`]), which
+    /// leaves it to the capabilities.
+    fn library_sections(&self) -> Vec<LibrarySection> {
+        LibrarySection::ALL.to_vec()
+    }
+
+    /// What this provider's [`Item::Category`] rows are, in a word or
+    /// two for a heading: `Folders` for one whose categories are a
+    /// server's folders. Plain text, a few dozen characters at most.
+    /// `None`, unless the provider says otherwise, for the moods and
+    /// genres of a music service, which the window has its own words
+    /// for.
+    fn categories_name(&self) -> Option<String> {
+        None
+    }
+
+    /// Follows a podcast, or stops following it
+    /// ([`Capability::Subscriptions`]). From then on the provider says
+    /// so wherever it lists the show (`Podcast::subscribed`), and a
+    /// library with podcasts lists the ones that are followed. Following
+    /// one that is followed already, or letting go of one that is not,
+    /// is no error.
+    async fn set_subscribed(&self, _podcast: &PodcastId, _on: bool) -> Result<()> {
+        Err(ProviderError::Unsupported(Capability::Subscriptions))
+    }
+
+    /// Where in a track the listener left off, for playback to go on
+    /// from ([`Capability::Positions`]). `None` for a track they have
+    /// not begun or have heard to its end. Asked once each time such a
+    /// track is loaded, so it is answered from what the provider keeps,
+    /// quickly.
+    async fn resume_at(&self, _track: &TrackId) -> Result<Option<std::time::Duration>> {
+        Err(ProviderError::Unsupported(Capability::Positions))
+    }
+
+    /// Notes how far into a track the listener got
+    /// ([`Capability::Positions`]): every quarter of a minute at most
+    /// while it plays, when playback leaves it, and when it has played
+    /// to its end, after which [`Self::resume_at`] has nothing for it.
+    async fn note_position(&self, _track: &TrackId, _heard: Listened) -> Result<()> {
+        Err(ProviderError::Unsupported(Capability::Positions))
+    }
+
+    /// Follows the shows in a list another podcast program wrote, which
+    /// is an OPML file's contents ([`Capability::SubscriptionImport`]).
+    /// The list is a stranger's document. Nothing need be asked of the
+    /// shows' servers for it.
+    async fn import_subscriptions(&self, _list: &[u8]) -> Result<Imported> {
+        Err(ProviderError::Unsupported(Capability::SubscriptionImport))
+    }
+
+    /// What the search field says while it is empty and this source is
+    /// on show, where the source takes something other than words to
+    /// look for: an address, say. One plain sentence. `None`, unless the
+    /// provider says otherwise.
+    fn search_hint(&self) -> Option<String> {
+        None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testkit::FakeProvider;
+
+    #[test]
+    fn a_provider_that_says_nothing_is_a_server_with_accounts_and_every_part() {
+        let provider = FakeProvider::new();
+        assert_eq!(
+            provider.server_sign_in(),
+            ServerSignIn {
+                user: Needed::Required,
+                password: Needed::Optional,
+                password_kept: false,
+            }
+        );
+        assert_eq!(provider.library_sections(), LibrarySection::ALL);
+        assert_eq!(provider.categories_name(), None);
+    }
+
+    #[tokio::test]
+    async fn a_provider_that_does_not_look_finds_nothing_and_takes_no_choice() {
+        let provider = FakeProvider::new();
+        assert_eq!(provider.sign_in_choices().await, Ok(Vec::new()));
+        assert!(!provider.sign_in_methods().contains(&SignInMethod::Pick));
+        assert!(
+            provider
+                .sign_in(Credentials::Choice("anything".into()))
+                .await
+                .is_err()
+        );
+        assert_eq!(provider.auth_state().await, AuthState::SignedOut);
+    }
+
+    #[test]
+    fn a_choice_is_no_secret_and_a_password_still_is() {
+        let choice = Credentials::Choice("uuid:1".into());
+        assert_eq!(format!("{choice:?}"), "Credentials::Choice(\"uuid:1\")");
+        let server = Credentials::Server {
+            address: "192.168.1.20".into(),
+            username: String::new(),
+            password: "hunter2".into(),
+        };
+        assert!(!format!("{server:?}").contains("hunter2"));
     }
 }

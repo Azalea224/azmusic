@@ -1,9 +1,7 @@
 # Installing
 
-> **Status:** the first release, `v0.5.0`, was tagged on 26 December
-> 2026 and appears on the releases page once it has been checked and
-> published. Until then there is one release candidate for early
-> testing, `v0.2.0-rc.1`, under *Pre-release*. You can also
+> **Status:** the first release, `v0.5.0`, came out on 26 December
+> 2026 and is on the releases page. You can also
 > [build from source](../contributing/index.md).
 
 ## AppImage

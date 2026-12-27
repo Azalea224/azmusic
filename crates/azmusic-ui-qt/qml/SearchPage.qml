@@ -52,13 +52,16 @@ Item {
             implicitHeight: Theme.baseSize * 3
             leftPadding: Theme.spacing * 2
             rightPadding: Theme.spacing * 2
-            placeholderText: Sources.hasPodcasts ? qsTr("Search for songs, albums, artists, playlists and podcasts") : qsTr("Search for songs, albums, artists and playlists")
+            // A source that takes something other than words to look
+            // for says so itself, below.
+            placeholderText: Sources.searchHint.length > 0 ? "" : Sources.hasPodcasts ? qsTr("Search for songs, albums, artists, playlists and podcasts") : qsTr("Search for songs, albums, artists and playlists")
             placeholderTextColor: Theme.textMuted
             color: Theme.text
             selectionColor: Theme.accent
             selectedTextColor: Theme.accentText
             font.pixelSize: Theme.baseSize * 1.1
             Accessible.name: qsTr("Search")
+            Accessible.description: Sources.searchHint
 
             // A search is made when it is asked for, with Enter or by
             // picking a suggestion, as in the service's own web app.
@@ -75,6 +78,23 @@ Item {
             // ones that move through them or put them away.
             Keys.forwardTo: [suggestions]
             Keys.onShortcutOverride: event => event.accepted = suggestions.wants(event)
+
+            // The source's own words, so drawn as plain text, which
+            // the field's own placeholder is not held to.
+            Label {
+                anchors.fill: parent
+                anchors.leftMargin: field.leftPadding
+                anchors.rightMargin: field.rightPadding
+                visible: Sources.searchHint.length > 0 && field.text.length === 0 && field.preeditText.length === 0
+                textFormat: Text.PlainText
+                text: Sources.searchHint
+                color: Theme.textMuted
+                font: field.font
+                elide: Text.ElideRight
+                verticalAlignment: Text.AlignVCenter
+                // The field says what it is; this is not read twice.
+                Accessible.ignored: true
+            }
 
             SearchSuggestions {
                 id: suggestions

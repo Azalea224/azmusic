@@ -208,6 +208,7 @@ fn page_item(
             author: texts.iter().find(|text| !is_kind_word(text)).cloned(),
             description: None,
             artwork,
+            subscribed: false,
         }),
     })
 }

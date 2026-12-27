@@ -146,6 +146,21 @@ pub struct Source {
     /// A sentence about how it stands, from whoever looks after it: how
     /// far a look through folders has got, for one. Empty as a rule.
     pub note: String,
+    /// What signing in to a server of it takes beside the address, and
+    /// whether the password itself is kept
+    /// ([`Provider::server_sign_in`](azmusic_provider::Provider::server_sign_in)).
+    /// It matters only where `sign_in` lists
+    /// [`SignInMethod::Server`](azmusic_provider::SignInMethod::Server).
+    pub server: azmusic_provider::ServerSignIn,
+    /// The parts its library has, in the order to show them in
+    /// ([`Provider::library_sections`](azmusic_provider::Provider::library_sections)).
+    /// A part is shown only where the source can also do what the part
+    /// needs.
+    pub library: Vec<azmusic_provider::LibrarySection>,
+    /// What its categories are, in a word or two, where they are not
+    /// the moods and genres of a music service
+    /// ([`Provider::categories_name`](azmusic_provider::Provider::categories_name)).
+    pub categories: Option<String>,
 }
 
 /// What a source wants the user to agree to before it is switched on at

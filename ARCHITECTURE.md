@@ -8,7 +8,7 @@ choice was made, see the [decision records](docs/src/adr/index.md).
 
 ```
  QML interface ─┐                                    ┌─ Provider ── YouTube Music
- Plugins ───────┤                                    │             └ Local files, Jellyfin, Subsonic
+ Plugins ───────┤                                    │             └ Local files, servers, radio, podcasts
  MPRIS ─────────┼── App API ── core ─────────────────┼─ AudioEngine ── libmpv
  Discord ───────┤   (ask, tell, listen)              │
  Tray ──────────┘   queue · player · settings        └─ StreamResolver ── yt-dlp
@@ -49,8 +49,13 @@ plugins/ (a workspace of its own, built for WebAssembly) ─► azmusic-plugin-s
 | `azmusic-provider` | The `Provider`, `StreamResolver` and `SecretStore` traits, capabilities, errors, a fake provider and the conformance suite | model |
 | `azmusic-provider-ytmusic` | The YouTube Music provider and the yt-dlp resolver | provider, model |
 | `azmusic-provider-local` | Music in folders on this computer: a scan on a thread of its own, tags, covers, `.m3u` playlists, and what was read kept in the cache folder | provider, model |
-| `azmusic-provider-jellyfin` | The music on a Jellyfin server, signed in to with an address, a name and a password | provider, model |
+| `azmusic-provider-jellyfin` | The music on a Jellyfin server, signed in to with an address, a name and a password; and, as a second flavour under an id of its own, on an Emby server | provider, model |
 | `azmusic-provider-subsonic` | The music on a server that speaks the Subsonic API (Navidrome, Gonic and others). Its sign-in goes in every address, so it fetches covers itself and hands them out as files | provider, model |
+| `azmusic-provider-lyrion` | The music on a Lyrion Music Server, asked over its JSON-RPC. Most such servers are open; one with a password has it kept, since the server gives nothing to keep in its place, and sent only in the `Authorization` header | provider, model |
+| `azmusic-provider-upnp` | The UPnP/DLNA media servers on the user's own network: a search that is only made when asked for, and then one server's folders and songs. Nothing a server names is believed: every address must be at the number the server answered from | provider, model |
+| `azmusic-provider-radio` | Internet radio through the Radio Browser directory. A station is a broadcast (`StreamDescriptor::live`); the ones the user keeps are in a file of the provider's own | provider, model |
+| `azmusic-provider-podcasts` | Podcasts read from their feeds, a show being added by its feed's address. What is followed and how far each episode was heard is kept in a folder of the provider's own | provider, model |
+| `azmusic-provider-archive` | The Internet Archive's live music archive and its netlabels, and nothing else of the archive | provider, model |
 | `azmusic-provider-remote` | Both ends of the link to an add-on source, a music source that is a program of its own (decision record 14): its `source.toml` and where it is looked for, the provider that starts the program and asks it in lines of JSON, and what an add-on serves its own provider with | provider, model |
 | `azmusic-audio` | The `AudioEngine` trait; the libmpv engine (feature `mpv`); a silent engine for tests | provider (for the stream type) |
 | `azmusic-core` | The `App` API, the queue, player state, settings, and the offline library: the songs saved as files, the offline playlists, and the Offline source that lists them; what the user agreed to before a source was switched on, and the add-on sources there are to install | model, provider, audio |

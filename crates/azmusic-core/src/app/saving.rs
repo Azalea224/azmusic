@@ -132,8 +132,14 @@ enum Outcome {
     /// The track is saved. Whether it is the first thing the library
     /// holds, and what its source had to say about the file.
     Saved { first: bool, note: Option<String> },
-    /// It could not be saved, and why. Whether the provider was asked.
-    Failed { reason: String, asked: bool },
+    /// It could not be saved, and why. Whether the provider was asked,
+    /// and whether what it answered is about this one song and says
+    /// nothing of the source ([`ProviderError::NotForSaving`]).
+    Failed {
+        reason: String,
+        asked: bool,
+        only_this: bool,
+    },
     /// It was given up: someone took it out of the queue.
     GivenUp,
 }
@@ -777,7 +783,11 @@ impl App {
         mut unwanted: watch::Receiver<()>,
         limit: Duration,
     ) -> Outcome {
-        let failed = |reason: String, asked: bool| Outcome::Failed { reason, asked };
+        let failed = |reason: String, asked: bool| Outcome::Failed {
+            reason,
+            asked,
+            only_this: false,
+        };
         let id = track.id.provider();
         let Some(provider) = self.providers.get(id) else {
             return failed(
@@ -843,7 +853,13 @@ impl App {
             }
             Some(Ok(Err(error))) => {
                 let _ = clear().await;
-                failed(error.to_string(), true)
+                Outcome::Failed {
+                    // A song its source does not save: the next one may
+                    // be saved as well as ever.
+                    only_this: matches!(error, ProviderError::NotForSaving(_)),
+                    reason: error.to_string(),
+                    asked: true,
+                }
             }
             Some(Ok(Ok(file))) => {
                 let note = file.note.clone();
@@ -919,7 +935,11 @@ impl App {
                     self.show_offline_source();
                 }
             }
-            Outcome::Failed { reason, asked } => {
+            Outcome::Failed {
+                reason,
+                asked,
+                only_this,
+            } => {
                 let (tell, not_tried, why) = {
                     let mut state = self.lock();
                     let state = &mut *state;
@@ -937,7 +957,12 @@ impl App {
                     // the folder cannot be used): trying the others would
                     // say the same of each, thousands of them maybe, with
                     // nothing to slow it down.
-                    let why = if asked {
+                    // A song the source said it does not save is neither:
+                    // it is not counted, and the row of failures before
+                    // it is not forgotten either.
+                    let why = if only_this {
+                        None
+                    } else if asked {
                         let count = saves.failures_in_a_row.entry(source.clone()).or_default();
                         *count += 1;
                         (*count >= FAILURES_IN_A_ROW).then(|| NOT_TRIED.to_owned())

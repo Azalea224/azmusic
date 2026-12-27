@@ -24,6 +24,7 @@ required-features = ["fake-source"]
 azmusic-model.workspace = true
 azmusic-provider.workspace = true
 async-trait.workspace = true
+base64.workspace = true
 rustix.workspace = true
 serde.workspace = true
 # `raw_value`: what an answer carries is kept as the text it came as

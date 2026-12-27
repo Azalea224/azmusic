@@ -49,9 +49,10 @@ use azmusic_model::{
     SearchSuggestion, Track, TrackId,
 };
 use azmusic_provider::{
-    Account, AuthState, Capabilities, Credentials, LibrarySection, LinkSignIn, LinkTarget,
-    NewPlaylist, Playback, Provider, ProviderError, Requirement, RequirementState, ResolveOptions,
-    Result, SaveTarget, SavedFile, SecretStore, SignInMethod,
+    Account, AuthState, Capabilities, Credentials, Imported, LibrarySection, LinkSignIn,
+    LinkTarget, Listened, NewPlaylist, Playback, Provider, ProviderError, Requirement,
+    RequirementState, ResolveOptions, Result, SaveTarget, SavedFile, SecretStore, ServerSignIn,
+    SignInChoice, SignInMethod,
 };
 use serde::de::DeserializeOwned;
 use serde_json::value::RawValue;
@@ -82,6 +83,9 @@ use crate::wire::{
 /// time ends nothing, so a shorter limit would only make the wrong
 /// answer likelier: nobody signed in, nothing needed.
 const CALL_LIMIT: Duration = Duration::from_secs(120);
+
+/// How long taking in a list of what to follow is waited for.
+const IMPORT_LIMIT: Duration = Duration::from_secs(10 * 60);
 
 /// The most that azmusic's own store adds to the time a call is waited
 /// for, and the longest it is waited for when azmusic itself has it
@@ -639,6 +643,9 @@ impl RemoteProvider {
                 let lasts = lock(&self.sign_in_lasts).unwrap_or(CALL_LIMIT);
                 Wait::ForTheUser(lasts.clamp(CALL_LIMIT, LONGEST_SIGN_IN))
             }
+            // A list may be of hundreds of shows, each to be asked for
+            // before the add-on can say how it went.
+            Call::ImportSubscriptions { .. } => Wait::For(IMPORT_LIMIT),
             _ => Wait::For(CALL_LIMIT),
         }
     }
@@ -1825,6 +1832,64 @@ impl Provider for RemoteProvider {
 
     async fn radio(&self, seed: &TrackId) -> Result<Vec<Track>> {
         self.call(Call::Radio { seed: seed.clone() }).await
+    }
+
+    fn server_sign_in(&self) -> ServerSignIn {
+        lock(&self.said).server_sign_in
+    }
+
+    /// Asked of the add-on each time: what there is to pick from is
+    /// whatever its look finds now. The core asks only when the user
+    /// does.
+    async fn sign_in_choices(&self) -> Result<Vec<SignInChoice>> {
+        self.call(Call::SignInChoices {}).await
+    }
+
+    /// Every part there is for an add-on that does not say, as with a
+    /// provider that does not.
+    fn library_sections(&self) -> Vec<LibrarySection> {
+        lock(&self.said)
+            .library_sections
+            .clone()
+            .unwrap_or_else(|| LibrarySection::ALL.to_vec())
+    }
+
+    fn categories_name(&self) -> Option<String> {
+        lock(&self.said).categories_name.clone()
+    }
+
+    async fn set_subscribed(&self, podcast: &PodcastId, on: bool) -> Result<()> {
+        self.call(Call::SetSubscribed {
+            podcast: podcast.clone(),
+            on,
+        })
+        .await
+    }
+
+    async fn resume_at(&self, track: &TrackId) -> Result<Option<Duration>> {
+        self.call(Call::ResumeAt {
+            track: track.clone(),
+        })
+        .await
+    }
+
+    async fn note_position(&self, track: &TrackId, heard: Listened) -> Result<()> {
+        self.call(Call::NotePosition {
+            track: track.clone(),
+            heard,
+        })
+        .await
+    }
+
+    async fn import_subscriptions(&self, list: &[u8]) -> Result<Imported> {
+        self.call(Call::ImportSubscriptions {
+            list: list.to_vec(),
+        })
+        .await
+    }
+
+    fn search_hint(&self) -> Option<String> {
+        lock(&self.said).search_hint.clone()
     }
 }
 

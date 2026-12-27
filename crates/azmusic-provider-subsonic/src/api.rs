@@ -11,9 +11,10 @@
 
 use std::collections::BTreeSet;
 use std::fmt;
+use std::sync::OnceLock;
 use std::time::Duration;
 
-use azmusic_provider::{ProviderError, Result};
+use azmusic_provider::{Later, ProviderError, Result};
 use openssl::hash::{MessageDigest, hash};
 use reqwest::StatusCode;
 use reqwest::header::{CONTENT_TYPE, LOCATION};
@@ -75,6 +76,11 @@ pub(crate) struct Session {
     pub(crate) token: String,
     /// The OpenSubsonic extensions the server has, once it has been asked.
     pub(crate) extensions: OnceCell<BTreeSet<String>>,
+    /// Whether the server is an Ampache, once one of its answers has said.
+    /// It departs from the API in three things about playlists, which
+    /// [`crate::SubsonicProvider::update_playlist`] and
+    /// [`crate::items::Reader::playlist`] see to.
+    is_ampache: OnceLock<bool>,
 }
 
 impl fmt::Debug for Session {
@@ -92,7 +98,13 @@ impl Session {
             salt,
             token,
             extensions: OnceCell::new(),
+            is_ampache: OnceLock::new(),
         }
+    }
+
+    /// Whether the server is an Ampache. `None` before its first answer.
+    pub(crate) fn is_ampache(&self) -> Option<bool> {
+        self.is_ampache.get().copied()
     }
 
     /// The address of an endpoint with the sign-in in it. See the module's
@@ -157,6 +169,10 @@ pub(crate) enum Answer {
     /// It did as it was asked. This is what was inside
     /// `subsonic-response`.
     Done(Value),
+    /// `{}` and nothing else, with the HTTP status of a success. It is not
+    /// the API's answer to anything, but all a Funkwhale (2.0.18) says to
+    /// a play it has counted.
+    Empty,
     /// It did not, with the API's number for why. This comes with the
     /// HTTP status of a success.
     Failed(u64),
@@ -175,9 +191,13 @@ struct Reply {
 
 impl Reply {
     fn read(self) -> Result<Answer> {
-        let envelope = serde_json::from_slice::<Value>(&self.body)
-            .ok()
-            .and_then(|mut whole| whole.get_mut("subsonic-response").map(Value::take));
+        let mut whole = serde_json::from_slice::<Value>(&self.body).ok();
+        if self.status.is_success() && whole.as_ref().is_some_and(is_empty) {
+            return Ok(Answer::Empty);
+        }
+        let envelope = whole
+            .as_mut()
+            .and_then(|whole| whole.get_mut("subsonic-response").map(Value::take));
         // Some servers do use the HTTP status as well; what the API says
         // is the more exact.
         if let Some(envelope) = envelope {
@@ -203,6 +223,10 @@ impl Reply {
             _ => Ok(Answer::Strange(self.status)),
         }
     }
+}
+
+fn is_empty(value: &Value) -> bool {
+    value.as_object().is_some_and(serde_json::Map::is_empty)
 }
 
 /// A reply that is read as it comes in, for what is too large to hold.
@@ -275,25 +299,32 @@ impl Incoming {
 
 /// The HTTP client.
 #[derive(Debug, Clone)]
-pub(crate) struct Http(reqwest::Client);
+pub(crate) struct Http(
+    /// Made at the first request: making one reads the system's
+    /// certificates, and a provider is made whether its source is on or
+    /// not.
+    Later<reqwest::Client>,
+);
 
 impl Http {
     /// Redirects are never followed by the client: one would lead a
     /// sign-in to wherever the server, or someone in between, points.
     /// [`Http::find_server`] follows them with nothing in hand.
     pub(crate) fn new() -> Result<Self> {
-        let builder = reqwest::Client::builder()
-            .user_agent(concat!("azmusic/", env!("CARGO_PKG_VERSION")))
-            .redirect(reqwest::redirect::Policy::none())
-            // It would name the address a request came from to the next.
-            .referer(false)
-            .connect_timeout(CONNECT_WAIT)
-            .timeout(WAIT);
-        #[cfg(test)]
-        let builder = builder.no_proxy();
-        builder.build().map(Self).map_err(|_| {
-            ProviderError::Other("the encryption library for the network did not start".into())
-        })
+        Ok(Self(Later::new(|| {
+            let builder = reqwest::Client::builder()
+                .user_agent(concat!("azmusic/", env!("CARGO_PKG_VERSION")))
+                .redirect(reqwest::redirect::Policy::none())
+                // It would name the address a request came from to the next.
+                .referer(false)
+                .connect_timeout(CONNECT_WAIT)
+                .timeout(WAIT);
+            #[cfg(test)]
+            let builder = builder.no_proxy();
+            builder.build().map_err(|_| {
+                ProviderError::Other("the encryption library for the network did not start".into())
+            })
+        })))
     }
 
     /// Asks an endpoint as `session`.
@@ -303,9 +334,17 @@ impl Http {
         endpoint: &str,
         query: &[(&str, &str)],
     ) -> Result<Answer> {
-        self.fetch(session.signed(endpoint, query), MOST_READ)
+        let answer = self
+            .fetch(session.signed(endpoint, query), MOST_READ)
             .await?
-            .read()
+            .read()?;
+        if let Answer::Done(envelope) = &answer {
+            // OpenSubsonic servers say in every answer what they are.
+            session
+                .is_ampache
+                .get_or_init(|| text(envelope, "type").as_deref() == Some("ampache"));
+        }
+        Ok(answer)
     }
 
     /// A cover. `None` when the server has none by that id.
@@ -334,7 +373,7 @@ impl Http {
         // by name as well, as `stream` is asked, is for a server set to
         // convert what it hands out.
         let url = session.signed(DOWNLOAD, &[("id", id), ("format", "raw")]);
-        let request = self.0.get(url).timeout(WAIT_FOR_SONG);
+        let request = self.0.made()?.get(url).timeout(WAIT_FOR_SONG);
         let response = timeout(stall, request.send())
             .await
             .map_err(|_| stopped())?
@@ -345,6 +384,7 @@ impl Http {
     async fn fetch(&self, url: Url, most: usize) -> Result<Reply> {
         let mut response = self
             .0
+            .made()?
             .get(url)
             .send()
             .await
@@ -404,9 +444,9 @@ impl Http {
 
     /// Asks an address whether a server that speaks the API is there, by
     /// a request that names nobody: one answers that with the API's own
-    /// kind of refusal. A server that answers from elsewhere is followed
-    /// there, but never from `https` to `http`, and never over `http` to
-    /// another host.
+    /// kind of refusal. A redirect is followed only as far as
+    /// [`address::follow`] lets it be, which is not to another host: the
+    /// sign-in goes to whatever is found here.
     async fn knock(&self, base: &Url) -> Result<Url> {
         let not_one =
             || ProviderError::Other("There is no Subsonic server at that address.".into());
@@ -414,20 +454,11 @@ impl Http {
         for _ in 0..=MOST_MOVES {
             let reply = self.fetch(at.clone(), MOST_READ).await?;
             if reply.status.is_redirection() {
-                let mut next = reply
+                let next = reply
                     .location
                     .and_then(|to| at.join(&to).ok())
                     .ok_or_else(not_one)?;
-                let safe = next.scheme() == "https"
-                    || (next.scheme() == "http"
-                        && at.scheme() == "http"
-                        && next.host() == at.host());
-                if !safe || !next.username().is_empty() || next.password().is_some() {
-                    return Err(ProviderError::Other(
-                        "The server sends azmusic on to an address that is not safe to follow."
-                            .into(),
-                    ));
-                }
+                let mut next = address::follow(&at, next).map_err(ProviderError::Other)?;
                 // Not every redirect brings the query along.
                 next.set_query(at.query());
                 at = next;

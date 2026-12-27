@@ -152,12 +152,18 @@ dependencies = [
  "azmusic-audio",
  "azmusic-core",
  "azmusic-integrations",
+ "azmusic-model",
  "azmusic-plugin-host",
  "azmusic-provider",
+ "azmusic-provider-archive",
  "azmusic-provider-jellyfin",
  "azmusic-provider-local",
+ "azmusic-provider-lyrion",
+ "azmusic-provider-podcasts",
+ "azmusic-provider-radio",
  "azmusic-provider-remote",
  "azmusic-provider-subsonic",
+ "azmusic-provider-upnp",
  "azmusic-provider-ytmusic",
  "azmusic-ui-qt",
  "cxx-qt",
@@ -273,6 +279,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "azmusic-provider-archive"
+version = "0.5.0"
+dependencies = [
+ "async-trait",
+ "azmusic-model",
+ "azmusic-provider",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tokio",
+ "tracing",
+ "url",
+]
+
+[[package]]
 name = "azmusic-provider-jellyfin"
 version = "0.5.0"
 dependencies = [
@@ -306,6 +328,58 @@ dependencies = [
 ]
 
 [[package]]
+name = "azmusic-provider-lyrion"
+version = "0.5.0"
+dependencies = [
+ "async-trait",
+ "azmusic-model",
+ "azmusic-provider",
+ "openssl",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "url",
+]
+
+[[package]]
+name = "azmusic-provider-podcasts"
+version = "0.5.0"
+dependencies = [
+ "async-trait",
+ "azmusic-model",
+ "azmusic-provider",
+ "encoding_rs",
+ "icu_normalizer",
+ "quick-xml",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "url",
+]
+
+[[package]]
+name = "azmusic-provider-radio"
+version = "0.5.0"
+dependencies = [
+ "async-trait",
+ "azmusic-model",
+ "azmusic-provider",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
+ "url",
+]
+
+[[package]]
 name = "azmusic-provider-remote"
 version = "0.5.0"
 dependencies = [
@@ -313,6 +387,7 @@ dependencies = [
  "azmusic-model",
  "azmusic-provider",
  "azmusic-provider-remote",
+ "base64",
  "rustix",
  "serde",
  "serde_json",
@@ -337,6 +412,23 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-subscriber",
+ "url",
+]
+
+[[package]]
+name = "azmusic-provider-upnp"
+version = "0.5.0"
+dependencies = [
+ "async-trait",
+ "azmusic-model",
+ "azmusic-provider",
+ "quick-xml",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tokio",
+ "tracing",
  "url",
 ]
 
@@ -2214,6 +2306,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "quick-xml"
+version = "0.43.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d2163a4eb88ec81db00536d33b0a98bc395555c95c6df9da1e5e12b9733b40d7"
+dependencies = [
+ "memchr",
+]
+
+[[package]]
 name = "quote"
 version = "1.0.47"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3063,6 +3164,7 @@ dependencies = [
  "idna",
  "percent-encoding",
  "serde",
+ "serde_derive",
 ]
 
 [[package]]

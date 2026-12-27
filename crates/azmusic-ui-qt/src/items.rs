@@ -165,11 +165,23 @@ fn subtitle(item: &Item) -> String {
             playlist.owner.clone(),
             playlist.track_count.map(|count| song_count(count as usize)),
         ]),
-        Item::Category(_) => "Moods & genres".to_owned(),
+        Item::Category(category) => category_line(
+            context::get().and_then(|context| context.app.categories_name(category.id.provider())),
+        ),
         Item::Podcast(podcast) => line([Some("Podcast".to_owned()), podcast.author.clone()]),
         Item::Episode(episode) => episode_line(episode),
     }
 }
+
+/// The line under a category's title: what its source says its
+/// categories are (a server's folders, say), and for a source that says
+/// nothing what a music service's are.
+fn category_line(named: Option<String>) -> String {
+    named.unwrap_or_else(|| CATEGORIES.to_owned())
+}
+
+/// What a category is called where its source does not say.
+pub(crate) const CATEGORIES: &str = "Moods & genres";
 
 /// The line under an episode's title: when it came out, and whose show
 /// it is.
@@ -655,6 +667,7 @@ mod tests {
             author: Some("Vale & Finch".into()),
             description: None,
             artwork: Artwork::default(),
+            subscribed: false,
         })
     }
 
@@ -944,6 +957,22 @@ mod tests {
         assert_eq!(rows[0].section, "Top result");
         assert_eq!(rows[1].section, "");
         assert_eq!(rows.len(), 2);
+    }
+
+    #[test]
+    fn a_category_is_called_what_its_source_says_its_categories_are() {
+        // A music service says nothing, and has moods and genres.
+        assert_eq!(category_line(None), "Moods & genres");
+        assert_eq!(category_line(None), CATEGORIES);
+        // A media server's are its folders.
+        assert_eq!(category_line(Some("Folders".into())), "Folders");
+        // With no core to ask, as in these tests, a row says the first.
+        let category = Item::Category(azmusic_model::Category {
+            id: "fake:chill".parse().expect("an id"),
+            title: "Chill".into(),
+            color: None,
+        });
+        assert_eq!(subtitle(&category), "Moods & genres");
     }
 
     #[test]
