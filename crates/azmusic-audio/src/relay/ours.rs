@@ -37,20 +37,21 @@ pub(super) fn is_ours(peer: SocketAddr, door: SocketAddr) -> bool {
 }
 
 /// The number of the socket that is at `from` and connected to `to`.
+///
+/// The table has every connection of the system, thousands on a busy one,
+/// so it is searched for the two and not taken apart line by line. Only
+/// the two columns of addresses are written like this, side by side.
 fn socket_of(table: &str, from: SocketAddrV4, to: SocketAddrV4) -> Option<String> {
     // The address as the kernel holds it, printed as a number.
     let written = |at: SocketAddrV4| {
         let ip = u32::from_ne_bytes(at.ip().octets());
         format!("{ip:08X}:{:04X}", at.port())
     };
-    let (from, to) = (written(from), written(to));
-    table.lines().skip(1).find_map(|line| {
-        let mut fields = line.split_whitespace().skip(1);
-        let is_it = fields.next()? == from && fields.next()? == to;
-        // A connection nobody holds any more has the number 0.
-        let socket = fields.nth(6)?;
-        (is_it && socket != "0").then(|| socket.to_owned())
-    })
+    let both = format!(" {} {} ", written(from), written(to));
+    let (_, rest) = table.split_once(&both)?;
+    let socket = rest.lines().next()?.split_whitespace().nth(6)?;
+    // A connection nobody holds any more has the number 0.
+    (socket != "0").then(|| socket.to_owned())
 }
 
 fn is_open_here(socket: &str) -> bool {
