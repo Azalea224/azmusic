@@ -146,9 +146,10 @@ ApplicationWindow {
 
         function onCurrentChanged() {
             // A search of the other source's is not this one's, and
-            // neither is a kind of thing this one does not have.
-            SearchModel.changeFilter("all");
+            // neither is a kind of thing this one does not have. The
+            // words go first: another filter searches for them again.
             SearchModel.search("");
+            SearchModel.changeFilter("all");
             if (window.page === "settings" || window.page === "diagnostics")
                 return;
             window.showMainPage(Sources.landing);
