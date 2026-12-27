@@ -841,10 +841,10 @@ impl State {
         self.live = false;
     }
 
-    /// Whether what the engine says of a stream having ended or failed
-    /// is about one the core has let go of since: it has stopped the
-    /// engine, or handed it another stream that the engine has yet to
-    /// say a word of. Its events arrive a moment after the fact.
+    /// Whether what the engine says of a stream having ended or failed,
+    /// or of its length, is about one the core has let go of since: it
+    /// has stopped the engine, or handed it another stream that the engine
+    /// has yet to say a word of. Its events arrive a moment after the fact.
     fn engine_is_behind(&self) -> bool {
         self.unloaded || self.unheard
     }
@@ -2903,6 +2903,13 @@ impl App {
             AudioEvent::Duration(duration) => {
                 {
                     let mut state = self.lock();
+                    // A length still on its way from the track before
+                    // would show under this one. Unlike a position it is
+                    // said once, and may be said before the track plays:
+                    // a track that is loading is no reason to drop it.
+                    if state.engine_is_behind() {
+                        return None;
+                    }
                     // A broadcast has no length, whatever the engine made
                     // of what it has read of one so far.
                     if state.live {

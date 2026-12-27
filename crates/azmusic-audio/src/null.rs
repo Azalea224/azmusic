@@ -148,11 +148,11 @@ impl AudioEngine for NullEngine {
             inner.position = Duration::ZERO;
             inner.state = state;
         }
+        self.emit(AudioEvent::State(state));
         if let Some(duration) = stream.duration {
             self.emit(AudioEvent::Duration(duration));
         }
         self.emit(AudioEvent::Position(Duration::ZERO));
-        self.emit(AudioEvent::State(state));
         Ok(())
     }
 

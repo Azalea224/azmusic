@@ -1288,6 +1288,38 @@ async fn the_track_before_is_silenced_while_the_next_one_is_found() {
 }
 
 #[tokio::test]
+async fn a_late_length_of_the_track_before_is_not_the_next_ones() {
+    let (mut fx, gate) = Fixture::awkward(Some(1), false);
+    let tracks = fx.tracks.clone();
+    let own = tracks[1].duration;
+    let late = AudioEvent::Duration(Duration::from_secs(4321));
+    fx.send(Command::PlayTracks { tracks, start: 0 }).await;
+
+    // While the next track's stream is being found.
+    let app = fx.app.clone();
+    let jump = tokio::spawn(async move { app.dispatch(Command::Next).await });
+    tokio::task::yield_now().await;
+    fx.pump().await;
+    fx.app.on_audio_event(late.clone()).await;
+    assert_eq!(fx.app.snapshot().duration, own, "still being found");
+
+    // Once the engine was handed it, and has yet to say a word of it.
+    gate.notify_one();
+    jump.await.expect("task ran").expect("command succeeds");
+    fx.app.on_audio_event(late).await;
+    assert_eq!(fx.app.snapshot().duration, own, "only just handed over");
+
+    // What the engine says of the track itself counts, before it plays
+    // as well: an engine may say it only once.
+    let buffering = AudioEvent::State(EngineState::Buffering);
+    fx.app.on_audio_event(buffering).await;
+    let length = Duration::from_secs(207);
+    fx.app.on_audio_event(AudioEvent::Duration(length)).await;
+    assert_eq!(fx.app.snapshot().status, PlayerStatus::Loading);
+    assert_eq!(fx.app.snapshot().duration, Some(length));
+}
+
+#[tokio::test]
 async fn a_repeated_track_is_not_looked_for_again() {
     let (mut fx, _gate) = Fixture::awkward(None, false);
     let tracks = vec![fx.tracks[0].clone()];
