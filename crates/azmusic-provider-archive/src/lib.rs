@@ -54,7 +54,7 @@ use azmusic_provider::{
 use tokio::time::Instant;
 use url::Url;
 
-use http::Http;
+use http::{Http, Picture};
 use items::{Collection, Described, Found, Kind, Listed, Recording, Refusal, Song};
 use query::{Order, Part, Query};
 use save::{Limits, Workplace};
@@ -64,6 +64,8 @@ pub const PROVIDER_ID: &str = "archive";
 
 /// How many descriptions of items are kept, and for how long.
 const MOST_KEPT: usize = 16;
+/// A cover larger than this is fetched for each song it is saved with.
+const MOST_COVER_KEPT: usize = 1024 * 1024;
 const KEPT_FOR: Duration = Duration::from_secs(10 * 60);
 
 /// How many rows a search shows of each kind.
@@ -93,6 +95,9 @@ pub struct ArchiveProvider {
     http: Http,
     /// The descriptions read lately, the newest last.
     kept: Mutex<VecDeque<Kept>>,
+    /// The cover saved with a song last, and whose it is: the songs of a
+    /// recording are saved one after another, and each has the same one.
+    cover: Mutex<Option<(String, Picture)>>,
     limits: Limits,
 }
 
@@ -110,6 +115,7 @@ impl ArchiveProvider {
                 .map_err(|error| ProviderError::Other(error.to_string()))?,
             http,
             kept: Mutex::default(),
+            cover: Mutex::default(),
             limits: Limits::default(),
         })
     }
@@ -189,6 +195,25 @@ impl ArchiveProvider {
     /// any. An item without a picture gets the archive's stand-in for one.
     fn picture(&self, identifier: &str) -> Url {
         self.http.address(["services", "img", identifier])
+    }
+
+    /// The picture to save with a song of an item: the one fetched for
+    /// the song before when that was of the same item, and else asked
+    /// for. One that could not be had is asked for again with the next
+    /// song, and a large one is not kept.
+    async fn cover_of(&self, identifier: &str) -> Option<Picture> {
+        let lock = || self.cover.lock().unwrap_or_else(|gone| gone.into_inner());
+        if let Some((whose, picture)) = &*lock()
+            && whose == identifier
+        {
+            return Some(picture.clone());
+        }
+        let picture = self.http.picture(self.picture(identifier)).await;
+        *lock() = picture
+            .clone()
+            .filter(|(bytes, _)| bytes.len() <= MOST_COVER_KEPT)
+            .map(|picture| (identifier.to_owned(), picture));
+        picture
     }
 
     fn artwork(&self, identifier: &str) -> Artwork {
@@ -399,7 +424,7 @@ impl Provider for ArchiveProvider {
                     "the recording took too long to arrive".into(),
                 ))
             })?;
-        let cover = self.http.picture(self.picture(&recording.identifier)).await;
+        let cover = self.cover_of(&recording.identifier).await;
         workplace.finish(target, audio, cover).await
     }
 

@@ -493,6 +493,42 @@ async fn a_band_has_its_concerts_by_year() {
 }
 
 #[tokio::test]
+async fn the_songs_of_one_recording_are_saved_with_one_request_for_its_cover() {
+    let archive = Archive::start().await;
+    let provider = archive.provider();
+    let scratch = Scratch::new();
+    let covers = |seen: Vec<String>| {
+        seen.iter()
+            .filter(|line| line.starts_with("/services/img/"))
+            .count()
+    };
+    let track = first_track(&provider, CONCERT).await;
+    archive.take();
+    for _ in 0..3 {
+        let saved = save(&provider, &track, &scratch).await.expect("saved");
+        let cover = saved.cover.expect("it has a cover");
+        assert_eq!(std::fs::read(cover).expect("it is there"), PICTURE);
+    }
+    assert_eq!(covers(archive.take()), 1);
+    // Another recording has another, and going back asks again.
+    let other = first_track(&provider, RELEASE).await;
+    archive.take();
+    save(&provider, &other, &scratch).await.expect("saved");
+    save(&provider, &track, &scratch).await.expect("saved");
+    assert_eq!(covers(archive.take()), 2);
+    // One that could not be had is asked for with the next song too.
+    archive.set(
+        &format!("/services/img/{RELEASE}"),
+        Raw::new(500, "text/plain", "no"),
+    );
+    for _ in 0..2 {
+        let saved = save(&provider, &other, &scratch).await.expect("saved");
+        assert_eq!(saved.cover, None);
+    }
+    assert_eq!(covers(archive.take()), 2);
+}
+
+#[tokio::test]
 async fn a_recording_is_saved_with_its_cover() {
     let archive = Archive::start().await;
     let provider = archive.provider();

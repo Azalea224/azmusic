@@ -39,6 +39,9 @@ const LONGEST_TEXT: usize = 300;
 const LONGEST_FILE_NAME: usize = 1024;
 /// The most recordings of one item that are listed.
 pub(crate) const MOST_SONGS: usize = 2000;
+/// The most rows taken of one list, whatever was sent: twice what the
+/// longest list asks for.
+const MOST_ROWS: usize = 1000;
 /// The most names an item is credited to.
 const MOST_CREATORS: usize = 8;
 /// How long a recording can be. What says more is not a length.
@@ -644,6 +647,7 @@ impl Found {
             .into_iter()
             .filter_map(Listed::read)
             .filter(|row| seen.insert(row.identifier.clone()))
+            .take(MOST_ROWS)
             .collect()
     }
 }
@@ -976,6 +980,16 @@ mod tests {
         ] {
             assert_eq!(among(&collections, creator).as_deref(), band, "{creator}");
         }
+    }
+
+    #[test]
+    fn no_list_is_longer_than_the_longest_asked_for() {
+        let docs: Vec<Value> = (0..MOST_ROWS + 50)
+            .map(|at| json!({"identifier": format!("show-{at}"), "mediatype": "etree"}))
+            .collect();
+        let found: Found =
+            serde_json::from_value(json!({"response": {"docs": docs}})).expect("a reply");
+        assert_eq!(found.rows().len(), MOST_ROWS);
     }
 
     #[test]
