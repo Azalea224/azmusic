@@ -54,3 +54,4 @@
   - [12. Tidal plays in TIDAL Hi-Fi](adr/0012-tidal.md)
   - [13. Saved songs](adr/0013-saving.md)
   - [14. Add-on sources](adr/0014-add-on-sources.md)
+  - [15. A relay for streams with a sign-in](adr/0015-stream-relay.md)

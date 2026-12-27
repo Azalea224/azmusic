@@ -427,7 +427,9 @@ choice was made. The shape to keep in mind:
   audio included (`StreamDescriptor` headers; its `Debug` hides header
   values). A redirect is never followed with a password or a key, and
   while looking for the server only on the host the user typed
-  (`follow` in `address.rs`, for both flavours). Plain
+  (`follow` in `address.rs`, for both flavours). The audio's redirects
+  are the engine's relay's to judge (see *A stream with a sign-in*
+  below). Plain
   `http` is tried unasked only for this computer, a private address or a
   `.local` name (`address.rs`), and a playlist is deleted only after the
   server says it is one the user may edit. It has never met a real
@@ -450,8 +452,10 @@ choice was made. The shape to keep in mind:
   MPRIS publishes cover addresses to the session bus: `covers.rs`
   fetches covers itself, four at a time and for at most four seconds a
   page, and hands out `file://` addresses of files that are there. The
-  stream address has to reach mpv, so `StreamDescriptor`'s `Debug`
-  leaves out everything after the path, and the engine sets mpv's
+  stream address has to reach the engine, so `StreamDescriptor`'s `Debug`
+  leaves out everything after the path, and its `own_server` is set,
+  since no header says that this stream needs care: mpv is then given an
+  address of the relay and never this one. The engine also sets mpv's
   `title` and `force-media-title` to "azmusic": mpv otherwise names its
   stream to the sound server after the end of the address, query
   included. Keep all of that, and never add a log line, an event or an
@@ -479,8 +483,9 @@ choice was made. The shape to keep in mind:
   is taken only as `http` or `https` with no user in it and no host on
   the listener's own network. **That rule is held on the address handed
   to the engine and no further**: mpv follows a redirect and opens the
-  entries of a playlist it is served, so a station, or the UPnP server
-  the user chose, can still have it ask another machine for something
+  entries of a playlist it is served, and so does the relay that stands
+  in for a UPnP server, so a station, or the server
+  the user chose, can still have azmusic ask another machine for something
   (unheard, as a page in a browser can); nothing that works on both
   mpv 0.37 and 0.42 holds it back, and the docs must not promise it. The stations a listener keeps are whole
   in `stations.json` under the data folder, so they play with the
@@ -853,18 +858,59 @@ choice was made. The shape to keep in mind:
   MPRIS) loads the station again, the bar's button being off while
   nothing is loaded. The window shows "Live" where the length would be and
   MPRIS says `CanSeek` false and no `mpris:length`.
+- **A stream with a sign-in is fetched by the engine's relay, not by
+  mpv** (`relay.rs` in `azmusic-audio`, decision record 15). mpv follows
+  a redirect with the headers it was given (0.37 with all of them, 0.42
+  with all but `Authorization` and `Cookie`, which it then drops even
+  for `http` to `https` on one host), and asks the system's proxy for
+  everything. So a stream that `StreamDescriptor::needs_care` is loaded
+  as an address on 127.0.0.1, and **mpv is never told a secret header
+  nor the address of a user's own server**. It needs care when
+  `own_server` is set (Jellyfin, Emby, Lyrion, Subsonic and UPnP set it;
+  `direct` says that the provider's own client goes past the proxy) or
+  when it has a header that is not on the short list of plain ones
+  (`is_plain_header`): a name nobody knows counts as a secret. A new
+  provider of a user's own server sets `own_server`. Everything else,
+  YouTube's streams included, goes to mpv as it is.
+  - **Redirects** (`relay/road.rs`): each request begins at the
+    provider's address again and is judged at each step. The same host,
+    scheme and port is home, and so is `https` on the same host after
+    `http`; only home gets the stream's headers. Anywhere else is
+    followed with none of them, and nothing brings them back in that
+    request. `https` to `http` is never followed. In a playlist
+    (`relay/playlist.rs`) every address is replaced by one of the
+    relay's and judged the same way.
+  - **The listener is there only while a `Ticket` is held**, which the
+    engine has for the loaded stream, the queued one and the last one
+    taken back. Dropping it ends its transfers. The same descriptor gets
+    the same address while a ticket for it lives, or mpv would fetch
+    again what it already read ahead, at every `prepare_next`. A
+    connection is answered only if its socket is among this process's
+    own (`relay/ours.rs`, from `/proc`); without `/proc`, or without
+    `MpvOptions::runtime`, such a stream is refused. Never play it
+    unguarded instead.
+  - The relay is also set as mpv's `http-proxy` for such a stream, since
+    mpv would send even a request to 127.0.0.1 to the one the
+    environment names. That is a global option, so it is a part of what
+    is kept apart between streams (`Manner`).
+  - The tests' https servers have a certificate made for the run, which
+    only `Relay::trusting` takes. No setting or variable may add one.
 - **A stream in pieces is played as an EDL the engine writes**
   (`StreamDescriptor::pieces`, `pieces.rs` in `azmusic-audio`, mpv's
   `!mp4_dash` header); a provider never writes one, `url` is then only
   for information, and only `https` addresses, or this computer's, are
   let through. mpv opens each part as it gets to it with the headers set
   at that moment, a stream it reads ahead and that was taken back
-  included. So `queue_next` refuses a stream whose headers differ from
+  included. So `queue_next` refuses a stream whose headers or proxy
+  (`Manner`) differ from
   those of a stream in pieces mpv may still hold (the change then has a
   short gap), and `load` has mpv close everything first (`let_go`, a
   second at most, since the core waits with its state locked): keep
-  both, or one service's key goes to another's server. The same headers
-  are never set again while they are held (`use_headers`): setting them
+  both, or one service's headers go to another's server, and its parts
+  to the wrong proxy. mpv 0.42 opens the parts of an HLS playlist the
+  same way, so both hold for a loaded one too (`is_opened_as_it_plays`).
+  The same headers
+  are never set again while they are held (`use_manner`): setting them
   is several commands, and a part opened in between goes out without
   some. They are held until mpv is seen to have opened a later playlist
   entry (`is_past`), not until the song ends: what mpv read ahead stays
@@ -877,9 +923,9 @@ choice was made. The shape to keep in mind:
   escape becomes `%25` on the older one, and a test must not use one.
   Try a change to the engine on both: `cargo test -p azmusic-audio
   --features mpv` here, and again in an `ubuntu:24.04` container with
-  `libmpv-dev`, `ffmpeg`, `build-essential`, `pkg-config` and rustup, on
+  `libmpv-dev`, `libssl-dev`, `ffmpeg`, `build-essential`, `pkg-config` and rustup, on
   a target folder of its own. Without ffmpeg the tests of streams in
-  pieces pass over themselves.
+  pieces and of HLS pass over themselves.
 - **A change of audio quality is a change of what follows.**
   `Command::SetAudioQuality` clears the kept streams and calls
   `prepare_next`, exactly as `SetSignedInStreams` does: the track playing

@@ -57,7 +57,7 @@ plugins/ (a workspace of its own, built for WebAssembly) ─► azmusic-plugin-s
 | `azmusic-provider-podcasts` | Podcasts read from their feeds, a show being added by its feed's address. What is followed and how far each episode was heard is kept in a folder of the provider's own | provider, model |
 | `azmusic-provider-archive` | The Internet Archive's live music archive and its netlabels, and nothing else of the archive | provider, model |
 | `azmusic-provider-remote` | Both ends of the link to an add-on source, a music source that is a program of its own (decision record 14): its `source.toml` and where it is looked for, the provider that starts the program and asks it in lines of JSON, and what an add-on serves its own provider with | provider, model |
-| `azmusic-audio` | The `AudioEngine` trait; the libmpv engine (feature `mpv`); a silent engine for tests | provider (for the stream type) |
+| `azmusic-audio` | The `AudioEngine` trait; the libmpv engine (feature `mpv`), with the relay that fetches streams carrying a sign-in in its place (decision record 15); a silent engine for tests | provider (for the stream type) |
 | `azmusic-core` | The `App` API, the queue, player state, settings, and the offline library: the songs saved as files, the offline playlists, and the Offline source that lists them; what the user agreed to before a source was switched on, and the add-on sources there are to install | model, provider, audio |
 | `azmusic-theme` | Design tokens, theme files, the built-in themes, and turning a desktop's colours (a `.colors` scheme, Qt's palette, the portal's settings) into a theme | Nothing else |
 | `azmusic-plugin-api` | The plugin API as a WIT file | Nothing else |
@@ -100,7 +100,9 @@ cheap.
    `Provider::playback`.
 5. The YouTube Music provider asks its `StreamResolver` for a stream. The
    resolver runs `yt-dlp` and returns a URL with headers.
-6. The core passes the stream to `AudioEngine::load`.
+6. The core passes the stream to `AudioEngine::load`. mpv fetches it,
+   unless it carries a sign-in: then the engine's relay does, on the
+   same Tokio runtime, and mpv reads from the relay.
 7. The engine reports `Playing`; the core emits `Event::Player` with the new
    state. The interface, MPRIS and Discord each update from that one event.
 8. When the engine reports `Finished`, the core advances the queue and goes

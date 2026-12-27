@@ -147,7 +147,10 @@ nothing else.
 `playback` returns one of two things:
 
 - **A stream**: a URL and headers. azmusic's own audio engine plays it. Use
-  this whenever the service can hand out an audio URL.
+  this whenever the service can hand out an audio URL. If it is from a
+  server of the user's own, set `own_server`: the engine then fetches it
+  as you ask that server, and the sign-in goes to no other host. It does
+  the same for any stream with a header it does not know to be harmless.
 - **A session**: a player the provider drives itself, for services whose
   audio must go through their own program, SDK or device. Advertise
   `Capability::OwnPlayer` and return a `PlayerSession`: azmusic sends it

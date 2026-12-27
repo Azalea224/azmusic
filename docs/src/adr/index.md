@@ -25,6 +25,7 @@ not overturned, is added to its record as a dated amendment (records 5,
 | [12](0012-tidal.md) | Tidal plays in TIDAL Hi-Fi, a separate program | Replaced by 14 |
 | [13](0013-saving.md) | Songs are saved by programs the user installs, and kept by azmusic | Accepted; 14 replaces the part on streamrip |
 | [14](0014-add-on-sources.md) | A music source can be a program installed afterwards, and Tidal is one | Accepted; replaces 12 |
+| [15](0015-stream-relay.md) | Streams that carry a sign-in are fetched by azmusic, not by mpv | Accepted |
 
 ## Writing a new record
 
