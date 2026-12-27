@@ -39,9 +39,8 @@ azmusic-ui-qt = { path = "crates/azmusic-ui-qt" }
 # and record anything unusual about its licence in deny.toml.
 async-trait = "0.1"
 base64 = "0.23"
-# The tray icon (StatusNotifierItem). It builds on an older zbus than the
-# rest of the workspace, so two versions are compiled until it catches up.
-ksni = "0.3"
+# The tray icon (StatusNotifierItem).
+ksni = "0.4"
 # MPRIS over D-Bus, on the application's own Tokio runtime.
 mpris-server = { version = "0.11", features = ["tokio"] }
 # Version order, for the updater.

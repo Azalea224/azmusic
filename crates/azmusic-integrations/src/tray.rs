@@ -13,9 +13,10 @@
 //! closing: with no tray there would be nothing to bring it back from.
 //!
 //! Known limit: "on show" means the desktop has a service that collects
-//! tray icons. A desktop that runs that service but displays no tray
-//! cannot be told apart. Starting azmusic again, or the desktop's own media
-//! controls, still bring the window back.
+//! tray icons and that this service says somebody shows them. KDE Plasma
+//! and GNOME's extension always say so, whether a tray is on a panel or
+//! not. Starting azmusic again, or the desktop's own media controls, still
+//! bring the window back.
 //!
 //! [StatusNotifierItem]: https://www.freedesktop.org/wiki/Specifications/StatusNotifierItem/
 
@@ -23,7 +24,7 @@ use std::path::{Path, PathBuf};
 
 use azmusic_core::{App, Command, Event, PlayerSnapshot, PlayerStatus};
 use ksni::menu::StandardItem;
-use ksni::{MenuItem, OfflineReason, ToolTip, TrayMethods};
+use ksni::{MenuItem, ToolTip, TrayMethods};
 use tokio::runtime::Handle;
 use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::mpsc;
@@ -187,7 +188,7 @@ impl ksni::Tray for Icon {
         }
     }
 
-    fn activate(&mut self, _x: i32, _y: i32) {
+    fn activate(&mut self, _x: i32, _y: i32, _token: Option<String>) {
         self.send(Command::ToggleWindow);
     }
 
@@ -199,7 +200,9 @@ impl ksni::Tray for Icon {
                 Some((label, enabled, command)) => StandardItem {
                     label,
                     enabled,
-                    activate: Box::new(move |icon: &mut Self| icon.send(command.clone())),
+                    activate: Box::new(move |icon: &mut Self, _token| {
+                        icon.send(command.clone());
+                    }),
                     ..StandardItem::default()
                 }
                 .into(),
@@ -208,18 +211,12 @@ impl ksni::Tray for Icon {
             .collect()
     }
 
-    fn watcher_online(&self) {
+    fn tray_available(&self) {
         let _ = self.presence.send(true);
     }
 
-    fn watcher_offline(&self, reason: OfflineReason) -> bool {
-        match reason {
-            OfflineReason::No => tracing::info!("the desktop's tray went away"),
-            OfflineReason::Error(error) => {
-                tracing::info!(%error, "the desktop has no tray for now");
-            }
-            _ => {}
-        }
+    fn tray_unavailable(&self, reason: ksni::Error) -> bool {
+        tracing::info!(error = %reason, "the desktop has no tray for now");
         let _ = self.presence.send(false);
         // Stay around: a tray that starts later, or comes back, gets the
         // icon then.
