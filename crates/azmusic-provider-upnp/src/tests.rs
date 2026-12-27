@@ -620,15 +620,15 @@ async fn serve(mut stream: TcpStream, world: Arc<Mutex<World>>) {
     let reply = {
         let mut world = world.lock().expect("held by no panic");
         world.seen.push(seen.clone());
-        if seen.path == "/rootDesc.xml" && seen.method == "GET" {
-            send(200, world.description())
-        } else if let Some((status, header, body)) = world.pages.get(&seen.path) {
+        if let Some((status, header, body)) = world.pages.get(&seen.path) {
             Reply::Send {
                 status: *status,
                 header: header.clone(),
                 body: body.clone(),
                 said: true,
             }
+        } else if seen.path == "/rootDesc.xml" && seen.method == "GET" {
+            send(200, world.description())
         } else if seen.method == "POST" && seen.path == "/ctl/ContentDir" {
             match world.how.clone() {
                 How::AsAsked => {
@@ -1061,6 +1061,43 @@ async fn whoever_answers_for_the_chosen_server_elsewhere_is_not_taken_for_it() {
     ));
     let kept = setup.secrets.load(PROVIDER_ID).await.expect("read");
     assert!(kept.expect("kept").contains(&other.description()));
+}
+
+#[tokio::test]
+async fn a_server_that_was_only_away_for_a_moment_is_found_where_it_was_again() {
+    // The chosen one does not answer for a moment, and meanwhile
+    // something else answers to its id.
+    let server = Server::start().await;
+    let other = Server::with("127.0.0.2", World::library).await;
+    let announcer = Announcer::speaking(vec![("127.0.0.2", other.description())]).await;
+    let waits = Waits {
+        hold_off: Duration::ZERO,
+        ..Waits::default()
+    };
+    let setup = setup_with(announcer.at, kept_at(&server.description()).await, waits);
+    let provider = &setup.provider;
+    let before = setup.secrets.load(PROVIDER_ID).await;
+    let busy = (503, None, b"busy".to_vec());
+    server.world().pages.insert("/rootDesc.xml".into(), busy);
+
+    let first = provider.home().await.expect_err("it is not taken");
+    assert!(words(&first).contains("choose it again"), "{first}");
+    assert_eq!(provider.auth_state().await, AuthState::Expired);
+    // Still away: the sign-in is over, and nothing is asked of the other.
+    let next = provider.home().await.expect_err("still away");
+    assert_eq!(next, ProviderError::AuthExpired);
+    assert!(other.seen().is_empty(), "{:?}", other.seen());
+
+    // Back where it was, it is the chosen one again without being
+    // chosen, and what is kept never changed.
+    server.world().pages.remove("/rootDesc.xml");
+    provider.home().await.expect("it answers again");
+    assert!(matches!(
+        provider.auth_state().await,
+        AuthState::SignedIn(_)
+    ));
+    assert!(other.seen().is_empty(), "{:?}", other.seen());
+    assert_eq!(setup.secrets.load(PROVIDER_ID).await, before);
 }
 
 #[tokio::test]

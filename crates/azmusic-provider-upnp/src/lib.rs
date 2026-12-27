@@ -161,7 +161,7 @@ const DESCRIBING: Duration = Duration::from_secs(6);
 /// How long after the chosen server was searched for in vain it is not
 /// searched for again. A page asks several things at once, and each
 /// would otherwise wait out a search of its own.
-const HOLD_OFF: Duration = Duration::from_secs(20);
+pub(crate) const HOLD_OFF: Duration = Duration::from_secs(20);
 
 /// A media server that answered a search.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -214,8 +214,14 @@ enum Standing {
     },
     /// Something answered to the chosen server's id at another address
     /// than the one it was kept at. What is kept is as it was; the user
-    /// is to choose again. This is its name.
-    Elsewhere(String),
+    /// is to choose again, and until they do the server is looked for
+    /// where it was now and then, since it may only have been away for
+    /// a moment while something else answered for it.
+    Elsewhere {
+        kept: Kept,
+        /// When it was last looked for.
+        since: Instant,
+    },
 }
 
 /// What a search for the chosen server came to.
@@ -394,7 +400,11 @@ impl UpnpProvider {
             Standing::Chosen { server, .. } => Ok(server.clone()),
             Standing::Unread | Standing::Nobody => Err(ProviderError::AuthRequired),
             // What has the core show that a new sign-in is needed.
-            Standing::Elsewhere(_) => Err(ProviderError::AuthExpired),
+            Standing::Elsewhere { since, .. } if since.elapsed() < self.waits.hold_off => {
+                Err(ProviderError::AuthExpired)
+            }
+            // Time to look where it was once more.
+            Standing::Elsewhere { .. } => Ok(None),
         }
     }
 
@@ -403,61 +413,85 @@ impl UpnpProvider {
     /// taken (the crate's own words say why). Called with `changing`
     /// held.
     async fn connect(&self) -> Result<Arc<Server>> {
-        let kept = match &*self.standing().await {
+        let hold_off = self.waits.hold_off;
+        let (kept, was_elsewhere) = match &*self.standing().await {
             // Someone else found it while this waited its turn.
             Standing::Chosen {
                 server: Some(server),
                 ..
             } => return Ok(server.clone()),
             Standing::Chosen { kept, sought, .. } => {
-                if sought.is_some_and(|at| at.elapsed() < HOLD_OFF) {
+                if sought.is_some_and(|at| at.elapsed() < hold_off) {
                     return Err(away(&kept.name));
                 }
-                kept.clone()
+                (kept.clone(), false)
             }
             Standing::Unread | Standing::Nobody => return Err(ProviderError::AuthRequired),
-            Standing::Elsewhere(_) => return Err(ProviderError::AuthExpired),
+            Standing::Elsewhere { kept, since } => {
+                if since.elapsed() < hold_off {
+                    return Err(ProviderError::AuthExpired);
+                }
+                (kept.clone(), true)
+            }
         };
         let found = match self.where_it_was(&kept).await {
             Some(device) => Sought::There(Box::new(device)),
             None => self.search_for(&kept).await,
         };
         let mut standing = self.standing().await;
-        let Standing::Chosen {
-            kept: now,
-            server,
-            sought,
-        } = &mut *standing
-        else {
+        if !matches!(
+            &*standing,
+            Standing::Chosen { .. } | Standing::Elsewhere { .. }
+        ) {
             return Err(ProviderError::AuthRequired);
-        };
+        }
         let device = match found {
             Sought::There(device) => *device,
+            // Still not where it was: the user is to choose again, as
+            // they were told when it was first found so.
+            Sought::Elsewhere | Sought::Nowhere if was_elsewhere => {
+                *standing = Standing::Elsewhere {
+                    kept,
+                    since: Instant::now(),
+                };
+                return Err(ProviderError::AuthExpired);
+            }
             Sought::Elsewhere => {
-                *standing = Standing::Elsewhere(kept.name.clone());
+                let name = kept.name.clone();
+                *standing = Standing::Elsewhere {
+                    kept,
+                    since: Instant::now(),
+                };
                 tracing::warn!(
                     "the chosen media server is not where it was, and another address answers to \
                      its id: it has to be chosen again"
                 );
                 // In words this once; whoever asks next is told that the
                 // sign-in is over, which the core listens for.
-                return Err(elsewhere(&kept.name));
+                return Err(elsewhere(&name));
             }
             Sought::Nowhere => {
-                *sought = Some(Instant::now());
+                if let Standing::Chosen { sought, .. } = &mut *standing {
+                    *sought = Some(Instant::now());
+                }
                 tracing::warn!("the chosen media server was not found on the network");
                 return Err(away(&kept.name));
             }
         };
-        let moved = now.location != device.description.as_str();
-        *now = kept_of(&device);
-        let kept = now.clone();
+        let moved = kept.location != device.description.as_str();
+        let kept = kept_of(&device);
         let found = Arc::new(Server {
             device,
             caps: OnceCell::new(),
         });
-        *server = Some(found.clone());
-        *sought = None;
+        if was_elsewhere {
+            tracing::info!("the chosen media server is back where it was");
+        }
+        *standing = Standing::Chosen {
+            kept: kept.clone(),
+            server: Some(found.clone()),
+            sought: None,
+        };
         drop(standing);
         if moved {
             tracing::info!("the chosen media server is at another port of its computer");
@@ -507,7 +541,7 @@ impl UpnpProvider {
     /// Why the choice no longer holds, in words.
     async fn expired(&self) -> ProviderError {
         match &*self.standing().await {
-            Standing::Elsewhere(name) => elsewhere(name),
+            Standing::Elsewhere { kept, .. } => elsewhere(&kept.name),
             _ => ProviderError::AuthExpired,
         }
     }
@@ -1227,7 +1261,7 @@ impl Provider for UpnpProvider {
     /// answered for elsewhere has to be chosen again.
     async fn auth_state(&self) -> AuthState {
         match &*self.standing().await {
-            Standing::Elsewhere(_) => AuthState::Expired,
+            Standing::Elsewhere { .. } => AuthState::Expired,
             Standing::Chosen { kept, .. } => AuthState::SignedIn(account(&kept.name)),
             Standing::Unread | Standing::Nobody => AuthState::SignedOut,
         }

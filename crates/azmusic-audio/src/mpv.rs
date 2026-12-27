@@ -285,20 +285,26 @@ impl MpvEngine {
     /// Tells mpv how much to keep of the stream it is about to open: little
     /// of a broadcast, and of anything else what it keeps by itself. An
     /// mpv that does not take one of these keeps what it kept, which is
-    /// no fault.
+    /// no fault. And one that would not say what it keeps by itself is
+    /// not told to keep less of a broadcast either: there would be
+    /// nothing to put back for the songs after it.
     fn keep_as_for(&self, stream: &StreamDescriptor) {
         if self.for_a_broadcast.swap(stream.live, Ordering::AcqRel) == stream.live {
             return;
         }
-        let (ahead, behind) = if stream.live {
-            (Some(AHEAD_OF_A_BROADCAST), Some(BEHIND_A_BROADCAST))
-        } else {
-            (self.keeps.ahead, self.keeps.behind)
+        let for_this = |of_a_broadcast: i64, by_itself: Option<i64>| {
+            by_itself.map(|by_itself| {
+                if stream.live {
+                    of_a_broadcast
+                } else {
+                    by_itself
+                }
+            })
         };
-        if let Some(ahead) = ahead {
+        if let Some(ahead) = for_this(AHEAD_OF_A_BROADCAST, self.keeps.ahead) {
             let _ = self.mpv.set_property("demuxer-max-bytes", ahead);
         }
-        if let Some(behind) = behind {
+        if let Some(behind) = for_this(BEHIND_A_BROADCAST, self.keeps.behind) {
             let _ = self.mpv.set_property("demuxer-max-back-bytes", behind);
         }
         let _ = self.mpv.set_property("demuxer-donate-buffer", !stream.live);

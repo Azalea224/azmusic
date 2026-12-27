@@ -381,7 +381,10 @@ choice was made. The shape to keep in mind:
   the list or by its address, and the user name and password are
   `unused`. **A server found again by its id is taken only at the
   address it was kept at**, on whatever port; one that answers from
-  another address is asked nothing, and the user is to choose again.
+  another address is asked nothing, and the user is to choose again. Until
+  they do, the kept address is looked at again when something is asked
+  after `HOLD_OFF`, so a server that was only away for a moment comes
+  back by itself.
   Its folders are `Item::Category`, named "Folders". It has
   met one real server (MiniDLNA 1.3.3 in a container) and no device on
   a real network; the window has met it only with stand-ins. **To try

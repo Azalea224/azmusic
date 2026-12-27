@@ -69,6 +69,8 @@ pub(crate) struct Waits {
     pub(crate) list: Duration,
     /// Looking up the name of a computer.
     pub(crate) lookup: Duration,
+    /// Between two looks for a chosen server that was not found.
+    pub(crate) hold_off: Duration,
 }
 
 impl Default for Waits {
@@ -78,6 +80,7 @@ impl Default for Waits {
             whole: WAIT,
             list: LIST_WAIT,
             lookup: LOOKUP_WAIT,
+            hold_off: crate::HOLD_OFF,
         }
     }
 }
