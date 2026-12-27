@@ -960,6 +960,12 @@ impl qobject::PageModel {
         let generation = self.generation + 1;
         let can_go_back = !self.history.is_empty();
         let (section, id) = names_of(&page);
+        // The page that is up asked for again, as by *Try again*: the
+        // rows that led here are gone by now, and what it said of itself
+        // still holds.
+        let said_before = *self.subscribed()
+            && self.kind().to_string() == kind_name(&page)
+            && self.page_id().to_string() == id;
         self.as_mut().rust_mut().generation = generation;
         self.as_mut().rust_mut().current = Some(page.clone());
         self.as_mut().set_kind(QString::from(kind_name(&page)));
@@ -977,7 +983,7 @@ impl qobject::PageModel {
                 let led_here = |row: &Row| matches!(&row.item, Item::Podcast(show) if &show.id == id && show.subscribed);
                 (
                     context::get().is_some_and(|context| context.app.can(id.provider(), can)),
-                    self.rows.iter().any(led_here),
+                    said_before || self.rows.iter().any(led_here),
                 )
             }
             _ => (false, false),
