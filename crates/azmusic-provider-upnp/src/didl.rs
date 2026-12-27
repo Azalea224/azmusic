@@ -104,14 +104,15 @@ pub(crate) struct Sound {
 pub(crate) struct Listed {
     /// The rows that could be read and are sound to play or to open.
     pub(crate) things: Vec<Thing>,
-    /// How many rows the list held, read or not: what the server counts
+    /// How many rows of the list were looked at, read or not: what the server counts
     /// when it says where the next part begins.
     pub(crate) rows: usize,
 }
 
 /// Reads a list. `base` is the address the list was asked for at, which
-/// a relative address in it is read against.
-pub(crate) fn read(text: &str, home: Home, base: &Url) -> Listed {
+/// a relative address in it is read against. Rows past the first `most`
+/// are left out, and not counted.
+pub(crate) fn read(text: &str, home: Home, base: &Url, most: usize) -> Listed {
     let Some(root) = xml::read(text, LIMITS)
         .root
         .filter(|root| root.name == "DIDL-Lite")
@@ -122,6 +123,7 @@ pub(crate) fn read(text: &str, home: Home, base: &Url) -> Listed {
         root.children
             .iter()
             .filter(|row| matches!(row.name.as_str(), "item" | "container"))
+            .take(most)
     };
     Listed {
         things: rows()
@@ -373,7 +375,7 @@ mod tests {
                  xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/"
                  xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/">{rows}</DIDL-Lite>"#
         );
-        read(&text, home(), &base()).things
+        read(&text, home(), &base(), usize::MAX).things
     }
 
     fn track(id: &str, title: &str, inside: &str) -> String {
@@ -615,7 +617,7 @@ mod tests {
         // What was whole before the document broke off is kept.
         let broken = format!("{}{}", good("whole"), &good("cut")[..120]);
         let text = format!("<DIDL-Lite>{broken}");
-        let listed = read(&text, home(), &base());
+        let listed = read(&text, home(), &base(), usize::MAX);
         assert_eq!((listed.things.len(), listed.rows), (1, 2));
         assert_eq!(listed.things[0].title, "whole");
     }
@@ -654,7 +656,10 @@ mod tests {
             "<!DOCTYPE DIDL-Lite [<!ENTITY x \"y\">]><DIDL-Lite></DIDL-Lite>",
             "{\"items\":[]}",
         ] {
-            assert!(read(text, home(), &base()).things.is_empty(), "{text}");
+            assert!(
+                read(text, home(), &base(), usize::MAX).things.is_empty(),
+                "{text}"
+            );
         }
     }
 

@@ -10,7 +10,7 @@
 //! the test at the end is for, which is run by hand.
 //!
 //! Nothing here leaves this computer: every socket is on `127.0.0.1` or
-//! `127.0.0.2`, and no search goes to the multicast group.
+//! another number of this computer's own (`127.0.0.2`), and no search goes to the multicast group.
 
 use std::collections::HashMap;
 use std::net::SocketAddr;
@@ -116,6 +116,8 @@ enum How {
     AsAsked,
     /// Takes the request and says nothing.
     Silent,
+    /// As asked, after so long.
+    Slowly(Duration),
     /// Answers with more than is read, with or without saying how much.
     TooMuch {
         said: bool,
@@ -140,6 +142,10 @@ struct World {
     totals: bool,
     /// The most rows it sends at a time.
     at_a_time: usize,
+    /// Whether it looks at where a list is to begin, and at how much is
+    /// asked for.
+    minds_start: bool,
+    minds_count: bool,
     how: How,
     /// What it answers at other paths: a status, a header, a body.
     pages: HashMap<String, Canned>,
@@ -293,6 +299,8 @@ impl World {
             objects,
             totals: true,
             at_a_time: usize::MAX,
+            minds_start: true,
+            minds_count: true,
             how: How::AsAsked,
             pages,
             seen: Vec::new(),
@@ -344,6 +352,8 @@ impl World {
     fn listed(&self, action: &str, rows: Vec<&Object>, seen: &Seen) -> (u16, String) {
         let start: usize = seen.argument("StartingIndex").parse().unwrap_or(0);
         let asked: usize = seen.argument("RequestedCount").parse().unwrap_or(0);
+        let start = if self.minds_start { start } else { 0 };
+        let asked = if self.minds_count { asked } else { 0 };
         let most = if asked == 0 { usize::MAX } else { asked }.min(self.at_a_time);
         let part: Vec<&Object> = rows.iter().skip(start).take(most).copied().collect();
         let mut list = String::from(
@@ -606,6 +616,7 @@ async fn serve(mut stream: TcpStream, world: Arc<Mutex<World>>) {
         arguments,
         raw: String::from_utf8_lossy(&bytes).into_owned(),
     };
+    let mut slowly = Duration::ZERO;
     let reply = {
         let mut world = world.lock().expect("held by no panic");
         world.seen.push(seen.clone());
@@ -621,6 +632,11 @@ async fn serve(mut stream: TcpStream, world: Arc<Mutex<World>>) {
         } else if seen.method == "POST" && seen.path == "/ctl/ContentDir" {
             match world.how.clone() {
                 How::AsAsked => {
+                    let (status, body) = world.act(&seen);
+                    send(status, body)
+                }
+                How::Slowly(wait) => {
+                    slowly = wait;
                     let (status, body) = world.act(&seen);
                     send(status, body)
                 }
@@ -642,6 +658,7 @@ async fn serve(mut stream: TcpStream, world: Arc<Mutex<World>>) {
             send(404, "nothing here")
         }
     };
+    tokio::time::sleep(slowly).await;
     match reply {
         Reply::Nothing => tokio::time::sleep(Duration::from_secs(30)).await,
         Reply::Send {
@@ -682,6 +699,17 @@ impl Announcer {
     /// Answers every search with one answer for each of `locations`,
     /// whatever was searched for.
     async fn start(locations: Vec<String>) -> Self {
+        let here = |location| ("127.0.0.1", location);
+        Self::speaking(locations.into_iter().map(here).collect()).await
+    }
+
+    /// The same, each answer coming from a number of this computer's.
+    async fn speaking(said: Vec<(&str, String)>) -> Self {
+        let mut answers = Vec::new();
+        for (from, location) in said {
+            let mouth = UdpSocket::bind((from, 0)).await.expect("a port");
+            answers.push((mouth, location));
+        }
         let socket = UdpSocket::bind("127.0.0.1:0").await.expect("a port");
         let at = socket.local_addr().expect("an address");
         let heard = Arc::new(Mutex::new(Vec::new()));
@@ -696,13 +724,13 @@ impl Announcer {
                     .map(|target| target.trim().to_owned())
                     .unwrap_or_default();
                 noted.lock().expect("held by no panic").push(text);
-                for location in &locations {
+                for (mouth, location) in &answers {
                     let answer = format!(
                         "HTTP/1.1 200 OK\r\nCACHE-CONTROL: max-age=1800\r\nEXT:\r\n\
                          LOCATION: {location}\r\nSERVER: Made-up/1 UPnP/1.0 Stand-in/1\r\n\
                          ST: {target}\r\nUSN: {target}\r\n\r\n"
                     );
-                    let _ = socket.send_to(answer.as_bytes(), from).await;
+                    let _ = mouth.send_to(answer.as_bytes(), from).await;
                 }
             }
         });
@@ -938,11 +966,11 @@ async fn a_kept_server_that_is_where_it_was_costs_no_search() {
 }
 
 #[tokio::test]
-async fn a_kept_server_that_moved_is_found_by_one_search_for_its_id() {
+async fn a_kept_server_at_another_port_is_found_by_one_search_for_its_id() {
     let server = Server::start().await;
     let announcer = Announcer::start(vec![server.description()]).await;
     let secrets = Arc::new(MemorySecrets::new());
-    // Kept at an address where nothing is any more.
+    // Kept at a port of the same computer where nothing is any more.
     let kept = format!(
         "{{\"udn\":\"{UDN}\",\"name\":\"Attic shelf\",\"location\":\"http://{}/rootDesc.xml\"}}",
         nowhere().await
@@ -968,6 +996,110 @@ async fn a_kept_server_that_moved_is_found_by_one_search_for_its_id() {
     // And nothing more is searched for while it answers.
     setup.provider.moods().await.expect("it answers");
     assert_eq!(announcer.heard(), ssdp::SENDS);
+}
+
+/// What an earlier run would have kept of a server described at
+/// `location`.
+async fn kept_at(location: &str) -> Arc<MemorySecrets> {
+    let secrets = Arc::new(MemorySecrets::new());
+    let kept =
+        format!("{{\"udn\":\"{UDN}\",\"name\":\"Attic shelf\",\"location\":\"{location}\"}}");
+    secrets.save(PROVIDER_ID, &kept).await.expect("kept");
+    secrets
+}
+
+#[tokio::test]
+async fn whoever_answers_for_the_chosen_server_elsewhere_is_not_taken_for_it() {
+    // It has the id, the description and the library, at another number.
+    let other = Server::with("127.0.0.2", World::library).await;
+    let announcer = Announcer::speaking(vec![("127.0.0.2", other.description())]).await;
+    let secrets = kept_at(&format!("http://{}/rootDesc.xml", nowhere().await)).await;
+    let before = secrets.load(PROVIDER_ID).await;
+    let setup = setup_with(announcer.at, secrets, Waits::default());
+    let provider = &setup.provider;
+
+    // Whoever asked is told in words, and what to do about it.
+    let first = provider.home().await.expect_err("it is not taken");
+    assert!(matches!(first, ProviderError::Other(_)), "{first:?}");
+    for said in ["Attic shelf", "not found where it was", "choose it again"] {
+        assert!(words(&first).contains(said), "{first}");
+    }
+    assert!(!words(&first).contains("127.0.0"), "{first}");
+    assert_eq!(announcer.heard(), ssdp::SENDS);
+
+    // From then on the window has a sign-in to offer again: the core
+    // takes that from this error, and from this state.
+    let next = provider.moods().await.expect_err("it is not taken");
+    assert_eq!(next, ProviderError::AuthExpired);
+    assert_eq!(provider.auth_state().await, AuthState::Expired);
+    // Of a queued song the words are said each time.
+    for _ in 0..2 {
+        let song = provider
+            .playback(&track_id("t1"), &ResolveOptions::default())
+            .await
+            .expect_err("nothing plays from it");
+        assert_eq!(song, first);
+    }
+
+    // Nothing at all was asked of it, nothing more was searched for, and
+    // what is kept is as it was.
+    assert!(other.seen().is_empty(), "{:?}", other.seen());
+    assert_eq!(announcer.heard(), ssdp::SENDS);
+    assert_eq!(setup.secrets.load(PROVIDER_ID).await, before);
+
+    // The user may say that it is the one.
+    let found = provider.sign_in_choices().await.expect("a look");
+    assert_eq!(found.len(), 1);
+    provider
+        .sign_in(Credentials::Choice(found[0].id.clone()))
+        .await
+        .expect("it was found");
+    provider.home().await.expect("the chosen one answers");
+    assert!(matches!(
+        provider.auth_state().await,
+        AuthState::SignedIn(_)
+    ));
+    let kept = setup.secrets.load(PROVIDER_ID).await.expect("read");
+    assert!(kept.expect("kept").contains(&other.description()));
+}
+
+#[tokio::test]
+async fn a_server_lost_while_azmusic_runs_is_not_replaced_by_another_either() {
+    let server = Server::start().await;
+    let other = Server::with("127.0.0.2", World::library).await;
+    let announcer = Announcer::speaking(vec![("127.0.0.2", other.description())]).await;
+    let setup = setup(announcer.at);
+    setup
+        .provider
+        .sign_in(at(&server.description()))
+        .await
+        .expect("signed in");
+    drop(server);
+    tokio::task::yield_now().await;
+    let gone = setup.provider.home().await.expect_err("it is gone");
+    assert!(matches!(gone, ProviderError::Network(_)), "{gone:?}");
+    let next = setup.provider.home().await.expect_err("it is not taken");
+    assert!(words(&next).contains("choose it again"), "{next}");
+    assert!(other.seen().is_empty(), "{:?}", other.seen());
+    // Forgetting the choice is still a way out.
+    setup.provider.sign_out().await.expect("forgotten");
+    assert_eq!(setup.provider.auth_state().await, AuthState::SignedOut);
+}
+
+#[tokio::test]
+async fn the_chosen_server_is_found_though_another_answers_to_its_id_first() {
+    let server = Server::start().await;
+    let other = Server::with("127.0.0.2", World::library).await;
+    let announcer = Announcer::speaking(vec![
+        ("127.0.0.2", other.description()),
+        ("127.0.0.1", server.description()),
+    ])
+    .await;
+    let secrets = kept_at(&format!("http://{}/rootDesc.xml", nowhere().await)).await;
+    let setup = setup_with(announcer.at, secrets, Waits::default());
+    setup.provider.home().await.expect("it is found again");
+    assert!(other.seen().is_empty(), "{:?}", other.seen());
+    assert!(!server.actions().is_empty());
 }
 
 #[tokio::test]
@@ -1028,7 +1160,7 @@ async fn looking_lists_the_servers_and_choosing_takes_one() {
         world.name = "Cellar\u{202E} box\n<b>".into();
     }
     // A device that is no media server answers too, and one is named twice.
-    let other = Server::start().await;
+    let other = Server::with("127.0.0.2", World::library).await;
     other.world().pages.insert(
         "/rootDesc.xml".into(),
         (
@@ -1037,11 +1169,11 @@ async fn looking_lists_the_servers_and_choosing_takes_one() {
             b"<root><device><deviceType>urn:x:device:Light:1</deviceType></device></root>".to_vec(),
         ),
     );
-    let announcer = Announcer::start(vec![
-        attic.description(),
-        cellar.description(),
-        other.description(),
-        attic.description(),
+    let announcer = Announcer::speaking(vec![
+        ("127.0.0.1", attic.description()),
+        ("127.0.0.2", other.description()),
+        ("127.0.0.1", cellar.description()),
+        ("127.0.0.1", attic.description()),
     ])
     .await;
     let setup = setup(announcer.at);
@@ -1984,6 +2116,7 @@ async fn a_server_that_says_nothing_is_given_up_on() {
     let waits = Waits {
         connect: Duration::from_millis(300),
         whole: Duration::from_millis(300),
+        ..Waits::default()
     };
     let setup = setup_with(nowhere().await, Arc::new(MemorySecrets::new()), waits);
     setup
@@ -2312,6 +2445,139 @@ async fn a_long_list_is_read_in_parts_and_up_to_a_limit() {
     assert!(provider.known().len() <= known::MOST);
 }
 
+/// Puts a playlist of so many songs at the top of the stand-in.
+fn with_a_long_list(server: &Server, count: usize) {
+    let mut world = server.world();
+    world.objects.push(object(
+        "big",
+        "0",
+        "object.container.playlistContainer",
+        "Everything",
+        "",
+    ));
+    let songs = (0..count).map(|n| {
+        song(
+            &format!("s{n}"),
+            "big",
+            &format!("Song {n}"),
+            &res("/media/1.mp3"),
+        )
+    });
+    world.objects.extend(songs);
+}
+
+#[tokio::test]
+async fn a_server_that_sends_more_than_it_was_asked_for_gives_no_row_twice() {
+    let server = Server::start().await;
+    with_a_long_list(&server, 450);
+    let setup = signed_in(&server).await;
+    let home = setup.provider.home().await.expect("home");
+    let Item::Playlist(big) = find(&home, "Everything") else {
+        panic!("a playlist");
+    };
+    let wanted: Vec<String> = (0..450).map(|n| format!("Song {n}")).collect();
+    // Whether it heeds where a list is to begin or not, and whether it
+    // says how much there is or not.
+    for (minds_start, totals) in [(true, true), (true, false), (false, true), (false, false)] {
+        {
+            let mut world = server.world();
+            world.minds_count = false;
+            world.minds_start = minds_start;
+            world.totals = totals;
+        }
+        let (_, tracks) = setup.provider.playlist(&big.id).await.expect("it opens");
+        let titles: Vec<String> = tracks.into_iter().map(|track| track.title).collect();
+        assert_eq!(titles, wanted, "{minds_start} {totals}");
+    }
+}
+
+#[tokio::test]
+async fn a_list_has_one_time_limit_and_is_then_what_was_read_of_it() {
+    let server = Server::start().await;
+    with_a_long_list(&server, 3_000);
+    let waits = Waits {
+        list: Duration::from_millis(1_500),
+        ..Waits::default()
+    };
+    let setup = setup_with(nowhere().await, Arc::new(MemorySecrets::new()), waits);
+    setup
+        .provider
+        .sign_in(at(&server.description()))
+        .await
+        .expect("signed in");
+    let home = setup.provider.home().await.expect("home");
+    let Item::Playlist(big) = find(&home, "Everything") else {
+        panic!("a playlist");
+    };
+    // Fifteen parts of it would take more than six seconds.
+    server.world().how = How::Slowly(Duration::from_millis(400));
+    let (_, tracks) = setup.provider.playlist(&big.id).await.expect("it opens");
+    assert!(
+        (crate::PAGE..3_000).contains(&tracks.len()) && tracks.len() % crate::PAGE == 0,
+        "{}",
+        tracks.len()
+    );
+
+    // With nothing read by then it is a failure.
+    server.world().how = How::Silent;
+    let begun = Instant::now();
+    let silent = setup.provider.home().await.expect_err("it says nothing");
+    assert!(matches!(silent, ProviderError::Network(_)), "{silent:?}");
+    assert!(words(&silent).contains("too long"), "{silent}");
+    assert!(begun.elapsed() < Duration::from_secs(10));
+}
+
+#[tokio::test]
+async fn looking_up_a_name_has_a_time_limit() {
+    // A resolver that never answers.
+    let dead = std::future::pending::<std::io::Result<std::vec::IntoIter<SocketAddr>>>();
+    let looked = tokio::time::timeout(
+        Duration::from_secs(10),
+        crate::looked_up(dead, Duration::from_millis(50)),
+    );
+    let late = looked.await.expect("it is given up on");
+    let late = late.expect_err("no number came of it");
+    assert!(words(&late).contains("took too long"), "{late}");
+    assert_eq!(Waits::default().lookup, Duration::from_secs(5));
+}
+
+#[tokio::test]
+async fn the_folder_for_covers_does_not_outgrow_its_limit_within_a_page() {
+    const MOST: u64 = 40_000;
+    let server = Server::start().await;
+    let mut addresses = Vec::new();
+    for n in 0..120 {
+        let path = format!("/art/many-{n}.jpg");
+        let picture = [JPEG, &[0; 970]].concat();
+        server
+            .world()
+            .pages
+            .insert(path.clone(), (200, None, picture));
+        let address = format!("http://{}{path}", server.at);
+        addresses.push(url::Url::parse(&address).expect("an address"));
+    }
+    let scratch = Scratch::new();
+    let http = crate::http::Http::new(Waits::default()).expect("a client");
+    let covers = crate::covers::Covers::holding(Some(scratch.path().to_owned()), MOST);
+    let size = || -> u64 {
+        let folder = std::fs::read_dir(scratch.path().join("covers")).expect("a folder");
+        folder
+            .map(|file| file.expect("a file").metadata().expect("there").len())
+            .sum()
+    };
+    let (first, second) = addresses.split_at(100);
+    let got = covers.at_hand(&http, UDN, first.to_vec()).await;
+    assert!((20..=40).contains(&got.len()), "{}", got.len());
+    assert!(size() <= MOST, "{}", size());
+    // It stopped asking, too: at most the few that were on their way.
+    assert!(server.seen().len() < 60, "{}", server.seen().len());
+
+    // A full folder is no end of covers: the next page has room made.
+    let got = covers.at_hand(&http, UDN, second.to_vec()).await;
+    assert!(!got.is_empty());
+    assert!(size() <= MOST, "{}", size());
+}
+
 #[tokio::test]
 async fn search_is_the_servers_own_and_what_is_typed_stays_text() {
     let server = Server::start().await;
@@ -2577,7 +2843,7 @@ async fn a_real_server() {
             .and_then(|url| Some(url.host_str()?.to_owned()))
             .unwrap_or_default();
         println!("{host} typed: {:?}", provider.sign_in(at(&host)).await);
-        // Kept at an address where nothing is: found again by its id.
+        // Kept at a port where nothing is: found again by its id.
         if let Ok(Some(kept)) = secrets.load(PROVIDER_ID).await {
             let moved = kept.replace(":8200/", ":8299/");
             secrets.save(PROVIDER_ID, &moved).await.expect("kept");

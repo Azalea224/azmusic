@@ -46,6 +46,12 @@ pub(crate) const MOST_OF_DESCRIPTION: usize = 256 * 1024;
 /// The most of a cover that is read.
 pub(crate) const MOST_OF_PICTURE: usize = 4 * 1024 * 1024;
 
+/// How long a whole list may take, however many parts it is read in.
+const LIST_WAIT: Duration = Duration::from_secs(30);
+
+/// How long the system gets to look up a name.
+const LOOKUP_WAIT: Duration = Duration::from_secs(5);
+
 /// How an envelope is read: it is flat, and what it carries is one long
 /// text.
 const ENVELOPE: Limits = Limits {
@@ -54,11 +60,15 @@ const ENVELOPE: Limits = Limits {
     text: MOST_OF_ANSWER,
 };
 
-/// How long requests may take.
+/// How long requests may take, and what is made of several.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Waits {
     pub(crate) connect: Duration,
     pub(crate) whole: Duration,
+    /// All the parts of one list together.
+    pub(crate) list: Duration,
+    /// Looking up the name of a computer.
+    pub(crate) lookup: Duration,
 }
 
 impl Default for Waits {
@@ -66,6 +76,8 @@ impl Default for Waits {
         Self {
             connect: CONNECT_WAIT,
             whole: WAIT,
+            list: LIST_WAIT,
+            lookup: LOOKUP_WAIT,
         }
     }
 }
@@ -242,10 +254,16 @@ pub(crate) fn unreadable() -> ProviderError {
     ProviderError::Incompatible("the media server's answer could not be read".into())
 }
 
+const TOO_SLOW: &str = "the media server took too long to answer";
+
+pub(crate) fn too_slow() -> ProviderError {
+    ProviderError::Network(TOO_SLOW.into())
+}
+
 /// Why a device could not be reached, in words of azmusic's own.
 fn unreachable(error: &reqwest::Error) -> ProviderError {
     let words = if error.is_timeout() {
-        "the media server took too long to answer"
+        TOO_SLOW
     } else if error.is_connect() {
         "the media server could not be reached"
     } else {
