@@ -120,9 +120,14 @@ fn a_stream_that_breaks_off_does_not_look_like_one_that_ended() {
     assert!(short.contains("\r\ncontent-length: 9\r\n"), "{short}");
     assert!(short.ends_with("\r\n\r\nabc"), "{short}");
 
-    // Nothing of it at all: there is still time to say so.
-    let nothing = answer(&raw(CHUNKED));
-    assert!(nothing.starts_with("HTTP/1.1 502 "), "{nothing}");
+    // Nothing of it at all, nor of an answer.
+    assert_eq!(answer(&raw(CHUNKED)), "");
+    assert_eq!(answer(&raw("")), "");
+    // And a playlist, which is not passed on before all of it is there.
+    let list = answer(&raw(
+        "HTTP/1.1 200 OK\r\nContent-Length: 99\r\n\r\n#EXTM3U\n",
+    ));
+    assert_eq!(list, "");
     // One that ends with its connection has no other end.
     let old = answer(&raw("HTTP/1.0 200 OK\r\n\r\nabc"));
     assert!(old.ends_with("\r\n\r\n3\r\nabc\r\n0\r\n\r\n"), "{old}");
@@ -495,8 +500,18 @@ fn a_server_that_only_hangs_up_is_asked_twice_and_no_more() {
     let home = raw("");
     let relay = relay();
     let ticket = relay.stand_in(&signed(home.url("/"))).unwrap();
-    assert!(answer_to(&ticket, "").starts_with("HTTP/1.1 502 "));
+    assert_eq!(answer_to(&ticket, ""), "");
     assert_eq!(home.seen().len(), 2);
+}
+
+/// mpv would try again and again if its connection were closed, for a
+/// server that is switched off.
+#[test]
+fn of_a_server_that_is_not_there_mpv_is_told_so() {
+    let relay = relay();
+    let nobody = signed(format!("http://{HOME}:1/"));
+    let ticket = relay.stand_in(&nobody).unwrap();
+    assert!(answer_to(&ticket, "").starts_with("HTTP/1.1 502 "));
 }
 
 const PROXIED: &str = "relay::tests::led_about_with_a_system_proxy_set";

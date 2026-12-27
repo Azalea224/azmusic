@@ -157,6 +157,16 @@ struct Room {
     over: watch::Receiver<()>,
 }
 
+/// Why there is nothing of a server's to pass on.
+enum Nothing {
+    /// mpv is told this, and gives up.
+    Final(StatusCode),
+    /// The connection to the server was lost. mpv's is closed as well:
+    /// picking up a song that broke off, it asks again a few times over,
+    /// which a status of any kind ends.
+    Lost,
+}
+
 /// The addresses of a stream, which mpv knows by their number.
 #[derive(Default)]
 struct Places {
@@ -178,6 +188,26 @@ pub(crate) struct Ticket {
     door: Arc<Door>,
     /// Never sent on: its end is what is waited for.
     _over: watch::Sender<()>,
+}
+
+impl From<io::Error> for Nothing {
+    /// Of what [`next_of`] answers.
+    fn from(error: io::Error) -> Self {
+        match error.kind() {
+            io::ErrorKind::TimedOut => Self::Final(StatusCode::GATEWAY_TIMEOUT),
+            _ => Self::Lost,
+        }
+    }
+}
+
+impl Nothing {
+    /// Ends mpv's request, whose connection is closed next.
+    async fn end(self, to: &mut OwnedWriteHalf) -> io::Result<()> {
+        match self {
+            Self::Final(status) => refuse(to, status).await,
+            Self::Lost => Ok(()),
+        }
+    }
 }
 
 impl fmt::Debug for Ticket {
@@ -406,11 +436,7 @@ impl Room {
 
     /// Asks for what is at a place, and wherever that leads. Every request
     /// begins there afresh: a server may answer the next one otherwise.
-    async fn fetch(
-        &self,
-        place: &Place,
-        wanted: &HeaderMap,
-    ) -> Result<(Response, Road), StatusCode> {
+    async fn fetch(&self, place: &Place, wanted: &HeaderMap) -> Result<(Response, Road), Nothing> {
         let mut road = Road::from(place);
         loop {
             // Another port of the same host is not home, and gets none of the
@@ -422,7 +448,7 @@ impl Room {
                 self.clients.by_system.made()
             };
             let mut request = client
-                .map_err(|_| StatusCode::BAD_GATEWAY)?
+                .map_err(|_| Nothing::Final(StatusCode::BAD_GATEWAY))?
                 .get(road.at().clone())
                 .headers(wanted.clone())
                 // What is passed on is passed on as it is.
@@ -432,8 +458,14 @@ impl Room {
             }
             let response = timeout(STALL, sent(request))
                 .await
-                .map_err(|_| StatusCode::GATEWAY_TIMEOUT)?
-                .map_err(|_| StatusCode::BAD_GATEWAY)?;
+                .map_err(|_| Nothing::Final(StatusCode::GATEWAY_TIMEOUT))?
+                .map_err(|error| {
+                    if error.is_connect() || error.is_timeout() {
+                        Nothing::Final(StatusCode::BAD_GATEWAY)
+                    } else {
+                        Nothing::Lost
+                    }
+                })?;
             if !matches!(response.status().as_u16(), 301 | 302 | 303 | 307 | 308) {
                 return Ok((response, road));
             }
@@ -442,7 +474,7 @@ impl Room {
                 .get(LOCATION)
                 .and_then(|to| to.to_str().ok())
                 .and_then(|to| road.follow(to).ok())
-                .ok_or(StatusCode::BAD_GATEWAY)?;
+                .ok_or(Nothing::Final(StatusCode::BAD_GATEWAY))?;
         }
     }
 
@@ -456,7 +488,7 @@ impl Room {
     ) -> io::Result<()> {
         let (mut response, mut road) = match self.fetch(place, wanted).await {
             Ok(fetched) => fetched,
-            Err(status) => return refuse(to, status).await,
+            Err(nothing) => return nothing.end(to).await,
         };
         let mut body = Vec::new();
         if may_be_a_playlist(&response) {
@@ -465,7 +497,7 @@ impl Room {
                 match next_of(&mut response).await {
                     Ok(Some(bytes)) => body.extend_from_slice(&bytes),
                     Ok(None) => break,
-                    Err(_) => return refuse(to, StatusCode::BAD_GATEWAY).await,
+                    Err(error) => return Nothing::from(error).end(to).await,
                 }
             }
             if body.starts_with(playlist::BEGINS) || is_typed_as_playlist(&response) {
@@ -476,7 +508,7 @@ impl Room {
                     (response, road) = match self.fetch(place, &HeaderMap::new()).await {
                         Ok(fetched) if fetched.0.status() == StatusCode::OK => fetched,
                         Ok((response, _)) => return refuse(to, response.status()).await,
-                        Err(status) => return refuse(to, status).await,
+                        Err(nothing) => return nothing.end(to).await,
                     };
                 }
                 return self.pass_on_playlist(to, response, body, &road, base).await;
@@ -502,7 +534,7 @@ impl Room {
             match next_of(&mut response).await {
                 Ok(Some(bytes)) => body.extend_from_slice(&bytes),
                 Ok(None) => break,
-                Err(_) => return refuse(to, StatusCode::BAD_GATEWAY).await,
+                Err(error) => return Nothing::from(error).end(to).await,
             }
         }
         let list = String::from_utf8_lossy(&body);

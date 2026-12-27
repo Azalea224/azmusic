@@ -5,6 +5,7 @@
 
 use std::path::PathBuf;
 use std::process::Command;
+use std::sync::atomic::AtomicUsize;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -129,6 +130,34 @@ fn each_seek_is_judged_by_its_own_answer() {
     );
     assert_signed(&home.seen());
     assert_asked_without_sign_in(&other.seen());
+}
+
+/// mpv picks up a song that broke off, and tries that a few times over
+/// where the connection is lost again. Told that the server is not there,
+/// 0.42 took the song for ended.
+#[test]
+fn a_song_that_breaks_off_goes_on_though_the_server_hangs_up_again() {
+    let song = tone("breaks-off", 4);
+    let asked = AtomicUsize::new(0);
+    let home = StandIn::http(HOME, move |_| match asked.fetch_add(1, Ordering::SeqCst) {
+        0 => {
+            let head = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: audio/wav\r\nAccept-Ranges: bytes\r\n\
+                 Content-Length: {}\r\n\r\n",
+                song.len()
+            );
+            Reply::Raw([head.as_bytes(), &song[..song.len() / 2]].concat())
+        }
+        // The relay asks twice each time.
+        1..=4 => Reply::Raw(Vec::new()),
+        _ => Reply::File("audio/wav", song.clone()),
+    });
+    let engine = engine();
+    let mut events = engine.subscribe();
+    engine.load(&signed(home.url("/song.wav")), true).unwrap();
+    let seen = collect_until(&mut events, |e| finished(e) || failed(e));
+    let last = |event: &AudioEvent| matches!(event, AudioEvent::Position(at) if at.as_secs() >= 3);
+    assert!(seen.iter().any(last), "it ended halfway: {seen:?}");
 }
 
 /// A song as HLS: a playlist of playlists, a playlist, and parts of about
