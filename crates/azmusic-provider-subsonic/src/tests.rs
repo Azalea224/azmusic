@@ -182,6 +182,8 @@ struct World {
     says_nothing: bool,
     /// The status its covers come with. Nothing for one that never comes.
     cover_status: u16,
+    /// The number of the error it answers a cover with instead.
+    cover_error: Option<u64>,
     /// What comes for a song's file.
     sends: Raw,
     /// The endpoint whose next request waits, and what it waits for.
@@ -229,6 +231,7 @@ impl Server {
             played: Vec::new(),
             says_nothing: false,
             cover_status: 200,
+            cover_error: None,
             sends: Raw::song(),
             holds: None,
             seen: Vec::new(),
@@ -368,7 +371,7 @@ impl World {
         }
         let given = self.check(seen).and_then(|()| {
             if seen.endpoint == "getCoverArt" {
-                Ok(Value::Null)
+                self.cover_error.map_or(Ok(Value::Null), Err)
             } else {
                 self.give(seen)
             }
@@ -1332,6 +1335,41 @@ async fn a_page_opens_without_the_covers_it_cannot_have() {
     server.world().cover_status = 200;
     let (album, _) = ours.album(&id(ALBUM)).await.expect("it opens");
     assert_eq!(album.artwork.0.len(), 1);
+}
+
+#[tokio::test]
+async fn a_cover_that_went_wrong_is_asked_for_again_after_a_while() {
+    for (status, error, comes_back) in [
+        (500, None, true),
+        (403, None, true),
+        // Something went wrong, and the server does not say what.
+        (200, Some(0), true),
+        (404, None, false),
+        (410, None, false),
+        (200, Some(70), false),
+        // Any other refusal that has a number of its own.
+        (200, Some(10), false),
+    ] {
+        let server = Server::start().await;
+        let ours = signed_in(&server).await;
+        let shows = async || {
+            let (album, _) = ours.album(&id(ALBUM)).await.expect("it opens");
+            album.artwork != Default::default()
+        };
+        server.world().cover_status = status;
+        server.world().cover_error = error;
+        assert!(!shows().await);
+        server.world().cover_status = 200;
+        server.world().cover_error = None;
+        server.world().seen.clear();
+        assert!(!shows().await, "{status} {error:?}");
+        assert!(server.take("getCoverArt").is_empty(), "{status} {error:?}");
+
+        tokio::time::pause();
+        tokio::time::advance(Duration::from_secs(10 * 60)).await;
+        tokio::time::resume();
+        assert_eq!(shows().await, comes_back, "{status} {error:?}");
+    }
 }
 
 #[tokio::test]

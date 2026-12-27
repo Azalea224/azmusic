@@ -297,6 +297,15 @@ impl Incoming {
     }
 }
 
+/// What came of asking for a cover.
+pub(crate) enum Picture {
+    Here(Vec<u8>),
+    /// The server says that it has none.
+    None,
+    /// It said something else, which may pass.
+    Failed,
+}
+
 /// The HTTP client.
 #[derive(Debug, Clone)]
 pub(crate) struct Http {
@@ -369,17 +378,22 @@ impl Http {
         Ok(answer)
     }
 
-    /// A cover. `None` when the server has none by that id.
-    pub(crate) async fn picture(&self, session: &Session, id: &str) -> Result<Option<Vec<u8>>> {
+    /// A cover.
+    pub(crate) async fn picture(&self, session: &Session, id: &str) -> Result<Picture> {
         let url = session.signed("getCoverArt", &[("id", id), ("size", COVER_SIZE)]);
         let reply = self.fetch(url, MOST_OF_PICTURE).await?;
         let is_answer = reply.body.trim_ascii_start().starts_with(b"{");
         if reply.status.is_success() && !is_answer {
-            return Ok(Some(reply.body));
+            return Ok(Picture::Here(reply.body));
         }
         match reply.read()? {
             Answer::Failed(code) if refuses_sign_in(code) => Err(ProviderError::AuthExpired),
-            _ => Ok(None),
+            // Which number a cover that is not there gets differs from
+            // server to server. Nought says only that something went wrong.
+            Answer::Failed(1..) | Answer::Strange(StatusCode::NOT_FOUND | StatusCode::GONE) => {
+                Ok(Picture::None)
+            }
+            _ => Ok(Picture::Failed),
         }
     }
 

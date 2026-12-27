@@ -13,12 +13,14 @@
 //!
 //! A page does not wait for its pictures without end ([`MOST_WAIT`]), and
 //! one that could not be had by then is left out: the next time the page
-//! is built it goes on from there. A cover is kept for a month and then
+//! is built it goes on from there. One the server says it does not have is
+//! not asked for again in this run, and one that went wrong in another way
+//! not for a while ([`LET_BE_FOR`]). A cover is kept for a month and then
 //! fetched afresh, since not every server gives a changed picture a new
 //! id, and the folder is kept to [`MOST_KEPT`] by removing what was
 //! fetched longest ago.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::fs;
 use std::io::{self, Write};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
@@ -31,9 +33,10 @@ use azmusic_provider::{ProviderError, Result};
 use openssl::hash::{Hasher, MessageDigest};
 use tokio::sync::Semaphore;
 use tokio::task::{JoinSet, spawn_blocking};
+use tokio::time::Instant;
 use url::Url;
 
-use crate::api::{Http, Session, hex};
+use crate::api::{Http, Picture, Session, hex};
 use crate::save::Cover;
 
 /// How many covers are fetched at once. Navidrome refuses more than a few
@@ -56,6 +59,13 @@ const MOST_KEPT: u64 = 256 * 1024 * 1024;
 /// How much may be added before the folder is looked over again.
 const LOOK_AFTER: u64 = MOST_KEPT / 8;
 
+/// How long a cover that could not be had, for a reason that may pass, is
+/// not asked for again.
+const LET_BE_FOR: Duration = Duration::from_secs(10 * 60);
+
+/// How many covers are remembered as not to be asked for.
+const MOST_ABSENT: usize = 4096;
+
 /// How a kept picture's name can end.
 const ENDINGS: [&str; 4] = ["jpg", "png", "webp", "avif"];
 
@@ -64,19 +74,53 @@ pub(crate) struct Covers {
     /// Where they are kept. With nowhere to keep them there are none.
     folder: Option<PathBuf>,
     turns: Arc<Semaphore>,
-    /// The names of covers the server has said it does not have.
-    absent: Mutex<HashSet<String>>,
+    absent: Mutex<Absent>,
     /// How much was added since the folder was looked over. It starts out
     /// as enough to look.
     added: AtomicU64,
+}
+
+/// The covers that are not to be asked for, by name.
+#[derive(Default)]
+struct Absent {
+    /// Until when. Nothing for one the server says it does not have.
+    names: HashMap<String, Option<Instant>>,
+}
+
+impl Absent {
+    fn has(&self, name: &str, now: Instant) -> bool {
+        self.names
+            .get(name)
+            .is_some_and(|until| until.is_none_or(|until| now < until))
+    }
+
+    fn note(&mut self, name: String, until: Option<Instant>, now: Instant) {
+        if self.names.len() >= MOST_ABSENT {
+            self.names
+                .retain(|_, until| until.is_none_or(|until| now < until));
+        }
+        // Beginning afresh costs no more than a request for each.
+        if self.names.len() >= MOST_ABSENT {
+            self.names.clear();
+        }
+        self.names.insert(name, until);
+    }
 }
 
 /// What came of asking for one cover.
 struct Fetched {
     id: String,
     name: String,
-    /// Where it is now, or `None` when the server has no such picture.
-    file: Option<(PathBuf, u64)>,
+    got: Got,
+}
+
+enum Got {
+    /// Where it is now, and its size.
+    File(PathBuf, u64),
+    /// The server has no such picture.
+    Nothing,
+    /// Something else came, which may be another the next time.
+    Trouble,
 }
 
 impl Covers {
@@ -90,7 +134,7 @@ impl Covers {
         }
     }
 
-    fn absent(&self) -> MutexGuard<'_, HashSet<String>> {
+    fn absent(&self) -> MutexGuard<'_, Absent> {
         self.absent.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -161,7 +205,7 @@ impl Covers {
 
         let mut fetching = JoinSet::new();
         for (name, id) in wanted {
-            if self.absent().contains(&name) {
+            if self.absent().has(&name, Instant::now()) {
                 continue;
             }
             let (http, session) = (http.clone(), Arc::clone(session));
@@ -171,20 +215,22 @@ impl Covers {
                 fetch(&http, &session, folder, name, id).await
             });
         }
-        let deadline = tokio::time::Instant::now() + wait;
+        let deadline = Instant::now() + wait;
         // Leaving this drops what is still being fetched, which ends it.
         while let Ok(Some(done)) = tokio::time::timeout_at(deadline, fetching.join_next()).await {
             match done {
-                Ok(Ok(Fetched {
-                    id,
-                    file: Some((file, size)),
-                    ..
-                })) => {
-                    self.added.fetch_add(size, Ordering::Relaxed);
-                    files.insert(id, file);
-                }
-                Ok(Ok(Fetched { name, .. })) => {
-                    self.absent().insert(name);
+                Ok(Ok(Fetched { id, name, got })) => {
+                    let now = Instant::now();
+                    match got {
+                        Got::File(file, size) => {
+                            self.added.fetch_add(size, Ordering::Relaxed);
+                            files.insert(id, file);
+                        }
+                        Got::Nothing => self.absent().note(name, None, now),
+                        Got::Trouble => {
+                            self.absent().note(name, Some(now + LET_BE_FOR), now);
+                        }
+                    }
                 }
                 // The server is away or has had enough: more of the same
                 // would not help it.
@@ -207,21 +253,18 @@ async fn fetch(
     name: String,
     id: String,
 ) -> Result<Fetched> {
-    let picture = match http.picture(session, &id).await {
-        Ok(picture) => picture,
+    let got = match http.picture(session, &id).await {
+        Ok(Picture::Here(bytes)) => ending_of(&bytes)
+            .map(|ending| (bytes, ending))
+            .ok_or(Got::Trouble),
+        Ok(Picture::None) => Err(Got::Nothing),
         // One that is too long. The others may be fine.
-        Err(ProviderError::Incompatible(_)) => None,
+        Ok(Picture::Failed) | Err(ProviderError::Incompatible(_)) => Err(Got::Trouble),
         Err(error) => return Err(error),
     };
-    let Some((bytes, ending)) = picture.and_then(|bytes| {
-        let ending = ending_of(&bytes)?;
-        Some((bytes, ending))
-    }) else {
-        return Ok(Fetched {
-            id,
-            name,
-            file: None,
-        });
+    let (bytes, ending) = match got {
+        Ok(picture) => picture,
+        Err(got) => return Ok(Fetched { id, name, got }),
     };
     let size = bytes.len() as u64;
     let file = format!("{name}.{ending}");
@@ -230,7 +273,7 @@ async fn fetch(
         Ok(Ok(path)) => Ok(Fetched {
             id,
             name,
-            file: Some((path, size)),
+            got: Got::File(path, size),
         }),
         Ok(Err(error)) => Err(ProviderError::Other(format!(
             "a cover could not be kept: {error}"
@@ -393,6 +436,27 @@ mod tests {
         assert_ne!(Some(name), name_of(&server(), "al-1"));
         let other = Url::parse("https://other.example").expect("an address");
         assert_ne!(name_of(&other, "al-1"), name_of(&server(), "al-1"));
+    }
+
+    #[test]
+    fn what_is_absent_is_remembered_for_a_while_and_not_without_end() {
+        let mut absent = Absent::default();
+        let now = Instant::now();
+        let later = now + LET_BE_FOR;
+        absent.note("none".into(), None, now);
+        absent.note("trouble".into(), Some(later), now);
+        assert!(absent.has("none", now) && absent.has("trouble", now));
+        assert!(absent.has("none", later) && !absent.has("trouble", later));
+        assert!(!absent.has("another", now));
+
+        // What has run out goes first, and then all of it.
+        for number in 0..MOST_ABSENT - 1 {
+            absent.note(number.to_string(), None, later);
+        }
+        assert_eq!(absent.names.len(), MOST_ABSENT);
+        assert!(absent.has("none", later) && !absent.names.contains_key("trouble"));
+        absent.note("one more".into(), None, later);
+        assert!(absent.has("one more", later) && absent.names.len() <= MOST_ABSENT);
     }
 
     #[test]

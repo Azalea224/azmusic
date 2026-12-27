@@ -25,5 +25,5 @@ url.workspace = true
 
 [dev-dependencies]
 azmusic-provider = { workspace = true, features = ["testkit"] }
-tokio = { workspace = true, features = ["io-util", "macros", "net", "rt"] }
+tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "test-util"] }
 tracing-subscriber.workspace = true
