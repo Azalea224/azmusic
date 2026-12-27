@@ -37,7 +37,7 @@ use crate::offline::SaveState;
 use crate::offline::names::digest;
 use crate::offline::source::{OfflineSource, off_the_workers};
 use crate::offline::store::{OpenError, Store};
-use crate::settings::{Appearance, Discord, General, is_application_id};
+use crate::settings::{Appearance, Discord, General, SPEED_RANGE, is_application_id};
 use crate::streams::{Kept, Streams};
 use crate::{Queue, RepeatMode, Settings};
 
@@ -2191,17 +2191,26 @@ impl App {
                 Ok(())
             }
             Command::SetSpeed(speed) => {
-                self.engine.set_speed(speed)?;
-                let live = {
+                // The speed is kept for the next song; a broadcast that
+                // is playing stays at the normal one, and the engine is
+                // not set to another for a moment either.
+                let live = self.lock().live;
+                if live {
+                    if !SPEED_RANGE.contains(&speed) {
+                        return Err(AudioError::InvalidValue(format!(
+                            "speed {speed} is outside {} to {}",
+                            SPEED_RANGE.start(),
+                            SPEED_RANGE.end()
+                        ))
+                        .into());
+                    }
+                } else {
+                    self.engine.set_speed(speed)?;
+                }
+                {
                     let mut state = self.lock();
                     state.speed = speed;
                     state.settings.playback.speed = speed;
-                    state.live
-                };
-                // The speed is kept for the next song; the broadcast that
-                // is playing stays at the normal one.
-                if live {
-                    self.engine.set_speed(1.0)?;
                 }
                 self.emit_player();
                 self.emit(Event::SettingsChanged);

@@ -229,6 +229,10 @@ async fn a_station_plays_at_normal_speed_and_the_song_after_at_the_set_one() {
     assert_eq!(radio.fx.engine.speed(), 1.0);
     assert_eq!(radio.fx.app.snapshot().speed, 1.0);
     assert_eq!(radio.fx.app.settings().playback.speed, 1.25);
+    // One that is no speed is refused as it is while a song plays.
+    let refused = radio.fx.app.dispatch(Command::SetSpeed(9.0)).await;
+    assert!(refused.is_err(), "{refused:?}");
+    assert_eq!(radio.fx.app.settings().playback.speed, 1.25);
 
     radio.fx.send(Command::Next).await;
     radio.fx.settle().await;
