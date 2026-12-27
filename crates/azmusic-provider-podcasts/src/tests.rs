@@ -546,6 +546,7 @@ async fn a_feed_is_asked_again_only_when_it_is_due_and_only_for_what_is_new() {
     assert!(request.contains(since), "{request}");
     provider.episodes(&id).await;
     assert_eq!(server.take(), [""; 0], "no news counts as an answer");
+    assert_eq!(provider.subscriptions().await[0].trouble, None);
 
     server.put("/feed", marked(show("The Lamp", 1..=5), "\"two\""));
     provider.let_time_pass().await;
@@ -986,6 +987,7 @@ async fn a_look_that_was_given_up_loses_no_episodes() {
     assert_eq!(first.refresh().await.asked, 1);
     drop(first);
     let second = provider(&folder);
+    assert_eq!(second.episodes(&id).await.len(), 3, "they were written");
     second.let_time_pass().await;
     second.refresh().await;
     assert_eq!(second.episodes(&id).await.len(), 3);
@@ -1043,6 +1045,17 @@ async fn an_enormous_feed_is_read_as_far_as_the_limit() {
     let file = folder.file(&format!("shows/{}.json", id.raw()));
     let kept = std::fs::metadata(file).expect("it is kept").len();
     assert!(kept < 1_000_000, "{kept} bytes for a thousand episodes");
+}
+
+#[test]
+fn no_more_episodes_are_read_than_the_limit() {
+    // The newest stands last here, so the newest kept is the last read.
+    let feed = wrapped("The Lamp", &(1..=10_050).map(item).collect::<String>());
+    let base = Url::parse("https://keepers.example/feed").expect("an address");
+    let feed = feed::read(&feed, &base).expect("a feed");
+    assert!(!feed.whole, "what was passed over is not taken for gone");
+    let show = feed.into_show("show");
+    assert_eq!(show.episodes[0].title, "Night 10000");
 }
 
 fn read(feed: &str) -> Show {

@@ -1361,13 +1361,17 @@ mod tests {
     #[test]
     fn validates_volume_and_speed() {
         let engine = silent_engine();
+        let told = |name: &str| engine.mpv.get_property::<f64>(name).unwrap();
         engine.set_volume(0.5).unwrap();
+        assert_eq!(told("volume"), 50.0);
         engine.set_volume(7.0).unwrap(); // clamped
+        assert_eq!(told("volume"), 100.0);
         assert!(matches!(
             engine.set_volume(f32::NAN),
             Err(AudioError::InvalidValue(_))
         ));
         engine.set_speed(1.5).unwrap();
+        assert_eq!(told("speed"), 1.5);
         assert!(matches!(
             engine.set_speed(5.0),
             Err(AudioError::InvalidValue(_))
@@ -1376,6 +1380,28 @@ mod tests {
             engine.set_speed(0.0),
             Err(AudioError::InvalidValue(_))
         ));
+        // What was refused changed nothing.
+        assert_eq!((told("volume"), told("speed")), (100.0, 1.5));
+    }
+
+    #[test]
+    fn pauses_what_plays_and_goes_on() {
+        let tone = Tone::lasting("pauses", 30);
+        let engine = silent_engine();
+        let mut events = engine.subscribe();
+        engine.load(&tone.stream(), true).unwrap();
+        for (state, then) in [
+            (EngineState::Playing, Some(false)),
+            (EngineState::Paused, Some(true)),
+            (EngineState::Playing, None),
+        ] {
+            collect_until(&mut events, |e| *e == AudioEvent::State(state));
+            match then {
+                Some(false) => engine.pause().unwrap(),
+                Some(true) => engine.play().unwrap(),
+                None => {}
+            }
+        }
     }
 
     #[test]

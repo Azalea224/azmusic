@@ -602,8 +602,11 @@ async fn a_command_after_azmusic_closed_plays_nothing() {
         Command::TogglePlayPause,
         Command::StartRadio(last),
     ] {
+        let what = format!("{command:?}");
         fx.send(command).await;
         fx.settle().await;
+        // The stop further down would hide it from what follows the loop.
+        assert_ne!(fx.engine.state(), EngineState::Playing, "after {what}");
     }
     assert_eq!(fx.asked(), ["t1", "t2"], "no source is asked for a stream");
     assert_eq!(fx.queue_ids(), ["t5"], "nor for what to play after it");
