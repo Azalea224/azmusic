@@ -344,19 +344,32 @@ fn change(old: &[Track], new: &[Track]) -> Change {
     }
 }
 
-/// The rows whose words differ though the track on them is the same, as
-/// runs: the first and the last of each. The same song may be read of two
-/// pages that do not put it alike. Rows that only `new` has are left out.
-fn reworded(old: &[Track], new: &[Track]) -> Vec<(i32, i32)> {
-    items::runs_of(old.iter().zip(new).map(|(old, new)| {
-        old.title != new.title
-            || old.duration != new.duration
-            || old.explicit != new.explicit
-            || !old
-                .artists
-                .iter()
-                .map(|artist| &artist.name)
-                .eq(new.artists.iter().map(|artist| &artist.name))
+/// The rows of `new` whose words differ from those the same track had
+/// before `change`, as runs: the first and the last of each. The same song
+/// may be read of two pages that do not put it alike. Rows that only `new`
+/// has are left out, and after a reset every row is read again anyway.
+fn reworded(old: &[Track], new: &[Track], change: &Change) -> Vec<(i32, i32)> {
+    if *change == Change::Reset {
+        return Vec::new();
+    }
+    let was = |row: usize| match *change {
+        Change::Removed(at) if row >= at => row + 1,
+        Change::Moved { from, to } if row == to => from,
+        Change::Moved { from, to } if (from..to).contains(&row) => row + 1,
+        Change::Moved { from, to } if row > to && row <= from => row - 1,
+        _ => row,
+    };
+    items::runs_of(new.iter().enumerate().map(|(row, new)| {
+        old.get(was(row)).is_some_and(|old| {
+            old.title != new.title
+                || old.duration != new.duration
+                || old.explicit != new.explicit
+                || !old
+                    .artists
+                    .iter()
+                    .map(|artist| &artist.name)
+                    .eq(new.artists.iter().map(|artist| &artist.name))
+        })
     }))
 }
 
@@ -464,18 +477,13 @@ impl qobject::QueueModel {
     fn show(mut self: Pin<&mut Self>, tracks: Arc<Vec<Track>>, current: Option<usize>) {
         let root = QModelIndex::default();
         let old_len = self.tracks.len();
-        let change = if Arc::ptr_eq(&self.tracks, &tracks) {
-            Change::Same
+        // The same list has the same words too.
+        let (change, reworded) = if Arc::ptr_eq(&self.tracks, &tracks) {
+            (Change::Same, Vec::new())
         } else {
-            change(&self.tracks, &tracks)
-        };
-        let reworded = match change {
-            Change::Same | Change::Appended if !Arc::ptr_eq(&self.tracks, &tracks) => {
-                reworded(&self.tracks, &tracks)
-            }
-            // Of one row put elsewhere or taken out nothing else is new,
-            // and a reset has every row read again.
-            _ => Vec::new(),
+            let change = change(&self.tracks, &tracks);
+            let reworded = reworded(&self.tracks, &tracks, &change);
+            (change, reworded)
         };
         // A drag in progress goes on with the track it started with,
         // wherever that is now, and ends if the track is gone.
@@ -826,8 +834,8 @@ mod tests {
         // What no row shows is no change to one, nor is a row that is new.
         let mut new = tracks(&["a", "b", "c", "d", "e", "f", "g"]);
         new[0].like = LikeStatus::Liked;
-        assert_eq!(reworded(&old, &new), []);
-        assert_eq!(reworded(&old, &[]), []);
+        assert_eq!(reworded(&old, &new, &Change::Appended), []);
+        assert_eq!(reworded(&old, &[], &Change::Reset), []);
 
         let artist = |name: &str| azmusic_model::ArtistRef {
             id: None,
@@ -838,12 +846,37 @@ mod tests {
         new[3].explicit = true;
         new[5].artists = vec![artist("one")];
         assert_eq!(change(&old, &new), Change::Appended);
-        assert_eq!(reworded(&old, &new), [(0, 1), (3, 3), (5, 5)]);
+        assert_eq!(
+            reworded(&old, &new, &Change::Appended),
+            [(0, 1), (3, 3), (5, 5)]
+        );
 
         let mut old = new.clone();
         old[5].artists = vec![artist("one"), artist("two")];
         assert_eq!(change(&old, &new), Change::Same);
-        assert_eq!(reworded(&old, &new), [(5, 5)]);
+        assert_eq!(reworded(&old, &new, &Change::Same), [(5, 5)]);
+    }
+
+    /// Another page may hold the same songs but one, or have one of them
+    /// elsewhere, and word them otherwise as well.
+    #[test]
+    fn a_row_that_reads_otherwise_is_told_of_where_one_went_or_moved() {
+        for (before, after) in [("abcde", "acde"), ("abcde", "acdbe"), ("abcde", "adbce")] {
+            let named = |names: &str| {
+                let names: Vec<String> = names.chars().map(String::from).collect();
+                tracks(&names.iter().map(String::as_str).collect::<Vec<_>>())
+            };
+            let (old, same) = (named(before), named(after));
+            let change = change(&old, &same);
+            assert_ne!(change, Change::Reset);
+            assert_eq!(reworded(&old, &same, &change), [], "{after}");
+            for row in 0..same.len() {
+                let mut new = same.clone();
+                new[row].title = "other words".to_owned();
+                let told = i32::try_from(row).unwrap();
+                assert_eq!(reworded(&old, &new, &change), [(told, told)], "{after}");
+            }
+        }
     }
 
     #[test]
