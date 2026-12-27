@@ -310,8 +310,19 @@ fn nothing_asked_for_otherwise_is_queued_behind_a_playlist() {
     engine
         .queue_next(Some(&with("/next.wav", "one")))
         .expect("one asked for alike");
-    // Nor put in its place before it is closed.
+    // Nor put in its place before mpv has closed all it had, which takes a
+    // moment and is left out for one asked for alike.
+    let ear = engine.mpv.create_client(Some("ear")).unwrap();
+    let was_cleared = || {
+        // All it has heard so far. The message is sent within the load.
+        std::iter::from_fn(|| ear.wait_event(0.2))
+            .any(|event| matches!(event, Ok(Event::ClientMessage(words)) if words == [CLEARING]))
+    };
+    engine.load(&with("/list.m3u8", "one"), true).unwrap();
+    assert!(!was_cleared());
+    collect_until(&mut events, playing);
     engine.load(&with("/next.wav", "two"), true).unwrap();
+    assert!(was_cleared());
     collect_until(&mut events, finished);
     for head in home.seen() {
         let two = head.contains("user-agent: two");
@@ -443,7 +454,11 @@ fn the_next_song_asked_for_early_is_the_one_mpv_reads_already() {
         )
     });
     let engine = engine();
-    for (path, taken_back) in [("/queued", false), ("/taken-back", true)] {
+    for (path, taken_back, stopped) in [
+        ("/queued", false, true),
+        ("/taken-back", true, true),
+        ("/replaced", false, false),
+    ] {
         let mut events = engine.subscribe();
         engine.load(&signed(home.url("/first")), true).unwrap();
         collect_until(&mut events, playing);
@@ -455,9 +470,11 @@ fn the_next_song_asked_for_early_is_the_one_mpv_reads_already() {
         if taken_back {
             engine.queue_next(None).unwrap();
         }
-        engine.stop().unwrap();
-        // Longer than the engine's own thread waits between two looks.
-        std::thread::sleep(Duration::from_millis(400));
+        if stopped {
+            engine.stop().unwrap();
+            // Longer than the engine's own thread waits between two looks.
+            std::thread::sleep(Duration::from_millis(400));
+        }
         engine.load(&next, true).unwrap();
         collect_until(&mut events, finished);
         let seen = home.seen();
@@ -537,6 +554,9 @@ fn nothing_is_listened_on_once_nothing_plays() {
     // It was stopped.
     let at = load();
     std::net::TcpStream::connect(at).expect("it listens while the song plays");
+    // The engine's thread may look just when a stream was loaded.
+    let_tickets_go(&engine.mpv, &engine.told);
+    assert!(lock(&engine.told).loaded.is_some(), "it is still playing");
     engine.stop().unwrap();
     wait_until_closed(at);
     // The same with one behind it, which is kept a moment longer.

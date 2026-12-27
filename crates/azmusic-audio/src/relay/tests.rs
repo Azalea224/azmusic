@@ -39,6 +39,15 @@ fn answer_to(ticket: &Ticket, more: &str) -> String {
     asked(ticket, &ticket.stand_in().url, more)
 }
 
+/// A connection on which a ticket's stream was asked for.
+fn asking(ticket: &Ticket) -> std::net::TcpStream {
+    let door = ticket.door.at;
+    let mut connection = std::net::TcpStream::connect(door).unwrap();
+    let path = ticket.stand_in().url.strip_prefix(ticket.proxy()).unwrap();
+    write!(connection, "GET {path} HTTP/1.1\r\nHost: {door}\r\n\r\n").unwrap();
+    connection
+}
+
 /// A server that answers everything with these bytes.
 fn raw(bytes: &'static str) -> StandIn {
     StandIn::http(HOME, move |_| Reply::Raw(bytes.as_bytes().to_vec()))
@@ -159,6 +168,7 @@ fn a_playlist_is_told_by_its_first_words_and_never_passed_on_in_part() {
         let base = ticket.stand_in().url.strip_suffix("/0").unwrap().to_owned();
         let answer = answer_to(&ticket, "Range: bytes=0-\r\n");
         assert!(answer.starts_with("HTTP/1.1 200 OK\r\n"), "{answer}");
+        assert!(!home.seen()[1].contains("range:"), "it was asked for whole");
         assert!(answer.contains(&format!("Content-Type: {LIST_TYPE}\r\n")));
         let own = format!("{base}/1.ts");
         assert!(
@@ -166,6 +176,10 @@ fn a_playlist_is_told_by_its_first_words_and_never_passed_on_in_part() {
             "{answer}"
         );
         assert!(asked(&ticket, &own, "").ends_with("\r\n\r\npart"));
+        // Of one that only its type tells, a part gets all of it as well.
+        if playlist::is_its_type(kind) {
+            assert_eq!(answer_to(&ticket, "Range: bytes=9-\r\n"), answer);
+        }
         assert_signed(&home.seen());
     }
 }
@@ -354,8 +368,10 @@ fn the_same_stream_has_the_same_address_while_somebody_holds_it() {
 
     // The last of them closes the door.
     let (at, token) = (first.door.at, first.token.clone());
+    let others = other.stand_in().url.clone();
     drop((first, other));
-    std::net::TcpStream::connect(at).expect("one is still held");
+    // The address of one that was let go of is nobody's from then on.
+    assert!(asked(&again, &others, "").starts_with("HTTP/1.1 404 "));
     drop(again);
     assert!(!is_open(at));
     assert_ne!(relay.stand_in(&stream).unwrap().token, token);
@@ -370,14 +386,7 @@ fn no_more_is_fetched_than_is_taken() {
     let home = StandIn::http(HOME, move |_| Reply::Endless(Arc::clone(&counted)));
     let relay = relay();
     let ticket = relay.stand_in(&signed(home.url("/"))).unwrap();
-    let mut connection = std::net::TcpStream::connect(ticket.door.at).unwrap();
-    let path = ticket.stand_in().url[ticket.proxy().len()..].to_owned();
-    write!(
-        connection,
-        "GET {path} HTTP/1.1\r\nHost: {}\r\n\r\n",
-        ticket.door.at
-    )
-    .unwrap();
+    let mut connection = asking(&ticket);
     connection.read_exact(&mut [0; 1024]).unwrap();
     // Until the buffers on the way are full, which takes a busy machine
     // longer.
@@ -403,19 +412,24 @@ fn no_more_is_fetched_than_is_taken() {
     home.wait_for(HUNG_UP);
 }
 
+/// As when a song is skipped that has yet to begin.
+#[test]
+fn a_server_is_let_go_of_when_mpv_hangs_up() {
+    let home = StandIn::http(HOME, |_| Reply::Silence);
+    let relay = relay();
+    let ticket = relay.stand_in(&signed(home.url("/silent"))).unwrap();
+    let connection = asking(&ticket);
+    home.wait_for("GET /silent ");
+    drop(connection);
+    home.wait_for(HUNG_UP);
+}
+
 #[test]
 fn letting_go_of_a_ticket_ends_what_is_under_way() {
     let home = StandIn::http(HOME, |_| Reply::Silence);
     let relay = relay();
     let ticket = relay.stand_in(&signed(home.url("/silent"))).unwrap();
-    let mut connection = std::net::TcpStream::connect(ticket.door.at).unwrap();
-    let path = ticket.stand_in().url[ticket.proxy().len()..].to_owned();
-    write!(
-        connection,
-        "GET {path} HTTP/1.1\r\nHost: {}\r\n\r\n",
-        ticket.door.at
-    )
-    .unwrap();
+    let mut connection = asking(&ticket);
     home.wait_for("GET /silent ");
     drop(ticket);
     home.wait_for(HUNG_UP);
