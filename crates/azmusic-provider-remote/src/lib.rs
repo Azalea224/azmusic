@@ -52,7 +52,7 @@
 //!
 //! With everything it started, as a process group:
 //!
-//! - when azmusic quits ([`RemoteProvider::shut_down`]), and when the
+//! - when azmusic quits ([`RemoteProvider::shut_down_for_good`]), and when the
 //!   provider is dropped;
 //! - when its source is switched off: at once if nothing waits for it,
 //!   else once nothing has been asked of it for three minutes, which is

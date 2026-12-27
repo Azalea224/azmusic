@@ -244,6 +244,8 @@ struct LinkState {
     ending: Vec<Arc<Open>>,
     /// When the program was last started, or tried to be.
     begun: Option<Instant>,
+    /// Whether azmusic is quitting: no program is started any more.
+    over: bool,
 }
 
 /// A link that was taken off its provider to be ended, and that nobody
@@ -385,7 +387,7 @@ impl RemoteProvider {
     }
 
     /// Ends the add-on's program and everything it started, whatever
-    /// waits for it: before azmusic quits. The program is first told
+    /// waits for it. The program is first told
     /// that the link has closed and given a moment to end by itself.
     /// Whatever still waits for it fails. A program that was being
     /// ended already, by the source having been switched off, is ended
@@ -393,7 +395,8 @@ impl RemoteProvider {
     /// program is ended on the spot.
     ///
     /// The source is not spoilt by this: the next call starts the
-    /// program again, at once.
+    /// program again, at once. Before azmusic quits, that is what must not
+    /// happen: [`shut_down_for_good`](Self::shut_down_for_good).
     pub async fn shut_down(&self) {
         let (taken, ending) = {
             let mut link = lock(&self.link);
@@ -416,6 +419,16 @@ impl RemoteProvider {
         tracing::debug!(source = %self.manifest.id, "the add-on was shut down");
     }
 
+    /// Does what [`shut_down`](Self::shut_down) does, and starts no
+    /// program from then on: for when azmusic quits. What waited for the
+    /// program is told that it ended, and one that then asks once more, as
+    /// [`auth_state`](Provider::auth_state) does, would start another that
+    /// nobody is left to end. Whatever is asked after this fails.
+    pub async fn shut_down_for_good(&self) {
+        lock(&self.link).over = true;
+        self.shut_down().await;
+    }
+
     /// Ends the add-on's program and everything it started, this
     /// instant: for when azmusic itself is about to be ended at once,
     /// with no time to shut anything down and nothing run on its way
@@ -423,7 +436,8 @@ impl RemoteProvider {
     /// runtime and does not block; whatever waits for the program
     /// fails when the link notices, if azmusic lives that long.
     ///
-    /// Anywhere else, [`shut_down`](Self::shut_down) is the way.
+    /// Anywhere else, [`shut_down_for_good`](Self::shut_down_for_good) is
+    /// the way.
     pub fn end_now(&self) {
         let link = lock(&self.link);
         // One that is being ended gently is in its moment's grace, and
@@ -501,6 +515,9 @@ impl RemoteProvider {
                 return Ok(Using::begin(open));
             }
             open.close();
+        }
+        if link.over {
+            return Err(Trouble::Stopped);
         }
         if link.begun.is_some_and(|at| at.elapsed() < RESTART_GAP) {
             return Err(Trouble::Resting);

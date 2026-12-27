@@ -12,7 +12,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use azmusic_provider::{MemorySecrets, Provider};
+use azmusic_provider::{AuthState, MemorySecrets, Provider};
 
 use super::manifest;
 use super::off::settle;
@@ -137,4 +137,32 @@ fn the_idle_task_stopped_in_the_middle_of_ending_a_program_leaves_none() {
     // The provider finds nothing to end, and is not needed for it.
     remote.end_now();
     drop(remote);
+}
+
+#[tokio::test(start_paused = true)]
+async fn no_program_is_started_once_azmusic_quits() {
+    let remote = Arc::new(RemoteProvider::that_stays(
+        manifest(),
+        Arc::new(MemorySecrets::new()),
+    ));
+    // As azmusic starts, the add-on is asked who is signed in, and
+    // azmusic quits before it has said.
+    let asking = tokio::spawn({
+        let remote = remote.clone();
+        async move { remote.auth_state().await }
+    });
+    settle().await;
+    let program = remote.process_id().expect("the program runs");
+    remote.shut_down_for_good().await;
+    until_gone(program);
+    settle().await;
+    let again = remote.process_id();
+    remote.end_now();
+    assert_eq!(again, None, "a program was started after the shut down");
+    assert_eq!(asking.await.expect("it answers"), AuthState::SignedOut);
+
+    // Nor does anything asked later start one, or wait.
+    remote.home().await.expect_err("nobody is there to ask");
+    remote.sign_out().await.expect("azmusic forgets by itself");
+    assert_eq!(remote.process_id(), None);
 }

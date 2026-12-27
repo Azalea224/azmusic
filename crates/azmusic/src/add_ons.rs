@@ -83,10 +83,11 @@ async fn tell_how_they_stand(app: &App, add_ons: &[Arc<RemoteProvider>]) {
     }
 }
 
-/// Ends every add-on's program, as azmusic quits.
+/// Ends every add-on's program, as azmusic quits, and lets none be
+/// started after.
 pub(crate) async fn shut_down(add_ons: &[Arc<RemoteProvider>]) {
     for add_on in add_ons {
-        add_on.shut_down().await;
+        add_on.shut_down_for_good().await;
     }
 }
 
