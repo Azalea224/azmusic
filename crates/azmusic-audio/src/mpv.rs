@@ -124,7 +124,13 @@ struct Told {
     /// the core hands the very same back a moment later more often than
     /// not.
     taken_back: Option<Arc<Ticket>>,
+    /// Until when that one is kept though nothing is loaded.
+    kept_until: Option<Instant>,
 }
+
+/// How long that is after a stop. Asked for the next track, the core stops
+/// the engine first and then loads the very stream that was queued.
+const KEPT_AFTER_A_STOP: Duration = Duration::from_secs(2);
 
 /// In place of an entry's number while that is not known: no entry is
 /// ever later than this one.
@@ -588,7 +594,7 @@ impl AudioEngine for MpvEngine {
         self.note_entry(&mut told, stream, self.entry_id(0));
         // mpv is done with whatever it had.
         told.loaded = ticket;
-        told.taken_back = None;
+        (told.taken_back, told.kept_until) = (None, None);
         self.loaded.store(true, Ordering::Release);
         Ok(())
     }
@@ -609,13 +615,20 @@ impl AudioEngine for MpvEngine {
 
     fn stop(&self) -> Result<(), AudioError> {
         self.loaded.store(false, Ordering::Release);
-        // Stopping empties mpv's playlist.
-        *self.queued() = None;
+        // Stopping empties mpv's playlist. What mpv reads ahead of time it
+        // goes on reading.
+        let had = self.queued().take();
+        // Held from before mpv is idle, or the event thread could let go
+        // of what is to be kept.
+        let mut told = lock(&self.told);
+        if let Some(ticket) = had.and_then(|had| had.ticket) {
+            told.taken_back = Some(ticket);
+        }
+        told.kept_until = Some(Instant::now() + KEPT_AFTER_A_STOP);
         self.mpv
             .command("stop", &[])
             .map_err(|error| AudioError::Stream(describe(&error)))?;
-        let mut told = lock(&self.told);
-        (told.loaded, told.taken_back) = (None, None);
+        told.loaded = None;
         Ok(())
     }
 
@@ -941,8 +954,9 @@ fn event_loop(
     }
 }
 
-/// Gives back the tickets of streams that ended by themselves, so that
-/// nothing is listened on for a player that plays nothing.
+/// Gives back the tickets of streams that ended by themselves, and a while
+/// after a stop the one that was kept, so that nothing is listened on for a
+/// player that plays nothing.
 ///
 /// Whether mpv has nothing loaded is asked with the lock held that a load
 /// holds from before it takes a ticket until mpv has the stream. Asked
@@ -957,7 +971,8 @@ fn let_tickets_go(mpv: &Mpv, told: &Mutex<Told>) {
     }
     let is_idle = mpv.get_property::<bool>("idle-active").unwrap_or(false)
         && mpv.get_property::<String>("path").is_err();
-    if is_idle {
+    let is_kept = told.kept_until.is_some_and(|until| Instant::now() < until);
+    if is_idle && !is_kept {
         (told.loaded, told.taken_back) = (None, None);
     }
 }

@@ -401,6 +401,42 @@ fn a_stream_handed_over_again_is_the_one_mpv_reads_already() {
     assert_eq!(asked(), before, "it was fetched again");
 }
 
+/// What the core does when the user asks for the next song: it stops the
+/// engine, and a moment later loads the stream mpv was reading ahead of
+/// time already.
+#[test]
+fn the_next_song_asked_for_early_is_the_one_mpv_reads_already() {
+    let songs = [tone("early-first", 30), tone("early-next", 1)];
+    let home = StandIn::http(HOME, move |asked| {
+        Reply::File(
+            "audio/wav",
+            songs[usize::from(asked.path != "/first")].clone(),
+        )
+    });
+    let engine = engine();
+    for (path, taken_back) in [("/queued", false), ("/taken-back", true)] {
+        let mut events = engine.subscribe();
+        engine.load(&signed(home.url("/first")), true).unwrap();
+        collect_until(&mut events, playing);
+        let next = signed(home.url(path));
+        engine.queue_next(Some(&next)).unwrap();
+        home.wait_for(&format!("GET {path} "));
+        // As far as it reads ahead of time by itself.
+        std::thread::sleep(Duration::from_millis(300));
+        if taken_back {
+            engine.queue_next(None).unwrap();
+        }
+        engine.stop().unwrap();
+        // Longer than the engine's own thread waits between two looks.
+        std::thread::sleep(Duration::from_millis(400));
+        engine.load(&next, true).unwrap();
+        collect_until(&mut events, finished);
+        let seen = home.seen();
+        let asked = seen.iter().filter(|head| head.contains(path)).count();
+        assert_eq!(asked, 1, "{path} was fetched again");
+    }
+}
+
 #[test]
 fn a_sign_in_goes_with_each_piece_and_no_further() {
     let Some(song) = Dash::new("relayed", 3.0) else {
@@ -472,6 +508,11 @@ fn nothing_is_listened_on_once_nothing_plays() {
     // It was stopped.
     let at = load();
     std::net::TcpStream::connect(at).expect("it listens while the song plays");
+    engine.stop().unwrap();
+    wait_until_closed(at);
+    // The same with one behind it, which is kept a moment longer.
+    let at = load();
+    engine.queue_next(Some(&signed(home.url("/next")))).unwrap();
     engine.stop().unwrap();
     wait_until_closed(at);
     // It ended by itself, with one taken back that mpv read already.
