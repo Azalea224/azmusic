@@ -436,9 +436,9 @@ impl Http {
 
     /// Asks an address whether a server that speaks the API is there, by
     /// a request that names nobody: one answers that with the API's own
-    /// kind of refusal. A server that answers from elsewhere is followed
-    /// there, but never from `https` to `http`, and never over `http` to
-    /// another host.
+    /// kind of refusal. A redirect is followed only as far as
+    /// [`address::follow`] lets it be, which is not to another host: the
+    /// sign-in goes to whatever is found here.
     async fn knock(&self, base: &Url) -> Result<Url> {
         let not_one =
             || ProviderError::Other("There is no Subsonic server at that address.".into());
@@ -446,20 +446,11 @@ impl Http {
         for _ in 0..=MOST_MOVES {
             let reply = self.fetch(at.clone(), MOST_READ).await?;
             if reply.status.is_redirection() {
-                let mut next = reply
+                let next = reply
                     .location
                     .and_then(|to| at.join(&to).ok())
                     .ok_or_else(not_one)?;
-                let safe = next.scheme() == "https"
-                    || (next.scheme() == "http"
-                        && at.scheme() == "http"
-                        && next.host() == at.host());
-                if !safe || !next.username().is_empty() || next.password().is_some() {
-                    return Err(ProviderError::Other(
-                        "The server sends azmusic on to an address that is not safe to follow."
-                            .into(),
-                    ));
-                }
+                let mut next = address::follow(&at, next).map_err(ProviderError::Other)?;
                 // Not every redirect brings the query along.
                 next.set_query(at.query());
                 at = next;

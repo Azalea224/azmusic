@@ -297,6 +297,15 @@ async fn serve(mut stream: TcpStream, world: &Mutex<World>) -> std::io::Result<(
     let Some(target) = target_of(&mut stream).await? else {
         return Ok(());
     };
+    // Where it was before it moved.
+    if let Some(now) = target.strip_prefix("/old/") {
+        let reply = format!(
+            "HTTP/1.1 307 Moved\r\nLocation: /{now}\r\nContent-Length: 0\r\n\
+             Connection: close\r\n\r\n"
+        );
+        stream.write_all(reply.as_bytes()).await?;
+        return stream.shutdown().await;
+    }
     let url = Url::parse(&format!("http://stand-in{target}")).expect("a request has a target");
     let endpoint = url
         .path()
@@ -839,34 +848,43 @@ async fn one_that_redirects(to: String) -> (String, Arc<Mutex<Vec<String>>>) {
 #[tokio::test]
 async fn no_sign_in_goes_where_a_server_points() {
     let server = Server::start().await;
-    // Over http, under another host's name.
+    // Under another host's name, with https and without, and on another
+    // port of the same one.
     let elsewhere = server.address.replace("127.0.0.1", "localhost");
-    let (address, asked) = one_that_redirects(format!("{elsewhere}/rest/ping.view")).await;
+    let port = server.address.rsplit(':').next().expect("a port");
     let ours = ours();
-    let error = ours.sign_in(credentials(&address, PASSWORD)).await;
-    let error = error.expect_err("refused").to_string();
-    assert!(error.contains("not safe"), "{error}");
-    assert!(server.world().seen.is_empty());
-    assert!(
-        asked
-            .lock()
-            .expect("no panic")
-            .iter()
-            .all(|t| !t.contains("&t="))
-    );
+    for (to, named) in [
+        (elsewhere.clone(), "another host, localhost."),
+        (
+            elsewhere.replace("http:", "https:"),
+            "another host, localhost.",
+        ),
+        (server.address.clone(), &format!("port {port} of the same")),
+    ] {
+        let (address, asked) = one_that_redirects(format!("{to}/rest/ping.view?key=1")).await;
+        let error = ours.sign_in(credentials(&address, PASSWORD)).await;
+        let error = error.expect_err("refused").to_string();
+        assert!(error.contains(named), "{error}");
+        assert!(!error.contains("ping") && !error.contains("key"), "{error}");
+        assert!(server.world().seen.is_empty());
+        assert!(
+            asked
+                .lock()
+                .expect("no panic")
+                .iter()
+                .all(|t| !t.contains("&t="))
+        );
+    }
 
-    // On the same host it is followed first and signed in to there.
-    let (address, asked) = one_that_redirects(format!("{}/rest/ping.view", server.address)).await;
-    ours.sign_in(credentials(&address, PASSWORD))
+    // To another path of the same host it is followed first, with
+    // nothing of the sign-in, and signed in to there.
+    let old = format!("{}/old", server.address);
+    ours.sign_in(credentials(&old, PASSWORD))
         .await
         .expect("it signs in");
-    assert!(
-        asked
-            .lock()
-            .expect("no panic")
-            .iter()
-            .all(|t| !t.contains("&t="))
-    );
+    let found = kept(&ours.secrets).await["address"].clone();
+    assert_eq!(found, json!(format!("{}/", server.address)));
+    let (address, _) = one_that_redirects(format!("{}/rest/ping.view", server.address)).await;
 
     // A server that starts to redirect later is not followed at all.
     let mut text = kept(&ours.secrets).await;
