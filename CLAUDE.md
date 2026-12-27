@@ -373,8 +373,10 @@ choice was made. The shape to keep in mind:
   crate says so (`server_sign_in`), the window tells the user before
   they type it, and the server's refusal says it again. Most servers
   ask nobody who they are, so both fields may be left empty, and what
-  is typed for such a server is neither sent nor kept. It has met one
-  real server, Lyrion Music Server 9.1.1.
+  is typed for such a server is neither sent nor kept. Looking for the
+  server follows a redirect only on the host the user typed (another
+  path, or `http` to `https`), since the password goes to what is found.
+  It has met one real server, Lyrion Music Server 9.1.1.
 - **UPnP/DLNA has no accounts: signing in is choosing a server**, from
   the list or by its address, and the user name and password are
   `unused`. Its folders are `Item::Category`, named "Folders". It has
@@ -394,7 +396,9 @@ choice was made. The shape to keep in mind:
   from outside must not make it open a file.
 - **Jellyfin's key goes in the `Authorization` header and nowhere else**,
   audio included (`StreamDescriptor` headers; its `Debug` hides header
-  values). A redirect is never followed with a password or a key, plain
+  values). A redirect is never followed with a password or a key, and
+  while looking for the server only on the host the user typed
+  (`follow` in `address.rs`, for both flavours). Plain
   `http` is tried unasked only for this computer, a private address or a
   `.local` name (`address.rs`), and a playlist is deleted only after the
   server says it is one the user may edit. It has never met a real

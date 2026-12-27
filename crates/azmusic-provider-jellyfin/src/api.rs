@@ -429,23 +429,30 @@ impl Http {
     }
 
     /// Looks for the server at an address, and where else its API may be
-    /// under it.
+    /// under it. What goes wrong at one of them says nothing of the next:
+    /// a proxy may have the server at one and trouble of its own at the
+    /// other. The first trouble met is told when none has it.
     async fn look_for(&self, typed: &Url) -> Result<Url> {
+        let mut trouble = None;
         for base in self.flavour.bases(typed) {
-            if let Some(found) = self.knock(&base).await? {
-                return Ok(found);
+            match self.knock(&base).await {
+                Ok(Some(found)) => return Ok(found),
+                Ok(None) => {}
+                Err(error) => trouble = trouble.or(Some(error)),
             }
         }
-        Err(ProviderError::Other(format!(
-            "There is no {} server at that address.",
-            self.flavour.name()
-        )))
+        Err(trouble.unwrap_or_else(|| {
+            ProviderError::Other(format!(
+                "There is no {} server at that address.",
+                self.flavour.name()
+            ))
+        }))
     }
 
     /// Asks an address whether it is a server azmusic can talk to; `None`
-    /// when something else answers. A server that answers from elsewhere
-    /// is followed there, but never from `https` to `http`, and never over
-    /// `http` to another host.
+    /// when something else answers. A redirect is followed only as far as
+    /// [`address::follow`] lets it be, which is not to another host: the
+    /// password goes to whatever is found here.
     async fn knock(&self, base: &Url) -> Result<Option<Url>> {
         const PATH: [&str; 3] = ["System", "Info", "Public"];
         let name = self.flavour.name();
@@ -458,17 +465,7 @@ impl Http {
                 let Some(next) = reply.location.and_then(|to| at.join(&to).ok()) else {
                     return Ok(None);
                 };
-                let safe = next.scheme() == "https"
-                    || (next.scheme() == "http"
-                        && at.scheme() == "http"
-                        && next.host() == at.host());
-                if !safe || !next.username().is_empty() || next.password().is_some() {
-                    return Err(ProviderError::Other(
-                        "The server sends azmusic on to an address that is not safe to follow."
-                            .into(),
-                    ));
-                }
-                at = next;
+                at = address::follow(&at, next).map_err(ProviderError::Other)?;
                 continue;
             }
             if matches!(reply.status.as_u16(), 502..=504) {
