@@ -1848,6 +1848,10 @@ mod tests {
         gate: Semaphore,
         /// Whether it cannot be reached.
         away: AtomicBool,
+        /// Whether nobody is signed in to it.
+        nobody: AtomicBool,
+        /// Whether it has no playlists to give.
+        without: AtomicBool,
         /// How often it was asked for its playlists.
         asked: AtomicUsize,
     }
@@ -1887,6 +1891,9 @@ mod tests {
         }
 
         async fn auth_state(&self) -> AuthState {
+            if self.server.nobody.load(Ordering::Relaxed) {
+                return AuthState::SignedOut;
+            }
             AuthState::SignedIn(Account {
                 name: format!("listener at {}", self.id),
                 avatar_url: None,
@@ -1898,6 +1905,9 @@ mod tests {
             self.server.asked.fetch_add(1, Ordering::Relaxed);
             let turn = self.server.gate.acquire().await;
             turn.expect("never closed").forget();
+            if self.server.without.load(Ordering::Relaxed) {
+                return Err(ProviderError::Unsupported(Capability::Library));
+            }
             if self.server.away.load(Ordering::Relaxed) {
                 return Err(ProviderError::Network("no route".into()));
             }
@@ -1910,6 +1920,10 @@ mod tests {
                 title: new.title.clone(),
                 ..self.playlist()
             })
+        }
+
+        async fn playlist_delete(&self, _: &PlaylistId) -> azmusic_provider::Result<()> {
+            Ok(())
         }
 
         async fn playback(
@@ -1937,6 +1951,8 @@ mod tests {
                 Arc::new(Server {
                     gate: Semaphore::new(0),
                     away: AtomicBool::new(false),
+                    nobody: AtomicBool::new(false),
+                    without: AtomicBool::new(false),
                     asked: AtomicUsize::new(0),
                 })
             });
@@ -2040,7 +2056,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_playlist_made_or_deleted_while_they_are_read_is_kept_up_with() {
+    async fn a_playlist_made_while_they_are_read_is_kept_up_with() {
         let mut window = Window::open().await;
         window.told().await;
         let made = Command::CreatePlaylist {
@@ -2118,5 +2134,41 @@ mod tests {
             said,
             [says("one", true), says("two", false), says("one", true)]
         );
+    }
+
+    #[tokio::test]
+    async fn a_playlist_deleted_while_they_are_read_does_not_come_back() {
+        let mut window = Window::open().await;
+        window.told().await;
+        let playlist = "one:1".parse().expect("valid");
+        let deleted = Command::DeletePlaylist(playlist);
+        window.app.dispatch(deleted).await.expect("deleted");
+        window.told().await;
+        window.servers[0].gate.add_permits(1);
+        assert_eq!(window.told().await, [""]);
+    }
+
+    #[tokio::test]
+    async fn signing_out_and_in_is_shown_and_gives_a_reading_up() {
+        let mut window = Window::open().await;
+        window.told().await;
+        window.servers[0].nobody.store(true, Ordering::Relaxed);
+        window.app.refresh_accounts().await;
+        assert_eq!(window.told().await, ["one: out, "]);
+        window.servers[0].gate.add_permits(1);
+        assert!(window.told().await.is_empty());
+
+        window.servers[0].nobody.store(false, Ordering::Relaxed);
+        window.app.refresh_accounts().await;
+        assert_eq!(window.told().await, ["one: in, listener at one", "Of one"]);
+    }
+
+    #[tokio::test]
+    async fn a_source_with_no_playlists_to_give_is_not_asked_again() {
+        let mut window = Window::open().await;
+        window.servers[0].without.store(true, Ordering::Relaxed);
+        window.servers[0].gate.add_permits(1);
+        assert_eq!(window.told().await, ["one: in, listener at one"]);
+        assert!(window.retry.is_none());
     }
 }
