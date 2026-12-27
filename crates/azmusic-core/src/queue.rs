@@ -88,6 +88,11 @@ impl Queue {
     /// Adds tracks at the end. They stay at the end when the queue is
     /// shuffled: what was just added is not mixed into what was there.
     pub fn append(&mut self, tracks: impl IntoIterator<Item = Track>) {
+        let mut tracks = tracks.into_iter().peekable();
+        // Nothing to add is no reason to copy a list that is shared.
+        if tracks.peek().is_none() {
+            return;
+        }
         Arc::make_mut(&mut self.tracks).extend(tracks);
         let mut place = self.places.iter().copied().max().map_or(0, |last| last + 1);
         while self.places.len() < self.tracks.len() {
@@ -177,6 +182,10 @@ impl Queue {
     /// Mixes the tracks after the cursor (all of them when there is none).
     fn shuffle_what_follows(&mut self) {
         let first = self.current.map_or(0, |cur| cur + 1);
+        // Fewer than two have no other order, and need no copy.
+        if self.tracks.len() < first + 2 {
+            return;
+        }
         let tracks = Arc::make_mut(&mut self.tracks);
         // Fisher-Yates over the tail.
         for index in (first + 1..tracks.len()).rev() {
@@ -411,7 +420,10 @@ mod tests {
     fn who_shows_the_queue_is_handed_the_list_and_not_a_copy() {
         let mut q = queue(&["a", "b", "c"], 0);
         let shown = q.shared_tracks();
+        q.append([]);
         q.advance();
+        // One song follows, and has no other place to go.
+        q.set_shuffled(true);
         q.skip_next();
         q.set_repeat(RepeatMode::All);
         q.set_like(&track("nowhere").id, LikeStatus::Liked);
