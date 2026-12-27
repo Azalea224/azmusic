@@ -164,7 +164,7 @@ fn tidy(mut url: Url) -> Url {
 
 /// Whether the host is this computer, one on a network of the user's own,
 /// or a name only such a network knows.
-fn is_close_by(url: &Url) -> bool {
+pub(crate) fn is_close_by(url: &Url) -> bool {
     match url.host() {
         Some(Host::Ipv4(ip)) => is_close_by_number(ip.into()),
         Some(Host::Ipv6(ip)) => is_close_by_number(ip.into()),
