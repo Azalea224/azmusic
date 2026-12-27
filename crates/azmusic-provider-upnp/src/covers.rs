@@ -16,7 +16,10 @@
 //! A page does not wait for its pictures without end ([`MOST_WAIT`]),
 //! and no more than [`MOST_OF_PAGE`] are asked for at a time: what could
 //! not be had is left out, and the next time the page is built it goes
-//! on from there. A cover is kept for a month and then fetched afresh.
+//! on from there. One the server says it does not have is not asked for
+//! again in this run, and one that went wrong in another way not for a
+//! while ([`LET_BE_FOR`]). A cover is kept for a month and then fetched
+//! afresh.
 //! The folder is kept to [`MOST_KEPT`]: when it is nearly full, the next
 //! page first has what was fetched longest ago removed, and a page whose
 //! own covers would fill it gets no more of them. Nothing a server sends
@@ -34,6 +37,7 @@ use std::time::{Duration, SystemTime};
 use sha2::{Digest, Sha256};
 use tokio::sync::Semaphore;
 use tokio::task::{JoinSet, spawn_blocking};
+use tokio::time::Instant;
 use url::Url;
 
 use crate::http::{Http, MOST_OF_PICTURE};
@@ -54,7 +58,11 @@ const FRESH_FOR: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 /// The most the covers may take up, in bytes.
 const MOST_KEPT: u64 = 128 * 1024 * 1024;
 
-/// How many covers a server is remembered not to have.
+/// How long a cover that could not be had, for a reason that may pass, is
+/// not asked for again.
+const LET_BE_FOR: Duration = Duration::from_secs(10 * 60);
+
+/// How many covers are remembered as not to be asked for.
 const MOST_ABSENT: usize = 4_096;
 
 /// How a kept picture's name can end.
@@ -65,9 +73,35 @@ pub(crate) struct Covers {
     /// Where they are kept. With nowhere to keep them there are none.
     folder: Option<PathBuf>,
     turns: Arc<Semaphore>,
-    /// The names of covers a server has said it does not have.
-    absent: Mutex<HashSet<String>>,
+    absent: Mutex<Absent>,
     room: Arc<Room>,
+}
+
+/// The covers that are not to be asked for, by name.
+#[derive(Default)]
+struct Absent {
+    /// Until when. Nothing for one a server says it does not have.
+    names: HashMap<String, Option<Instant>>,
+}
+
+impl Absent {
+    fn has(&self, name: &str, now: Instant) -> bool {
+        self.names
+            .get(name)
+            .is_some_and(|until| until.is_none_or(|until| now < until))
+    }
+
+    fn note(&mut self, name: String, until: Option<Instant>, now: Instant) {
+        if self.names.len() >= MOST_ABSENT {
+            self.names
+                .retain(|_, until| until.is_none_or(|until| now < until));
+        }
+        // Beginning afresh costs no more than a request for each.
+        if self.names.len() >= MOST_ABSENT {
+            self.names.clear();
+        }
+        self.names.insert(name, until);
+    }
 }
 
 /// How full the folder is, as far as is known without looking: what was
@@ -129,8 +163,16 @@ impl Room {
 struct Fetched {
     address: String,
     name: String,
-    /// Where it is now, or `None` when the server has no such picture.
-    file: Option<PathBuf>,
+    got: Got,
+}
+
+enum Got {
+    /// Where it is now.
+    File(PathBuf),
+    /// The server has no such picture.
+    Nothing,
+    /// Something else came, which may be another the next time.
+    Trouble,
 }
 
 impl Covers {
@@ -149,7 +191,7 @@ impl Covers {
         }
     }
 
-    fn absent(&self) -> MutexGuard<'_, HashSet<String>> {
+    fn absent(&self) -> MutexGuard<'_, Absent> {
         self.absent.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -187,7 +229,7 @@ impl Covers {
 
         let mut fetching = JoinSet::new();
         for (name, address) in wanted.into_iter().take(MOST_OF_PAGE) {
-            if self.absent().contains(&name) {
+            if self.absent().has(&name, Instant::now()) {
                 continue;
             }
             let (http, folder) = (http.clone(), folder.clone());
@@ -197,23 +239,21 @@ impl Covers {
                 fetch(&http, folder, &room, name, address).await
             });
         }
-        let deadline = tokio::time::Instant::now() + MOST_WAIT;
+        let deadline = Instant::now() + MOST_WAIT;
         // Leaving this drops what is still being fetched, which ends it.
         while let Ok(Some(done)) = tokio::time::timeout_at(deadline, fetching.join_next()).await {
             match done {
-                Ok(Some(Fetched {
-                    address,
-                    file: Some(file),
-                    ..
-                })) => {
-                    files.insert(address, file);
-                }
-                Ok(Some(Fetched { name, .. })) => {
-                    let mut absent = self.absent();
-                    if absent.len() >= MOST_ABSENT {
-                        absent.clear();
+                Ok(Some(Fetched { address, name, got })) => {
+                    let now = Instant::now();
+                    match got {
+                        Got::File(file) => {
+                            files.insert(address, file);
+                        }
+                        Got::Nothing => self.absent().note(name, None, now),
+                        Got::Trouble => {
+                            self.absent().note(name, Some(now + LET_BE_FOR), now);
+                        }
                     }
-                    absent.insert(name);
                 }
                 // The server is away, or the folder is full: more of the
                 // same would not help. What has come by now is still
@@ -240,25 +280,29 @@ async fn fetch(
 ) -> Option<Fetched> {
     let shown = address.to_string();
     let picture = match http.get(address, MOST_OF_PICTURE).await {
-        Ok(got) if got.status.as_u16() == 200 => Some(got.body),
-        Ok(_) => None,
+        Ok(got) => match got.status.as_u16() {
+            200 => ending_of(&got.body)
+                .map(|ending| (got.body, ending))
+                .ok_or(Got::Trouble),
+            404 | 410 => Err(Got::Nothing),
+            _ => Err(Got::Trouble),
+        },
         // One that is too long. The others may be fine.
-        Err(azmusic_provider::ProviderError::Incompatible(_)) => None,
+        Err(azmusic_provider::ProviderError::Incompatible(_)) => Err(Got::Trouble),
         Err(error) => {
             tracing::debug!(%error, "stopped fetching covers for a page");
             return None;
         }
     };
-    let absent = |name| Fetched {
-        address: shown.clone(),
-        name,
-        file: None,
-    };
-    let Some((bytes, ending)) = picture.and_then(|bytes| {
-        let ending = ending_of(&bytes)?;
-        Some((bytes, ending))
-    }) else {
-        return Some(absent(name));
+    let (bytes, ending) = match picture {
+        Ok(picture) => picture,
+        Err(got) => {
+            return Some(Fetched {
+                address: shown,
+                name,
+                got,
+            });
+        }
     };
     let size = bytes.len() as u64;
     if !room.take(size) {
@@ -270,7 +314,7 @@ async fn fetch(
         Ok(Ok(path)) => Some(Fetched {
             address: shown,
             name,
-            file: Some(path),
+            got: Got::File(path),
         }),
         // Nowhere to keep it now; asked for again another time.
         _ => {

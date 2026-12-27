@@ -2580,6 +2580,46 @@ async fn looking_up_a_name_has_a_time_limit() {
 }
 
 #[tokio::test]
+async fn a_cover_that_went_wrong_is_asked_for_again_after_a_while() {
+    let page = b"<html>not a picture</html>";
+    for (status, body, comes_back) in [
+        (500, &b""[..], true),
+        (403, b"", true),
+        // The page of something that stands in front of the server.
+        (200, page, true),
+        (404, b"", false),
+        (410, page, false),
+    ] {
+        let server = Server::start().await;
+        let answers = |status, body: &[u8]| {
+            let mut world = server.world();
+            world
+                .pages
+                .insert("/art/one.jpg".into(), (status, None, body.to_vec()));
+        };
+        let address = format!("http://{}/art/one.jpg", server.at);
+        let address = url::Url::parse(&address).expect("an address");
+        let scratch = Scratch::new();
+        let http = crate::http::Http::new(Waits::default()).expect("a client");
+        let covers = crate::covers::Covers::new(Some(scratch.path().to_owned()));
+        let shows = async || {
+            let got = covers.at_hand(&http, UDN, vec![address.clone()]).await;
+            !got.is_empty()
+        };
+        answers(status, body);
+        assert!(!shows().await, "{status}");
+        answers(200, JPEG);
+        assert!(!shows().await, "{status}");
+        assert_eq!(server.seen().len(), 1, "{status}");
+
+        tokio::time::pause();
+        tokio::time::advance(Duration::from_secs(10 * 60)).await;
+        tokio::time::resume();
+        assert_eq!(shows().await, comes_back, "{status}");
+    }
+}
+
+#[tokio::test]
 async fn the_folder_for_covers_does_not_outgrow_its_limit_within_a_page() {
     const MOST: u64 = 40_000;
     let server = Server::start().await;

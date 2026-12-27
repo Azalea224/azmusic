@@ -29,4 +29,4 @@ url.workspace = true
 
 [dev-dependencies]
 azmusic-provider = { workspace = true, features = ["testkit"] }
-tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "time"] }
+tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "test-util", "time"] }
