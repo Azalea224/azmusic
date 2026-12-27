@@ -36,6 +36,8 @@ pub(crate) struct Storage {
     file: PathBuf,
     values: BTreeMap<String, String>,
     bytes: usize,
+    /// Whether the last write failed, so that the file is behind.
+    unwritten: bool,
 }
 
 impl Storage {
@@ -56,6 +58,7 @@ impl Storage {
             file,
             values,
             bytes,
+            unwritten: false,
         }
     }
 
@@ -68,7 +71,7 @@ impl Storage {
             return Err(StorageError::BadKey);
         }
         let old = self.values.get(key);
-        if old.is_some_and(|old| old == value) {
+        if old.is_some_and(|old| old == value) && !self.unwritten {
             return Ok(());
         }
         let without = self.bytes - old.map_or(0, |old| key.len() + old.len());
@@ -82,16 +85,25 @@ impl Storage {
     }
 
     pub(crate) fn remove(&mut self, key: &str) -> Result<(), StorageError> {
-        let Some(old) = self.values.remove(key) else {
-            return Ok(());
-        };
-        self.bytes -= key.len() + old.len();
+        match self.values.remove(key) {
+            Some(old) => self.bytes -= key.len() + old.len(),
+            None if self.unwritten => {}
+            None => return Ok(()),
+        }
         self.save()
+    }
+
+    /// Writes everything. What could not be written counts for this run
+    /// all the same, and goes with the next change or the same one again.
+    fn save(&mut self) -> Result<(), StorageError> {
+        let written = self.write();
+        self.unwritten = written.is_err();
+        written
     }
 
     /// Writes everything to a file beside the real one and moves it into
     /// place, so a crash leaves the old contents or the new, never half.
-    fn save(&self) -> Result<(), StorageError> {
+    fn write(&self) -> Result<(), StorageError> {
         let folder = self.file.parent().unwrap_or(Path::new("."));
         std::fs::create_dir_all(folder)?;
         let text = serde_json::to_vec_pretty(&self.values).map_err(std::io::Error::other)?;
@@ -163,5 +175,31 @@ mod tests {
         assert_eq!(storage.get("anything"), None);
         storage.set("k", "v").expect("stored over the damage");
         assert_eq!(Storage::open(&folder).get("k").as_deref(), Some("v"));
+    }
+
+    #[test]
+    fn what_could_not_be_written_is_written_the_next_time() {
+        let scratch = Scratch::new();
+        let folder = scratch.path().join("p");
+        let mut storage = Storage::open(&folder);
+        storage.set("gone", "soon").expect("stored");
+        storage.set("k", "old").expect("stored");
+        let kept = |key: &str| Storage::open(&folder).get(key);
+
+        // A folder where the scratch file goes makes every write fail.
+        let in_the_way = folder.join("storage.json.new");
+        std::fs::create_dir(&in_the_way).expect("made");
+        assert!(storage.set("k", "new").is_err());
+        assert!(storage.set("k", "new").is_err(), "nor is it said to be");
+        assert!(storage.remove("gone").is_err());
+        assert!(storage.remove("gone").is_err());
+        assert_eq!(storage.get("k").as_deref(), Some("new"), "for this run");
+        assert_eq!(kept("k").as_deref(), Some("old"));
+
+        std::fs::remove_dir(&in_the_way).expect("removed");
+        storage.remove("gone").expect("removed");
+        storage.set("k", "new").expect("stored");
+        assert_eq!(kept("gone"), None);
+        assert_eq!(kept("k").as_deref(), Some("new"));
     }
 }
