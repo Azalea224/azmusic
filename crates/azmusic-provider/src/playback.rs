@@ -5,6 +5,7 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
+use std::net::{IpAddr, Ipv4Addr};
 use std::time::{Duration, SystemTime};
 
 use async_trait::async_trait;
@@ -58,6 +59,63 @@ pub struct OwnServer {
     /// Whether the provider asks this server without a proxy, whatever
     /// the system names, as it does one on the user's own network.
     pub direct: bool,
+}
+
+/// How the names end that only this computer or a network of the user's own
+/// knows.
+const HOME_NAMES: [&str; 7] = [
+    ".localhost",
+    ".localdomain",
+    ".localdomain6",
+    ".local",
+    ".lan",
+    ".internal",
+    ".home.arpa",
+];
+
+impl OwnServer {
+    /// How to ask a server the user named, by its host as the `url` crate
+    /// writes one (`Url::host_str`), an IPv6 number in its brackets.
+    ///
+    /// One on this computer or a network of the user's own is asked
+    /// directly, going by its name or number alone: a proxy as a rule
+    /// cannot get there, and over plain `http` it would read the sign-in.
+    /// So whatever is likely to be at home counts, a name with no dot in
+    /// it too. **It is no rule for where a password may go unencrypted**:
+    /// that one has to be strict, and the providers have their own.
+    #[must_use]
+    pub fn at(host: &str) -> Self {
+        let number = host
+            .strip_prefix('[')
+            .and_then(|host| host.strip_suffix(']'))
+            .unwrap_or(host);
+        let direct = match number.parse() {
+            Ok(IpAddr::V4(ip)) => is_at_home(ip),
+            Ok(IpAddr::V6(ip)) => {
+                ip.is_loopback()
+                    || ip.is_unspecified()
+                    || ip.is_unique_local()
+                    || ip.is_unicast_link_local()
+                    || ip.to_ipv4_mapped().is_some_and(is_at_home)
+            }
+            Err(_) => {
+                let name = host.trim_end_matches('.').to_ascii_lowercase();
+                !name.is_empty()
+                    && (!name.contains('.') || HOME_NAMES.iter().any(|end| name.ends_with(end)))
+            }
+        };
+        Self { direct }
+    }
+}
+
+fn is_at_home(ip: Ipv4Addr) -> bool {
+    let [first, second, ..] = ip.octets();
+    ip.is_loopback()
+        || ip.is_private()
+        || ip.is_link_local()
+        || ip.is_unspecified()
+        // Shared by a provider's customers, and by private overlays.
+        || (first == 100 && (64..128).contains(&second))
 }
 
 /// The headers that say nothing of who is asking, in small letters.
@@ -346,6 +404,70 @@ mod tests {
             let shown = format!("{:?}", StreamDescriptor::from_url(url));
             assert!(shown.contains(wanted), "{shown}");
             assert!(!shown.contains("hunter2"), "{shown}");
+        }
+    }
+
+    /// Hosts as `Url::host_str` gives them.
+    #[test]
+    fn a_server_on_the_users_own_network_is_asked_directly() {
+        for (direct, hosts) in [
+            (
+                true,
+                &[
+                    "localhost",
+                    "music.localhost",
+                    "localhost.localdomain",
+                    "127.0.0.1",
+                    "0.0.0.0",
+                    "10.1.2.3",
+                    "172.31.0.9",
+                    "192.168.1.20",
+                    "169.254.7.9",
+                    "100.64.0.1",
+                    "100.127.255.254",
+                    "[::1]",
+                    "[fd12::7]",
+                    "[fe80::7]",
+                    "[febf::7]",
+                    "[::ffff:c0a8:114]",
+                    "[::ffff:192.168.1.20]",
+                    "nas",
+                    "nas.",
+                    "nas.local",
+                    "nas.lan",
+                    "NAS.Lan.",
+                    "nas.home.arpa",
+                    "music.internal",
+                ][..],
+            ),
+            (
+                false,
+                &[
+                    "",
+                    "music.example",
+                    "music.example.",
+                    "8.8.8.8",
+                    "172.32.0.9",
+                    "169.253.0.1",
+                    "100.63.255.255",
+                    "100.128.0.1",
+                    "[2001:db8::1]",
+                    "[fec0::7]",
+                    "[::ffff:808:808]",
+                    // Names made to look close by.
+                    "nas.lan.example",
+                    "localhost.example",
+                    "192.168.1.20.example",
+                    "nas.notlan",
+                    "internal.example",
+                ],
+            ),
+        ] {
+            let wrong: Vec<_> = hosts
+                .iter()
+                .filter(|host| OwnServer::at(host).direct != direct)
+                .collect();
+            assert!(wrong.is_empty(), "not {direct}: {wrong:?}");
         }
     }
 }

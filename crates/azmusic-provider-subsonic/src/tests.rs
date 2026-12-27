@@ -18,7 +18,7 @@ use std::time::Duration;
 
 use azmusic_model::{Artwork, LyricsBody, SearchFilter};
 use azmusic_provider::testkit::{check_account, check_members_only};
-use azmusic_provider::{MemorySecrets, SecretError};
+use azmusic_provider::{MemorySecrets, OwnServer, SecretError};
 use serde_json::json;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -1485,6 +1485,31 @@ fn plain_track(raw: &str) -> Track {
         explicit: false,
         like: LikeStatus::Indifferent,
     }
+}
+
+/// Saves a song from a stand-in and asks for its audio, by an address that
+/// is close by only for the choice of the proxy: this computer's own
+/// number, written as an IPv6 one. For the test that has a proxy set.
+pub(crate) async fn saves_from_where_only_the_wider_rule_reaches() {
+    let server = Server::start().await;
+    let address = server.address.replace("127.0.0.1", "[::ffff:7f00:1]");
+    let ours = ours();
+    ours.sign_in(credentials(&address, PASSWORD))
+        .await
+        .expect("it signs in");
+    let folder = Scratch::new();
+    let saved = ours
+        .save(
+            &plain_track(KELP),
+            &target(folder.path()),
+            &ResolveOptions::default(),
+        )
+        .await
+        .expect("it is saved");
+    assert_eq!(std::fs::read(&saved.audio).expect("it is there"), song());
+    let stream = stream(&ours, AudioQuality::Normal).await;
+    assert!(stream.url.starts_with(&address), "it is there by that name");
+    assert_eq!(stream.own_server, Some(OwnServer { direct: true }));
 }
 
 #[tokio::test]

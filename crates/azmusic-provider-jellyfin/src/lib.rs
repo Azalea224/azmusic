@@ -54,8 +54,8 @@ use azmusic_model::{
 };
 use azmusic_provider::{
     Account, AudioQuality, AuthState, Capabilities, Capability, Credentials, LibrarySection,
-    NewPlaylist, OwnServer, Playback, PlaylistPrivacy, Provider, ProviderError, ResolveOptions,
-    Result, SaveTarget, SavedFile, SecretStore, SignInMethod, StreamDescriptor,
+    NewPlaylist, Playback, PlaylistPrivacy, Provider, ProviderError, ResolveOptions, Result,
+    SaveTarget, SavedFile, SecretStore, SignInMethod, StreamDescriptor,
 };
 use reqwest::StatusCode;
 use serde::{Deserialize, Serialize};
@@ -911,9 +911,7 @@ impl Provider for JellyfinProvider {
             stream.bitrate_kbps = source.bitrate.map(|bitrate| bitrate / 1000);
             file_address(&session, raw, source)
         };
-        stream.own_server = Some(OwnServer {
-            direct: address::is_close_by(&url),
-        });
+        stream.own_server = Some(address::own_server(&url));
         stream.url = url.into();
         stream.duration = known.duration;
         for (name, value) in session.headers() {

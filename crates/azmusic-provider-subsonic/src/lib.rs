@@ -60,8 +60,8 @@ use azmusic_model::{
 };
 use azmusic_provider::{
     Account, AudioQuality, AuthState, Capabilities, Capability, Credentials, LibrarySection,
-    NewPlaylist, OwnServer, Playback, PlaylistPrivacy, Provider, ProviderError, ResolveOptions,
-    Result, SaveTarget, SavedFile, SecretStore, SignInMethod, StreamDescriptor,
+    NewPlaylist, Playback, PlaylistPrivacy, Provider, ProviderError, ResolveOptions, Result,
+    SaveTarget, SavedFile, SecretStore, SignInMethod, StreamDescriptor,
 };
 use reqwest::StatusCode;
 use serde::{Deserialize, Serialize};
@@ -665,9 +665,7 @@ impl Provider for SubsonicProvider {
             ("format", "raw")
         };
         let url = session.signed("stream", &[("id", raw), how]);
-        let own_server = OwnServer {
-            direct: address::is_close_by(&url),
-        };
+        let own_server = address::own_server(&url);
         let mut stream = StreamDescriptor::from_url(url);
         stream.own_server = Some(own_server);
         stream.duration = known.duration;

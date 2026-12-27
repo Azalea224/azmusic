@@ -313,7 +313,7 @@ impl Http {
     }
 
     fn client(&self, url: &Url) -> Result<&reqwest::Client> {
-        if address::is_close_by(url) {
+        if address::own_server(url).direct {
             self.close_by.made()
         } else {
             self.far.made()
@@ -575,6 +575,55 @@ fn unreachable(flavour: Flavour, error: &reqwest::Error) -> ProviderError {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_request_and_its_audio_go_past_the_proxy_together() {
+        let http = Http::new(Flavour::Jellyfin).expect("a client");
+        let close_by = http.close_by.made().expect("a client");
+        for (direct, addresses) in [
+            (
+                true,
+                &[
+                    "http://127.0.0.1:8096",
+                    "http://192.168.1.20:8096",
+                    "http://nas.local:8096",
+                    "http://nas:8096",
+                    "http://nas.lan:8096",
+                    "https://nas.lan",
+                    "http://NAS.home.arpa:8096",
+                    "http://music.internal",
+                    "http://169.254.7.9:8096",
+                    "http://[fe80::7]:8096",
+                    "http://[::ffff:192.168.1.20]:8096",
+                    "http://100.64.0.1:8096",
+                ][..],
+            ),
+            (
+                false,
+                &[
+                    "https://music.example",
+                    "http://music.example:8096",
+                    "https://nas.lan.example",
+                    "http://8.8.8.8:8096",
+                    "http://[::ffff:8.8.8.8]:8096",
+                    "http://100.128.0.1:8096",
+                ],
+            ),
+        ] {
+            let mut wrong = Vec::new();
+            for address in addresses {
+                let url = Url::parse(address).expect("an address");
+                let client = http.client(&url).expect("a client");
+                if std::ptr::eq(client, close_by) != direct {
+                    wrong.push(("request", address));
+                }
+                if address::own_server(&url).direct != direct {
+                    wrong.push(("audio", address));
+                }
+            }
+            assert!(wrong.is_empty(), "not {direct}: {wrong:?}");
+        }
+    }
+
     /// The proxy a program is to use is in its environment, which a test
     /// cannot change for itself alone. So this one runs itself once more,
     /// with the variables set.
@@ -583,6 +632,7 @@ mod tests {
         const AGAIN: &str = "AZMUSIC_TEST_ASKS_BY_PROXY";
         if std::env::var_os(AGAIN).is_some() {
             let http = Http::new(Flavour::Jellyfin).expect("a client");
+            crate::tests::saves_from_where_only_the_wider_rule_reaches().await;
             for typed in [
                 "http://127.0.0.1:9",
                 "http://[::1]:9",

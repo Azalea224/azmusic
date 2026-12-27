@@ -17,6 +17,7 @@
 //! Nothing else is an address: no other scheme, and no user name or
 //! password inside it, which would end up wherever the address does.
 
+use azmusic_provider::OwnServer;
 use url::{Host, Url};
 
 /// What to try, in order.
@@ -147,10 +148,20 @@ fn shown(host: &str) -> String {
     }
 }
 
+/// How the server at an address is asked. The requests and the audio both
+/// go by this, so that they take the same road.
+///
+/// It draws a wider circle than [`is_close_by`], which says where a
+/// password may go unencrypted and is strict for that reason. Here being
+/// strict would hand the sign-in to the proxy.
+pub(crate) fn own_server(url: &Url) -> OwnServer {
+    OwnServer::at(url.host_str().unwrap_or_default())
+}
+
 /// Whether the host is this computer or one on a network of the user's
 /// own, by its name or number alone. A name with no dot in it could be
 /// anything the network's name server likes, so it does not count.
-pub(crate) fn is_close_by(url: &Url) -> bool {
+fn is_close_by(url: &Url) -> bool {
     match url.host() {
         Some(Host::Ipv4(ip)) => ip.is_loopback() || ip.is_private(),
         Some(Host::Ipv6(ip)) => ip.is_loopback() || ip.is_unique_local(),
