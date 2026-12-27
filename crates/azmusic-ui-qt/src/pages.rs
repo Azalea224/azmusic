@@ -141,6 +141,15 @@ pub mod qobject {
         #[qinvokable]
         fn open(self: Pin<&mut PageModel>, kind: &QString, id: &QString);
 
+        /// Opens a page as `open` does, but as the first one, with none to
+        /// go back to: every page before it is forgotten. For the pages
+        /// the sidebar leads to and the one a source starts with. Where
+        /// that page is on its way already it is left to come, and not
+        /// asked for a second time.
+        #[qinvokable]
+        #[cxx_name = "openFirst"]
+        fn open_first(self: Pin<&mut PageModel>, kind: &QString);
+
         /// Returns to the page that was open before this one.
         #[qinvokable]
         fn back(self: Pin<&mut PageModel>);
@@ -336,11 +345,38 @@ pub struct PageModelRust {
     current: Option<Open>,
     /// The pages opened before it, oldest first.
     history: Vec<Open>,
+    /// The source that was on show when a page was last opened, whose
+    /// pages all of these are.
+    source: Option<ProviderId>,
     /// Counts requests, so a slow answer for a page the user has left
     /// cannot replace the one they went to.
     generation: u64,
     /// Pages fetched a short while ago, shown again without asking.
     cache: PageCache,
+}
+
+impl PageModelRust {
+    /// Notes which source is on show. Where it is another than before,
+    /// every page kept and every page before this one is the other
+    /// source's and is forgotten. Says whether it was.
+    fn turn_to(&mut self, source: &ProviderId) -> bool {
+        if self.source.as_ref() == Some(source) {
+            return false;
+        }
+        self.source = Some(source.clone());
+        self.cache.clear();
+        self.history.clear();
+        true
+    }
+
+    /// Whether `page` of the source on show has been asked for as the
+    /// first page and is still to come.
+    fn awaits_first(&self, page: &Open, on_show: &ProviderId) -> bool {
+        self.busy
+            && self.history.is_empty()
+            && self.current.as_ref() == Some(page)
+            && self.source.as_ref() == Some(on_show)
+    }
 }
 
 /// A page as the interface shows it.
@@ -935,6 +971,18 @@ impl qobject::PageModel {
         self.show(page);
     }
 
+    /// Opens a page as the first one. See the bridge declaration.
+    pub fn open_first(mut self: Pin<&mut Self>, kind: &QString) {
+        let coming = match (page_here(&kind.to_string(), ""), context::get()) {
+            (Some(page), Some(context)) => self.awaits_first(&page, &context.source()),
+            _ => false,
+        };
+        if !coming {
+            self.as_mut().close();
+            self.open(kind, &QString::default());
+        }
+    }
+
     /// Goes back a page. See the bridge declaration.
     pub fn back(mut self: Pin<&mut Self>) {
         if let Some(previous) = self.as_mut().rust_mut().history.pop() {
@@ -973,6 +1021,9 @@ impl qobject::PageModel {
     /// Makes `page` the open one: shows it as it was fetched a short while
     /// ago, or fetches it.
     fn show(mut self: Pin<&mut Self>, page: Open) {
+        if let Some(context) = context::get() {
+            self.as_mut().rust_mut().turn_to(&context.source());
+        }
         let generation = self.generation + 1;
         let can_go_back = !self.history.is_empty();
         let (section, id) = names_of(&page);
@@ -1170,16 +1221,16 @@ impl qobject::PageModel {
                 let Some(context) = context::get() else {
                     return;
                 };
-                // Every page kept, and every page before this one, is
-                // the other source's.
-                self.as_mut().rust_mut().cache.clear();
-                self.as_mut().rust_mut().history.clear();
                 let source = context.source();
                 let has_moods = context.app.can(&source, Capability::Moods);
                 self.as_mut().set_has_moods(has_moods);
                 // With a page open, the new source's first page takes
-                // its place: the window goes there too (`Sources.landing`).
-                if self.as_mut().rust_mut().current.take().is_some() {
+                // its place. The window goes there too (`Sources.landing`,
+                // `open_first`), and may hear of the switch before this
+                // does: a page of the new source is then open already.
+                if self.as_mut().rust_mut().turn_to(&source)
+                    && self.as_mut().rust_mut().current.take().is_some()
+                {
                     let landing = crate::sources::Pages::of(&context.app, &source).landing();
                     match page_here(landing, "") {
                         Some(page) => self.show(page),
@@ -1692,6 +1743,58 @@ mod tests {
             cache.get(&Open::Home, later).map(|shown| shown.title),
             Some("Home, later".into())
         );
+    }
+
+    #[test]
+    fn a_switch_of_source_is_followed_once_whoever_hears_of_it_first() {
+        let named = |id: &str| ProviderId::new(id).expect("a provider id");
+        let (one, two) = (named("one"), named("two"));
+        let start = Instant::now();
+        let mut pages = PageModelRust::default();
+        assert!(pages.turn_to(&one));
+        pages
+            .cache
+            .keep(Open::Explore, page("Explore", Vec::new()), start);
+        pages.history.push(Open::Explore);
+        pages.current = Some(Open::Home);
+        assert!(!pages.turn_to(&one), "it was on show already");
+        assert!(pages.cache.get(&Open::Explore, start).is_some());
+        assert_eq!(pages.history, [Open::Explore]);
+
+        // The other source's pages go, and what the new one has given
+        // since stays when the switch is heard of a second time.
+        assert!(pages.turn_to(&two));
+        assert_eq!(pages.cache.get(&Open::Explore, start), None);
+        assert!(pages.history.is_empty());
+        let asked_at = pages.cache.epoch();
+        pages
+            .cache
+            .keep(Open::Home, page("Home", Vec::new()), start);
+        assert!(!pages.turn_to(&two));
+        assert!(pages.cache.get(&Open::Home, start).is_some());
+        assert_eq!(pages.cache.epoch(), asked_at, "and is kept as it comes");
+    }
+
+    #[test]
+    fn a_first_page_on_its_way_is_not_asked_for_a_second_time() {
+        let named = |id: &str| ProviderId::new(id).expect("a provider id");
+        let (one, two) = (named("one"), named("two"));
+        let mut pages = PageModelRust::default();
+        assert!(!pages.awaits_first(&Open::Home, &one), "none is open");
+        pages.turn_to(&one);
+        pages.current = Some(Open::Home);
+        pages.busy = true;
+        assert!(pages.awaits_first(&Open::Home, &one));
+        assert!(!pages.awaits_first(&Open::Explore, &one), "another page");
+        assert!(
+            !pages.awaits_first(&Open::Home, &two),
+            "the Home on its way is the other source's"
+        );
+        pages.history.push(Open::Explore);
+        assert!(!pages.awaits_first(&Open::Home, &one), "not the first");
+        pages.history.clear();
+        pages.busy = false;
+        assert!(!pages.awaits_first(&Open::Home, &one), "it has come");
     }
 
     #[test]

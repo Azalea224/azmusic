@@ -175,14 +175,14 @@ ApplicationWindow {
         if (!window.sourceHas(name))
             return;
         window.root = name;
-        PageModel.close();
         if (name === "search" || name === "settings") {
+            PageModel.close();
             window.page = name;
             // The search page is for typing.
             if (name === "search")
                 searchPage.takeFocus();
         } else {
-            PageModel.open(name, "");
+            PageModel.openFirst(name);
             window.page = "browse";
         }
     }
