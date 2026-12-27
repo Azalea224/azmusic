@@ -163,6 +163,28 @@ Popup {
         Account.signInWithChoice(choiceId);
     }
 
+    // Whether the keyboard is on something in this window that can be
+    // seen. The list is hidden while it is empty, and is what Qt leaves
+    // the keyboard with when the row that had it goes.
+    function holdsKeyboard() {
+        const has = lookAgain.Window.activeFocusItem;
+        if (!has || !has.visible)
+            return false;
+        for (let item = has; item; item = item.parent) {
+            if (item === dialog.contentItem)
+                return true;
+        }
+        return false;
+    }
+
+    // A look that finds nothing takes the rows away, and the keyboard
+    // with them if it was on one. Left at that, the main window would
+    // give it to the page under this one.
+    function keepKeyboard() {
+        if (dialog.opened && !dialog.holdsKeyboard())
+            lookAgain.forceActiveFocus(Qt.TabFocusReason);
+    }
+
     // Closes the window, giving up a sign-in that waits for the user.
     function giveUp() {
         if (dialog.byLink || dialog.askingForPage)
@@ -468,6 +490,10 @@ Popup {
                 highlightMoveDuration: 0
                 Accessible.role: Accessible.List
                 Accessible.name: qsTr("Found to sign in to")
+                onCountChanged: {
+                    if (choices.count === 0)
+                        Qt.callLater(dialog.keepKeyboard);
+                }
 
                 delegate: ItemDelegate {
                     id: choice
