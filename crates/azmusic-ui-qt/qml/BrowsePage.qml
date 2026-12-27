@@ -233,7 +233,7 @@ Item {
                 // An offline playlist needs no account: it is made on
                 // this computer, and asks for a title only.
                 PageButton {
-                    visible: PageModel.kind === "library" && PageModel.section === "playlists" && (Account.state === "in" || page.offlineSource)
+                    visible: PageModel.kind === "library" && PageModel.section === "playlists" && ((Account.state === "in" && Account.editsPlaylists) || page.offlineSource)
                     text: qsTr("New playlist")
                     onClicked: {
                         if (page.offlineSource)

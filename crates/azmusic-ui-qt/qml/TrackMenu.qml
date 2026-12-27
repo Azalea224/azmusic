@@ -50,8 +50,8 @@ ThemedMenu {
     readonly property bool canRate: Sources.ratable.indexOf(menu.sourceId) >= 0
     // Whether the playlists at hand can take the track. They are those
     // of the source on show, and a track goes into a playlist of its
-    // own source.
-    readonly property bool signedIn: Account.state === "in" && menu.sourceId === Sources.current
+    // own source, where that takes changes to them.
+    readonly property bool signedIn: Account.state === "in" && Account.editsPlaylists && menu.sourceId === Sources.current
 
     signal playNextRequested(int row)
     signal enqueueRequested(int row)

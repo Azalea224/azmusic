@@ -66,6 +66,8 @@ pub mod qobject {
         ///
         /// `playlistNames` and `playlistIds` are the playlists in the
         /// library that a track could be added to, in the same order.
+        /// `editsPlaylists` says whether the source takes such changes at
+        /// all, a new playlist included.
         ///
         /// `browserNames` and `browserIds` are the web browsers on this
         /// computer that a sign-in could be read out of, in the same
@@ -84,6 +86,7 @@ pub mod qobject {
         #[qproperty(bool, busy)]
         #[qproperty(QString, error)]
         #[qproperty(bool, choosing)]
+        #[qproperty(bool, edits_playlists, cxx_name = "editsPlaylists")]
         #[qproperty(QStringList, playlist_names, cxx_name = "playlistNames")]
         #[qproperty(QStringList, playlist_ids, cxx_name = "playlistIds")]
         #[qproperty(QStringList, browser_names, cxx_name = "browserNames")]
@@ -331,6 +334,9 @@ pub struct AccountRust {
     busy: bool,
     error: QString,
     choosing: bool,
+    /// Whether the source on show takes changes to its playlists, new
+    /// ones included.
+    edits_playlists: bool,
     playlist_names: QStringList,
     playlist_ids: QStringList,
     browser_names: QStringList,
@@ -384,6 +390,7 @@ impl Default for AccountRust {
             busy: false,
             error: QString::default(),
             choosing: false,
+            edits_playlists: false,
             playlist_names: QStringList::default(),
             playlist_ids: QStringList::default(),
             browser_names: QStringList::default(),
@@ -692,6 +699,8 @@ enum News {
         available: bool,
         state: &'static str,
         name: String,
+        /// Whether playlists can be made there, and songs put in them.
+        edits_playlists: bool,
     },
     /// The playlists a track can be added to.
     Playlists {
@@ -711,6 +720,7 @@ fn standing(context: &Context, source: &ProviderId) -> News {
         available: context.app.can(source, Capability::Auth),
         state,
         name,
+        edits_playlists: context.app.can(source, Capability::PlaylistEditing),
     }
 }
 
@@ -865,6 +875,7 @@ impl qobject::Account {
                 available,
                 state,
                 name,
+                edits_playlists,
             } => {
                 self.as_mut().rust_mut().showing = Some(source);
                 self.as_mut().rust_mut().retry = None;
@@ -872,6 +883,7 @@ impl qobject::Account {
                 self.as_mut().set_available(available);
                 self.as_mut().set_state(QString::from(state));
                 self.as_mut().set_name(QString::from(name));
+                self.as_mut().set_edits_playlists(edits_playlists);
                 self.as_mut().set_playlist_names(QStringList::default());
                 self.as_mut().set_playlist_ids(QStringList::default());
             }
@@ -1825,7 +1837,7 @@ mod tests {
     }
 
     /// A source with somebody signed in to it. It gives its playlists
-    /// once it is let.
+    /// once it is let, and `two` takes no changes to them.
     struct Slow {
         id: ProviderId,
         server: Arc<Server>,
@@ -1864,9 +1876,14 @@ mod tests {
         }
 
         fn capabilities(&self) -> Capabilities {
-            Capabilities::none()
+            let reading = Capabilities::none()
                 .with(Capability::Auth)
-                .with(Capability::Library)
+                .with(Capability::Library);
+            if self.id.as_str() == "two" {
+                reading
+            } else {
+                reading.with(Capability::PlaylistEditing)
+            }
         }
 
         async fn auth_state(&self) -> AuthState {
@@ -2071,5 +2088,35 @@ mod tests {
         window.open_a_menu();
         assert!(window.told().await.is_empty());
         assert_eq!(window.asked(), 3);
+    }
+
+    #[tokio::test]
+    async fn a_source_that_takes_no_changes_to_its_playlists_says_so() {
+        let mut window = Window::open().await;
+        let mut said = Vec::new();
+        for next in ["two", "one"] {
+            for _ in 0..50 {
+                tokio::task::yield_now().await;
+            }
+            window.show(next).await;
+        }
+        for _ in 0..50 {
+            tokio::task::yield_now().await;
+        }
+        while let Ok(news) = window.news.try_recv() {
+            if let News::Standing {
+                source,
+                edits_playlists,
+                ..
+            } = news
+            {
+                said.push((source.to_string(), edits_playlists));
+            }
+        }
+        let says = |source: &str, edits: bool| (source.to_owned(), edits);
+        assert_eq!(
+            said,
+            [says("one", true), says("two", false), says("one", true)]
+        );
     }
 }
