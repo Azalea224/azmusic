@@ -25,8 +25,8 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use url::Url;
 
-use crate::address;
-use crate::feed::Show;
+use crate::address::{self, Place};
+use crate::feed::{Show, is_false};
 use crate::http::{LONGEST_WAIT, Marks};
 use crate::text::is_digest;
 
@@ -57,6 +57,11 @@ pub(crate) struct Entry {
     pub(crate) id: String,
     /// Where the feed is now.
     pub(crate) address: Url,
+    /// Whether a stranger named that address: a redirect, a page, the feed
+    /// itself or a link. Its name may then not lead to the user's own
+    /// network.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub(crate) strangers: bool,
     /// What it is called, for when nothing else of it is at hand.
     #[serde(default)]
     pub(crate) title: String,
@@ -75,16 +80,30 @@ pub(crate) struct Entry {
 }
 
 impl Entry {
-    pub(crate) fn new(id: String, address: Url, title: String) -> Self {
+    pub(crate) fn new(id: String, address: Place, title: String) -> Self {
         Self {
             id,
-            address,
+            strangers: !address.own,
+            address: address.url,
             title,
             asked: 0,
             wait: 0,
             marks: Marks::default(),
             trouble: None,
         }
+    }
+
+    /// Where the feed is, and on whose word.
+    pub(crate) fn place(&self) -> Place {
+        Place {
+            url: self.address.clone(),
+            own: !self.strangers,
+        }
+    }
+
+    pub(crate) fn moved_to(&mut self, place: Place) {
+        self.strangers = !place.own;
+        self.address = place.url;
     }
 
     /// Whether the feed may be asked again. A time that is yet to come was

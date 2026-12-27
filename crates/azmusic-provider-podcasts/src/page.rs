@@ -29,9 +29,8 @@ pub(crate) fn feed_of(page: &str, base: &Url) -> Option<Url> {
     for _ in 0..MOST_LINKS {
         let read = page.len() - rest.len();
         let start = find_link(rest).filter(|start| read + start < MOST)?;
-        rest = &rest[start..];
-        let tag = &rest[1..rest.find('>')?];
-        rest = &rest[tag.len()..];
+        let (tag, after) = rest.get(start + 1..)?.split_once('>')?;
+        rest = after;
         if let Some(feed) = named_in(tag.trim_end_matches('/'), base) {
             return Some(feed);
         }
@@ -87,6 +86,19 @@ mod tests {
             found(page).as_deref(),
             Some("https://lamp.example/feed?a=1&b=2")
         );
+    }
+
+    #[test]
+    fn letters_of_any_alphabet_may_stand_anywhere() {
+        // Before the `>` of a tag, right after it, and as a tag of its own.
+        let page = "é<link rel=alternate href=/café><link é><link \u{1f3ee}>\
+            <link rel=alternate type=application/rss+xml href=/été>é";
+        assert_eq!(
+            found(page).as_deref(),
+            Some("https://lamp.example/%C3%A9t%C3%A9")
+        );
+        assert_eq!(found("<link é"), None);
+        assert_eq!(found("<link é>é<"), None);
     }
 
     #[test]

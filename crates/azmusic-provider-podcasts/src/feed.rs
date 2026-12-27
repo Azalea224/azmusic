@@ -84,7 +84,7 @@ fn is_zero(number: &i32) -> bool {
 }
 
 #[allow(clippy::trivially_copy_pass_by_ref)] // serde hands over a reference
-fn is_false(flag: &bool) -> bool {
+pub(crate) fn is_false(flag: &bool) -> bool {
     !*flag
 }
 
