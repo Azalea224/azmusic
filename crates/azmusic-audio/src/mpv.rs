@@ -79,7 +79,6 @@ pub struct MpvOptions {
 }
 
 /// A stream in mpv's playlist behind the one that is playing.
-#[derive(Debug)]
 struct Queued {
     url: String,
     /// The number mpv gave the playlist entry, which no other entry has.
@@ -90,7 +89,7 @@ struct Queued {
 
 /// How mpv asks for what it opens. These are options of the whole of mpv
 /// and not of one file.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 struct Manner {
     /// The headers the stream came with. Of a stream that goes by the
     /// relay mpv is told none of them, yet two of those that differ in
@@ -99,6 +98,25 @@ struct Manner {
     headers: BTreeMap<String, String>,
     /// The relay, for a stream that goes by it.
     relay: Option<String>,
+}
+
+impl std::fmt::Debug for Queued {
+    /// Leaves out the address, which may hold a sign-in.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Queued")
+            .field("id", &self.id)
+            .finish_non_exhaustive()
+    }
+}
+
+impl std::fmt::Debug for Manner {
+    /// Names the headers and never prints their values.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Manner")
+            .field("headers", &self.headers.keys())
+            .field("relayed", &self.relay.is_some())
+            .finish()
+    }
 }
 
 /// What mpv was told of the streams it has.

@@ -168,7 +168,7 @@ fn a_playlist_is_told_by_its_first_words_and_never_passed_on_in_part() {
         let base = ticket.stand_in().url.strip_suffix("/0").unwrap().to_owned();
         let answer = answer_to(&ticket, "Range: bytes=0-\r\n");
         assert!(answer.starts_with("HTTP/1.1 200 OK\r\n"), "{answer}");
-        assert!(!home.seen()[1].contains("range:"), "it was asked for whole");
+        assert!(!home.seen()[1].contains("range:"), "a part was asked for");
         assert!(answer.contains(&format!("Content-Type: {LIST_TYPE}\r\n")));
         let own = format!("{base}/1.ts");
         assert!(

@@ -649,6 +649,24 @@ fn a_stream_that_needs_care_is_refused_where_nothing_can_take_it() {
 }
 
 #[test]
+fn nothing_secret_is_printed_of_what_is_kept() {
+    let mut stream = signed("http://127.0.0.1:9/song?t=hunter2".into());
+    stream.headers.insert("Cookie".into(), "hunter2".into());
+    let ticket = relay().stand_in(&stream).unwrap();
+    let (_, manner) = way_to(&stream, Some(&ticket)).unwrap();
+    let queued = Queued {
+        url: stream.url,
+        id: 7,
+        ticket: Some(ticket),
+    };
+    let printed = format!("{manner:?} {queued:?}");
+    assert!(printed.contains("Cookie") && printed.contains('7'));
+    for secret in ["hunter2", "127.0.0.1"] {
+        assert!(!printed.contains(secret), "{printed}");
+    }
+}
+
+#[test]
 fn only_the_web_is_asked_with_a_sign_in() {
     let engine = engine();
     for address in [
