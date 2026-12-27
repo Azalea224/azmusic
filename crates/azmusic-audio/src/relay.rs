@@ -334,6 +334,12 @@ impl Clients {
                     // `Road` follows them.
                     .redirect(reqwest::redirect::Policy::none())
                     .referer(false)
+                    // Nothing is unpacked on the way. Built as a whole,
+                    // azmusic has a crate that asks for it to be.
+                    .no_gzip()
+                    .no_brotli()
+                    .no_zstd()
+                    .no_deflate()
                     .http1_only()
                     // mpv, which this stands in for, is as forgiving of
                     // what small media servers write.
