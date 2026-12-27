@@ -43,6 +43,27 @@ fn describe(state: &PlayerState) -> String {
     format!("{status}|{title}|{:.2}", state.volume)
 }
 
+fn service_lyrics(track: &str) -> String {
+    match lyrics::service(track) {
+        Ok(Some(found)) => {
+            let first = found.lines.first();
+            format!(
+                "{} lines|{}|{}|{}",
+                found.lines.len(),
+                first.map_or("-", |line| line.text.as_str()),
+                first
+                    .and_then(|line| line.at_ms)
+                    .map_or("untimed".to_owned(), |at| at.to_string()),
+                found.source
+            )
+        }
+        Ok(None) => "none".into(),
+        Err(lyrics::LyricsError::NotAllowed) => "not-allowed".into(),
+        Err(lyrics::LyricsError::NotCurrent) => "not-current".into(),
+        Err(lyrics::LyricsError::Failed(why)) => format!("failed:{why}"),
+    }
+}
+
 fn count(key: &str) -> u32 {
     let next = storage::get(key).and_then(|n| n.parse().ok()).unwrap_or(0) + 1;
     storage::set(key, &next.to_string());
@@ -125,24 +146,7 @@ impl exports::azmusic::plugin::events::Guest for Guest {
                     Err(http::HttpError::Failed(why)) => format!("fetch:failed:{why}"),
                 });
             }
-            "lyrics" => answer(match lyrics::service(&value) {
-                Ok(Some(found)) => {
-                    let first = found.lines.first();
-                    format!(
-                        "lyrics:{} lines|{}|{}|{}",
-                        found.lines.len(),
-                        first.map_or("-", |line| line.text.as_str()),
-                        first
-                            .and_then(|line| line.at_ms)
-                            .map_or("untimed".to_owned(), |at| at.to_string()),
-                        found.source
-                    )
-                }
-                Ok(None) => "lyrics:none".into(),
-                Err(lyrics::LyricsError::NotAllowed) => "lyrics:not-allowed".into(),
-                Err(lyrics::LyricsError::NotCurrent) => "lyrics:not-current".into(),
-                Err(lyrics::LyricsError::Failed(why)) => format!("lyrics:failed:{why}"),
-            }),
+            "lyrics" => answer(format!("lyrics:{}", service_lyrics(&value))),
             "set" => {
                 let (key, text) = value.split_once('=').unwrap_or((&value, ""));
                 storage::set(key, text);
@@ -181,12 +185,14 @@ impl exports::azmusic::plugin::events::Guest for Guest {
                 std::thread::sleep(std::time::Duration::from_secs(seconds));
             }
             // Waits, and then looks about: what is playing, whether a
-            // request gets as far as the network, and what is kept.
+            // request gets as far as the network and one for a track's
+            // lyrics as far as the service, and what is kept.
             "late" => {
+                let (url, track) = value.split_once(' ').unwrap_or((&value, ""));
                 std::thread::sleep(std::time::Duration::from_secs(2));
                 let reply = http::fetch(&http::Request {
                     method: "GET".into(),
-                    url: value,
+                    url: url.to_owned(),
                     headers: Vec::new(),
                     body: None,
                 });
@@ -197,8 +203,11 @@ impl exports::azmusic::plugin::events::Guest for Guest {
                     Err(http::HttpError::Failed(why)) => format!("failed:{why}"),
                 };
                 storage::set("written-late", "yes");
-                *LATE.lock().unwrap() =
-                    Some(format!("{} / {fetched}", describe(&player::state())));
+                *LATE.lock().unwrap() = Some(format!(
+                    "{} / {fetched} / {}",
+                    describe(&player::state()),
+                    service_lyrics(track)
+                ));
             }
             "panic" => panic!("the test guest was told to panic"),
             "hoard" => {

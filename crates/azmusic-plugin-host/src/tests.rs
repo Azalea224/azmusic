@@ -717,13 +717,15 @@ async fn a_plugin_switched_off_in_the_middle_of_a_call_sees_and_sends_nothing_mo
     let mut fx = Fixture::new();
     let asks = Asks {
         player: true,
+        lyrics: true,
         network: &["nobody.invalid"],
         ..Asks::default()
     };
     fx.install(wasm, "lingerer", asks);
     fx.start();
     fx.enable("lingerer").await;
-    fx.act("lingerer", "late", "https://nobody.invalid/").await;
+    let asked = format!("https://nobody.invalid/ {}", fx.tracks[0].id);
+    fx.act("lingerer", "late", &asked).await;
     tokio::time::sleep(Duration::from_millis(500)).await;
     fx.disable("lingerer").await;
 
@@ -740,11 +742,11 @@ async fn a_plugin_switched_off_in_the_middle_of_a_call_sees_and_sends_nothing_mo
         kept.get("late").cloned()
     })
     .await;
-    assert!(late.starts_with("stopped|-|"), "it saw the song: {late}");
-    assert!(
-        late.ends_with("failed:the plugin is being stopped"),
-        "it reached for the network: {late}"
-    );
+    let told: Vec<&str> = late.split(" / ").collect();
+    let refused = "failed:the plugin is being stopped";
+    assert!(told[0].starts_with("stopped|-|"), "it saw the song: {late}");
+    assert_eq!(told[1], refused, "it reached for the network");
+    assert_eq!(told[2], refused, "it asked for the lyrics");
     assert!(!fx.stored("lingerer").contains("written-late"));
 }
 

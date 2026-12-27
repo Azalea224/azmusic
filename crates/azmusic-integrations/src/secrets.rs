@@ -1232,5 +1232,14 @@ mod tests {
         let both = in_order(vec![keyring.clone(), Arc::new(Full(disk))]);
         both.clear("k").await.expect("cleared");
         assert_eq!(both.load("k").await, Ok(None));
+        // On a desktop with no keyring it is the only place there is.
+        let disk = MemorySecrets::new();
+        disk.save("k", "s").await.expect("saved");
+        let alone = InOrder {
+            stores: vec![Arc::new(Full(disk))],
+            unasked: true,
+        };
+        alone.clear("k").await.expect("cleared");
+        assert_eq!(alone.load("k").await, Ok(None));
     }
 }

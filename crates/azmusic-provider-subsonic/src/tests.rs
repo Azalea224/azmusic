@@ -184,6 +184,8 @@ struct World {
     cover_status: u16,
     /// The number of the error it answers a cover with instead.
     cover_error: Option<u64>,
+    /// What comes for a cover.
+    cover: &'static [u8],
     /// What comes for a song's file.
     sends: Raw,
     /// The endpoint whose next request waits, and what it waits for.
@@ -232,6 +234,7 @@ impl Server {
             says_nothing: false,
             cover_status: 200,
             cover_error: None,
+            cover: PICTURE,
             sends: Raw::song(),
             holds: None,
             seen: Vec::new(),
@@ -377,7 +380,7 @@ impl World {
             }
         });
         if given.is_ok() && seen.endpoint == "getCoverArt" && seen.get("id") != Some("no-such") {
-            return (self.cover_status, PICTURE.to_vec());
+            return (self.cover_status, self.cover.to_vec());
         }
         if self.says_nothing && given.is_ok() && seen.endpoint == "scrobble" {
             return (200, b"{}".to_vec());
@@ -1339,16 +1342,19 @@ async fn a_page_opens_without_the_covers_it_cannot_have() {
 
 #[tokio::test]
 async fn a_cover_that_went_wrong_is_asked_for_again_after_a_while() {
-    for (status, error, comes_back) in [
-        (500, None, true),
-        (403, None, true),
+    let page = b"<!DOCTYPE html><title>One moment</title>".as_slice();
+    for (status, error, cover, comes_back) in [
+        (500, None, PICTURE, true),
+        (403, None, PICTURE, true),
         // Something went wrong, and the server does not say what.
-        (200, Some(0), true),
-        (404, None, false),
-        (410, None, false),
-        (200, Some(70), false),
+        (200, Some(0), PICTURE, true),
+        // Whatever stands before the server answers in its place.
+        (200, None, page, true),
+        (404, None, PICTURE, false),
+        (410, None, PICTURE, false),
+        (200, Some(70), PICTURE, false),
         // Any other refusal that has a number of its own.
-        (200, Some(10), false),
+        (200, Some(10), PICTURE, false),
     ] {
         let server = Server::start().await;
         let ours = signed_in(&server).await;
@@ -1358,9 +1364,11 @@ async fn a_cover_that_went_wrong_is_asked_for_again_after_a_while() {
         };
         server.world().cover_status = status;
         server.world().cover_error = error;
+        server.world().cover = cover;
         assert!(!shows().await);
         server.world().cover_status = 200;
         server.world().cover_error = None;
+        server.world().cover = PICTURE;
         server.world().seen.clear();
         assert!(!shows().await, "{status} {error:?}");
         assert!(server.take("getCoverArt").is_empty(), "{status} {error:?}");
