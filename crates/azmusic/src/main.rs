@@ -35,6 +35,7 @@ use azmusic_provider_radio::RadioProvider;
 use azmusic_provider_subsonic::SubsonicProvider;
 use azmusic_provider_upnp::UpnpProvider;
 use azmusic_provider_ytmusic::{YtDlpResolver, YtMusicProvider};
+use tokio::runtime::Handle;
 
 const HELP: &str = "\
 azmusic - a native desktop music client
@@ -161,7 +162,11 @@ fn main() -> ExitCode {
         local,
         add_ons,
         podcasts,
-    } = if demo { demo_backends() } else { backends() };
+    } = if demo {
+        demo_backends(runtime.handle())
+    } else {
+        backends(runtime.handle())
+    };
     // The source the window shows where the settings name none that is
     // there: the first one.
     let provider_id = providers[0].id().clone();
@@ -467,7 +472,7 @@ async fn offer_tray(app: App) {
 }
 
 /// The real service and the real audio output.
-fn backends() -> Backends {
+fn backends(runtime: &Handle) -> Backends {
     let secrets: Arc<dyn SecretStore> = Arc::new(SignInStore::default());
     let resolver = Arc::new(YtDlpResolver::new());
     let mut provider = YtMusicProvider::new(resolver).with_secrets(secrets.clone());
@@ -532,7 +537,7 @@ fn backends() -> Backends {
     }
     Backends {
         providers,
-        engine: mpv_engine(),
+        engine: mpv_engine(runtime),
         local,
         add_ons,
         podcasts,
@@ -622,7 +627,7 @@ impl SecretStore for SignInStore {
 /// The local files source is there too, since it needs no network: it
 /// is off unless the settings switch it on, and then a second source is
 /// there to try the switcher with.
-fn demo_backends() -> Backends {
+fn demo_backends(runtime: &Handle) -> Backends {
     // It says something before it saves a song, as a real service may,
     // so that the question can be seen and answered without one.
     let mut provider = FakeProvider::new().with_generated(10_000).with_save_notice(
@@ -643,7 +648,9 @@ fn demo_backends() -> Backends {
     let local = local_files();
     let (provider, engine): (Arc<dyn Provider>, Arc<dyn AudioEngine>) =
         match std::env::var("AZMUSIC_DEMO_AUDIO") {
-            Ok(url) if !url.is_empty() => (Arc::new(provider.with_stream_url(url)), mpv_engine()),
+            Ok(url) if !url.is_empty() => {
+                (Arc::new(provider.with_stream_url(url)), mpv_engine(runtime))
+            }
             _ => (Arc::new(provider), Arc::new(NullEngine::new())),
         };
     Backends {
@@ -657,11 +664,12 @@ fn demo_backends() -> Backends {
 
 /// The libmpv engine, or a silent one if mpv cannot start, so the rest of
 /// the application stays usable and the reason is visible.
-fn mpv_engine() -> Arc<dyn AudioEngine> {
+fn mpv_engine(runtime: &Handle) -> Arc<dyn AudioEngine> {
     let options = MpvOptions {
         audio_output: std::env::var("AZMUSIC_AUDIO_OUTPUT")
             .ok()
             .filter(|output| !output.is_empty()),
+        runtime: Some(runtime.clone()),
     };
     match MpvEngine::new(&options) {
         Ok(engine) => Arc::new(engine),

@@ -14,10 +14,27 @@ workspace = true
 [features]
 # The libmpv engine. Needs libmpv installed. Off by default so the core and
 # its tests build with nothing but Rust.
-mpv = ["dep:libmpv2"]
+mpv = [
+    "dep:libmpv2",
+    "dep:reqwest",
+    "dep:url",
+    "tokio/io-util",
+    "tokio/macros",
+    "tokio/net",
+    "tokio/rt",
+    "tokio/time",
+]
 
 [dependencies]
 azmusic-provider.workspace = true
 libmpv2 = { workspace = true, optional = true }
+# Fetching the streams mpv may not fetch by itself (`relay.rs`).
+reqwest = { workspace = true, optional = true }
 thiserror.workspace = true
 tokio = { workspace = true, features = ["sync"] }
+url = { workspace = true, optional = true }
+
+[dev-dependencies]
+# The certificate and the https of the tests' stand-in servers.
+openssl.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread"] }

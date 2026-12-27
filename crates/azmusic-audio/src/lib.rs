@@ -22,6 +22,11 @@ mod mpv;
 #[cfg(feature = "mpv")]
 mod pieces;
 #[cfg(feature = "mpv")]
+mod relay;
+#[cfg(test)]
+#[cfg(feature = "mpv")]
+mod stand_in;
+#[cfg(feature = "mpv")]
 pub use mpv::{MpvEngine, MpvOptions};
 
 /// Why the engine could not do what was asked.

@@ -7,6 +7,9 @@
 //! [`AudioEngine`] commands into mpv commands and properties, and mpv's
 //! events into [`AudioEvent`]s. See `docs/src/adr/0004-audio-engine.md` for
 //! why mpv.
+//!
+//! A stream with a sign-in is not mpv's to fetch: mpv is handed an address
+//! of the [`Relay`] in its place, and never a secret header.
 
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -14,12 +17,14 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use azmusic_provider::StreamDescriptor;
+use azmusic_provider::{StreamDescriptor, is_plain_header};
 use libmpv2::events::{Event, PropertyData};
 use libmpv2::{Format, Mpv, mpv_end_file_reason, mpv_error};
+use tokio::runtime::Handle;
 use tokio::sync::broadcast;
 
 use crate::pieces::address_of;
+use crate::relay::{Relay, Ticket};
 use crate::{AudioEngine, AudioError, AudioEvent, EngineState};
 
 /// How long the event thread waits for mpv before checking whether it
@@ -67,6 +72,10 @@ pub struct MpvOptions {
     /// `Some("null")` plays in real time without making a sound, which is
     /// what tests use.
     pub audio_output: Option<String>,
+    /// Where streams that carry a sign-in are fetched, which mpv may not
+    /// do itself. It must have its drivers for the network and for time
+    /// on. With none, such a stream is refused.
+    pub runtime: Option<Handle>,
 }
 
 /// A stream in mpv's playlist behind the one that is playing.
@@ -75,15 +84,46 @@ struct Queued {
     url: String,
     /// The number mpv gave the playlist entry, which no other entry has.
     id: i64,
+    /// Its way through the relay, if it goes by that.
+    ticket: Option<Arc<Ticket>>,
 }
 
-/// The headers of a stream in pieces that mpv may still be fetching.
-struct Held {
-    /// As long as this is held, mpv's options are these headers.
+/// How mpv asks for what it opens. These are options of the whole of mpv
+/// and not of one file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Manner {
+    /// The headers the stream came with. Of a stream that goes by the
+    /// relay mpv is told none of them, yet two of those that differ in
+    /// them count as different: that is more careful than it has to be,
+    /// and costs a short gap where one service's song follows another's.
     headers: BTreeMap<String, String>,
-    /// The playlist entry of the last such stream mpv was handed. mpv
+    /// The relay, for a stream that goes by it.
+    relay: Option<String>,
+}
+
+/// What mpv was told of the streams it has.
+#[derive(Default)]
+struct Told {
+    /// How it asks for what it opens now. `None` before the first stream,
+    /// and when telling it went wrong halfway.
+    manner: Option<Manner>,
+    /// The playlist entry of the last stream in pieces mpv was handed,
+    /// while mpv may still be fetching it: the one loaded, the one queued,
+    /// or one taken back that it was already reading ahead of time. mpv
     /// numbers its entries upwards and never uses a number twice.
-    entry: i64,
+    ///
+    /// mpv opens each part when it gets to it, in the manner that is set
+    /// at that moment, so while this is here no other may be set, nor the
+    /// same again: setting it takes several commands, and a part opened
+    /// between two goes out without some of the headers.
+    in_pieces: Option<i64>,
+    /// The way through the relay of the stream that is loaded.
+    loaded: Option<Arc<Ticket>>,
+    /// The same of the last stream that was queued and taken back. mpv
+    /// goes on reading that one ahead of time until it opens another, and
+    /// the core hands the very same back a moment later more often than
+    /// not.
+    taken_back: Option<Arc<Ticket>>,
 }
 
 /// In place of an entry's number while that is not known: no entry is
@@ -100,14 +140,15 @@ pub struct MpvEngine {
     /// The stream appended to mpv's playlist to follow the loaded one, if
     /// there is one. The event thread takes it when it says mpv moved on.
     queued: Arc<Mutex<Option<Queued>>>,
-    /// The headers of a stream in pieces that mpv may still be fetching:
-    /// the one loaded, the one queued, or one taken back that it was
-    /// already reading ahead of time. mpv opens each part when it gets to
-    /// it, with the headers that are set at that moment, so while this is
-    /// here no others may be set, nor these again: setting them takes
-    /// several commands, and a part opened between two goes out without
-    /// some of them.
-    held_headers: Mutex<Option<Held>>,
+    /// Held for the whole of a load. Whoever needs `queued` too takes that
+    /// first.
+    told: Arc<Mutex<Told>>,
+    /// Fetches the streams mpv may not. `None` with no runtime to do it
+    /// on.
+    relay: Option<Relay>,
+    /// The proxy mpv asks when left to itself, which is empty for the one
+    /// the environment names.
+    own_proxy: String,
     /// What mpv keeps of a stream when left to itself, and whether it is
     /// at the moment told to keep less, as for a broadcast.
     keeps: Keeps,
@@ -139,6 +180,10 @@ impl MpvEngine {
     /// Create the engine before the interface starts: mpv refuses to
     /// initialise unless the C numeric locale is `C`, and Qt changes it.
     pub fn new(options: &MpvOptions) -> Result<Self, AudioError> {
+        Self::with_relay(options, options.runtime.clone().map(Relay::new))
+    }
+
+    fn with_relay(options: &MpvOptions, relay: Option<Relay>) -> Result<Self, AudioError> {
         let mpv = Mpv::with_initializer(|init| {
             // Audio only: never open a window or decode video.
             init.set_option("vid", "no".to_owned())?;
@@ -205,14 +250,16 @@ impl MpvEngine {
         let loaded = Arc::new(AtomicBool::new(false));
         let stopping = Arc::new(AtomicBool::new(false));
         let queued = Arc::new(Mutex::new(None));
+        let told = Arc::new(Mutex::new(Told::default()));
+        let own_proxy = mpv.get_property::<String>("http-proxy").unwrap_or_default();
 
         let thread = std::thread::Builder::new()
             .name("azmusic-mpv".into())
             .spawn({
                 let (mpv, events) = (Arc::clone(&mpv), events.clone());
                 let (loaded, stopping) = (Arc::clone(&loaded), Arc::clone(&stopping));
-                let queued = Arc::clone(&queued);
-                move || event_loop(&mpv, &events, &loaded, &stopping, &queued)
+                let (queued, told) = (Arc::clone(&queued), Arc::clone(&told));
+                move || event_loop(&mpv, &events, &loaded, &stopping, &queued, &told)
             })
             .map_err(|error| AudioError::Device(error.to_string()))?;
 
@@ -222,7 +269,9 @@ impl MpvEngine {
             loaded,
             stopping,
             queued,
-            held_headers: Mutex::new(None),
+            told,
+            relay,
+            own_proxy,
             keeps,
             for_a_broadcast: AtomicBool::new(false),
             thread: Mutex::new(Some(thread)),
@@ -249,20 +298,59 @@ impl MpvEngine {
             .ok()
     }
 
-    /// Whether these headers would go out with the parts of another
-    /// stream, should they be set now. Forgets the headers held if mpv
-    /// turns out to be done with their stream.
-    fn would_mix_headers(&self, held: &mut Option<Held>, stream: &StreamDescriptor) -> bool {
-        match held {
-            Some(holding) if holding.headers != stream.headers => {
-                if !self.is_past(holding.entry) {
-                    return true;
-                }
-                *held = None;
-                false
-            }
-            _ => false,
+    /// A stream's way through the relay, for one that needs it.
+    ///
+    /// A file on this computer is nobody's to sign in to: mpv opens it
+    /// itself whatever it came with, and is told of no secret.
+    fn ticket_for(&self, stream: &StreamDescriptor) -> Result<Option<Arc<Ticket>>, AudioError> {
+        let is_a_file = stream.pieces.is_none()
+            && (stream.url.starts_with('/') || stream.url.starts_with("file:"));
+        if is_a_file || !stream.needs_care() {
+            return Ok(None);
         }
+        let relay = self.relay.as_ref().ok_or_else(|| {
+            AudioError::Stream("it needs a sign-in, which this player cannot keep safe".into())
+        })?;
+        relay.stand_in(stream).map(Some)
+    }
+
+    /// Whether another stream's parts would be asked for in this manner,
+    /// should it be set now. Forgets the stream in pieces if mpv turns out
+    /// to be done with it.
+    fn would_mix(&self, told: &mut Told, manner: &Manner) -> bool {
+        if told.manner.as_ref() == Some(manner) {
+            return false;
+        }
+        if let Some(entry) = told.in_pieces {
+            if !self.is_past(entry) {
+                return true;
+            }
+            told.in_pieces = None;
+        }
+        false
+    }
+
+    /// Whether the loaded stream is a playlist whose parts mpv opens as it
+    /// gets to them, as HLS is. mpv 0.42 opens each in the manner that is
+    /// set at that moment, so a stream asked for otherwise and set up
+    /// behind it, or in its place, had its own headers go out with them:
+    /// one service's to another's server. `None` while mpv does not know
+    /// yet what the stream is.
+    ///
+    /// One that is only read ahead of time does not count, since mpv does
+    /// not say what that is. Nothing secret can go out with it, mpv being
+    /// told of none, and nobody has heard any of it.
+    fn is_opened_as_it_plays(&self) -> Option<bool> {
+        let text = |name: &str| self.mpv.get_property::<String>(name);
+        // The second is for one mpv has yet to begin with.
+        let address = text("path").or_else(|_| text("playlist/0/filename"));
+        let is_on_the_web = address
+            .is_ok_and(|address| address.starts_with("http://") || address.starts_with("https://"));
+        if !is_on_the_web {
+            return Some(false);
+        }
+        let format = text("file-format").ok()?;
+        Some(format.contains("hls") || format.contains("dash"))
     }
 
     /// Whether mpv has opened an entry later than this one, and so has
@@ -352,49 +440,58 @@ impl MpvEngine {
         }
     }
 
-    /// Has the next file mpv opens send this stream's headers, and holds
-    /// them if it is in pieces. Ask [`Self::would_mix_headers`] first.
-    fn use_headers(
+    /// Has the next file mpv opens asked for in this manner, and holds to
+    /// it if the stream is in pieces. Ask [`Self::would_mix`] first.
+    fn use_manner(
         &self,
-        held: &mut Option<Held>,
+        told: &mut Told,
+        manner: Manner,
         stream: &StreamDescriptor,
     ) -> Result<(), libmpv2::Error> {
-        // What is held is what is set, and mpv may open a part at any
-        // moment: leave it be.
-        if held.is_none() {
-            self.set_headers(stream)?;
+        // What is set already is left be: mpv may open a part at any
+        // moment.
+        if told.manner.as_ref() != Some(&manner) {
+            told.manner = None;
+            self.set_manner(&manner)?;
+            told.manner = Some(manner);
         }
         if stream.pieces.is_some() {
-            *held = Some(Held {
-                headers: stream.headers.clone(),
-                entry: UNKNOWN_ENTRY,
-            });
+            told.in_pieces = Some(UNKNOWN_ENTRY);
         }
         Ok(())
     }
 
     /// Notes which playlist entry a stream in pieces became.
-    fn note_entry(&self, held: &mut Option<Held>, stream: &StreamDescriptor, entry: Option<i64>) {
-        if let Some(held) = held
-            && stream.pieces.is_some()
-        {
-            held.entry = entry.unwrap_or(UNKNOWN_ENTRY);
+    fn note_entry(&self, told: &mut Told, stream: &StreamDescriptor, entry: Option<i64>) {
+        if stream.pieces.is_some() {
+            told.in_pieces = Some(entry.unwrap_or(UNKNOWN_ENTRY));
         }
     }
 
     /// Makes the next file mpv opens send this stream's headers, and no
-    /// other stream's.
+    /// other stream's, by way of the proxy that is right for it.
     ///
     /// These are mpv's global options, read when a file is opened. mpv
     /// has options for one playlist entry too, but opening an entry ahead
     /// of time does not use them. A stream in pieces has a file opened
-    /// for each: see `held_headers`.
-    fn set_headers(&self, stream: &StreamDescriptor) -> Result<(), libmpv2::Error> {
+    /// for each: see `Told::in_pieces`.
+    fn set_manner(&self, manner: &Manner) -> Result<(), libmpv2::Error> {
         self.mpv
             .command("change-list", &["http-header-fields", "clr", ""])?;
         self.mpv.set_property("user-agent", String::new())?;
         self.mpv.set_property("referrer", String::new())?;
-        for (name, value) in &stream.headers {
+        // The relay is on 127.0.0.1, and mpv would ask the system's proxy
+        // even for that. Named as the proxy itself it is asked directly.
+        let proxy = manner.relay.as_ref().unwrap_or(&self.own_proxy);
+        self.mpv.set_property("http-proxy", proxy.clone())?;
+        if manner.relay.is_some() {
+            return Ok(());
+        }
+        for (name, value) in &manner.headers {
+            // Only a file on this computer gets here with a secret one.
+            if !is_plain_header(name) {
+                continue;
+            }
             // mpv has dedicated options for these two and ignores them in
             // the generic list.
             if name.eq_ignore_ascii_case("user-agent") {
@@ -420,6 +517,19 @@ fn lock<T>(guarded: &Mutex<T>) -> MutexGuard<'_, T> {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
+/// What mpv is to open for a stream, and how it is to ask for it.
+fn way_to(
+    stream: &StreamDescriptor,
+    ticket: Option<&Arc<Ticket>>,
+) -> Result<(String, Manner), AudioError> {
+    let opened = ticket.map_or(stream, |ticket| ticket.stand_in());
+    let manner = Manner {
+        headers: stream.headers.clone(),
+        relay: ticket.map(|ticket| ticket.proxy().to_owned()),
+    };
+    Ok((address_of(opened)?.into_owned(), manner))
+}
+
 impl Drop for MpvEngine {
     fn drop(&mut self) {
         self.stopping.store(true, Ordering::Release);
@@ -433,6 +543,10 @@ impl Drop for MpvEngine {
             // is nothing more to do with it here.
             let _ = thread.join();
         }
+        // Ends what the relay has under way, or mpv might wait for it.
+        *self.queued() = None;
+        let mut told = lock(&self.told);
+        (told.loaded, told.taken_back) = (None, None);
     }
 }
 
@@ -440,19 +554,30 @@ impl AudioEngine for MpvEngine {
     fn load(&self, stream: &StreamDescriptor, autoplay: bool) -> Result<(), AudioError> {
         let stream_error = |error: libmpv2::Error| AudioError::Stream(describe(&error));
 
-        let address = address_of(stream)?;
+        // Judged as it stands, before anything stands in for it, and
+        // before what is loaded is touched.
+        address_of(stream)?;
+        let ticket = self.ticket_for(stream)?;
+        let (address, manner) = way_to(stream, ticket.as_ref())?;
 
         // Replacing the file empties mpv's playlist, the queued stream
         // with it.
-        *self.queued() = None;
-        let mut held = lock(&self.held_headers);
-        if self.would_mix_headers(&mut held, stream) {
+        //
+        // Its ticket is kept until mpv has the new one: they may be the
+        // same, with mpv already reading it ahead of time.
+        let _queued = self.queued().take();
+        let mut told = lock(&self.told);
+        let differs = told.manner.as_ref() != Some(&manner);
+        if self.would_mix(&mut told, &manner)
+            || (differs && self.is_opened_as_it_plays() == Some(true))
+        {
             self.loaded.store(false, Ordering::Release);
             self.let_go()?;
-            *held = None;
+            told.in_pieces = None;
         }
-        // Headers apply to the next file opened, so set them first.
-        self.use_headers(&mut held, stream).map_err(stream_error)?;
+        // It applies to the next file opened, so set it first.
+        self.use_manner(&mut told, manner, stream)
+            .map_err(stream_error)?;
         self.keep_as_for(stream);
         self.mpv
             .set_property("pause", !autoplay)
@@ -460,7 +585,10 @@ impl AudioEngine for MpvEngine {
         self.mpv
             .command("loadfile", &[&address, "replace"])
             .map_err(stream_error)?;
-        self.note_entry(&mut held, stream, self.entry_id(0));
+        self.note_entry(&mut told, stream, self.entry_id(0));
+        // mpv is done with whatever it had.
+        told.loaded = ticket;
+        told.taken_back = None;
         self.loaded.store(true, Ordering::Release);
         Ok(())
     }
@@ -485,7 +613,10 @@ impl AudioEngine for MpvEngine {
         *self.queued() = None;
         self.mpv
             .command("stop", &[])
-            .map_err(|error| AudioError::Stream(describe(&error)))
+            .map_err(|error| AudioError::Stream(describe(&error)))?;
+        let mut told = lock(&self.told);
+        (told.loaded, told.taken_back) = (None, None);
+        Ok(())
     }
 
     fn seek(&self, position: Duration) -> Result<(), AudioError> {
@@ -522,15 +653,13 @@ impl AudioEngine for MpvEngine {
         // Held throughout, so the event thread, which says when mpv moved
         // on, sees the playlist and the note of it change together.
         let mut queued = self.queued();
-        let had = queued.take();
+        let mut had = queued.take();
         // Takes out everything but the file mpv is on: the stream queued
         // before, and the files already played.
         self.mpv
             .command("playlist-clear", &[])
             .map_err(stream_error)?;
-        if let Some(had) = had
-            && self.entry_id(0) == Some(had.id)
-        {
+        if let Some(had) = had.take_if(|had| self.entry_id(0) == Some(had.id)) {
             // Too late: the loaded stream ended a moment ago and mpv is
             // on the queued one, which the event thread has yet to say.
             // It still must, so the note stays, and nothing can be put
@@ -539,6 +668,10 @@ impl AudioEngine for MpvEngine {
             return Err(AudioError::Stream(
                 "the stream before had already ended".into(),
             ));
+        }
+        let mut told = lock(&self.told);
+        if let Some(ticket) = had.and_then(|had| had.ticket) {
+            told.taken_back = Some(ticket);
         }
         let Some(stream) = stream else {
             return Ok(());
@@ -551,21 +684,26 @@ impl AudioEngine for MpvEngine {
                 "a broadcast is loaded by itself, and nothing behind one".into(),
             ));
         }
-        let address = address_of(stream)?;
-        let mut held = lock(&self.held_headers);
-        if self.would_mix_headers(&mut held, stream) {
+        address_of(stream)?;
+        let ticket = self.ticket_for(stream)?;
+        let (address, manner) = way_to(stream, ticket.as_ref())?;
+        let differs = told.manner.as_ref() != Some(&manner);
+        if self.would_mix(&mut told, &manner)
+            || (differs && self.is_opened_as_it_plays() != Some(false))
+        {
             return Err(AudioError::Stream(
-                "it needs other headers than the stream in pieces before it".into(),
+                "it is asked for otherwise than the parts of the stream before it".into(),
             ));
         }
-        // The loaded stream is open and keeps the headers it was opened
-        // with; these are for the one mpv opens next.
-        self.use_headers(&mut held, stream).map_err(stream_error)?;
+        // The loaded stream is open and stays as it was opened; this is
+        // for the one mpv opens next.
+        self.use_manner(&mut told, manner, stream)
+            .map_err(stream_error)?;
         self.mpv
             .command("loadfile", &[&address, "append"])
             .map_err(stream_error)?;
         let entry = self.entry_id(1);
-        self.note_entry(&mut held, stream, entry);
+        self.note_entry(&mut told, stream, entry);
         // With nothing current, the loaded stream ended before the new
         // one was behind it, and mpv will not go on to it.
         let playing = self
@@ -577,7 +715,9 @@ impl AudioEngine for MpvEngine {
                 *queued = Some(Queued {
                     url: stream.url.clone(),
                     id,
+                    ticket,
                 });
+                told.taken_back = None;
                 Ok(())
             }
             _ => {
@@ -666,6 +806,7 @@ fn event_loop(
     loaded: &AtomicBool,
     stopping: &AtomicBool,
     queued: &Mutex<Option<Queued>>,
+    told: &Mutex<Told>,
 ) {
     let mut tracker = Tracker {
         idle: true,
@@ -675,6 +816,9 @@ fn event_loop(
     let mut clearing = false;
 
     while !stopping.load(Ordering::Acquire) {
+        if !loaded.load(Ordering::Acquire) {
+            let_tickets_go(mpv, told);
+        }
         let Some(event) = mpv.wait_event(EVENT_WAIT_SECONDS) else {
             continue;
         };
@@ -719,7 +863,14 @@ fn event_loop(
                 // Stopping, or replacing one stream with another, is not
                 // the stream finishing.
                 let next = if reason == mpv_end_file_reason::Eof {
-                    lock(queued).take()
+                    let mut queued = lock(queued);
+                    let mut next = queued.take();
+                    if let Some(next) = &mut next {
+                        // With `queued` still held: a load that comes now
+                        // waits for it, and its ticket is the last word.
+                        lock(told).loaded = next.ticket.take();
+                    }
+                    next
                 } else {
                     None
                 };
@@ -790,6 +941,27 @@ fn event_loop(
     }
 }
 
+/// Gives back the tickets of streams that ended by themselves, so that
+/// nothing is listened on for a player that plays nothing.
+///
+/// Whether mpv has nothing loaded is asked with the lock held that a load
+/// holds from before it takes a ticket until mpv has the stream. Asked
+/// without it, a stream loaded just now could lose its own.
+fn let_tickets_go(mpv: &Mpv, told: &Mutex<Told>) {
+    // Whoever holds it is loading something. There is a next time.
+    let Ok(mut told) = told.try_lock() else {
+        return;
+    };
+    if told.loaded.is_none() && told.taken_back.is_none() {
+        return;
+    }
+    let is_idle = mpv.get_property::<bool>("idle-active").unwrap_or(false)
+        && mpv.get_property::<String>("path").is_err();
+    if is_idle {
+        (told.loaded, told.taken_back) = (None, None);
+    }
+}
+
 /// An mpv error as text a person can act on.
 fn describe(error: &libmpv2::Error) -> String {
     match error {
@@ -818,6 +990,9 @@ fn failure(error: &libmpv2::Error) -> AudioError {
 }
 
 #[cfg(test)]
+mod relayed;
+
+#[cfg(test)]
 mod tests {
     use std::collections::BTreeSet;
     use std::io::Write;
@@ -828,9 +1003,10 @@ mod tests {
     use azmusic_provider::{StreamPiece, StreamPieces};
 
     use super::*;
+    use crate::stand_in::{RUNTIME, head_of};
 
     /// A quiet 440 Hz tone as a WAV file, deleted on drop.
-    struct Tone(PathBuf);
+    pub(super) struct Tone(pub(super) PathBuf);
 
     impl Tone {
         /// One second of it.
@@ -838,7 +1014,7 @@ mod tests {
             Self::lasting(name, 1)
         }
 
-        fn lasting(name: &str, seconds: u32) -> Self {
+        pub(super) fn lasting(name: &str, seconds: u32) -> Self {
             const RATE: u32 = 8000;
             let samples: Vec<u8> = (0..RATE * seconds)
                 .flat_map(|n| {
@@ -869,7 +1045,7 @@ mod tests {
             Self(path)
         }
 
-        fn stream(&self) -> StreamDescriptor {
+        pub(super) fn stream(&self) -> StreamDescriptor {
             StreamDescriptor::from_url(self.0.to_string_lossy())
         }
     }
@@ -880,9 +1056,10 @@ mod tests {
         }
     }
 
-    fn silent_engine() -> MpvEngine {
+    pub(super) fn silent_engine() -> MpvEngine {
         MpvEngine::new(&MpvOptions {
             audio_output: Some("null".into()),
+            runtime: Some(RUNTIME.handle().clone()),
         })
         .expect("mpv should start with a null audio output")
     }
@@ -897,7 +1074,7 @@ mod tests {
     }
 
     /// Collects events until `done` says so, failing after twenty seconds.
-    fn collect_until(
+    pub(super) fn collect_until(
         events: &mut broadcast::Receiver<AudioEvent>,
         done: impl Fn(&AudioEvent) -> bool,
     ) -> Vec<AudioEvent> {
@@ -1017,13 +1194,6 @@ mod tests {
     /// There is no `%` without two hex digits behind it, which no valid
     /// address has: an mpv that fetches with FFmpeg makes `%25` of it.
     const AWKWARD: &str = "a%2Fb%3D%2C%25,c;d&e=f+g==";
-
-    /// A request's head for a test to look at: its first line as it came,
-    /// the headers lower-cased.
-    fn head_of(lines: &[String]) -> String {
-        let (request, headers) = lines.split_first().expect("a request");
-        format!("{request}\n{}", headers.join("\n").to_lowercase())
-    }
 
     /// Serves `body` over HTTP on a local port and records the head of
     /// every request: see [`head_of`].
@@ -1394,14 +1564,14 @@ mod tests {
 
     /// A tone as a DASH stream: FLAC in fragmented MP4, cut into parts of
     /// about a second, in a folder that is deleted on drop.
-    struct Dash {
-        folder: PathBuf,
-        parts: Vec<Duration>,
+    pub(super) struct Dash {
+        pub(super) folder: PathBuf,
+        pub(super) parts: Vec<Duration>,
     }
 
     impl Dash {
         /// `None`, saying so, where there is no ffmpeg to make one.
-        fn new(name: &str, seconds: f64) -> Option<Self> {
+        pub(super) fn new(name: &str, seconds: f64) -> Option<Self> {
             let folder =
                 std::env::temp_dir().join(format!("azmusic-dash-{}-{name}", std::process::id()));
             std::fs::create_dir_all(&folder).unwrap();
@@ -1444,7 +1614,7 @@ mod tests {
 
         /// The stream, with every address awkward in its path and in its
         /// query.
-        fn stream(&self, server: &str) -> StreamDescriptor {
+        pub(super) fn stream(&self, server: &str) -> StreamDescriptor {
             let folder = self.folder.file_name().unwrap().to_str().unwrap();
             let at =
                 |file: String| format!("{server}/{folder}/{AWKWARD}/{file}?sig={AWKWARD}&length=9");
@@ -1638,6 +1808,7 @@ mod tests {
         let (server, _requests) = serve_folders(Duration::ZERO);
         let engine = MpvEngine::new(&MpvOptions {
             audio_output: Some("pcm".into()),
+            runtime: None,
         })
         .unwrap();
         let heard = first.folder.join("heard.raw");
