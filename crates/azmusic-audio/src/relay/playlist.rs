@@ -27,6 +27,8 @@ pub(super) fn is_hls(list: &str) -> bool {
 pub(super) fn rewritten(list: &str, mut stand_in: impl FnMut(&str) -> Option<String>) -> String {
     let mut stand_in = |address: &str| stand_in(address).unwrap_or_else(|| REFUSED.to_owned());
     let mut out = String::with_capacity(list.len() * 2);
+    // Some programs begin a text with this mark.
+    let list = list.trim_start_matches('\u{feff}');
     // FFmpeg takes any of these for the end of a line.
     for line in list.split(['\n', '\r', '\0']).map(str::trim) {
         if line.is_empty() {
@@ -104,6 +106,14 @@ mod tests {
              refused\n\
              #EXT-X-ENDLIST\n"
         );
+    }
+
+    /// Some programs begin a text with a mark, which is no part of it. Taken
+    /// for one, it made the first line the address of a song.
+    #[test]
+    fn a_byte_order_mark_is_no_song() {
+        let made = rewritten("\u{feff}#EXTM3U\na.mp3\n", |_| Some("<a>".to_owned()));
+        assert_eq!(made, "#EXTM3U\n<a>\n");
     }
 
     /// FFmpeg takes an address with no quotes about it, up to a comma or a
