@@ -81,16 +81,18 @@ fn a_part_of_a_file_is_passed_on_as_one() {
 }
 
 #[test]
-fn what_tells_one_version_of_a_file_from_another_is_passed_on() {
+fn what_tells_one_version_of_a_file_from_another_and_how_it_is_packed_is_passed_on() {
     let home = raw(
         "HTTP/1.1 200 OK\r\nETag: \"v1\"\r\nLast-Modified: Sun, 27 Dec 2026 10:00:00 GMT\r\n\
-         Set-Cookie: hunter2\r\nServer: x\r\nContent-Length: 1\r\n\r\na",
+         Content-Encoding: gzip\r\nSet-Cookie: hunter2\r\nServer: x\r\nContent-Length: 1\r\n\r\na",
     );
     let relay = relay();
     let ticket = relay.stand_in(&signed(home.url("/"))).unwrap();
     let answer = answer_to(&ticket, "");
     assert!(answer.contains("\r\netag: \"v1\"\r\n"), "{answer}");
     assert!(answer.contains("\r\nlast-modified: Sun, 27 Dec 2026 10:00:00 GMT\r\n"));
+    // It was asked not to, but a server may pack a file all the same.
+    assert!(answer.contains("\r\ncontent-encoding: gzip\r\n"));
     // And nothing else is.
     assert!(!answer.contains("hunter2") && !answer.contains("erver"));
 }
