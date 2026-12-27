@@ -21,6 +21,7 @@
 //! [StatusNotifierItem]: https://www.freedesktop.org/wiki/Specifications/StatusNotifierItem/
 
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use azmusic_core::{App, Command, Event, PlayerSnapshot, PlayerStatus};
 use ksni::menu::StandardItem;
@@ -32,6 +33,15 @@ use tokio::sync::mpsc;
 /// An icon nearly every icon theme has, for when the application's own is
 /// not installed, as in a build run from the source tree.
 const FALLBACK_ICON: &str = "audio-x-generic";
+
+/// How long to wait before each further try, where the desktop's tray
+/// service was there and answered with an error, as one does that is just
+/// ending. Then no more is made of it: nothing may wake azmusic for ever.
+const TRY_AGAIN_AFTER: [Duration; 3] = [
+    Duration::from_secs(2),
+    Duration::from_secs(5),
+    Duration::from_secs(15),
+];
 
 /// What the tray shows that the core does not know.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -228,21 +238,28 @@ impl ksni::Tray for Icon {
 /// closes.
 ///
 /// A desktop with no tray is not an error: the icon appears if a tray
-/// starts later. Returns an error only when the session bus cannot be used.
+/// starts later. Returns an error only when the session bus cannot be used,
+/// or the desktop's tray service goes on refusing the icon.
 pub async fn run(app: App, options: TrayOptions) -> Result<(), TrayError> {
     let mut events = app.subscribe();
-    let (presence, mut presence_changes) = mpsc::unbounded_channel();
-    let mut view = View::of(&app.snapshot());
-    let icon = Icon {
-        app: app.clone(),
-        runtime: Handle::current(),
-        options,
-        view: view.clone(),
-        presence,
-    };
-    // Carry on without a tray service: azmusic may be started at login
-    // before the desktop's tray is.
-    let handle = icon.assume_sni_available(true).spawn().await?;
+    let (handle, mut presence_changes, mut view) = a_few_times(|| {
+        let (presence, presence_changes) = mpsc::unbounded_channel();
+        let view = View::of(&app.snapshot());
+        let icon = Icon {
+            app: app.clone(),
+            runtime: Handle::current(),
+            options: options.clone(),
+            view: view.clone(),
+            presence,
+        };
+        async move {
+            // Carry on without a tray service: azmusic may be started at
+            // login before the desktop's tray is.
+            let handle = icon.assume_sni_available(true).spawn().await?;
+            Ok((handle, presence_changes, view))
+        }
+    })
+    .await?;
     // The library reports the tray service as missing while starting up,
     // and says nothing when it is there.
     let mut present = !matches!(presence_changes.try_recv(), Ok(false));
@@ -278,6 +295,24 @@ pub async fn run(app: App, options: TrayOptions) -> Result<(), TrayError> {
     Ok(())
 }
 
+/// Tries to set the icon up, and again after each of the waits in
+/// [`TRY_AGAIN_AFTER`] while the bus gives an error.
+async fn a_few_times<T, F>(mut set_up: impl FnMut() -> F) -> Result<T, ksni::Error>
+where
+    F: Future<Output = Result<T, ksni::Error>>,
+{
+    for wait in TRY_AGAIN_AFTER {
+        match set_up().await {
+            Err(ksni::Error::Dbus(error)) => {
+                tracing::info!(%error, "the tray icon could not be set up yet");
+                tokio::time::sleep(wait).await;
+            }
+            done => return done,
+        }
+    }
+    set_up().await
+}
+
 async fn report(app: &App, present: bool) {
     tracing::debug!(present, "tray icon");
     if let Err(error) = app.dispatch(Command::SetTrayPresent(present)).await {
@@ -287,8 +322,6 @@ async fn report(app: &App, present: bool) {
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
-
     use azmusic_core::RepeatMode;
     use azmusic_model::{ArtistRef, Artwork, LikeStatus, Track};
 
@@ -399,6 +432,35 @@ mod tests {
                 Command::Quit
             ]
         );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_tray_that_refuses_is_asked_a_few_times_and_no_more() {
+        let refusal = || ksni::Error::Dbus(zbus::Error::Failure("ending".into()));
+        for (refusals, tries, set_up) in [(0, 1, true), (2, 3, true), (3, 4, true), (99, 4, false)]
+        {
+            let mut asked = 0;
+            let done = a_few_times(|| {
+                asked += 1;
+                let answer = if asked > refusals {
+                    Ok(())
+                } else {
+                    Err(refusal())
+                };
+                std::future::ready(answer)
+            })
+            .await;
+            assert_eq!((asked, done.is_ok()), (tries, set_up), "{refusals}");
+        }
+        // Anything but the bus's own errors is final.
+        let mut asked = 0;
+        let done = a_few_times(|| {
+            asked += 1;
+            std::future::ready(Err::<(), _>(ksni::Error::NoHost))
+        })
+        .await;
+        assert!(done.is_err());
+        assert_eq!(asked, 1);
     }
 
     #[test]
