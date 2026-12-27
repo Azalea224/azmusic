@@ -344,6 +344,22 @@ fn change(old: &[Track], new: &[Track]) -> Change {
     }
 }
 
+/// The rows whose words differ though the track on them is the same, as
+/// runs: the first and the last of each. The same song may be read of two
+/// pages that do not put it alike. Rows that only `new` has are left out.
+fn reworded(old: &[Track], new: &[Track]) -> Vec<(i32, i32)> {
+    items::runs_of(old.iter().zip(new).map(|(old, new)| {
+        old.title != new.title
+            || old.duration != new.duration
+            || old.explicit != new.explicit
+            || !old
+                .artists
+                .iter()
+                .map(|artist| &artist.name)
+                .eq(new.artists.iter().map(|artist| &artist.name))
+    }))
+}
+
 /// Where the track on `row` is after `change`. `None` when it is not in
 /// the queue any more, or when the queue changed in a way that does not
 /// say where it went.
@@ -453,6 +469,14 @@ impl qobject::QueueModel {
         } else {
             change(&self.tracks, &tracks)
         };
+        let reworded = match change {
+            Change::Same | Change::Appended if !Arc::ptr_eq(&self.tracks, &tracks) => {
+                reworded(&self.tracks, &tracks)
+            }
+            // Of one row put elsewhere or taken out nothing else is new,
+            // and a reset has every row read again.
+            _ => Vec::new(),
+        };
         // A drag in progress goes on with the track it started with,
         // wherever that is now, and ends if the track is gone.
         let dragged = self.dragged.and_then(|row| follow(row, &change));
@@ -509,6 +533,11 @@ impl qobject::QueueModel {
                 unsafe { self.as_mut().end_reset_model() };
             }
         }
+        let mut roles = QList::<i32>::default();
+        for role in [role::TITLE, role::ARTISTS, role::DURATION, role::EXPLICIT] {
+            roles.append(role);
+        }
+        self.as_mut().rows_changed(&reworded, &roles);
         self.as_mut().rust_mut().shown += 1;
         self.as_mut().drag(dragged);
         let length = qml_number(self.tracks.len());
@@ -520,13 +549,19 @@ impl qobject::QueueModel {
     /// none named, that any track's may have: on the rows that hold them.
     /// The rows keep nothing of it: it is read from the core when a view
     /// asks.
-    fn saved_changed(mut self: Pin<&mut Self>, tracks: Option<&[TrackId]>) {
+    fn saved_changed(self: Pin<&mut Self>, tracks: Option<&[TrackId]>) {
         let mut roles = QList::<i32>::default();
         roles.append(role::SAVED);
-        for (first, last) in items::runs_showing(self.tracks.iter().map(Some), tracks) {
+        let runs = items::runs_showing(self.tracks.iter().map(Some), tracks);
+        self.rows_changed(&runs, &roles);
+    }
+
+    /// Tells views that these roles changed on these runs of rows.
+    fn rows_changed(mut self: Pin<&mut Self>, runs: &[(i32, i32)], roles: &QList<i32>) {
+        for &(first, last) in runs {
             let first = self.index(first, 0, &QModelIndex::default());
             let last = self.index(last, 0, &QModelIndex::default());
-            self.as_mut().data_changed(&first, &last, &roles);
+            self.as_mut().data_changed(&first, &last, roles);
         }
     }
 
@@ -783,6 +818,32 @@ mod tests {
         assert_eq!(change(&["a", "b"], &["c"]), Change::Reset);
         assert_eq!(change(&["a", "b", "c"], &["a"]), Change::Reset);
         assert_eq!(change(&["a", "b"], &["x", "a", "b"]), Change::Reset);
+    }
+
+    #[test]
+    fn a_row_that_reads_otherwise_is_told_of() {
+        let old = tracks(&["a", "b", "c", "d", "e", "f"]);
+        // What no row shows is no change to one, nor is a row that is new.
+        let mut new = tracks(&["a", "b", "c", "d", "e", "f", "g"]);
+        new[0].like = LikeStatus::Liked;
+        assert_eq!(reworded(&old, &new), []);
+        assert_eq!(reworded(&old, &[]), []);
+
+        let artist = |name: &str| azmusic_model::ArtistRef {
+            id: None,
+            name: name.to_owned(),
+        };
+        new[0].title = "A".to_owned();
+        new[1].duration = Some(std::time::Duration::from_secs(60));
+        new[3].explicit = true;
+        new[5].artists = vec![artist("one")];
+        assert_eq!(change(&old, &new), Change::Appended);
+        assert_eq!(reworded(&old, &new), [(0, 1), (3, 3), (5, 5)]);
+
+        let mut old = new.clone();
+        old[5].artists = vec![artist("one"), artist("two")];
+        assert_eq!(change(&old, &new), Change::Same);
+        assert_eq!(reworded(&old, &new), [(5, 5)]);
     }
 
     #[test]

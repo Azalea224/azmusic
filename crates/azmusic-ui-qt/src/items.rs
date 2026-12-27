@@ -504,11 +504,17 @@ pub(crate) fn runs_showing<'a>(
     tracks: Option<&[TrackId]>,
 ) -> Vec<(i32, i32)> {
     let wanted: Option<HashSet<&TrackId>> = tracks.map(|tracks| tracks.iter().collect());
+    runs_of(rows.map(|track| {
+        track.is_some_and(|track| wanted.as_ref().is_none_or(|ids| ids.contains(&track.id)))
+    }))
+}
+
+/// The rows for which this says so, as runs of rows that follow one
+/// another: the first and the last of each.
+pub(crate) fn runs_of(rows: impl Iterator<Item = bool>) -> Vec<(i32, i32)> {
     let mut runs: Vec<(i32, i32)> = Vec::new();
-    for (row, track) in (0_i32..).zip(rows) {
-        let shown =
-            track.is_some_and(|track| wanted.as_ref().is_none_or(|ids| ids.contains(&track.id)));
-        if !shown {
+    for (row, is_one) in (0_i32..).zip(rows) {
+        if !is_one {
             continue;
         }
         match runs.last_mut() {
