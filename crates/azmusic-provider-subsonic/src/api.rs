@@ -14,7 +14,7 @@ use std::fmt;
 use std::sync::OnceLock;
 use std::time::Duration;
 
-use azmusic_provider::{ProviderError, Result};
+use azmusic_provider::{Later, ProviderError, Result};
 use openssl::hash::{MessageDigest, hash};
 use reqwest::StatusCode;
 use reqwest::header::{CONTENT_TYPE, LOCATION};
@@ -299,25 +299,32 @@ impl Incoming {
 
 /// The HTTP client.
 #[derive(Debug, Clone)]
-pub(crate) struct Http(reqwest::Client);
+pub(crate) struct Http(
+    /// Made at the first request: making one reads the system's
+    /// certificates, and a provider is made whether its source is on or
+    /// not.
+    Later<reqwest::Client>,
+);
 
 impl Http {
     /// Redirects are never followed by the client: one would lead a
     /// sign-in to wherever the server, or someone in between, points.
     /// [`Http::find_server`] follows them with nothing in hand.
     pub(crate) fn new() -> Result<Self> {
-        let builder = reqwest::Client::builder()
-            .user_agent(concat!("azmusic/", env!("CARGO_PKG_VERSION")))
-            .redirect(reqwest::redirect::Policy::none())
-            // It would name the address a request came from to the next.
-            .referer(false)
-            .connect_timeout(CONNECT_WAIT)
-            .timeout(WAIT);
-        #[cfg(test)]
-        let builder = builder.no_proxy();
-        builder.build().map(Self).map_err(|_| {
-            ProviderError::Other("the encryption library for the network did not start".into())
-        })
+        Ok(Self(Later::new(|| {
+            let builder = reqwest::Client::builder()
+                .user_agent(concat!("azmusic/", env!("CARGO_PKG_VERSION")))
+                .redirect(reqwest::redirect::Policy::none())
+                // It would name the address a request came from to the next.
+                .referer(false)
+                .connect_timeout(CONNECT_WAIT)
+                .timeout(WAIT);
+            #[cfg(test)]
+            let builder = builder.no_proxy();
+            builder.build().map_err(|_| {
+                ProviderError::Other("the encryption library for the network did not start".into())
+            })
+        })))
     }
 
     /// Asks an endpoint as `session`.
@@ -366,7 +373,7 @@ impl Http {
         // by name as well, as `stream` is asked, is for a server set to
         // convert what it hands out.
         let url = session.signed(DOWNLOAD, &[("id", id), ("format", "raw")]);
-        let request = self.0.get(url).timeout(WAIT_FOR_SONG);
+        let request = self.0.made()?.get(url).timeout(WAIT_FOR_SONG);
         let response = timeout(stall, request.send())
             .await
             .map_err(|_| stopped())?
@@ -377,6 +384,7 @@ impl Http {
     async fn fetch(&self, url: Url, most: usize) -> Result<Reply> {
         let mut response = self
             .0
+            .made()?
             .get(url)
             .send()
             .await

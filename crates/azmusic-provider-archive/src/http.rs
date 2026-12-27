@@ -15,7 +15,7 @@
 use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 
-use azmusic_provider::{ProviderError, Result};
+use azmusic_provider::{Later, ProviderError, Result};
 use reqwest::header::{CONTENT_TYPE, RETRY_AFTER};
 use reqwest::{Response, StatusCode};
 use serde::de::DeserializeOwned;
@@ -55,7 +55,10 @@ pub(crate) type Picture = (Vec<u8>, &'static str);
 
 #[derive(Debug)]
 pub(crate) struct Http {
-    client: reqwest::Client,
+    /// Made at the first request: making one reads the system's
+    /// certificates, and a provider is made whether its source is on or
+    /// not.
+    client: Later<reqwest::Client>,
     base: Url,
     /// Until when the archive wants to be left alone.
     paused: Mutex<Option<Instant>>,
@@ -75,28 +78,32 @@ impl Http {
     }
 
     fn build(base: Url, stand_in: Option<Url>) -> Result<Self> {
-        let builder = reqwest::Client::builder()
-            .user_agent(USER_AGENT)
-            .referer(false)
-            .connect_timeout(CONNECT_WAIT)
-            .redirect(reqwest::redirect::Policy::custom(move |attempt| {
-                let known = is_archive(attempt.url())
-                    || stand_in
-                        .as_ref()
-                        .is_some_and(|base| base.origin() == attempt.url().origin());
-                // One that is not followed is the answer, and is no success.
-                if known && attempt.previous().len() <= MOST_MOVES {
-                    attempt.follow()
-                } else {
-                    attempt.stop()
-                }
-            }));
-        #[cfg(test)]
-        let builder = builder.no_proxy();
-        Ok(Self {
-            client: builder.build().map_err(|_| {
+        let client = Later::new(move || {
+            let stand_in = stand_in.clone();
+            let builder = reqwest::Client::builder()
+                .user_agent(USER_AGENT)
+                .referer(false)
+                .connect_timeout(CONNECT_WAIT)
+                .redirect(reqwest::redirect::Policy::custom(move |attempt| {
+                    let known = is_archive(attempt.url())
+                        || stand_in
+                            .as_ref()
+                            .is_some_and(|base| base.origin() == attempt.url().origin());
+                    // One that is not followed is the answer, and is no success.
+                    if known && attempt.previous().len() <= MOST_MOVES {
+                        attempt.follow()
+                    } else {
+                        attempt.stop()
+                    }
+                }));
+            #[cfg(test)]
+            let builder = builder.no_proxy();
+            builder.build().map_err(|_| {
                 ProviderError::Other("the encryption library for the network did not start".into())
-            })?,
+            })
+        });
+        Ok(Self {
+            client,
             base,
             paused: Mutex::default(),
         })
@@ -159,7 +166,7 @@ impl Http {
         if self.pause().is_some_and(|until| until > Instant::now()) {
             return Err(ProviderError::RateLimited);
         }
-        let request = self.client.get(url).timeout(whole).send();
+        let request = self.client.made()?.get(url).timeout(whole).send();
         let response = timeout(first, request)
             .await
             .map_err(|_| slow())?

@@ -17,7 +17,7 @@
 
 use std::time::Duration;
 
-use azmusic_provider::{ProviderError, Result};
+use azmusic_provider::{Later, ProviderError, Result};
 use reqwest::StatusCode;
 use reqwest::header::{CONTENT_TYPE, HeaderValue, USER_AGENT};
 use url::Url;
@@ -109,29 +109,37 @@ impl Answered {
 
 /// The HTTP client.
 #[derive(Debug, Clone)]
-pub(crate) struct Http(reqwest::Client);
+pub(crate) struct Http(
+    /// Made at the first request: making one reads the system's
+    /// certificates, and a provider is made whether its source is on or
+    /// not.
+    Later<reqwest::Client>,
+);
 
 impl Http {
     pub(crate) fn new(waits: Waits) -> Result<Self> {
-        reqwest::Client::builder()
-            .redirect(reqwest::redirect::Policy::none())
-            // A proxy would be another machine asked in the device's
-            // place, and none stands between this computer and one on
-            // its own network.
-            .no_proxy()
-            .connect_timeout(waits.connect)
-            .timeout(waits.whole)
-            .build()
-            .map(Self)
-            .map_err(|_| {
-                ProviderError::Other("the encryption library for the network did not start".into())
-            })
+        Ok(Self(Later::new(move || {
+            reqwest::Client::builder()
+                .redirect(reqwest::redirect::Policy::none())
+                // A proxy would be another machine asked in the device's
+                // place, and none stands between this computer and one on
+                // its own network.
+                .no_proxy()
+                .connect_timeout(waits.connect)
+                .timeout(waits.whole)
+                .build()
+                .map_err(|_| {
+                    ProviderError::Other(
+                        "the encryption library for the network did not start".into(),
+                    )
+                })
+        })))
     }
 
     /// Asks for what is at an address and reads at most `most` bytes of
     /// it. More than that is an error, not a part.
     pub(crate) async fn get(&self, url: Url, most: usize) -> Result<Got> {
-        let request = self.0.get(url).header(USER_AGENT, agent());
+        let request = self.0.made()?.get(url).header(USER_AGENT, agent());
         read(request, most).await
     }
 
@@ -145,6 +153,7 @@ impl Http {
     ) -> Result<Answered> {
         let request = self
             .0
+            .made()?
             .post(control.clone())
             .header(USER_AGENT, agent())
             .header(CONTENT_TYPE, "text/xml; charset=\"utf-8\"")

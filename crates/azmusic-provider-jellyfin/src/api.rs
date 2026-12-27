@@ -12,7 +12,7 @@
 use std::fmt;
 use std::time::Duration;
 
-use azmusic_provider::{ProviderError, Result};
+use azmusic_provider::{Later, ProviderError, Result};
 use reqwest::header::{ACCEPT, CONTENT_TYPE, HeaderMap, HeaderName, HeaderValue, LOCATION};
 use reqwest::{Method, StatusCode};
 use serde::Deserialize;
@@ -272,7 +272,10 @@ struct PublicInfo {
 /// The HTTP client.
 #[derive(Debug, Clone)]
 pub(crate) struct Http {
-    client: reqwest::Client,
+    /// Made at the first request: making one reads the system's
+    /// certificates, and a provider is made whether its source is on or
+    /// not.
+    client: Later<reqwest::Client>,
     flavour: Flavour,
 }
 
@@ -281,16 +284,18 @@ impl Http {
     /// password or a token to wherever the server, or someone in between,
     /// points. [`Http::find_server`] follows them with nothing in hand.
     pub(crate) fn new(flavour: Flavour) -> Result<Self> {
-        let builder = reqwest::Client::builder()
-            .user_agent(concat!("azmusic/", env!("CARGO_PKG_VERSION")))
-            .redirect(reqwest::redirect::Policy::none())
-            .connect_timeout(CONNECT_WAIT)
-            .timeout(WAIT);
-        #[cfg(test)]
-        let builder = builder.no_proxy();
-        let client = builder.build().map_err(|_| {
-            ProviderError::Other("the encryption library for the network did not start".into())
-        })?;
+        let client = Later::new(|| {
+            let builder = reqwest::Client::builder()
+                .user_agent(concat!("azmusic/", env!("CARGO_PKG_VERSION")))
+                .redirect(reqwest::redirect::Policy::none())
+                .connect_timeout(CONNECT_WAIT)
+                .timeout(WAIT);
+            #[cfg(test)]
+            let builder = builder.no_proxy();
+            builder.build().map_err(|_| {
+                ProviderError::Other("the encryption library for the network did not start".into())
+            })
+        });
         Ok(Self { client, flavour })
     }
 
@@ -314,6 +319,7 @@ impl Http {
     ) -> Result<Reply> {
         let mut request = self
             .client
+            .made()?
             .request(method, url)
             .headers(sensitive(headers)?)
             .header(ACCEPT, "application/json");
@@ -386,6 +392,7 @@ impl Http {
     ) -> Result<Incoming> {
         let request = self
             .client
+            .made()?
             .get(url)
             .headers(sensitive(headers)?)
             .header(ACCEPT, "*/*")

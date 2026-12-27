@@ -19,7 +19,7 @@ use std::fmt;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use azmusic_provider::{ProviderError, Result};
+use azmusic_provider::{Later, ProviderError, Result};
 use reqwest::header::{AUTHORIZATION, CONTENT_TYPE, HeaderValue, LOCATION, WWW_AUTHENTICATE};
 use reqwest::{RequestBuilder, StatusCode};
 use serde_json::{Value, json};
@@ -307,9 +307,13 @@ pub(crate) struct Http {
     /// For a server on this computer or the user's own network, which no
     /// proxy is asked to reach: over plain `http` the proxy would read the
     /// password, and it could not get there as a rule.
-    close_by: reqwest::Client,
+    ///
+    /// Both are made at the first request that needs them: making one
+    /// reads the system's certificates, and a provider is made whether
+    /// its source is on or not.
+    close_by: Later<reqwest::Client>,
     /// For any other, by way of the proxy the system names, if any.
-    far: reqwest::Client,
+    far: Later<reqwest::Client>,
 }
 
 impl Http {
@@ -318,38 +322,42 @@ impl Http {
     /// [`Http::find_server`] follows them with nothing in hand.
     pub(crate) fn new() -> Result<Self> {
         let client = |proxies: bool| {
-            let builder = reqwest::Client::builder()
-                .user_agent(concat!("azmusic/", env!("CARGO_PKG_VERSION")))
-                .redirect(reqwest::redirect::Policy::none())
-                // The server takes a request that names a page it came from
-                // for one a web page made, and may refuse it.
-                .referer(false)
-                .pool_idle_timeout(KEEP)
-                .connect_timeout(CONNECT_WAIT)
-                .timeout(WAIT);
-            let builder = if proxies { builder } else { builder.no_proxy() };
-            builder.build().map_err(|_| {
-                ProviderError::Other("the encryption library for the network did not start".into())
+            Later::new(move || {
+                let builder = reqwest::Client::builder()
+                    .user_agent(concat!("azmusic/", env!("CARGO_PKG_VERSION")))
+                    .redirect(reqwest::redirect::Policy::none())
+                    // The server takes a request that names a page it came
+                    // from for one a web page made, and may refuse it.
+                    .referer(false)
+                    .pool_idle_timeout(KEEP)
+                    .connect_timeout(CONNECT_WAIT)
+                    .timeout(WAIT);
+                let builder = if proxies { builder } else { builder.no_proxy() };
+                builder.build().map_err(|_| {
+                    ProviderError::Other(
+                        "the encryption library for the network did not start".into(),
+                    )
+                })
             })
         };
         Ok(Self {
-            close_by: client(false)?,
-            far: client(true)?,
+            close_by: client(false),
+            far: client(true),
         })
     }
 
-    fn client(&self, url: &Url) -> &reqwest::Client {
+    fn client(&self, url: &Url) -> Result<&reqwest::Client> {
         if address::is_close_by(url) {
-            &self.close_by
+            self.close_by.made()
         } else {
-            &self.far
+            self.far.made()
         }
     }
 
     /// Asks the server something as `session`.
     pub(crate) async fn ask(&self, session: &Session, command: &[&str]) -> Result<Answer> {
         let url = session.address_of(&["jsonrpc.js"]);
-        let request = signed(question(self.client(&url), &url, command), session, &url);
+        let request = signed(question(self.client(&url)?, &url, command), session, &url);
         match self.fetch(request, MOST_READ).await? {
             Some(reply) => reply.read(),
             None => Ok(Answer::Closed),
@@ -360,7 +368,7 @@ impl Http {
     /// does not take the sign-in.
     pub(crate) async fn picture(&self, session: &Session, id: &str) -> Result<Picture> {
         let url = session.address_of(&["music", id, COVER]);
-        let request = signed(self.client(&url).get(url.clone()), session, &url);
+        let request = signed(self.client(&url)?.get(url.clone()), session, &url);
         let Some(reply) = self.fetch(request, MOST_OF_PICTURE).await? else {
             return Ok(Picture::Failed);
         };
@@ -383,7 +391,7 @@ impl Http {
         url: &Url,
         stall: Duration,
     ) -> Result<Incoming> {
-        let request = signed(self.client(url).get(url.clone()), session, url);
+        let request = signed(self.client(url)?.get(url.clone()), session, url);
         let response = timeout(stall, request.timeout(WAIT_FOR_SONG).send())
             .await
             .map_err(|_| stopped())?
@@ -464,7 +472,7 @@ impl Http {
         let not_one = || ProviderError::Other("There is no Lyrion server at that address.".into());
         let mut at = address_of(base, &["jsonrpc.js"]);
         for _ in 0..=MOST_MOVES {
-            let request = question(self.client(&at), &at, STATUS);
+            let request = question(self.client(&at)?, &at, STATUS);
             let reply = self.fetch(request, MOST_READ).await?.ok_or_else(not_one)?;
             if reply.status.is_redirection() {
                 let next = reply
