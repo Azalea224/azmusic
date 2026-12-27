@@ -147,7 +147,7 @@ fn shown(host: &str) -> String {
 /// Whether the host is this computer or one on a network of the user's
 /// own, by its name or number alone. A name with no dot in it could be
 /// anything the network's name server likes, so it does not count.
-fn is_close_by(url: &Url) -> bool {
+pub(crate) fn is_close_by(url: &Url) -> bool {
     match url.host() {
         Some(Host::Ipv4(ip)) => ip.is_loopback() || ip.is_private(),
         Some(Host::Ipv6(ip)) => ip.is_loopback() || ip.is_unique_local(),

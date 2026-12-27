@@ -272,10 +272,16 @@ struct PublicInfo {
 /// The HTTP client.
 #[derive(Debug, Clone)]
 pub(crate) struct Http {
-    /// Made at the first request: making one reads the system's
-    /// certificates, and a provider is made whether its source is on or
-    /// not.
-    client: Later<reqwest::Client>,
+    /// For a server on this computer or the user's own network, which no
+    /// proxy is asked to reach: over plain `http` the proxy would read the
+    /// password, and it could not get there as a rule.
+    ///
+    /// Both are made at the first request that needs them: making one
+    /// reads the system's certificates, and a provider is made whether
+    /// its source is on or not.
+    close_by: Later<reqwest::Client>,
+    /// For any other, by way of the proxy the system names, if any.
+    far: Later<reqwest::Client>,
     flavour: Flavour,
 }
 
@@ -284,19 +290,34 @@ impl Http {
     /// password or a token to wherever the server, or someone in between,
     /// points. [`Http::find_server`] follows them with nothing in hand.
     pub(crate) fn new(flavour: Flavour) -> Result<Self> {
-        let client = Later::new(|| {
-            let builder = reqwest::Client::builder()
-                .user_agent(concat!("azmusic/", env!("CARGO_PKG_VERSION")))
-                .redirect(reqwest::redirect::Policy::none())
-                .connect_timeout(CONNECT_WAIT)
-                .timeout(WAIT);
-            #[cfg(test)]
-            let builder = builder.no_proxy();
-            builder.build().map_err(|_| {
-                ProviderError::Other("the encryption library for the network did not start".into())
+        let client = |proxies: bool| {
+            Later::new(move || {
+                let builder = reqwest::Client::builder()
+                    .user_agent(concat!("azmusic/", env!("CARGO_PKG_VERSION")))
+                    .redirect(reqwest::redirect::Policy::none())
+                    .connect_timeout(CONNECT_WAIT)
+                    .timeout(WAIT);
+                let builder = if proxies { builder } else { builder.no_proxy() };
+                builder.build().map_err(|_| {
+                    ProviderError::Other(
+                        "the encryption library for the network did not start".into(),
+                    )
+                })
             })
-        });
-        Ok(Self { client, flavour })
+        };
+        Ok(Self {
+            close_by: client(false),
+            far: client(true),
+            flavour,
+        })
+    }
+
+    fn client(&self, url: &Url) -> Result<&reqwest::Client> {
+        if address::is_close_by(url) {
+            self.close_by.made()
+        } else {
+            self.far.made()
+        }
     }
 
     /// Sends a request and reads the reply.
@@ -318,8 +339,7 @@ impl Http {
         body: Option<Value>,
     ) -> Result<Reply> {
         let mut request = self
-            .client
-            .made()?
+            .client(&url)?
             .request(method, url)
             .headers(sensitive(headers)?)
             .header(ACCEPT, "application/json");
@@ -391,8 +411,7 @@ impl Http {
         whole: Duration,
     ) -> Result<Incoming> {
         let request = self
-            .client
-            .made()?
+            .client(&url)?
             .get(url)
             .headers(sensitive(headers)?)
             .header(ACCEPT, "*/*")
@@ -555,6 +574,72 @@ fn unreachable(flavour: Flavour, error: &reqwest::Error) -> ProviderError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The proxy a program is to use is in its environment, which a test
+    /// cannot change for itself alone. So this one runs itself once more,
+    /// with the variables set.
+    #[tokio::test]
+    async fn a_server_close_by_is_asked_without_the_proxy() {
+        const AGAIN: &str = "AZMUSIC_TEST_ASKS_BY_PROXY";
+        if std::env::var_os(AGAIN).is_some() {
+            let http = Http::new(Flavour::Jellyfin).expect("a client");
+            for typed in [
+                "http://127.0.0.1:9",
+                "http://[::1]:9",
+                "http://music.invalid",
+            ] {
+                assert!(http.find_server(typed).await.is_err(), "{typed}");
+            }
+            return;
+        }
+        let proxy = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
+        let address = format!("http://{}", proxy.local_addr().expect("an address"));
+        let (asked, heard) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            use std::io::{BufRead, BufReader, Write};
+            for connection in proxy.incoming().map_while(std::result::Result::ok) {
+                let mut lines = BufReader::new(&connection).lines();
+                let wanted = lines.next().and_then(std::result::Result::ok);
+                for _ in lines
+                    .map_while(std::result::Result::ok)
+                    .take_while(|line| !line.is_empty())
+                {}
+                let refused = "HTTP/1.1 502 No\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+                let _ = (&connection).write_all(refused.as_bytes());
+                if asked.send(wanted.unwrap_or_default()).is_err() {
+                    break;
+                }
+            }
+        });
+        let mut again = std::process::Command::new(std::env::current_exe().expect("this test"));
+        again.args([
+            "--exact",
+            "api::tests::a_server_close_by_is_asked_without_the_proxy",
+        ]);
+        for (name, _) in std::env::vars_os() {
+            if name.to_string_lossy().to_lowercase().ends_with("_proxy") {
+                again.env_remove(name);
+            }
+        }
+        again.env(AGAIN, "1");
+        for name in ["http_proxy", "https_proxy", "all_proxy"] {
+            again.env(name, &address);
+        }
+        let ran = again.output().expect("it runs");
+        assert!(
+            ran.status.success(),
+            "{}",
+            String::from_utf8_lossy(&ran.stdout)
+        );
+        let asked: Vec<String> = heard.try_iter().collect();
+        assert!(
+            !asked.is_empty(),
+            "the proxy is there for a server elsewhere"
+        );
+        for asked in asked {
+            assert!(asked.contains("http://music.invalid/"), "{asked}");
+        }
+    }
 
     #[test]
     fn the_header_is_what_jellyfin_documents() {
