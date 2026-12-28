@@ -2252,13 +2252,21 @@ impl App {
             Command::Play => self.steer(SessionCommand::Play).await,
             Command::Pause => self.steer(SessionCommand::Pause).await,
             Command::TogglePlayPause => {
-                let (status, begun) = {
+                let (status, moved, begun) = {
                     let mut state = self.lock();
                     let status = state.status;
-                    // Nothing loaded: start the queue if there is one.
+                    // Nothing loaded: start the queue if there is one, at
+                    // its first track if it has only been added to.
                     let stopped = status == PlayerStatus::Stopped;
-                    (status, stopped.then(|| state.begin_load(true)).flatten())
+                    let moved = stopped
+                        && state.queue.current().is_none()
+                        && state.queue.skip_next().is_some();
+                    let begun = stopped.then(|| state.begin_load(true)).flatten();
+                    (status, moved, begun)
                 };
+                if moved {
+                    self.emit(Event::QueueChanged);
+                }
                 match status {
                     PlayerStatus::Playing | PlayerStatus::Loading => {
                         self.steer(SessionCommand::Pause).await

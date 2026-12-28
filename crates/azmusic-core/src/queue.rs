@@ -318,7 +318,10 @@ impl Queue {
     }
 
     fn next_index(&self) -> Option<usize> {
-        let cur = self.current?;
+        let Some(cur) = self.current else {
+            // Tracks were added to an empty queue and none was played.
+            return (!self.tracks.is_empty()).then_some(0);
+        };
         if cur + 1 < self.tracks.len() {
             Some(cur + 1)
         } else if self.repeat == RepeatMode::All {

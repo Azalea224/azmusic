@@ -975,6 +975,23 @@ async fn next_at_the_end_moves_on_once_more_tracks_arrive() {
 }
 
 #[tokio::test]
+async fn songs_added_to_an_empty_queue_can_be_played() {
+    for start in [Command::TogglePlayPause, Command::Next] {
+        let mut fx = Fixture::new();
+        let tracks = fx.tracks[..2].to_vec();
+        fx.send(Command::Enqueue(tracks)).await;
+        assert_eq!(fx.app.snapshot().status, PlayerStatus::Stopped);
+
+        fx.send(start.clone()).await;
+        assert_eq!(fx.playing().as_deref(), Some("t1"), "{start:?}");
+        assert_eq!(fx.engine.loaded_url().as_deref(), Some("fake://t1"));
+        fx.engine.finish();
+        fx.pump().await;
+        assert_eq!(fx.playing().as_deref(), Some("t2"), "{start:?}");
+    }
+}
+
+#[tokio::test]
 async fn the_queue_ends_where_it_ends_without_autoplay_or_when_repeating() {
     let mut fx = Fixture::new();
     let tracks = fx.tracks[..2].to_vec();
