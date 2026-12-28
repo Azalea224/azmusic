@@ -161,10 +161,7 @@ impl CookieFile {
             .recursive(true)
             .mode(0o700)
             .create(dir)?;
-        // Once for each run, before its first file: what a run that was
-        // killed left behind.
-        static SWEPT: std::sync::Once = std::sync::Once::new();
-        SWEPT.call_once(|| sweep(dir));
+        sweep_once(dir);
         let name = format!(
             "yt-dlp-{}-{}.txt",
             std::process::id(),
@@ -190,21 +187,36 @@ impl CookieFile {
     }
 }
 
-/// The number of the azmusic that wrote a cookie file of this name.
+/// The number of the azmusic that made something of this name: a cookie
+/// file, or the folder a browser is read in (`browser`).
 fn writer_of(name: &str) -> Option<u32> {
     let (process, count) = name
-        .strip_prefix("yt-dlp-")?
-        .strip_suffix(".txt")?
+        .strip_prefix("yt-dlp-")
+        .and_then(|name| name.strip_suffix(".txt"))
+        .or_else(|| name.strip_prefix(BROWSER_FOLDER))?
         .split_once('-')?;
     count.parse::<u64>().ok()?;
     process.parse().ok()
 }
 
-/// Removes the cookie files of runs of azmusic that are no longer there.
+/// What the name of a folder a browser is read in starts with. The number
+/// of the azmusic that made it follows, and a count.
+pub(crate) const BROWSER_FOLDER: &str = "browser-";
+
+/// Once for each run, before it first puts cookies into a file: removes
+/// what a run that was killed left behind ([`sweep`]).
+pub(crate) fn sweep_once(dir: &Path) {
+    static SWEPT: std::sync::Once = std::sync::Once::new();
+    SWEPT.call_once(|| sweep(dir));
+}
+
+/// Removes the cookie files of runs of azmusic that are no longer there,
+/// and the folders such a run was reading a browser in.
 ///
-/// A file is removed when its call ends, but nothing is when azmusic is
-/// killed: the file then stayed until the user logged out, with the
-/// sign-in in it. Another azmusic that is running keeps its files.
+/// Both are removed when their call ends, but nothing is when azmusic is
+/// killed: they then stayed until the user logged out, the file with the
+/// sign-in in it and the folder with every cookie of the browser. Another
+/// azmusic that is running keeps its own.
 fn sweep(dir: &Path) {
     let running = |process: u32| Path::new("/proc").join(process.to_string()).exists();
     // With no way to tell who is running, nothing is taken for left
@@ -222,7 +234,9 @@ fn sweep(dir: &Path) {
             .and_then(writer_of)
             .is_some_and(|process| !running(process))
         {
-            let _ = std::fs::remove_file(entry.path());
+            let path = entry.path();
+            // A link is removed as the link it is, like a file.
+            let _ = std::fs::remove_file(&path).or_else(|_| std::fs::remove_dir_all(&path));
         }
     }
 }
@@ -312,7 +326,7 @@ mod tests {
     }
 
     #[test]
-    fn cookie_files_of_a_run_that_is_gone_are_cleared_away() {
+    fn what_a_run_that_is_gone_left_of_cookies_is_cleared_away() {
         let dir = std::env::temp_dir().join(format!("azmusic-cookie-sweep-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("made");
@@ -329,11 +343,19 @@ mod tests {
         for name in kept.iter().chain([&gone]) {
             std::fs::write(dir.join(name), "").expect("written");
         }
+        // So is the folder it was reading a browser in, with all it holds.
+        let folder = |process: u32| dir.join(format!("{BROWSER_FOLDER}{process}-0"));
+        let folders = [folder(4_000_000_000), folder(1), folder(std::process::id())];
+        for folder in &folders {
+            std::fs::create_dir(folder).expect("made");
+            std::fs::write(folder.join("cookies.txt"), "every site's").expect("written");
+        }
         sweep(&dir);
         assert!(!dir.join(gone).exists());
         for name in kept {
             assert!(dir.join(name).exists(), "{name}");
         }
+        assert_eq!(folders.map(|folder| folder.exists()), [false, true, true]);
         std::fs::remove_dir_all(&dir).expect("removed");
     }
 

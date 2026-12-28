@@ -267,8 +267,10 @@ impl Workplace {
             .recursive(true)
             .mode(0o700)
             .create(parent)?;
+        cookies::sweep_once(parent);
         let name = format!(
-            "browser-{}-{}",
+            "{}{}-{}",
+            cookies::BROWSER_FOLDER,
             std::process::id(),
             NEXT.fetch_add(1, Ordering::Relaxed)
         );
