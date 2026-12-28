@@ -344,7 +344,7 @@ fn walk(folders: &Folders, go_on: &dyn Fn() -> bool) -> Option<Walk> {
             .into_iter()
             .min()
             .map(|(_, path)| path)
-            .or_else(|| cover_above.filter(|_| is_disc_folder(&folder)));
+            .or_else(|| cover_above.filter(|_| disc_of(&folder).is_some()));
         walk.files
             .extend(found.into_iter().map(|(path, stamp)| Found {
                 path,
@@ -386,17 +386,15 @@ fn cover_rank(name: &Path) -> Option<usize> {
     has_ending(name, &COVER_ENDINGS).then_some(rank)
 }
 
-/// Whether a folder is one disc of an album, as `CD1` or `Disc 2` is.
-pub(crate) fn is_disc_folder(folder: &Path) -> bool {
-    let Some(name) = folder.file_name().and_then(OsStr::to_str) else {
-        return false;
-    };
-    let name = name.to_ascii_lowercase();
-    ["cd", "disc", "disk"].iter().any(|word| {
-        name.strip_prefix(word).is_some_and(|rest| {
-            let number = rest.trim_start_matches([' ', '-', '_', '.']);
-            !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit())
-        })
+/// Which disc of an album a folder is, if it is one, as `CD1` or `Disc 2`.
+pub(crate) fn disc_of(folder: &Path) -> Option<u32> {
+    let name = folder.file_name()?.to_str()?.to_ascii_lowercase();
+    ["cd", "disc", "disk"].iter().find_map(|word| {
+        let number = name.strip_prefix(word)?;
+        let number = number.trim_start_matches([' ', '-', '_', '.']);
+        // `parse` would take a plus sign too.
+        let digits = number.bytes().all(|b| b.is_ascii_digit());
+        digits.then(|| number.parse().ok())?
     })
 }
 
@@ -463,11 +461,11 @@ mod tests {
 
     #[test]
     fn a_disc_folder_is_a_word_and_a_number() {
-        for disc in ["CD1", "cd 2", "Disc-03", "disk_1"] {
-            assert!(is_disc_folder(Path::new(disc)), "{disc}");
+        for (disc, number) in [("CD1", 1), ("cd 2", 2), ("Disc-03", 3), ("disk_1", 1)] {
+            assert_eq!(disc_of(Path::new(disc)), Some(number), "{disc}");
         }
-        for other in ["CD", "Discovery", "cd1 extra", "Disc One", "/"] {
-            assert!(!is_disc_folder(Path::new(other)), "{other}");
+        for other in ["CD", "Discovery", "cd1 extra", "Disc One", "cd +1", "/"] {
+            assert_eq!(disc_of(Path::new(other)), None, "{other}");
         }
     }
 

@@ -229,6 +229,35 @@ async fn groups_what_the_tags_say_into_albums_and_artists() {
     assert_eq!(home.shelves[0].items.len(), 3, "two albums and a song");
 }
 
+/// Many programs that take a disc in write no disc number, and put each
+/// disc in a folder of its own.
+#[tokio::test]
+async fn discs_that_only_their_folders_tell_apart_play_one_after_the_other() {
+    let music = Scratch::new();
+    for (file, title, number) in [
+        ("Live/CD 1/a.flac", "One", "1"),
+        ("Live/CD 1/b.flac", "Two", "2"),
+        ("Live/CD 2/a.flac", "Three", "1"),
+        ("Live/CD 2/b.flac", "Four", "2"),
+    ] {
+        tag(
+            &music.file(file, &flac(1)),
+            &[
+                (ItemKey::TrackTitle, title),
+                (ItemKey::TrackArtist, "The Kerbs"),
+                (ItemKey::AlbumTitle, "Live"),
+                (ItemKey::TrackNumber, number),
+            ],
+        );
+    }
+    let local = scanned(music.path()).await;
+    let in_order = ["One", "Two", "Three", "Four"];
+    assert_eq!(titles(&tracks(&local).await), in_order);
+    let album = track_named(&local, "One").await.album.unwrap().id.unwrap();
+    let (_, on_it) = local.album(&album).await.unwrap();
+    assert_eq!(titles(&on_it), in_order);
+}
+
 #[tokio::test]
 async fn parts_of_the_library_it_does_not_have_say_so() {
     let local = LocalFiles::new(None);

@@ -19,7 +19,7 @@ use azmusic_model::{
 use url::Url;
 
 use crate::cache::Art;
-use crate::scan::{Folders, Inside, PlaylistFile, Record, is_disc_folder};
+use crate::scan::{Folders, Inside, PlaylistFile, Record, disc_of};
 use crate::tags::Tags;
 use crate::text::{digest, fold, same_name};
 
@@ -397,7 +397,10 @@ fn song(
             .as_ref()
             .map(|album| fold(&album.title))
             .unwrap_or_default(),
-        disc: tags.disc.unwrap_or(1),
+        disc: tags
+            .disc
+            .or_else(|| disc_of(record.path.parent()?))
+            .unwrap_or(1),
         track: tags.track.unwrap_or(u32::MAX),
         title: fold(&title),
         path: record.path.clone(),
@@ -459,7 +462,7 @@ fn album_key(tags: &Tags, title: &str, path: &Path) -> String {
         let folder = path.parent().unwrap_or(path);
         let folder = folder
             .parent()
-            .filter(|_| is_disc_folder(folder))
+            .filter(|_| disc_of(folder).is_some())
             .unwrap_or(folder);
         digest(&[b"album in", title.as_bytes(), folder.as_os_str().as_bytes()])
     } else {
