@@ -3,7 +3,9 @@
 
 //! What one file says about itself.
 
-use std::io::{self, BufRead as _};
+use std::error::Error as _;
+use std::fs::File;
+use std::io::{self, BufRead as _, Read, Seek};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
 
@@ -84,11 +86,13 @@ pub(crate) fn read(path: &Path, picture: bool) -> Result<(Tags, Option<Embedded>
         // The files are whatever is on the disk, and the reader is a large
         // piece of somebody else's code: one file that makes it panic must
         // not end the scan.
-        let file = catch_unwind(AssertUnwindSafe(|| parse(path, options)));
+        let file = catch_unwind(AssertUnwindSafe(|| {
+            parse(File::open(path).map_err(Problem::Io)?, path, options)
+        }));
         match file {
             Ok(Ok(Some(file))) => return Ok(describe(&file)),
             Ok(Ok(None)) => return Ok((Tags::default(), None)),
-            Ok(Err(Problem::Open(error))) => return Err(Unreadable::Io(error)),
+            Ok(Err(Problem::Io(error))) => return Err(Unreadable::Io(error)),
             Ok(Err(Problem::Parse)) | Err(_) => {}
         }
     }
@@ -96,20 +100,37 @@ pub(crate) fn read(path: &Path, picture: bool) -> Result<(Tags, Option<Embedded>
 }
 
 enum Problem {
-    Open(io::Error),
+    Io(io::Error),
     Parse,
 }
 
 impl From<FileParseError> for Problem {
-    fn from(_: FileParseError) -> Self {
+    fn from(error: FileParseError) -> Self {
+        let mut source = error.source();
+        while let Some(cause) = source {
+            // Only what the system says: a file that ends too early is a
+            // damaged one, and so is one that sends the reader to before its
+            // start, which the system calls invalid input.
+            if let Some(error) = cause.downcast_ref::<io::Error>()
+                && let Some(code) = error.raw_os_error()
+                && error.kind() != io::ErrorKind::InvalidInput
+            {
+                return Self::Io(io::Error::from_raw_os_error(code));
+            }
+            source = cause.source();
+        }
         Self::Parse
     }
 }
 
 /// `None` for a file that is music the reader does not know.
-fn parse(path: &Path, options: ParseOptions) -> Result<Option<TaggedFile>, Problem> {
-    let mut file = io::BufReader::new(std::fs::File::open(path).map_err(Problem::Open)?);
-    let start = file.fill_buf().map_err(Problem::Open)?;
+fn parse(
+    file: impl Read + Seek,
+    path: &Path,
+    options: ParseOptions,
+) -> Result<Option<TaggedFile>, Problem> {
+    let mut file = io::BufReader::new(file);
+    let start = file.fill_buf().map_err(Problem::Io)?;
     // FLAC in an Ogg file. mpv plays it, while the reader takes it for an
     // MP3 with rubbish in front and makes a length up.
     if start.starts_with(b"OggS") && start.get(28..33) == Some(b"\x7fFLAC") {
@@ -120,7 +141,7 @@ fn parse(path: &Path, options: ParseOptions) -> Result<Option<TaggedFile>, Probl
         probe = probe.set_file_type(by_name);
     }
     // What the file holds goes before what it is called.
-    let probe = probe.guess_file_type().map_err(Problem::Open)?;
+    let probe = probe.guess_file_type().map_err(Problem::Io)?;
     Ok(Some(probe.read()?))
 }
 
@@ -222,6 +243,41 @@ fn picture_ending(bytes: &[u8]) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A disk or a server that stops answering part of the way through.
+    struct Failing(File);
+
+    impl Read for Failing {
+        fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+            if self.0.stream_position()? > 0 {
+                // EIO, as Linux says it.
+                return Err(io::Error::from_raw_os_error(5));
+            }
+            self.0.read(buffer)
+        }
+    }
+
+    impl Seek for Failing {
+        fn seek(&mut self, to: io::SeekFrom) -> io::Result<u64> {
+            self.0.seek(to)
+        }
+    }
+
+    #[test]
+    fn a_disk_that_fails_is_not_taken_for_a_file_that_is_not_music() {
+        // The start of a FLAC file, and more than is read in one go.
+        let format = b"fLaC\0\0\0\x22\x10\0\x10\0\0\0\0\0\0\0\x0a\xc4\x42\xf0\0\0\xac\x44";
+        let blank = [b"\x01\0\x4e\x20".as_slice(), &[0; 20_000], b"\x81\0\0\0"].concat();
+        let name = format!("azmusic-failing-{}.flac", std::process::id());
+        let path = std::env::temp_dir().join(name);
+        std::fs::write(&path, [format.as_slice(), &[0; 16], &blank].concat()).unwrap();
+        let open = || File::open(&path).unwrap();
+        let whole = parse(open(), &path, ParseOptions::new());
+        let failing = parse(Failing(open()), &path, ParseOptions::new());
+        std::fs::remove_file(&path).unwrap();
+        assert!(matches!(whole, Ok(Some(_))));
+        assert!(matches!(failing, Err(Problem::Io(_))));
+    }
 
     #[test]
     fn a_number_may_be_followed_by_how_many_there_are() {
