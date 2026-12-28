@@ -40,6 +40,16 @@ SegmentedChoice {
         row.next = "";
     }
 
+    // Gone to another page meanwhile, the user does not want the part any
+    // more: opened now it would take them back.
+    onVisibleChanged: row.forget()
+    onCurrentChanged: row.forget()
+
+    function forget() {
+        settled.stop();
+        row.next = "";
+    }
+
     Timer {
         id: settled
 

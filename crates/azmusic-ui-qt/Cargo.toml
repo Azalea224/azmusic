@@ -34,7 +34,7 @@ cxx-qt-lib = { workspace = true, features = ["qt_full"] }
 async-trait.workspace = true
 azmusic-audio.workspace = true
 azmusic-provider = { workspace = true, features = ["testkit"] }
-tokio = { workspace = true, features = ["macros", "rt"] }
+tokio = { workspace = true, features = ["macros", "rt", "test-util"] }
 
 [build-dependencies]
 cxx-qt-build.workspace = true

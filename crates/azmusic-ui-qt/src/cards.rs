@@ -155,6 +155,10 @@ pub(crate) enum Step {
     More(usize, usize),
     /// As many as before.
     Same,
+    /// Two sections of cards that go by one name have met, or were parted:
+    /// their cards stand on other lines all the way. A view is told that
+    /// everything is new.
+    Anew,
 }
 
 impl Step {
@@ -349,6 +353,9 @@ impl Layout {
         let Some((at, had)) = self.around(item) else {
             return (Step::Same, None);
         };
+        if self.parted_in(at, to) {
+            return (Step::Anew, None);
+        }
         if !had.is_cards() {
             let line = had.line + (item - had.first);
             return (Step::Fewer(line, line), None);
@@ -370,6 +377,9 @@ impl Layout {
         let Some((at, has)) = to.around(item) else {
             return (Step::Same, None);
         };
+        if to.parted_in(at, self) {
+            return (Step::Anew, None);
+        }
         if !has.is_cards() {
             let line = has.line + (item - has.first);
             return (Step::More(line, line), None);
@@ -383,6 +393,17 @@ impl Layout {
             Step::between(has.line, had, has.lines()),
             redrawn(has.line, had.min(has.lines())),
         )
+    }
+
+    /// Whether the stretches of cards on either side of the one at `at` are
+    /// a single one in `less`, which is without it. Songs that meet so
+    /// keep a line each, and only that stretch's lines go.
+    fn parted_in(&self, at: usize, less: &Self) -> bool {
+        less.stretches.len() + 2 == self.stretches.len()
+            && at
+                .checked_sub(1)
+                .and_then(|before| less.stretches.get(before))
+                .is_some_and(Stretch::is_cards)
     }
 
     fn around(&self, item: usize) -> Option<(usize, &Stretch)> {
@@ -623,6 +644,7 @@ mod tests {
                 }
             }
             Step::Same => {}
+            Step::Anew => *view = shown(rows, layout),
         }
         if let Some((first, last)) = redrawn {
             for (line, shown) in (first..).zip(&mut view[first..=last]) {
@@ -808,29 +830,42 @@ mod tests {
 
     #[test]
     fn a_view_follows_what_is_taken_out_and_put_in() {
-        // A section of one, whose going brings two of songs together.
-        let page = [
+        // A section of one, whose going brings two of songs together, or
+        // two of cards that go by one name.
+        let single = [
             home(),
             section("Single", album, 1),
             section("Last", song, 2),
         ]
         .concat();
-        for columns in 1..=6 {
+        let parted = |by: fn(&str) -> Item| {
+            [
+                section("Same", album, 5),
+                section("Other", by, 1),
+                section("Same", artist, 3),
+            ]
+            .concat()
+        };
+        let pages = [single, parted(album), parted(song)];
+        for (page, columns) in pages
+            .iter()
+            .flat_map(|page| (1..=6).map(move |c| (page, c)))
+        {
             for shows in [Shows::Everything, CUT] {
                 for at in 0..page.len() {
-                    let whole = Layout::of(&page, columns, shows);
+                    let whole = Layout::of(page, columns, shows);
                     let mut rows = page.clone();
                     let row = rows.remove(at);
                     let less = Layout::of(&rows, columns, shows);
 
-                    let mut view = shown(&page, &whole);
+                    let mut view = shown(page, &whole);
                     let (step, redrawn) = whole.without(at, &less);
                     follow(&mut view, step, redrawn, &rows, &less);
                     assert_eq!(view, shown(&rows, &less), "{at} out of {columns}");
 
                     let (step, redrawn) = less.with(at, &whole);
-                    follow(&mut view, step, redrawn, &page, &whole);
-                    assert_eq!(view, shown(&page, &whole), "{at} into {columns}");
+                    follow(&mut view, step, redrawn, page, &whole);
+                    assert_eq!(view, shown(page, &whole), "{at} into {columns}");
                     rows.insert(at, row);
                 }
             }

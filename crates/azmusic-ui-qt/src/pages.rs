@@ -1372,6 +1372,11 @@ impl qobject::PageModel {
                     self.as_mut().end_insert_rows();
                 }
                 Step::Same => change(self.as_mut()),
+                Step::Anew => {
+                    self.as_mut().begin_reset_model();
+                    change(self.as_mut());
+                    self.as_mut().end_reset_model();
+                }
             }
         }
     }
@@ -1435,6 +1440,7 @@ impl qobject::PageModel {
         let to = self.laid();
         self.as_mut().rust_mut().rows.insert(at, row);
         let (step, redrawn) = self.layout.without(at, &to);
+        let place = (step == Step::Anew).then(|| self.as_mut().leaving());
         self.as_mut().stepped(step, |model| {
             let mut state = model.rust_mut();
             state.rows.remove(at);
@@ -1442,7 +1448,8 @@ impl qobject::PageModel {
         });
         self.as_mut().settled(to);
         self.as_mut().redrawn(redrawn);
-        self.renumbered(at);
+        self.as_mut().renumbered(at);
+        self.back_at(place);
     }
 
     /// Puts a row in the page, before the one that is at `at`.
@@ -1452,6 +1459,7 @@ impl qobject::PageModel {
         let to = self.laid();
         let row = self.as_mut().rust_mut().rows.remove(at);
         let (step, redrawn) = self.layout.with(at, &to);
+        let place = (step == Step::Anew).then(|| self.as_mut().leaving());
         self.as_mut().stepped(step, |model| {
             let mut state = model.rust_mut();
             state.rows.insert(at, row);
@@ -1459,7 +1467,16 @@ impl qobject::PageModel {
         });
         self.as_mut().settled(to);
         self.as_mut().redrawn(redrawn);
-        self.renumbered(at);
+        self.as_mut().renumbered(at);
+        self.back_at(place);
+    }
+
+    /// Has a view that was told everything is new go to where it was.
+    fn back_at(self: Pin<&mut Self>, place: Option<Place>) {
+        let spot = place.and_then(|place| place.find(&self.rows, &self.layout));
+        if let Some(spot) = spot {
+            self.place_found(spot.line, spot.past, spot.keyboard, spot.column);
+        }
     }
 
     /// Tells views that what the page holds from `at` on goes by other

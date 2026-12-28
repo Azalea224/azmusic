@@ -3,8 +3,9 @@
 
 // What a page of `PageModel` says when it has come and there is nothing on
 // it, or when it is there only for who is signed in: what would be here,
-// and the button for what to do about it where there is one. It goes by what the source on show can do and how it
-// stands, and never by which source that is.
+// and the button for what to do about it where there is one. It goes by
+// what the source on show can do and how it stands, and never by which
+// source that is.
 import QtQuick
 import QtQuick.Controls.Basic
 import io.github.azalea224.azmusic
@@ -109,7 +110,7 @@ Column {
             };
         if (kind === "playlist" && hint.ownPlaylist)
             return {
-                "text": hint.offlinePlaylist ? qsTr("This playlist is empty. Choose \"Add to offline playlist\" in a song's menu.") : qsTr("This playlist is empty. Choose \"Add to playlist\" in a song's menu.")
+                "text": qsTr("This playlist is empty. Choose \"Add to playlist\" in a song's menu.")
             };
         if (kind === "playlist")
             return {

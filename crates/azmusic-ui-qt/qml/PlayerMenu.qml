@@ -42,12 +42,18 @@ ThemedMenu {
     function openFor(byKey) {
         menu.byKey = byKey;
         menu.open();
-        if (!byKey)
-            return;
-        let first = 0;
-        while (first < menu.count - 1 && !menu.itemAt(first).enabled)
-            first++;
-        menu.currentIndex = first;
+        if (byKey)
+            menu.markFirst();
+    }
+
+    // The song the menu was opened on, and how it was rated: another one
+    // may be playing by the time an entry is pressed.
+    property string trackId: ""
+    property bool disliked: false
+
+    onAboutToShow: {
+        menu.trackId = Player.trackId;
+        menu.disliked = Player.disliked;
     }
 
     width: Theme.baseSize * 21
@@ -126,8 +132,8 @@ ThemedMenu {
     ThemedMenuItem {
         visible: menu.canRate
         enabled: menu.canRate
-        glyph: Player.disliked ? "thumb-down-filled" : "thumb-down"
-        text: Player.disliked ? qsTr("Remove dislike") : qsTr("Dislike")
-        onTriggered: Account.dislike(Player.trackId, !Player.disliked)
+        glyph: menu.disliked ? "thumb-down-filled" : "thumb-down"
+        text: menu.disliked ? qsTr("Remove dislike") : qsTr("Dislike")
+        onTriggered: Account.dislike(menu.trackId, !menu.disliked)
     }
 }

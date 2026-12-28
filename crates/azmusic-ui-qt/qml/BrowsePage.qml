@@ -460,7 +460,7 @@ Item {
 
                         // Nothing in the middle of a message has a place
                         // here too.
-                        readonly property bool makes: page.makesPlaylists && rows.count > 0
+                        readonly property bool makes: page.makesPlaylists && (rows.count > 0 || PageModel.error.length > 0)
                         // The way to the moods and genres, for a service
                         // that has them.
                         readonly property bool leads: PageModel.kind === "explore" && PageModel.hasMoods

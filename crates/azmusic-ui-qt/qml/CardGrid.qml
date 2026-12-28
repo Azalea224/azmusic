@@ -56,8 +56,8 @@ Item {
             tip.close();
     }
 
-    // Not the one Qt attaches, which takes a name with a tag in it for
-    // markup.
+    // One for all the cards. The one Qt attaches is for words that are
+    // bound, and a card is another album's from one moment to the next.
     ToolTip {
         id: tip
 

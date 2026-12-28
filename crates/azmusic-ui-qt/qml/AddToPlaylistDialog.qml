@@ -65,6 +65,14 @@ ThemedDialog {
     // the window itself, a row that makes a new playlist is not what
     // Enter means after a name nothing goes by.
     property bool steered: false
+    // Which one the user went to, and what the lists were narrowed by
+    // then: it stays marked when the lists change under it.
+    property string steeredTo: ""
+    property string steeredIn: ""
+
+    function key(entry) {
+        return entry ? entry.list + " " + entry.id : "";
+    }
 
     // The rows of one list: a new playlist first, then the ones there
     // are, or those whose name has what is typed in it.
@@ -96,8 +104,14 @@ ThemedDialog {
     // Whether any playlist is left to pick.
     readonly property bool found: dialog.rows.some(entry => entry.id.length > 0)
 
-    // Marks the first playlist there is, or the way to a new one.
+    // Marks the row the user went to, or else the first playlist there is,
+    // or the way to a new one.
     function mark() {
+        if (dialog.steered) {
+            playlists.currentIndex = dialog.rows.findIndex(entry => dialog.key(entry) === dialog.steeredTo);
+            playlists.positionViewAtIndex(playlists.currentIndex, ListView.Contain);
+            return;
+        }
         playlists.currentIndex = Math.max(0, dialog.rows.findIndex(entry => entry.id.length > 0));
         playlists.positionViewAtBeginning();
         playlists.positionViewAtIndex(playlists.currentIndex, ListView.Contain);
@@ -106,8 +120,10 @@ ThemedDialog {
     function step(by) {
         const to = Math.max(0, Math.min(playlists.count - 1, playlists.currentIndex + by));
         if (to !== playlists.currentIndex) {
-            dialog.steered = true;
             playlists.currentIndex = to;
+            dialog.steered = true;
+            dialog.steeredTo = dialog.key(dialog.rows[to]);
+            dialog.steeredIn = dialog.wanted;
         }
     }
 
@@ -176,7 +192,8 @@ ThemedDialog {
             dialog.takeKeyboard();
     }
     onRowsChanged: {
-        dialog.steered = false;
+        dialog.steered = dialog.steered && dialog.steeredIn === dialog.wanted && dialog.rows.some(entry => dialog.key(entry) === dialog.steeredTo);
+        dialog.mark();
         Qt.callLater(dialog.mark);
         if (dialog.visible && dialog.rows.length === 0)
             dialog.close();

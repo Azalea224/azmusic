@@ -25,6 +25,7 @@ use cxx_qt_lib::QString;
 use serde_json::{Value, json};
 use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::watch;
+use tokio::time::{Duration, Instant};
 
 use crate::context::{self, Context};
 
@@ -298,12 +299,20 @@ fn line_over_pages(switches: Option<&LyricsSwitches>, how: FloatingLyrics) -> bo
     how != FloatingLyrics::Off && switches.is_none_or(|switches| switches.over_pages)
 }
 
+/// How long the lyrics plugin is given to do as it was told. A word to a
+/// plugin can be lost, when it is far behind, and one that never heard
+/// that the page was closed would go on asking about every song. Asking
+/// takes it a few seconds, in which it hears nothing; hearing the same
+/// twice changes nothing.
+const ANSWER: Duration = Duration::from_secs(10);
+
 /// Has the lyrics plugin look for lyrics while the Lyrics page is open
 /// (`reading`) or the user wants the line over the other pages, and at no
 /// other time. This is the one place that decides it.
 ///
 /// It goes by what the plugin draws and not by what it was told, so a
-/// plugin that was started again, or missed something, is put right.
+/// plugin that was started again, or missed something, is put right:
+/// until it draws what it was told, it is told again every [`ANSWER`].
 async fn work_the_lyrics(app: &App, mut reading: watch::Receiver<bool>) {
     let mut events = app.subscribe();
     // What the plugin was told last: it may be busy with that, and has
@@ -313,6 +322,8 @@ async fn work_the_lyrics(app: &App, mut reading: watch::Receiver<bool>) {
     let mut drew = true;
     loop {
         let open = *reading.borrow_and_update();
+        // Nothing is timed but while the plugin owes an answer.
+        let mut owed = false;
         if let Some(switches) = lyrics_switches(app) {
             let how = app.settings().appearance.floating_lyrics;
             let wanted = open || line_over_pages(Some(&switches), how);
@@ -320,9 +331,11 @@ async fn work_the_lyrics(app: &App, mut reading: watch::Receiver<bool>) {
                 told = Some(wanted);
                 press(app, &switches.plugin, LOOK, wanted).await;
             }
+            owed = switches.look != wanted;
         } else {
             told = None;
         }
+        let again = Instant::now() + ANSWER;
         drew = false;
         let mut stirred = false;
         while !stirred {
@@ -332,6 +345,10 @@ async fn work_the_lyrics(app: &App, mut reading: watch::Receiver<bool>) {
                     Err(_) => return,
                 },
                 heard = events.recv() => heard,
+                () = tokio::time::sleep_until(again), if owed => {
+                    drew = true;
+                    break;
+                }
             };
             // Whatever else has happened is taken in with it: how things
             // stand is looked at once, after the last of them.
@@ -1165,6 +1182,43 @@ mod tests {
             send(&app, Command::SetPlugins(vec![again])).await;
             draws(&app, "lyrics-overlay", bar, drawn(false)).await;
             assert_eq!(told().await, ["true"]);
+        };
+        tokio::select! {
+            () = work_the_lyrics(&app, reading.subscribe()) => panic!("nobody works the plugin"),
+            () = check => {}
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_plugin_that_missed_the_word_is_told_again() {
+        let app = app();
+        let plugin = running("lyrics-overlay", LYRICS_ROLE, true);
+        send(&app, Command::SetPlugins(vec![plugin])).await;
+        let drawn = |look| vec![toggle(OVER_PAGES, false), toggle(LOOK, look)];
+        let bar = PluginSlot::PlayerBar;
+        // It looks, and nobody is reading: the word to stop is lost.
+        draws(&app, "lyrics-overlay", bar, drawn(true)).await;
+        let mut events = app.subscribe();
+        let reading = watch::Sender::new(false);
+        let check = async {
+            let mut told = async |wait| {
+                tokio::time::sleep(wait).await;
+                let mut heard = Vec::new();
+                while let Ok(event) = events.try_recv() {
+                    if let Event::PluginAction { value, .. } = event {
+                        heard.push(value.expect("a switch has a value"));
+                    }
+                }
+                heard
+            };
+            let moment = Duration::from_millis(1);
+            assert_eq!(told(moment).await, ["false"]);
+            assert_eq!(told(ANSWER / 2).await, Vec::<String>::new());
+            assert_eq!(told(ANSWER).await, ["false"]);
+            assert_eq!(told(ANSWER).await, ["false"]);
+            // Once it has done as it was told, it is left alone.
+            draws(&app, "lyrics-overlay", bar, drawn(false)).await;
+            assert_eq!(told(ANSWER * 5).await, Vec::<String>::new());
         };
         tokio::select! {
             () = work_the_lyrics(&app, reading.subscribe()) => panic!("nobody works the plugin"),

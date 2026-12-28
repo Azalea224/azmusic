@@ -26,7 +26,17 @@ Menu {
         // list can go away while its menu is open.
         const at = item.mapToItem(menu.parent, Theme.spacing * 3, item.height);
         menu.popup(menu.parent, at.x, at.y);
-        menu.currentIndex = 0;
+        menu.markFirst();
+    }
+
+    // Marks the first entry that can be chosen, for who came with the
+    // keyboard: one that is off is not on show, as a rule, and Enter on it
+    // would do nothing.
+    function markFirst() {
+        let first = 0;
+        while (first < menu.count - 1 && !menu.itemAt(first).enabled)
+            first++;
+        menu.currentIndex = first;
     }
 
     padding: Theme.spacing / 2

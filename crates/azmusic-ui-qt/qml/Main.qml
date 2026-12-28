@@ -284,6 +284,17 @@ ApplicationWindow {
 
     // The first thing shown is what the service suggests.
     Component.onCompleted: {
+        // Every `ToolTip.text`, in the mini player too, is shown by one
+        // tooltip that Qt keeps, and Qt takes words with a tag in them for
+        // markup there: a song's title could have it fetch a picture. Qt
+        // makes it when it is first shown.
+        nowhere.ToolTip.show("", 0);
+        nowhere.ToolTip.hide();
+        const words = nowhere.ToolTip.toolTip?.contentItem as Text;
+        if (words)
+            words.textFormat = Text.PlainText;
+        else
+            console.warn("the tooltip is not held to plain text");
         window.handPaletteOver();
         window.sourceOnShow = Sources.current;
         window.showMainPage(Sources.landing);

@@ -10,11 +10,16 @@ uses the cookies your browser already holds after you log in to
 [music.youtube.com](https://music.youtube.com). It never sees your password.
 
 1. Log in to music.youtube.com in your browser.
-2. Export the cookies for that site to a `cookies.txt` file with a browser
+2. In azmusic, press **Sign in** at the bottom of the sidebar. The browsers
+   azmusic found are listed: pick the one you logged in with.
+
+Where that does not work, or no browser is listed, use a file:
+
+1. Export the cookies for that site to a `cookies.txt` file with a browser
    extension made for that.
-3. In azmusic, press **Sign in** at the bottom of the sidebar, choose the
+2. In the same window press **Use a cookies file instead**, choose the
    file and press **Sign in**.
-4. Delete the `cookies.txt` file.
+3. Delete the `cookies.txt` file.
 
 The cookies are kept in your desktop's keyring (or, where there is none, in
 a file only you can read) and sent only to YouTube Music. **Sign out**
@@ -30,8 +35,6 @@ The cookies are not given to yt-dlp unless you switch on **Fetch audio
 with my sign-in** in the settings. That is for what only Premium members
 may hear, and for when YouTube answers "sign in to use this" because it
 has stopped trusting your address. The user guide says what it involves.
-
-Reading the cookies straight from a browser is not built yet.
 
 More detail:
 [Signing in, in the user guide](https://github.com/Azalea224/azmusic/blob/main/docs/src/user/signing-in.md).

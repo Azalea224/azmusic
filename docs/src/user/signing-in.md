@@ -176,9 +176,10 @@ until azmusic closes.
 - **Library** in the sidebar: your playlists, songs, albums, artists, liked
   songs and history.
 - A heart on every song and in the player bar, to like a song or take the
-  like back, and a thumb pointing down beside it to dislike one. On a row
-  the thumb shows when you point at the row, and stays while the song is
-  disliked; **Dislike** is in the song's menu too. Pressing the one that
+  like back. On a row there is a thumb pointing down beside it to dislike
+  the song, which shows when you point at the row and stays while the song
+  is disliked. **Dislike** is in the song's menu too, and for what is
+  playing in the **…** menu of the player bar. Pressing the one that
   is set takes the rating back, and a song is never both.
 - Your playlists in the window that [**Add to
   playlist…**](index.md#adding-a-song-to-a-playlist) in a song's menu

@@ -1146,7 +1146,9 @@ choice was made. The shape to keep in mind:
 - **Words from outside are plain text.** Every `Label` and `Text` in the
   interface says `textFormat: Text.PlainText`: left to itself Qt guesses,
   and draws a title, a name, a comment or a plugin's words as markup when
-  they look like it, pictures included. A new label says so too. And a
+  they look like it, pictures included. A new label says so too. The one
+  tooltip Qt keeps for every `ToolTip.text` is held to it as `Main.qml`
+  starts, once it was made to exist; a `ToolTip` of one's own is not. And a
   picture's address is only passed on when it starts with `https://`
   (`is_picture_address` in the YouTube Music provider), since QML's
   `Image` would load a `file:` one as readily.

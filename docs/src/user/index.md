@@ -31,7 +31,7 @@ application, and audio is played by its own player.
 ## Searching and browsing
 
 A search finds songs, albums, artists and playlists together, once you
-press Enter. The buttons under the search field narrow it to one kind.
+press Enter. The tabs under the search field narrow it to one kind.
 Choosing a song plays it; choosing anything else opens its page.
 
 While you type, the searches YouTube Music suggests are listed under the
@@ -70,7 +70,7 @@ you opened.
 
 ## Podcasts
 
-The search has two more buttons, **Podcasts** and **Episodes**. A podcast
+The search has two more tabs, **Podcasts** and **Episodes**. A podcast
 opens its page: what the show says about itself, and its episodes, newest
 first, each with the day it came out and how long it runs. An episode
 plays, queues and can be liked as a song is, and **Play** at the top starts
@@ -133,6 +133,19 @@ The queue button at the right of the player bar opens the queue. A song's
 menu there is the same one, and also plays it now, moves it up or down, and
 removes it from the queue.
 
+To put a song somewhere else in the queue, drag it there with the mouse: a
+line shows where it will land, and holding it near the top or the bottom
+edge scrolls the list. A click without dragging still jumps to the song.
+From the keyboard, Alt+Up and Alt+Down move the song the keyboard is on,
+and Delete takes it out.
+
+The shuffle button in the player bar mixes the songs that follow the one
+playing. Switching it off puts them back in their order.
+
+With **Autoplay** on, azmusic adds similar songs when the last song in the
+queue starts, so the music does not stop. Switch it off on the queue page
+to stop at the end.
+
 ### Adding a song to a playlist
 
 **Add to playlist…** opens a window with the playlists there are. Yours at
@@ -149,19 +162,6 @@ a name and only the playlists that have it are listed. Up and Down go
 through the list, also from the field; Enter picks, and Escape closes the
 window without adding anything.
 
-To put a song somewhere else in the queue, drag it there with the mouse: a
-line shows where it will land, and holding it near the top or the bottom
-edge scrolls the list. A click without dragging still jumps to the song.
-From the keyboard, Alt+Up and Alt+Down move the song the keyboard is on,
-and Delete takes it out.
-
-The shuffle button in the player bar mixes the songs that follow the one
-playing. Switching it off puts them back in their order.
-
-With **Autoplay** on, azmusic adds similar songs when the last song in the
-queue starts, so the music does not stop. Switch it off on the queue page
-to stop at the end.
-
 ## Speed, volume and the mini player
 
 The **…** button at the end of the player bar has what is wanted now and
@@ -176,7 +176,8 @@ station, or a service that plays through a player of its own, has only
 the normal speed.
 
 The loudspeaker silences azmusic, and pressed again brings back the
-volume there was. The volume beside it is shown as a percentage. Turn the
+volume there was; after a restart in silence that is not known any more,
+and it gives 50%. The volume beside it is shown as a percentage. Turn the
 mouse wheel over any of it for steps of 2% (1% with Shift held), use the
 arrow keys on the slider for 1%, or click the number and type one. In a
 narrow window the slider and the number are under *Volume…* in the **…**
