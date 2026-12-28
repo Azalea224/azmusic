@@ -160,12 +160,15 @@ pub(crate) struct Outcome {
 /// Looks through the folders and brings `known` up to date. `None` when
 /// `go_on` said to stop, in which case what was read until then is in
 /// `known` for the next scan.
+///
+/// `keep` gets `known` after each file that was read.
 pub(crate) fn scan(
     folders: &Folders,
     known: &mut HashMap<PathBuf, Record>,
     mut art: Option<&mut Art>,
     go_on: &dyn Fn() -> bool,
     report: &dyn Fn(usize),
+    keep: &mut dyn FnMut(&HashMap<PathBuf, Record>),
 ) -> Option<Outcome> {
     let walk = walk(folders, go_on)?;
     let mut outcome = Outcome {
@@ -194,6 +197,7 @@ pub(crate) fn scan(
                 Ok(record) => {
                     outcome.changed = true;
                     known.insert(found.path.clone(), record);
+                    keep(known);
                 }
                 Err(error) => {
                     // At debug, since the path says a good deal about the
@@ -478,6 +482,37 @@ fn entry_in(folder: &Path, line: &[u8], tracks: &HashSet<&Path>) -> Option<PathB
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A slow disk takes longer than some leave azmusic open.
+    #[test]
+    fn a_scan_that_is_cut_short_leaves_what_it_read_behind() {
+        let folder = std::env::temp_dir().join(format!("azmusic-cut-{}", std::process::id()));
+        let music = folder.join("music");
+        fs::create_dir_all(&music).unwrap();
+        for name in ["a.mp3", "b.mp3", "c.mp3"] {
+            fs::write(music.join(name), "not music, and noted as that").unwrap();
+        }
+        let folders = Folders::find(&[music]);
+        let left = std::cell::Cell::new(2);
+        let go_on = || left.get() > 0;
+        let mut known = HashMap::new();
+        let cut = scan(
+            &folders,
+            &mut known,
+            None,
+            &go_on,
+            &|_| {},
+            &mut |records| {
+                crate::cache::save(&folder, records);
+                left.set(left.get() - 1);
+            },
+        );
+        assert!(cut.is_none());
+        let mut known = crate::cache::load(&folder);
+        let whole = scan(&folders, &mut known, None, &|| true, &|_| {}, &mut |_| {});
+        fs::remove_dir_all(&folder).unwrap();
+        assert_eq!(whole.unwrap().read, 1);
+    }
 
     #[test]
     fn hidden_names_are_told_from_titles_that_start_with_dots() {

@@ -36,7 +36,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use async_trait::async_trait;
 use azmusic_model::{
@@ -55,6 +55,11 @@ use scan::{Folders, Inside, PlaylistFile, Record};
 
 /// The provider id that prefixes every local item id.
 pub const PROVIDER_ID: &str = "local";
+
+/// How often a scan that takes long keeps what it has read so far. A large
+/// library on a slow disk would otherwise be begun afresh at every start,
+/// for whoever never leaves azmusic open for as long as it takes.
+const KEEP_EVERY: Duration = Duration::from_secs(20);
 
 /// How far the provider has got with the folders.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -265,9 +270,22 @@ impl Shared {
             early = Some(self.publish(held, &[], &folders, art.as_ref()));
         }
 
-        let outcome = scan::scan(&folders, &mut records, art.as_mut(), &go_on, &|looked_at| {
-            self.tell(number, |status| status.looked_at = looked_at)
-        });
+        let mut kept = Instant::now();
+        let outcome = scan::scan(
+            &folders,
+            &mut records,
+            art.as_mut(),
+            &go_on,
+            &|looked_at| self.tell(number, |status| status.looked_at = looked_at),
+            &mut |records| {
+                if kept.elapsed() > KEEP_EVERY
+                    && let Some(cache) = &self.cache
+                {
+                    cache::save(cache, records);
+                    kept = Instant::now();
+                }
+            },
+        );
         let Some(outcome) = outcome else {
             known.records = Some(records);
             return;
