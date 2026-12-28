@@ -676,11 +676,11 @@ enum Extension {
     Fetching {
         /// The queue it is for ([`State::queue_epoch`]).
         epoch: u64,
-        /// Move on to the first new track when it arrives, provided the
-        /// cursor is still at this position and nothing has been loaded
-        /// or stopped since that was wanted: the load it was wanted
-        /// under ([`State::load_generation`]) is still the last.
-        advance: Option<(usize, u64)>,
+        /// Move on to the next track when more arrive, provided nothing
+        /// has been loaded or stopped since that was wanted: the load it
+        /// was wanted under ([`State::load_generation`]) is still the
+        /// last. The current track may be another row by then.
+        advance: Option<u64>,
         /// Playback ran out while waiting, and "loading" is being shown
         /// under this load generation ([`State::load_generation`]).
         waiting: Option<u64>,
@@ -4204,12 +4204,12 @@ impl App {
                 // load is as good as none.
                 match then {
                     Then::Nothing => {}
-                    Then::Advance => *advance = Some((cursor, state.load_generation)),
+                    Then::Advance => *advance = Some(state.load_generation),
                     Then::AdvanceAndWait(_) => {
                         state.load_generation += 1;
                         state.status = shown_while_waiting;
                         *waiting = Some(state.load_generation);
-                        *advance = Some((cursor, state.load_generation));
+                        *advance = Some(state.load_generation);
                     }
                 }
             }
@@ -4276,10 +4276,10 @@ impl App {
 
             // A stop, or a track loaded since, takes the wish to move on
             // back: what arrives is then only added.
-            let still_wanted = advance.is_some_and(|(from, wanted_under)| {
-                Some(from) == state.queue.current_index() && wanted_under == state.load_generation
-            });
-            let advance = added > 0 && still_wanted && state.queue.skip_next().is_some();
+            let still_wanted = advance == Some(state.load_generation);
+            // With nothing found there may be a track all the same: one
+            // the user added meanwhile.
+            let advance = still_wanted && state.queue.skip_next().is_some();
             // Playback stopped to wait for this, and nothing came.
             let gave_up = !advance && waiting == Some(state.load_generation);
             if gave_up {
@@ -4295,7 +4295,7 @@ impl App {
         if let Err(error) = &fetched {
             tracing::warn!(seed = %seed.id, %error, "could not find tracks to play next");
         }
-        if added > 0 {
+        if added > 0 || begun.is_some() {
             self.emit(Event::QueueChanged);
             self.emit_player();
         }

@@ -975,6 +975,40 @@ async fn next_at_the_end_moves_on_once_more_tracks_arrive() {
 }
 
 #[tokio::test]
+async fn a_queue_changed_while_more_is_found_still_moves_on() {
+    let mut fx = Fixture::new();
+    fx.send(Command::SetAutoplay(true)).await;
+    let tracks = fx.tracks[..2].to_vec();
+    fx.send(Command::PlayTracks { tracks, start: 1 }).await;
+    fx.engine.finish();
+    fx.pump().await;
+    assert_eq!(fx.app.snapshot().status, PlayerStatus::Loading);
+
+    // The track that ended is another row now, and still the last.
+    fx.send(Command::RemoveFromQueue(0)).await;
+    fx.settle().await;
+    assert_eq!(fx.playing().as_deref(), Some("t1"));
+    assert_eq!(fx.app.snapshot().status, PlayerStatus::Playing);
+}
+
+#[tokio::test]
+async fn a_song_added_while_nothing_more_is_found_is_played() {
+    let (mut fx, _gate) = Fixture::awkward(None, true);
+    fx.send(Command::SetAutoplay(true)).await;
+    let tracks = fx.tracks[..1].to_vec();
+    fx.send(Command::PlayTracks { tracks, start: 0 }).await;
+    fx.engine.finish();
+    fx.pump().await;
+    assert_eq!(fx.app.snapshot().status, PlayerStatus::Loading);
+
+    let added = fx.tracks[2].clone();
+    fx.send(Command::Enqueue(vec![added])).await;
+    fx.settle().await;
+    assert_eq!(fx.playing().as_deref(), Some("t3"));
+    assert_eq!(fx.app.snapshot().status, PlayerStatus::Playing);
+}
+
+#[tokio::test]
 async fn songs_added_to_an_empty_queue_can_be_played() {
     for start in [Command::TogglePlayPause, Command::Next] {
         let mut fx = Fixture::new();
