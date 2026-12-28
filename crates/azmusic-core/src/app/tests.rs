@@ -851,6 +851,23 @@ async fn stopping_drops_a_track_that_is_still_being_found() {
 }
 
 #[tokio::test]
+async fn removing_the_last_track_of_a_repeating_queue_goes_on_to_the_first() {
+    let mut fx = Fixture::new();
+    let tracks = fx.tracks[..3].to_vec();
+    fx.send(Command::SetRepeat(RepeatMode::All)).await;
+    fx.send(Command::PlayTracks { tracks, start: 2 }).await;
+    fx.send(Command::RemoveFromQueue(2)).await;
+    assert_eq!(fx.playing().as_deref(), Some("t1"));
+    assert_eq!(fx.engine.loaded_url().as_deref(), Some("fake://t1"));
+
+    // Of the only one there is nothing to go on to.
+    fx.send(Command::RemoveFromQueue(1)).await;
+    fx.send(Command::RemoveFromQueue(0)).await;
+    assert_eq!(fx.app.snapshot().status, PlayerStatus::Stopped);
+    assert_eq!(fx.engine.loaded_url(), None);
+}
+
+#[tokio::test]
 async fn removing_the_current_track_moves_on_or_stops_at_the_end() {
     let mut fx = Fixture::new();
     let tracks = fx.tracks[..3].to_vec();

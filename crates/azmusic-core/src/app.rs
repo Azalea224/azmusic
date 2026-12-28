@@ -4085,7 +4085,10 @@ impl App {
             }
             if !was_current || state.status == PlayerStatus::Stopped {
                 After::Nothing
-            } else if index < state.queue.len() {
+            } else if index < state.queue.len()
+                // A queue that repeats goes on with its first.
+                || (state.queue.repeat() == RepeatMode::All && state.queue.skip_next().is_some())
+            {
                 // In the same breath as the track went: its end, heard
                 // of now, is not the end of the one in its place.
                 let play = state.status != PlayerStatus::Paused;
