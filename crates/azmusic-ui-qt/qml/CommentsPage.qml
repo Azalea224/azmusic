@@ -54,7 +54,7 @@ Item {
                     textFormat: Text.PlainText
                     color: Theme.text
                     elide: Text.ElideRight
-                    font.pixelSize: Theme.baseSize * 1.6
+                    font.pixelSize: Sizes.title
                     font.weight: Font.DemiBold
                     Accessible.role: Accessible.Heading
                 }

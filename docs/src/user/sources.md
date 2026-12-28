@@ -30,10 +30,10 @@ and library are on show. Press it to pick another of those that are
 switched on; one with *Sign in again* beside it no longer takes your
 sign-in. **Manage sources…** at the foot of that list opens *Settings →
 Sources*. Each source is found where you left it: the page you had
-open, the ones to go back to and what you had searched for, until azmusic
-is closed. How far down the page you were is not kept. Opening the
-settings leaves the page you were on, so a source you leave from there
-opens at its first page the next time.
+open and how far down it you were, the ones to go back to and what you
+had searched for, until azmusic is closed. Opening the settings leaves
+the page you were on, so a source you leave from there opens at its
+first page the next time.
 
 The sidebar only lists
 what the source has: Local files has no *Explore*, for one. **The queue

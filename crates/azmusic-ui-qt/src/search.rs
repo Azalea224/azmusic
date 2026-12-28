@@ -19,6 +19,7 @@ use azmusic_model::{ProviderId, SearchFilter, SearchQuery, Track, TrackId};
 use cxx_qt::{CxxQtType, Threading};
 use cxx_qt_lib::{QHash, QHashPair_i32_QByteArray, QList, QModelIndex, QString, QVariant};
 
+use crate::cards::{Layout, Place, Spot};
 use crate::context;
 use crate::items::{self, Row};
 
@@ -93,12 +94,43 @@ pub mod qobject {
 
         /// Another music source came on show: puts the search of the one
         /// before (`from`, its id) aside and takes up what was last
-        /// searched for in the new one (`to`), or nothing. The source is
-        /// asked only if it had not answered when it was left, or if what
-        /// it answered may no longer hold.
+        /// searched for in the new one (`to`), or nothing, where the user
+        /// was in it. The source is asked only if it had not answered
+        /// when it was left, or if what it answered may no longer hold.
         #[qinvokable]
         #[cxx_name = "changeSource"]
         fn change_source(self: Pin<&mut SearchModel>, from: &QString, to: &QString);
+
+        /// The results are about to give way to another source's: the
+        /// view says where the user is with `notePlace`, before this
+        /// returns.
+        #[qsignal]
+        #[cxx_name = "placeAsked"]
+        fn place_asked(self: Pin<&mut SearchModel>);
+
+        /// Where the user is, for `placeAsked`, as `PageModel.notePlace`
+        /// takes it.
+        #[qinvokable]
+        #[cxx_name = "notePlace"]
+        fn note_place(
+            self: Pin<&mut SearchModel>,
+            line: i32,
+            past: f64,
+            keyboard: i32,
+            column: i32,
+        );
+
+        /// The results are ones the user was in before: the view goes to
+        /// where they were.
+        #[qsignal]
+        #[cxx_name = "placeFound"]
+        fn place_found(
+            self: Pin<&mut SearchModel>,
+            line: i32,
+            past: f64,
+            keyboard: i32,
+            column: i32,
+        );
 
         /// Plays the track on `row`, with the other tracks listed with it
         /// as the queue. Does nothing on a row that is not a track.
@@ -325,6 +357,10 @@ pub struct SearchModelRust {
     /// Whether the source on show has changed since it was searched, so
     /// that it is asked again when it is left and gone back to.
     outdated: bool,
+    /// What the view last said of where the user is.
+    noted: Option<Place>,
+    /// Where the user was in results that are being looked for again.
+    returning: Option<Place>,
     /// The searches of the sources that are not on show, by source id.
     left: HashMap<String, Left>,
 }
@@ -335,6 +371,8 @@ struct Left {
     query: QString,
     filter: QString,
     rows: Vec<Row>,
+    /// Where in them the user was.
+    place: Place,
     /// Whether to search again when the source is gone back to: the
     /// answer was still to come, there was none, or it no longer holds.
     ask_again: bool,
@@ -353,12 +391,14 @@ impl SearchModelRust {
     }
 
     /// What there is to keep of the search on show as its source is left,
-    /// but for the rows, which go with a reset of the model.
-    fn put_aside(&self) -> Left {
+    /// with the user at `place` in it, but for the rows, which go with a
+    /// reset of the model.
+    fn put_aside(&self, place: Place) -> Left {
         Left {
             query: self.query.clone(),
             filter: self.filter.clone(),
             rows: Vec::new(),
+            place,
             ask_again: self.busy || self.outdated || !self.error.is_empty(),
         }
     }
@@ -374,6 +414,8 @@ impl Default for SearchModelRust {
             rows: Vec::new(),
             generation: 0,
             outdated: false,
+            noted: None,
+            returning: None,
             left: HashMap::new(),
         }
     }
@@ -382,6 +424,13 @@ impl Default for SearchModelRust {
 impl qobject::SearchModel {
     /// Starts a search. See the bridge declaration.
     pub fn search(mut self: Pin<&mut Self>, text: &QString) {
+        // What is found is looked at from its top.
+        self.as_mut().rust_mut().returning = None;
+        self.look_for(text);
+    }
+
+    /// Asks the source on show for `text`.
+    fn look_for(mut self: Pin<&mut Self>, text: &QString) {
         let text = text.to_string().trim().to_owned();
         let generation = self.generation + 1;
         self.as_mut().rust_mut().generation = generation;
@@ -412,6 +461,7 @@ impl qobject::SearchModel {
                 if model.generation != generation {
                     return;
                 }
+                let come = result.is_ok();
                 match result {
                     Ok(results) => model.as_mut().replace(items::rows_of_search(results)),
                     Err(error) => {
@@ -421,8 +471,50 @@ impl qobject::SearchModel {
                     }
                 }
                 model.as_mut().set_busy(false);
+                if come {
+                    model.come_back();
+                }
             });
         });
+    }
+
+    /// Where the user is in the results, asked of the view. While those
+    /// they are going back to have yet to come, or could not be had, it is
+    /// where they were in them before.
+    fn leaving(mut self: Pin<&mut Self>) -> Place {
+        if let Some(place) = self.as_mut().rust_mut().returning.take() {
+            return place;
+        }
+        if self.rows.is_empty() {
+            return Place::default();
+        }
+        self.as_mut().rust_mut().noted = None;
+        self.as_mut().place_asked();
+        self.as_mut().rust_mut().noted.take().unwrap_or_default()
+    }
+
+    /// Notes where the user is. See the bridge declaration.
+    pub fn note_place(mut self: Pin<&mut Self>, line: i32, past: f64, keyboard: i32, column: i32) {
+        let view = Spot {
+            line,
+            past,
+            keyboard,
+            column,
+        };
+        let layout = Layout::of_rows(self.rows.len());
+        let place = Place::noted(&self.rows, &layout, view, Vec::new());
+        self.as_mut().rust_mut().noted = Some(place);
+    }
+
+    /// Has the view go to where the user was in the results.
+    fn come_back(mut self: Pin<&mut Self>) {
+        let Some(place) = self.as_mut().rust_mut().returning.take() else {
+            return;
+        };
+        let layout = Layout::of_rows(self.rows.len());
+        if let Some(spot) = place.find(&self.rows, &layout) {
+            self.place_found(spot.line, spot.past, spot.keyboard, spot.column);
+        }
     }
 
     /// Changes the filter and searches again. See the bridge declaration.
@@ -449,7 +541,8 @@ impl qobject::SearchModel {
                 filter: QString::from("all"),
                 ..Left::default()
             });
-        let mut left = self.put_aside();
+        let place = self.as_mut().leaving();
+        let mut left = self.put_aside(place);
         // What the source that is left has yet to answer is not shown
         // in this one.
         let generation = self.generation + 1;
@@ -465,9 +558,12 @@ impl qobject::SearchModel {
         self.as_mut().set_error(QString::default());
         self.as_mut().set_busy(false);
         self.as_mut().rust_mut().outdated = false;
+        self.as_mut().rust_mut().returning = Some(next.place);
         if next.ask_again {
             // Nothing is asked where nothing was searched for.
-            self.search(&next.query);
+            self.look_for(&next.query);
+        } else {
+            self.come_back();
         }
     }
 
@@ -548,8 +644,7 @@ impl qobject::SearchModel {
     fn data(&self, index: &QModelIndex, role: i32) -> QVariant {
         usize::try_from(index.row())
             .ok()
-            .and_then(|row| self.rows.get(row))
-            .map(|row| items::data(row, role))
+            .map(|row| items::data_at(&self.rows, row, role))
             .unwrap_or_default()
     }
 
@@ -585,19 +680,28 @@ mod tests {
             query: QString::from("rain"),
             ..SearchModelRust::default()
         };
-        assert!(!model.put_aside().ask_again, "it was answered");
+        assert!(
+            !model.put_aside(Place::default()).ask_again,
+            "it was answered"
+        );
         model.error = QString::from("sign in to use this");
-        assert!(model.put_aside().ask_again, "a failure is not kept");
+        assert!(
+            model.put_aside(Place::default()).ask_again,
+            "a failure is not kept"
+        );
         model.error = QString::default();
         model.busy = true;
-        assert!(model.put_aside().ask_again, "it was not answered");
+        assert!(
+            model.put_aside(Place::default()).ask_again,
+            "it was not answered"
+        );
         model.busy = false;
 
         // Another account, or another look at the folders: of a source
         // that was left, of one that has no search, and of the one here.
-        let left = model.put_aside();
+        let left = model.put_aside(Place::default());
         model.left.insert("one".to_owned(), left);
-        let left = model.put_aside();
+        let left = model.put_aside(Place::default());
         model.left.insert("two".to_owned(), left);
         model.outdated_by(&named("one"), false);
         assert!(model.left["one"].ask_again);
@@ -605,6 +709,6 @@ mod tests {
         model.outdated_by(&named("three"), false);
         assert!(!model.outdated);
         model.outdated_by(&named("four"), true);
-        assert!(model.put_aside().ask_again);
+        assert!(model.put_aside(Place::default()).ask_again);
     }
 }

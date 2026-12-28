@@ -752,6 +752,8 @@ ApplicationWindow {
                     canLeave: window.canGoBack
                     onBackRequested: window.goBack()
                     onSignInRequested: window.signInDialog().openFor("")
+                    onSearchRequested: window.showMainPage("search")
+                    onSettingsRequested: tab => window.showSettings(tab)
                     onNewPlaylistRequested: trackId => window.playlistDialog().openNew(trackId)
                     onRenamePlaylistRequested: (id, title) => window.playlistDialog().openRename(id, title)
                     onDeletePlaylistRequested: (id, title) => window.playlistDialog().openDelete(id, title)

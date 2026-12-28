@@ -150,7 +150,7 @@ Item {
                     textFormat: Text.PlainText
                     text: qsTr("Diagnostics")
                     color: Theme.text
-                    font.pixelSize: Theme.baseSize * 1.6
+                    font.pixelSize: Sizes.title
                     font.weight: Font.DemiBold
                     Accessible.role: Accessible.Heading
                 }

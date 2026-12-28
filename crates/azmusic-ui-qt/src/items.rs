@@ -6,6 +6,9 @@
 //! that leads to a page of playlists.
 //!
 //! Both lists give QML the same roles, so one row component draws either.
+//! On a page the albums, artists, playlists and podcasts are cards, of
+//! which several share a line (see [`crate::cards`]); such a line has the
+//! kind `cards` and hands its cards over together, in the role `cards`.
 //!
 //! A podcast is a row of a kind of its own, which opens the show's page.
 //! An episode of one is a track row to QML (`kind` is `track`), so
@@ -13,17 +16,22 @@
 //! its lines say, which [`podcast_data`] holds.
 
 use std::collections::HashSet;
+use std::ops::Range;
 
 use azmusic_core::{Command, OFFLINE_SOURCE, SaveState};
 use azmusic_model::{
     Artwork, Episode, Item, LikeStatus, Playlist, PlaylistId, SearchResults, Shelf, Track, TrackId,
 };
 use cxx_qt_lib::{QByteArray, QHash, QHashPair_i32_QByteArray, QString, QVariant};
+use serde_json::{Value, json};
 
 use crate::{context, format};
 
 /// The width, in pixels, a row's picture is asked for at.
 const ROW_ART_PX: u32 = 96;
+
+/// And a card's.
+const CARD_ART_PX: u32 = 300;
 
 /// One row: an item, and the heading it is listed under.
 #[derive(Debug, Clone, PartialEq)]
@@ -49,6 +57,8 @@ mod role {
     pub(super) const STRIPE: i32 = 268;
     pub(super) const DISLIKED: i32 = 269;
     pub(super) const SAVED: i32 = 270;
+    pub(super) const PLACE: i32 = 271;
+    pub(super) const CARDS: i32 = 272;
     // What an episode of a podcast is about. Numbered apart from the
     // rest, so a role added after `LIKED` does not meet it.
     pub(super) const DETAIL: i32 = 300;
@@ -73,6 +83,12 @@ mod role {
 /// to play offline, in one of the words of [`save_word`], and is empty for
 /// a row that is not a track; it is read from the core each time it is
 /// asked for, so a page kept from before shows it as it is now.
+///
+/// `place` is the row's number among everything the list holds, which is
+/// what the functions of the models go by. It is not the number of its
+/// line where some lines are cards: those are of the kind `cards`, and
+/// what they hold is in `cards`, written by [`cards_json`] and empty for
+/// every other row.
 pub(crate) fn role_names() -> QHash<QHashPair_i32_QByteArray> {
     let mut roles = QHash::<QHashPair_i32_QByteArray>::default();
     for (role, name) in [
@@ -92,6 +108,8 @@ pub(crate) fn role_names() -> QHash<QHashPair_i32_QByteArray> {
         (role::DISLIKED, "disliked"),
         (role::SAVED, "saved"),
         (role::DETAIL, "detail"),
+        (role::PLACE, "place"),
+        (role::CARDS, "cards"),
     ] {
         roles.insert_clone(&role, &QByteArray::from(name));
     }
@@ -249,6 +267,100 @@ fn text(value: &str) -> QVariant {
     QVariant::from(&QString::from(value))
 }
 
+/// What the row with this number holds for a role.
+pub(crate) fn data_at(rows: &[Row], at: usize, role: i32) -> QVariant {
+    if role == role::PLACE {
+        return QVariant::from(&i32::try_from(at).unwrap_or(-1));
+    }
+    rows.get(at).map(|row| data(row, role)).unwrap_or_default()
+}
+
+/// What a line of cards holds for a role: the cards, and what the list
+/// has to know of any line. `alike` says whether its section holds one
+/// kind of thing only.
+pub(crate) fn cards_data(rows: &[Row], cards: Range<usize>, alike: bool, role: i32) -> QVariant {
+    match role {
+        role::KIND => text("cards"),
+        role::CARDS => text(&cards_json(rows.get(cards).unwrap_or_default(), alike)),
+        role::PLACE | role::SECTION => data_at(rows, cards.start, role),
+        // Nothing else is said of a line: it is each card's own.
+        _ => QVariant::default(),
+    }
+}
+
+/// Cards as the JSON text QML draws them from: an array with, for each,
+/// its `kind` and its `pageId`, which open it, its `title`, the `line`
+/// under that, its picture's address (`art`), and what a screen reader
+/// `says` of it after its title. The line leaves out what sort of thing
+/// the card is where all of them are the same.
+fn cards_json(cards: &[Row], alike: bool) -> String {
+    let word = |row: &Row, role| {
+        data(row, role)
+            .value::<QString>()
+            .map(|text| text.to_string())
+            .unwrap_or_default()
+    };
+    let cards = cards.iter().map(|row| {
+        let says = subtitle(&row.item);
+        let line = if alike {
+            card_line(&row.item)
+        } else {
+            says.clone()
+        };
+        let art = match &row.item {
+            Item::Album(album) => art_url(&album.artwork, CARD_ART_PX),
+            Item::Artist(artist) => art_url(&artist.artwork, CARD_ART_PX),
+            Item::Playlist(playlist) => art_url(&playlist.artwork, CARD_ART_PX),
+            Item::Podcast(podcast) => art_url(&podcast.artwork, CARD_ART_PX),
+            Item::Track(_) | Item::Episode(_) | Item::Category(_) => String::new(),
+        };
+        json!({
+            "kind": kind(&row.item),
+            "pageId": word(row, role::PAGE_ID),
+            "title": word(row, role::TITLE),
+            "line": line,
+            "says": says,
+            "art": art,
+        })
+    });
+    Value::Array(cards.collect()).to_string()
+}
+
+/// The line under a card among others of its kind: whose it is, and when
+/// it came out or how much is in it.
+fn card_line(item: &Item) -> String {
+    match item {
+        Item::Album(album) => {
+            let artists: Vec<_> = album.artists.iter().map(|a| a.name.as_str()).collect();
+            line([
+                Some(artists.join(", ")),
+                album.year.map(|year| year.to_string()),
+            ])
+        }
+        Item::Playlist(playlist) => line([
+            playlist.owner.clone(),
+            playlist.track_count.map(|count| song_count(count as usize)),
+        ]),
+        Item::Podcast(podcast) => podcast.author.clone().unwrap_or_default(),
+        Item::Artist(_) => String::new(),
+        Item::Track(_) | Item::Episode(_) | Item::Category(_) => subtitle(item),
+    }
+}
+
+/// Whether two items are the same thing, whatever has changed about it.
+pub(crate) fn is_same(one: &Item, other: &Item) -> bool {
+    match (one, other) {
+        (Item::Track(one), Item::Track(other)) => one.id == other.id,
+        (Item::Episode(one), Item::Episode(other)) => one.track.id == other.track.id,
+        (Item::Album(one), Item::Album(other)) => one.id == other.id,
+        (Item::Artist(one), Item::Artist(other)) => one.id == other.id,
+        (Item::Playlist(one), Item::Playlist(other)) => one.id == other.id,
+        (Item::Podcast(one), Item::Podcast(other)) => one.id == other.id,
+        (Item::Category(one), Item::Category(other)) => one.id == other.id,
+        _ => false,
+    }
+}
+
 /// What a row holds for a role.
 pub(crate) fn data(row: &Row, role: i32) -> QVariant {
     if let Some(value) = podcast_data(row, role) {
@@ -344,6 +456,12 @@ pub(crate) const TITLE_ROLE: i32 = role::TITLE;
 /// the line that says how many, and its picture.
 pub(crate) const SUBTITLE_ROLE: i32 = role::ARTISTS;
 pub(crate) const ART_ROLE: i32 = role::ART;
+
+/// The role of a row's number.
+pub(crate) const PLACE_ROLE: i32 = role::PLACE;
+
+/// The role of a line of cards that changes with anything about them.
+pub(crate) const CARDS_ROLE: i32 = role::CARDS;
 
 /// Puts playlists as they now are over the rows that show them, and says
 /// which rows changed.
@@ -608,6 +726,65 @@ mod tests {
             title: title.to_owned(),
             items,
         }
+    }
+
+    /// The cards of a line, as QML reads them.
+    fn cards(rows: &[Row], alike: bool) -> Vec<Value> {
+        let text = cards_data(rows, 0..rows.len(), alike, CARDS_ROLE)
+            .value::<QString>()
+            .expect("text");
+        serde_json::from_str(&text.to_string()).expect("JSON")
+    }
+
+    #[test]
+    fn a_line_of_cards_hands_them_over_with_what_each_opens() {
+        let mut named = album("b1");
+        if let Item::Album(album) = &mut named {
+            album.title = "Quotes \" and <b>".to_owned();
+            album.artwork = Artwork(vec![azmusic_model::Thumbnail {
+                url: "https://pictures.invalid/b1".to_owned(),
+                width: Some(400),
+                height: Some(400),
+            }]);
+        }
+        let rows = rows_of(vec![shelf("For you", vec![named, show("s1")])]);
+        let line = cards(&rows, false);
+        assert_eq!(line.len(), 2);
+        assert_eq!(line[0]["kind"], "album");
+        assert_eq!(line[0]["pageId"], "fake:b1");
+        assert_eq!(line[0]["title"], "Quotes \" and <b>");
+        assert_eq!(line[0]["art"], "https://pictures.invalid/b1");
+        // Among other kinds a card says what it is; among its own only a
+        // screen reader is told.
+        assert_eq!(line[0]["line"], line[0]["says"]);
+        assert_eq!(line[1]["kind"], "podcast");
+        let line = cards(&rows[..1], true);
+        assert_eq!(line[0]["line"], "2004");
+        assert_eq!(line[0]["says"], "Album \u{2022} 2004");
+
+        let role = |role| cards_data(&rows, 1..2, true, role);
+        let text = |which| role_text(&role(which));
+        assert_eq!(text(role::KIND), "cards");
+        assert_eq!(text(role::SECTION), "For you");
+        assert_eq!(role(role::PLACE).value::<i32>(), Some(1));
+        assert!(role(role::TITLE).value::<QString>().is_none());
+    }
+
+    fn role_text(value: &QVariant) -> String {
+        value.value::<QString>().expect("text").to_string()
+    }
+
+    #[test]
+    fn a_thing_is_the_same_whatever_has_changed_about_it() {
+        let mut renamed = album("x");
+        if let Item::Album(album) = &mut renamed {
+            album.title = "Another name".to_owned();
+        }
+        assert!(is_same(&album("x"), &renamed));
+        assert!(!is_same(&album("x"), &album("y")));
+        assert!(!is_same(&album("x"), &track("x")), "an id is of its kind");
+        assert!(is_same(&episode("e"), &episode("e")));
+        assert!(is_same(&show("s"), &show("s")));
     }
 
     #[test]

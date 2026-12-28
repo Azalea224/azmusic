@@ -30,27 +30,38 @@ Item {
             console.warn("there is no icon called", icon.glyph);
     }
 
-    Shape {
-        // Centred on a whole pixel, and drawn from its top left corner
-        // out: a line that starts between two pixels is blurred.
+    // Centred on a whole pixel, and drawn from its top left corner out: a
+    // line that starts between two pixels is blurred.
+    Item {
         x: Math.round((icon.width - icon.side) / 2)
         y: Math.round((icon.height - icon.side) / 2)
-        width: 24
-        height: 24
-        scale: icon.side / 24
-        transformOrigin: Item.TopLeft
-        preferredRendererType: Shape.CurveRenderer
+        width: icon.side
+        height: icon.side
+        // The software renderer clips a shape to a list only while a part
+        // of it is in sight, and draws the icons of a row that has just
+        // scrolled out over whatever is beside the list (Qt 6.12). It
+        // draws a picture of one right.
+        layer.enabled: GraphicsInfo.api === GraphicsInfo.Software
 
-        ShapePath {
-            strokeColor: icon.solid ? "transparent" : icon.ink
-            // In pixels of the window, whatever the size.
-            strokeWidth: icon.solid ? -1 : (icon.small ? 1.5 : 1.75) * 24 / icon.side
-            fillColor: icon.solid ? icon.ink : "transparent"
-            capStyle: ShapePath.RoundCap
-            joinStyle: ShapePath.RoundJoin
+        Shape {
+            // From its top left corner out: see above.
+            width: 24
+            height: 24
+            scale: icon.side / 24
+            transformOrigin: Item.TopLeft
+            preferredRendererType: Shape.CurveRenderer
 
-            PathSvg {
-                path: icon.path
+            ShapePath {
+                strokeColor: icon.solid ? "transparent" : icon.ink
+                // In pixels of the window, whatever the size.
+                strokeWidth: icon.solid ? -1 : (icon.small ? 1.5 : 1.75) * 24 / icon.side
+                fillColor: icon.solid ? icon.ink : "transparent"
+                capStyle: ShapePath.RoundCap
+                joinStyle: ShapePath.RoundJoin
+
+                PathSvg {
+                    path: icon.path
+                }
             }
         }
     }

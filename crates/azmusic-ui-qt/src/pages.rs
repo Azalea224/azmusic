@@ -6,7 +6,10 @@
 //! genres and the page of playlists each of them opens.
 //!
 //! [`qobject::PageModel`] holds one page at a time and remembers the ones
-//! opened before it, so the interface can go back.
+//! opened before it, so the interface can go back, each with where on it
+//! the user was. What a page holds is laid out as lines in
+//! [`crate::cards`]: a song has one to itself, and albums and the like
+//! are cards that share one.
 
 // The CXX bridge declares foreign C++ types, which needs `unsafe` blocks.
 #![allow(unsafe_code)]
@@ -28,6 +31,7 @@ use cxx_qt_lib::{
     QHash, QHashPair_i32_QByteArray, QList, QModelIndex, QString, QStringList, QVariant,
 };
 
+use crate::cards::{self, Layout, Line, Place, Shows, Spot, Step};
 use crate::context::{self, Context};
 use crate::items::{self, Row};
 
@@ -108,7 +112,17 @@ pub mod qobject {
         /// On a `podcast` page `canSubscribe` says whether its source
         /// keeps a list of the shows the user follows, and `subscribed`
         /// whether this one is on it; `follow` changes that. Both are
-        /// false on every other page.
+        /// false on every other page. `hasSubscriptions` says whether the
+        /// source on show keeps such a list, whichever page is open.
+        ///
+        /// A row of the model is a line of the page. One of the kind
+        /// `cards` holds several things side by side, as many as
+        /// `layOut` was told there is room for; every other holds one.
+        /// The functions below that take a row mean the number in the
+        /// role `place`, which no change of the lines alters. `folded`
+        /// are the headings with more cards under them than are shown,
+        /// and `unfolded` those the user had shown in full with
+        /// `showAll`.
         #[qobject]
         #[base = QAbstractListModel]
         #[qml_element = "PageModel"]
@@ -130,6 +144,9 @@ pub mod qobject {
         #[qproperty(QString, description)]
         #[qproperty(bool, subscribed)]
         #[qproperty(bool, can_subscribe, cxx_name = "canSubscribe")]
+        #[qproperty(bool, has_subscriptions, cxx_name = "hasSubscriptions")]
+        #[qproperty(QStringList, folded)]
+        #[qproperty(QStringList, unfolded)]
         type PageModel = super::PageModelRust;
 
         /// Opens a page. For `album`, `artist`, `playlist` and `podcast`,
@@ -157,9 +174,44 @@ pub mod qobject {
         #[qinvokable]
         fn resume(self: Pin<&mut PageModel>) -> bool;
 
-        /// Returns to the page that was open before this one.
+        /// Returns to the page that was open before this one, to where
+        /// on it the user was.
         #[qinvokable]
         fn back(self: Pin<&mut PageModel>);
+
+        /// Says how many cards the window has room for side by side.
+        /// Nothing is asked for again: the lines are broken anew where
+        /// they are, and what was at the top of the view is there again.
+        #[qinvokable]
+        #[cxx_name = "layOut"]
+        fn lay_out(self: Pin<&mut PageModel>, columns: i32);
+
+        /// Shows every card under a heading, or the first lines of them
+        /// again.
+        #[qinvokable]
+        #[cxx_name = "showAll"]
+        fn show_all(self: Pin<&mut PageModel>, section: &QString, all: bool);
+
+        /// The page is about to be left, or its lines to change: the view
+        /// says where the user is with `notePlace`, before this returns.
+        #[qsignal]
+        #[cxx_name = "placeAsked"]
+        fn place_asked(self: Pin<&mut PageModel>);
+
+        /// Where the user is, for `placeAsked`: the line at the top of
+        /// the view, or -1 for the top of the page, how many pixels past
+        /// the top of that the view is, the line the keyboard is on, or
+        /// -1, and which card of that line from the left.
+        #[qinvokable]
+        #[cxx_name = "notePlace"]
+        fn note_place(self: Pin<&mut PageModel>, line: i32, past: f64, keyboard: i32, column: i32);
+
+        /// The page is one the user was on before, and what it holds is
+        /// there: the view goes to where they were. The numbers are those
+        /// of `notePlace`, for the lines as they are now.
+        #[qsignal]
+        #[cxx_name = "placeFound"]
+        fn place_found(self: Pin<&mut PageModel>, line: i32, past: f64, keyboard: i32, column: i32);
 
         /// Asks for the open page again, after a failure.
         #[qinvokable]
@@ -327,6 +379,13 @@ enum Open {
     Category(CategoryId),
 }
 
+/// A page the user has left for another, and where on it they were.
+#[derive(Debug, Clone, PartialEq)]
+struct Visited {
+    page: Open,
+    place: Place,
+}
+
 /// Backing data for [`qobject::PageModel`].
 #[derive(Debug, Default)]
 pub struct PageModelRust {
@@ -347,11 +406,33 @@ pub struct PageModelRust {
     description: QString,
     subscribed: bool,
     can_subscribe: bool,
+    has_subscriptions: bool,
+    folded: QStringList,
+    unfolded: QStringList,
+    /// What the page holds, one after another.
     rows: Vec<Row>,
+    /// How that is laid out as lines, and how many cards the window has
+    /// room for on one.
+    layout: Layout,
+    columns: usize,
+    /// The headings of the open page the user asked to see all under.
+    all_of: Vec<String>,
+    /// What the view last said of where the user is, for
+    /// [`qobject::PageModel::leaving`].
+    noted: Option<Place>,
+    /// Where the user was on the page that is being opened, until it is
+    /// there.
+    returning: Option<Place>,
+    /// Where the view was put when the lines were last broken anew, and
+    /// the place that stood for. While the user has not moved from there
+    /// it still does: a line's first card is another one at every width,
+    /// and going by that the page would creep up as the window is drawn
+    /// wider and narrower.
+    held: Option<(Spot, Place)>,
     /// The page that is open or being opened.
     current: Option<Open>,
     /// The pages opened before it, oldest first.
-    history: Vec<Open>,
+    history: Vec<Visited>,
     /// The source that was on show when a page was last opened, whose
     /// pages all of these are.
     source: Option<ProviderId>,
@@ -374,11 +455,11 @@ pub struct PageModelRust {
 #[derive(Debug, Default)]
 struct Left {
     /// The page that was open, if one was.
-    page: Option<Open>,
+    page: Option<Visited>,
     /// Whether that is the page of a podcast the user follows.
     followed: bool,
     /// The pages before it, oldest first.
-    history: Vec<Open>,
+    history: Vec<Visited>,
     /// What the source gave a short while ago.
     cache: PageCache,
 }
@@ -388,13 +469,14 @@ impl PageModelRust {
     /// the pages of the one before are put aside with the way back
     /// through them, what the new one gave lately is at hand again, and
     /// no page is open: [`Self::take_up`] has the one it was left at.
-    /// Says whether it was another.
-    fn turn_to(&mut self, source: &ProviderId, now: Instant) -> bool {
+    /// `place` is where the user is on the open page. Says whether it was
+    /// another.
+    fn turn_to(&mut self, source: &ProviderId, place: Place, now: Instant) -> bool {
         if self.source.as_ref() == Some(source) {
             return false;
         }
         let left = Left {
-            page: self.current.take(),
+            page: self.current.take().map(|page| Visited { page, place }),
             followed: self.subscribed,
             history: std::mem::take(&mut self.history),
             cache: std::mem::take(&mut self.cache),
@@ -413,7 +495,7 @@ impl PageModelRust {
 
     /// The page the source on show was left at, for opening again, with
     /// the pages before it put back. It is given out once.
-    fn take_up(&mut self) -> Option<Open> {
+    fn take_up(&mut self) -> Option<Visited> {
         let left = self.left.get_mut(self.source.as_ref()?)?;
         let page = left.page.take()?;
         self.taken_up_followed = left.followed;
@@ -441,7 +523,7 @@ impl PageModelRust {
     /// were left, one of which may have been left at its page.
     fn followed_elsewhere(&mut self, page: &Open, on: bool) {
         for left in self.left.values_mut() {
-            if left.page.as_ref() == Some(page) {
+            if left.page.as_ref().is_some_and(|left| &left.page == page) {
                 left.followed = on;
             }
         }
@@ -451,8 +533,8 @@ impl PageModelRust {
     /// there is no going back to its page.
     fn gone_elsewhere(&mut self, page: &Open) {
         for left in self.left.values_mut() {
-            left.history.retain(|before| before != page);
-            if left.page.as_ref() == Some(page) {
+            left.history.retain(|before| &before.page != page);
+            if left.page.as_ref().is_some_and(|left| &left.page == page) {
                 left.page = left.history.pop();
             }
         }
@@ -465,6 +547,28 @@ impl PageModelRust {
             && self.history.is_empty()
             && self.current.as_ref() == Some(page)
             && self.source.as_ref() == Some(on_show)
+    }
+
+    /// How much of the cards under a heading the open page shows. Where
+    /// a page is a choice of several things the first lines of each are
+    /// enough to go by; the library is there to be looked through.
+    fn shows(&self) -> Shows<'_> {
+        match &self.current {
+            Some(
+                Open::Home
+                | Open::Explore
+                | Open::Category(_)
+                | Open::Catalogue(PageRef::Artist(_)),
+            ) => Shows::FirstLines {
+                but_all_of: &self.all_of,
+            },
+            _ => Shows::Everything,
+        }
+    }
+
+    /// The lines of what the page holds now.
+    fn laid(&self) -> Layout {
+        Layout::of(&self.rows, self.columns, self.shows())
     }
 }
 
@@ -896,6 +1000,15 @@ fn groups_of(rows: &[Row]) -> Vec<String> {
     groups
 }
 
+/// Strings as Qt holds a list of them.
+fn string_list(strings: &[String]) -> QStringList {
+    let mut list = QList::<QString>::default();
+    for string in strings {
+        list.append(QString::from(string.as_str()));
+    }
+    QStringList::from(&list)
+}
+
 /// How many episodes, in words.
 fn episode_count(count: usize) -> String {
     if count == 1 {
@@ -1056,15 +1169,20 @@ impl qobject::PageModel {
         if self.current.as_ref() == Some(&page) {
             return;
         }
+        let place = self.as_mut().leaving();
         if let Some(previous) = self.as_mut().rust_mut().current.take() {
             // The parts of the library are tabs of one page, not pages to
             // go back through.
             let tab = matches!((&previous, &page), (Open::Library(_), Open::Library(_)));
             if !tab {
-                self.as_mut().rust_mut().history.push(previous);
+                self.as_mut().rust_mut().history.push(Visited {
+                    page: previous,
+                    place,
+                });
             }
         }
-        self.show(page);
+        // From its top, whether or not the user has been there before.
+        self.show(page, Place::default());
     }
 
     /// Opens a page as the first one. See the bridge declaration.
@@ -1084,9 +1202,9 @@ impl qobject::PageModel {
     pub fn resume(mut self: Pin<&mut Self>) -> bool {
         self.as_mut().turn();
         if self.current.is_none()
-            && let Some(page) = self.as_mut().rust_mut().take_up()
+            && let Some(left) = self.as_mut().rust_mut().take_up()
         {
-            self.as_mut().show(page);
+            self.as_mut().show(left.page, left.place);
         }
         self.current.is_some()
     }
@@ -1100,43 +1218,269 @@ impl qobject::PageModel {
             return;
         };
         let source = context.source();
-        let was_open = self.current.is_some();
-        if !self.as_mut().rust_mut().turn_to(&source, Instant::now()) {
+        if self.source.as_ref() == Some(&source) {
             return;
         }
-        let has_moods = context.app.can(&source, Capability::Moods);
-        self.as_mut().set_has_moods(has_moods);
+        let was_open = self.current.is_some();
+        let place = self.as_mut().leaving();
+        let now = Instant::now();
+        self.as_mut().rust_mut().turn_to(&source, place, now);
+        self.as_mut().able(context);
         if !was_open {
             return;
         }
-        let page = if self.left.contains_key(&source) {
+        let left = if self.left.contains_key(&source) {
             self.as_mut().rust_mut().take_up()
         } else {
             page_here(
                 crate::sources::Pages::of(&context.app, &source).landing(),
                 "",
             )
+            .map(|page| Visited {
+                page,
+                place: Place::default(),
+            })
         };
-        match page {
-            Some(page) => self.show(page),
+        match left {
+            Some(left) => self.show(left.page, left.place),
             None => self.close(),
         }
+    }
+
+    /// Notes what the source on show can do that its pages offer.
+    fn able(mut self: Pin<&mut Self>, context: &Context) {
+        let source = context.source();
+        let can = |capability| context.app.can(&source, capability);
+        self.as_mut().set_has_moods(can(Capability::Moods));
+        self.set_has_subscriptions(can(Capability::Subscriptions));
     }
 
     /// Goes back a page. See the bridge declaration.
     pub fn back(mut self: Pin<&mut Self>) {
         self.as_mut().turn();
         if let Some(previous) = self.as_mut().rust_mut().history.pop() {
-            self.show(previous);
+            self.show(previous.page, previous.place);
+        }
+    }
+
+    /// Where the user is on the open page, asked of the view before
+    /// anything of the page changes. While a page they are going back to
+    /// has yet to come, or could not be had, it is where they were on it
+    /// before.
+    fn leaving(mut self: Pin<&mut Self>) -> Place {
+        if let Some(place) = self.as_mut().rust_mut().returning.take() {
+            return place;
+        }
+        if self.rows.is_empty() {
+            return Place::default();
+        }
+        self.as_mut().rust_mut().noted = None;
+        self.as_mut().place_asked();
+        self.as_mut().rust_mut().noted.take().unwrap_or_default()
+    }
+
+    /// Notes where the user is. See the bridge declaration.
+    pub fn note_place(mut self: Pin<&mut Self>, line: i32, past: f64, keyboard: i32, column: i32) {
+        let view = Spot {
+            line,
+            past,
+            keyboard,
+            column,
+        };
+        let place = match &self.held {
+            Some((spot, place)) if spot.is_about(&view) => place.clone(),
+            _ => Place::noted(&self.rows, &self.layout, view, self.all_of.clone()),
+        };
+        self.as_mut().rust_mut().noted = Some(place);
+    }
+
+    /// Has the view go to where the user was on the page, once what it
+    /// holds is there. What of that has gone since is not looked for
+    /// again.
+    fn come_back(mut self: Pin<&mut Self>) {
+        let Some(place) = self.as_mut().rust_mut().returning.take() else {
+            return;
+        };
+        if let Some(spot) = place.find(&self.rows, &self.layout) {
+            self.place_found(spot.line, spot.past, spot.keyboard, spot.column);
+        }
+    }
+
+    /// Breaks the lines for so many cards. See the bridge declaration.
+    pub fn lay_out(mut self: Pin<&mut Self>, columns: i32) {
+        let columns = usize::try_from(columns).unwrap_or(1).max(1);
+        if self.columns == columns {
+            return;
+        }
+        if self.rows.is_empty() {
+            self.as_mut().rust_mut().columns = columns;
+            return;
+        }
+        let place = self.as_mut().leaving();
+        self.as_mut().rust_mut().columns = columns;
+        self.as_mut().relaid();
+        if let Some(spot) = place.find(&self.rows, &self.layout) {
+            self.as_mut().rust_mut().held = Some((spot, place));
+            self.place_found(spot.line, spot.past, spot.keyboard, spot.column);
+        }
+    }
+
+    /// Shows all under a heading, or not. See the bridge declaration.
+    pub fn show_all(mut self: Pin<&mut Self>, section: &QString, all: bool) {
+        let section = section.to_string();
+        let mut state = self.as_mut().rust_mut();
+        state.all_of.retain(|shown| *shown != section);
+        if all {
+            state.all_of.push(section);
+        }
+        self.relaid();
+    }
+
+    /// Lays the lines out anew for the same rows, and tells views which
+    /// came, which went and which hold other cards. No view is reset, so
+    /// a picture that stays in sight is not fetched or drawn afresh.
+    fn relaid(mut self: Pin<&mut Self>) {
+        let to = self.laid();
+        for exchange in self.layout.exchanges(&to) {
+            self.as_mut().stepped(exchange.step, |model| {
+                model.rust_mut().layout.put(&exchange);
+            });
+            self.as_mut().redrawn(exchange.redrawn);
+        }
+        self.settled(to);
+    }
+
+    /// Makes a change to the page that adds or takes away the lines
+    /// `step` says, with views told before and after.
+    fn stepped(mut self: Pin<&mut Self>, step: Step, change: impl FnOnce(Pin<&mut Self>)) {
+        let root = QModelIndex::default();
+        let line = |line: usize| i32::try_from(line).unwrap_or(i32::MAX);
+        // SAFETY: begin and end are called as a pair around the change, on
+        // the Qt thread, as QAbstractItemModel requires.
+        unsafe {
+            match step {
+                Step::Fewer(first, last) => {
+                    self.as_mut()
+                        .begin_remove_rows(&root, line(first), line(last));
+                    change(self.as_mut());
+                    self.as_mut().end_remove_rows();
+                }
+                Step::More(first, last) => {
+                    self.as_mut()
+                        .begin_insert_rows(&root, line(first), line(last));
+                    change(self.as_mut());
+                    self.as_mut().end_insert_rows();
+                }
+                Step::Same => change(self.as_mut()),
+            }
+        }
+    }
+
+    /// Takes a layout whose lines views know of already, and says which
+    /// headings have more under them.
+    fn settled(mut self: Pin<&mut Self>, layout: Layout) {
+        let (folded, unfolded) = layout.sections();
+        let (folded, unfolded) = (string_list(folded), string_list(unfolded));
+        // Whatever the lines are now, a place in the ones before is no
+        // longer one in these.
+        self.as_mut().rust_mut().held = None;
+        self.as_mut().rust_mut().layout = layout;
+        self.as_mut().set_folded(folded);
+        self.set_unfolded(unfolded);
+    }
+
+    /// Tells views that these lines, the first to the last, hold other
+    /// cards.
+    fn redrawn(self: Pin<&mut Self>, lines: Option<(usize, usize)>) {
+        if let Some((first, last)) = lines {
+            self.told(first, last, &[items::CARDS_ROLE, items::PLACE_ROLE]);
+        }
+    }
+
+    /// Tells views that lines hold new values for some roles.
+    fn told(self: Pin<&mut Self>, first: usize, last: usize, roles: &[i32]) {
+        let (Ok(first), Ok(last)) = (i32::try_from(first), i32::try_from(last)) else {
+            return;
+        };
+        let mut list = QList::<i32>::default();
+        for role in roles {
+            list.append(*role);
+        }
+        let first = self.index(first, 0, &QModelIndex::default());
+        let last = self.index(last, 0, &QModelIndex::default());
+        self.data_changed(&first, &last, &list);
+    }
+
+    /// Tells views that some rows hold new values: for these roles where
+    /// a row has a line to itself, and with the whole line where it is a
+    /// card. A card that is not shown is nobody's business.
+    fn changed(mut self: Pin<&mut Self>, rows: Vec<usize>, roles: &[i32]) {
+        for row in rows {
+            let Some((line, _)) = self.layout.place_of(row) else {
+                continue;
+            };
+            let card = matches!(self.layout.line(line), Some(Line::Cards(..)));
+            let roles = if card { &[items::CARDS_ROLE] } else { roles };
+            self.as_mut().told(line, line, roles);
+        }
+    }
+
+    /// Takes a row out of the page, where it is.
+    fn take_out(mut self: Pin<&mut Self>, at: usize) {
+        if at >= self.rows.len() {
+            return;
+        }
+        // How the page is laid out without it, before views hear of it.
+        let row = self.as_mut().rust_mut().rows.remove(at);
+        let to = self.laid();
+        self.as_mut().rust_mut().rows.insert(at, row);
+        let (step, redrawn) = self.layout.without(at, &to);
+        self.as_mut().stepped(step, |model| {
+            let mut state = model.rust_mut();
+            state.rows.remove(at);
+            state.layout.clone_from(&to);
+        });
+        self.as_mut().settled(to);
+        self.as_mut().redrawn(redrawn);
+        self.renumbered(at);
+    }
+
+    /// Puts a row in the page, before the one that is at `at`.
+    fn put_in(mut self: Pin<&mut Self>, at: usize, row: Row) {
+        // As above, the other way about.
+        self.as_mut().rust_mut().rows.insert(at, row);
+        let to = self.laid();
+        let row = self.as_mut().rust_mut().rows.remove(at);
+        let (step, redrawn) = self.layout.with(at, &to);
+        self.as_mut().stepped(step, |model| {
+            let mut state = model.rust_mut();
+            state.rows.insert(at, row);
+            state.layout.clone_from(&to);
+        });
+        self.as_mut().settled(to);
+        self.as_mut().redrawn(redrawn);
+        self.renumbered(at);
+    }
+
+    /// Tells views that what the page holds from `at` on goes by other
+    /// numbers than before. A view is told of its lines' numbers by Qt;
+    /// these are azmusic's own.
+    fn renumbered(self: Pin<&mut Self>, at: usize) {
+        let lines = self.layout.len();
+        // What is there now may be a card that is not shown.
+        let first = (at..self.rows.len()).find_map(|row| self.layout.place_of(row));
+        if let Some((first, _)) = first {
+            self.told(first, lines - 1, &[items::PLACE_ROLE]);
         }
     }
 
     /// Asks for the page again. See the bridge declaration.
     pub fn reload(mut self: Pin<&mut Self>) {
         self.as_mut().turn();
+        let place = self.as_mut().leaving();
         if let Some(page) = self.as_mut().rust_mut().current.take() {
             self.as_mut().rust_mut().cache.forget(&page);
-            self.show(page);
+            self.show(page, place);
         }
     }
 
@@ -1148,6 +1492,8 @@ impl qobject::PageModel {
             state.generation = generation;
             state.current = None;
             state.history.clear();
+            state.returning = None;
+            state.all_of.clear();
         }
         self.as_mut().set_kind(QString::default());
         self.as_mut().set_section(QString::default());
@@ -1161,8 +1507,9 @@ impl qobject::PageModel {
     }
 
     /// Makes `page` the open one: shows it as it was fetched a short while
-    /// ago, or fetches it.
-    fn show(mut self: Pin<&mut Self>, page: Open) {
+    /// ago, or fetches it. `place` is where on it the user was, if they
+    /// are going back to it.
+    fn show(mut self: Pin<&mut Self>, page: Open, place: Place) {
         let generation = self.generation + 1;
         let can_go_back = !self.history.is_empty();
         let (section, id) = names_of(&page);
@@ -1176,6 +1523,8 @@ impl qobject::PageModel {
                 && self.page_id().to_string() == id;
         self.as_mut().rust_mut().generation = generation;
         self.as_mut().rust_mut().current = Some(page.clone());
+        self.as_mut().rust_mut().all_of.clone_from(&place.all_of);
+        self.as_mut().rust_mut().returning = (place != Place::default()).then_some(place);
         self.as_mut().set_kind(QString::from(kind_name(&page)));
         self.as_mut().set_section(QString::from(section));
         self.as_mut().set_page_id(QString::from(id));
@@ -1207,6 +1556,7 @@ impl qobject::PageModel {
             );
             self.as_mut().set_busy(false);
             self.as_mut().put(shown);
+            self.come_back();
             return;
         }
         tracing::debug!(?page, "asking the service for the page");
@@ -1222,7 +1572,10 @@ impl qobject::PageModel {
         let epoch = self.cache.epoch_of(&source);
         let qt_thread = self.qt_thread();
         context.runtime.spawn(async move {
-            let result = load(context, &page, &on_show).await;
+            let result = load(context, &page, &on_show).await.map(|shown| Shown {
+                rows: cards::gathered(shown.rows),
+                ..shown
+            });
             // The closure runs on the Qt thread. Queuing fails only if the
             // model is gone, in which case there is nobody to tell.
             let _ = qt_thread.queue(move |mut model| {
@@ -1241,6 +1594,7 @@ impl qobject::PageModel {
                 if model.generation != generation {
                     return;
                 }
+                let come = result.is_ok();
                 match result {
                     Ok(shown) => model.as_mut().put(shown),
                     Err(error) => {
@@ -1256,6 +1610,9 @@ impl qobject::PageModel {
                     }
                 }
                 model.as_mut().set_busy(false);
+                if come {
+                    model.come_back();
+                }
             });
         });
     }
@@ -1278,10 +1635,6 @@ impl qobject::PageModel {
         } else {
             Vec::new()
         };
-        let mut list = QList::<QString>::default();
-        for group in &groups {
-            list.append(QString::from(group));
-        }
         // Emptied before the rows change and filled after, so that the
         // grid never has headings for rows that are not there yet.
         self.as_mut().set_groups(QStringList::default());
@@ -1289,8 +1642,11 @@ impl qobject::PageModel {
         // the Qt thread, as QAbstractItemModel requires.
         unsafe { self.as_mut().begin_reset_model() };
         self.as_mut().rust_mut().rows = shown.rows;
+        let layout = self.laid();
+        self.as_mut().rust_mut().layout.clone_from(&layout);
         unsafe { self.as_mut().end_reset_model() };
-        self.as_mut().set_groups(QStringList::from(&list));
+        self.as_mut().settled(layout);
+        self.as_mut().set_groups(string_list(&groups));
     }
 
     /// Follows what the core says changed. A rating is shown on the rows
@@ -1376,8 +1732,7 @@ impl qobject::PageModel {
                     return;
                 };
                 // The switch itself was followed above.
-                let has_moods = context.app.can(&context.source(), Capability::Moods);
-                self.set_has_moods(has_moods);
+                self.able(context);
             }
             Event::SourceRefreshed(source) => {
                 let Some(context) = context::get() else {
@@ -1497,16 +1852,7 @@ impl qobject::PageModel {
                 }
                 let changed =
                     items::refresh_playlists(&mut model.as_mut().rust_mut().rows, &playlists);
-                let mut roles = QList::<i32>::default();
-                roles.append(items::SUBTITLE_ROLE);
-                roles.append(items::ART_ROLE);
-                for row in changed
-                    .into_iter()
-                    .filter_map(|row| i32::try_from(row).ok())
-                {
-                    let index = model.index(row, 0, &QModelIndex::default());
-                    model.as_mut().data_changed(&index, &index, &roles);
-                }
+                model.changed(changed, &[items::SUBTITLE_ROLE, items::ART_ROLE]);
             });
         });
     }
@@ -1516,27 +1862,21 @@ impl qobject::PageModel {
     /// The rows hold nothing of it: it is read from the core when a view
     /// asks.
     fn saved_changed(mut self: Pin<&mut Self>, tracks: Option<&[TrackId]>) {
-        let mut roles = QList::<i32>::default();
-        roles.append(items::SAVED_ROLE);
-        for (first, last) in items::runs_showing(items::tracks_of(&self.rows), tracks) {
-            let first = self.index(first, 0, &QModelIndex::default());
-            let last = self.index(last, 0, &QModelIndex::default());
-            self.as_mut().data_changed(&first, &last, &roles);
+        let line = |row: i32| Some(self.layout.place_of(usize::try_from(row).ok()?)?.0);
+        // Tracks that follow one another have lines that do.
+        let lines: Vec<_> = items::runs_showing(items::tracks_of(&self.rows), tracks)
+            .into_iter()
+            .filter_map(|(first, last)| Some((line(first)?, line(last)?)))
+            .collect();
+        for (first, last) in lines {
+            self.as_mut().told(first, last, &[items::SAVED_ROLE]);
         }
     }
 
     /// Takes a track's rows out of the list, where it is.
     fn dropped(mut self: Pin<&mut Self>, track: &TrackId) {
-        let root = QModelIndex::default();
-        for at in items::rows_showing(&self.rows, track) {
-            let Ok(row) = i32::try_from(at) else {
-                continue;
-            };
-            // SAFETY: begin and end are called as a pair around the
-            // change, on the Qt thread, as QAbstractItemModel requires.
-            unsafe { self.as_mut().begin_remove_rows(&root, row, row) };
-            self.as_mut().rust_mut().rows.remove(at);
-            unsafe { self.as_mut().end_remove_rows() };
+        for row in items::rows_showing(&self.rows, track) {
+            self.as_mut().take_out(row);
         }
         let playable = self.rows.iter().any(|row| row.item.track().is_some());
         self.as_mut().set_playable(playable);
@@ -1544,7 +1884,7 @@ impl qobject::PageModel {
 
     /// Puts a playlist the user has just made at the top of the list of
     /// their playlists, unless it is there.
-    fn added(mut self: Pin<&mut Self>, playlist: Playlist) {
+    fn added(self: Pin<&mut Self>, playlist: Playlist) {
         if !items::rows_showing_playlist(&self.rows, &playlist.id).is_empty() {
             return;
         }
@@ -1552,14 +1892,7 @@ impl qobject::PageModel {
             item: Item::Playlist(playlist),
             section: String::new(),
         };
-        // SAFETY: begin and end are called as a pair around the change,
-        // on the Qt thread, as QAbstractItemModel requires.
-        unsafe {
-            self.as_mut()
-                .begin_insert_rows(&QModelIndex::default(), 0, 0);
-        }
-        self.as_mut().rust_mut().rows.insert(0, row);
-        unsafe { self.as_mut().end_insert_rows() };
+        self.put_in(0, row);
     }
 
     /// Shows a playlist's new title: at the top of its own page, and on
@@ -1569,15 +1902,7 @@ impl qobject::PageModel {
             self.as_mut().set_title(QString::from(title));
         }
         let changed = items::rename_playlist(&mut self.as_mut().rust_mut().rows, playlist, title);
-        let mut roles = QList::<i32>::default();
-        roles.append(items::TITLE_ROLE);
-        for row in changed
-            .into_iter()
-            .filter_map(|row| i32::try_from(row).ok())
-        {
-            let index = self.index(row, 0, &QModelIndex::default());
-            self.as_mut().data_changed(&index, &index, &roles);
-        }
+        self.changed(changed, &[items::TITLE_ROLE]);
     }
 
     /// Follows a playlist being deleted: there is no going back to its
@@ -1587,10 +1912,10 @@ impl qobject::PageModel {
         self.as_mut()
             .rust_mut()
             .history
-            .retain(|before| before != &page);
+            .retain(|before| before.page != page);
         if self.current == Some(page) {
             match self.as_mut().rust_mut().history.pop() {
-                Some(before) => self.show(before),
+                Some(before) => self.show(before.page, before.place),
                 // Opened from a search or a link: the window knows where
                 // it was before, the model does not.
                 None => {
@@ -1602,32 +1927,15 @@ impl qobject::PageModel {
         }
         let can_go_back = !self.history.is_empty();
         self.as_mut().set_can_go_back(can_go_back);
-        let root = QModelIndex::default();
-        for at in items::rows_showing_playlist(&self.rows, playlist) {
-            let Ok(row) = i32::try_from(at) else {
-                continue;
-            };
-            // SAFETY: begin and end are called as a pair around the
-            // change, on the Qt thread, as QAbstractItemModel requires.
-            unsafe { self.as_mut().begin_remove_rows(&root, row, row) };
-            self.as_mut().rust_mut().rows.remove(at);
-            unsafe { self.as_mut().end_remove_rows() };
+        for row in items::rows_showing_playlist(&self.rows, playlist) {
+            self.as_mut().take_out(row);
         }
     }
 
     /// Shows a track's new rating on its rows without rebuilding the list.
     fn rated(mut self: Pin<&mut Self>, track: &TrackId, status: LikeStatus) {
         let changed = items::mark_rated(&mut self.as_mut().rust_mut().rows, track, status);
-        let mut roles = QList::<i32>::default();
-        roles.append(items::LIKED_ROLE);
-        roles.append(items::DISLIKED_ROLE);
-        for row in changed
-            .into_iter()
-            .filter_map(|row| i32::try_from(row).ok())
-        {
-            let index = self.index(row, 0, &QModelIndex::default());
-            self.as_mut().data_changed(&index, &index, &roles);
-        }
+        self.changed(changed, &[items::LIKED_ROLE, items::DISLIKED_ROLE]);
     }
 
     /// The tracks "play all" means: every track of an album or a playlist,
@@ -1770,11 +2078,14 @@ impl qobject::PageModel {
     }
 
     fn data(&self, index: &QModelIndex, role: i32) -> QVariant {
-        usize::try_from(index.row())
+        let line = usize::try_from(index.row())
             .ok()
-            .and_then(|row| self.rows.get(row))
-            .map(|row| items::data(row, role))
-            .unwrap_or_default()
+            .and_then(|line| self.layout.line(line));
+        match line {
+            Some(Line::Row(row)) => items::data_at(&self.rows, row, role),
+            Some(Line::Cards(rows, alike)) => items::cards_data(&self.rows, rows, alike, role),
+            None => QVariant::default(),
+        }
     }
 
     fn role_names(&self) -> QHash<QHashPair_i32_QByteArray> {
@@ -1782,7 +2093,7 @@ impl qobject::PageModel {
     }
 
     fn row_count(&self, _parent: &QModelIndex) -> i32 {
-        i32::try_from(self.rows.len()).unwrap_or(i32::MAX)
+        i32::try_from(self.layout.len()).unwrap_or(i32::MAX)
     }
 }
 
@@ -1794,8 +2105,7 @@ impl cxx_qt::Initialize for qobject::PageModel {
         };
         // What a provider can do does not change while azmusic runs,
         // but which provider is on show does: see `heard`.
-        let has_moods = context.app.can(&context.source(), Capability::Moods);
-        self.as_mut().set_has_moods(has_moods);
+        self.as_mut().able(context);
         let qt_thread = self.qt_thread();
         let mut events = context.app.listen();
         context.runtime.spawn(async move {
@@ -1898,26 +2208,103 @@ mod tests {
         );
     }
 
+    /// A page that was left at its top.
+    fn visited(page: Open) -> Visited {
+        Visited {
+            page,
+            place: Place::default(),
+        }
+    }
+
+    #[test]
+    fn a_source_is_gone_back_to_at_the_place_it_was_left_at() {
+        let named = |id: &str| ProviderId::new(id).expect("a provider id");
+        let (one, two) = (named("one"), named("two"));
+        let start = Instant::now();
+        let mut pages = PageModelRust {
+            columns: 2,
+            ..PageModelRust::default()
+        };
+        pages.turn_to(&one, Place::default(), start);
+        pages.current = Some(LIKED);
+        pages.rows = (0..20)
+            .map(|n| song(&format!("s{n}"), LikeStatus::Liked))
+            .collect();
+        pages.layout = pages.laid();
+        let view = Spot {
+            line: 11,
+            past: 7.0,
+            keyboard: 12,
+            column: 0,
+        };
+        let place = Place::noted(&pages.rows, &pages.layout, view, vec!["Albums".to_owned()]);
+        let before = Visited {
+            page: Open::Home,
+            place: place.clone(),
+        };
+        pages.history.push(before.clone());
+        pages.turn_to(&two, place.clone(), start);
+        pages.turn_to(&one, Place::default(), start);
+        let back = pages.take_up().expect("the page it was left at");
+        assert_eq!((back.page, &back.place), (LIKED, &place));
+        assert_eq!(back.place.find(&pages.rows, &pages.layout), Some(view));
+        assert_eq!(back.place.all_of, ["Albums"]);
+        assert_eq!(pages.history, [before]);
+    }
+
+    #[test]
+    fn a_page_of_several_things_shows_the_first_of_each() {
+        let whole = |page: &str, id: &str| {
+            let pages = PageModelRust {
+                current: page_named(page, id),
+                ..PageModelRust::default()
+            };
+            assert!(pages.current.is_some(), "{page} is a page");
+            pages.shows() == Shows::Everything
+        };
+        for (page, id) in [
+            ("home", ""),
+            ("explore", ""),
+            ("category", "fake:chill"),
+            ("artist", "fake:a1"),
+        ] {
+            assert!(!whole(page, id), "{page}");
+        }
+        for (page, id) in [
+            ("library", "albums"),
+            ("library", "playlists"),
+            ("album", "fake:b1"),
+            ("playlist", "fake:p1"),
+            ("podcast", "fake:s1"),
+            ("moods", ""),
+        ] {
+            assert!(whole(page, id), "{page}");
+        }
+    }
+
     #[test]
     fn a_switch_of_source_is_followed_once_and_the_way_back_is_kept() {
         let named = |id: &str| ProviderId::new(id).expect("a provider id");
         let (one, two) = (named("one"), named("two"));
         let start = Instant::now();
         let mut pages = PageModelRust::default();
-        assert!(pages.turn_to(&one, start));
+        assert!(pages.turn_to(&one, Place::default(), start));
         assert_eq!(pages.take_up(), None, "it was not shown before");
         pages
             .cache
             .keep(Open::Explore, page("Explore", Vec::new()), start);
-        pages.history.push(Open::Explore);
+        pages.history.push(visited(Open::Explore));
         pages.current = Some(Open::Home);
-        assert!(!pages.turn_to(&one, start), "it was on show already");
+        assert!(
+            !pages.turn_to(&one, Place::default(), start),
+            "it was on show already"
+        );
         assert!(pages.cache.get(&Open::Explore, start).is_some());
-        assert_eq!(pages.history, [Open::Explore]);
+        assert_eq!(pages.history, [visited(Open::Explore)]);
 
         // The other source starts with nothing of this one's, and what
         // it has given since stays when the switch is heard of again.
-        assert!(pages.turn_to(&two, start));
+        assert!(pages.turn_to(&two, Place::default(), start));
         assert_eq!(pages.current, None);
         assert_eq!(pages.take_up(), None);
         assert_eq!(pages.cache.get(&Open::Explore, start), None);
@@ -1925,14 +2312,14 @@ mod tests {
         pages
             .cache
             .keep(Open::Home, page("Home of two", Vec::new()), start);
-        assert!(!pages.turn_to(&two, start));
+        assert!(!pages.turn_to(&two, Place::default(), start));
         assert!(pages.cache.get(&Open::Home, start).is_some());
 
         // Back at the first, it is where it was left: the page, the ones
         // before it, and what it gave, without being asked again.
-        assert!(pages.turn_to(&one, start));
-        assert_eq!(pages.take_up(), Some(Open::Home));
-        assert_eq!(pages.history, [Open::Explore]);
+        assert!(pages.turn_to(&one, Place::default(), start));
+        assert_eq!(pages.take_up(), Some(visited(Open::Home)));
+        assert_eq!(pages.history, [visited(Open::Explore)]);
         assert_eq!(pages.cache.get(&Open::Home, start), None);
         assert!(pages.cache.get(&Open::Explore, start).is_some());
         assert_eq!(pages.take_up(), None, "it is given out once");
@@ -1944,13 +2331,13 @@ mod tests {
         let (one, two) = (named("one"), named("two"));
         let start = Instant::now();
         let mut pages = PageModelRust::default();
-        pages.turn_to(&one, start);
+        pages.turn_to(&one, Place::default(), start);
         pages.current = Some(Open::Explore);
-        pages.turn_to(&two, start);
+        pages.turn_to(&two, Place::default(), start);
         // Gone back to, but not taken up: the user is in the settings.
-        pages.turn_to(&one, start);
-        pages.turn_to(&two, start);
-        pages.turn_to(&one, start);
+        pages.turn_to(&one, Place::default(), start);
+        pages.turn_to(&two, Place::default(), start);
+        pages.turn_to(&one, Place::default(), start);
         assert_eq!(pages.take_up(), None);
     }
 
@@ -1961,20 +2348,20 @@ mod tests {
         let start = Instant::now();
         let show = page_named("podcast", "fake:s1").expect("a podcast");
         let mut pages = PageModelRust::default();
-        pages.turn_to(&one, start);
+        pages.turn_to(&one, Place::default(), start);
         pages.current = Some(show.clone());
         pages.subscribed = true;
-        pages.turn_to(&two, start);
-        pages.turn_to(&one, start);
-        assert_eq!(pages.take_up(), Some(show.clone()));
+        pages.turn_to(&two, Place::default(), start);
+        pages.turn_to(&one, Place::default(), start);
+        assert_eq!(pages.take_up(), Some(visited(show.clone())));
         assert!(pages.taken_up_followed);
 
         // Let go of while the other source was on show.
         pages.current = Some(show.clone());
-        pages.turn_to(&two, start);
+        pages.turn_to(&two, Place::default(), start);
         pages.followed_elsewhere(&show, false);
-        pages.turn_to(&one, start);
-        assert_eq!(pages.take_up(), Some(show));
+        pages.turn_to(&one, Place::default(), start);
+        assert_eq!(pages.take_up(), Some(visited(show)));
         assert!(!pages.taken_up_followed);
     }
 
@@ -1987,15 +2374,15 @@ mod tests {
         let start = Instant::now();
         let own = page_named("playlist", "fake:p1").expect("a playlist");
         let mut pages = PageModelRust::default();
-        pages.turn_to(&one, start);
+        pages.turn_to(&one, Place::default(), start);
         let liked = vec![song("a", LikeStatus::Liked), song("b", LikeStatus::Liked)];
         pages.cache.keep(LIKED, page("Liked", liked), start);
         pages
             .cache
             .keep(own.clone(), page("Evening", Vec::new()), start);
-        pages.history = vec![Open::Home, own.clone()];
+        pages.history = vec![visited(Open::Home), visited(own.clone())];
         pages.current = Some(own.clone());
-        pages.turn_to(&two, start);
+        pages.turn_to(&two, Place::default(), start);
         assert_eq!(pages.caches().count(), 2);
 
         // A like taken back from the queue, say, which mixes sources.
@@ -2009,13 +2396,13 @@ mod tests {
 
         // A page that was deleted is not what it is taken up at.
         pages.gone_elsewhere(&own);
-        pages.turn_to(&one, start);
-        assert_eq!(pages.take_up(), Some(Open::Home));
+        pages.turn_to(&one, Place::default(), start);
+        assert_eq!(pages.take_up(), Some(visited(Open::Home)));
         assert!(pages.history.is_empty());
 
         // What is too old to show again is let go of at the next switch.
         let later = start + KEPT_FOR + Duration::from_secs(1);
-        pages.turn_to(&two, later);
+        pages.turn_to(&two, Place::default(), later);
         assert!(pages.cache_of(&one).expect("kept").pages.is_empty());
     }
 
@@ -2025,7 +2412,7 @@ mod tests {
         let (one, two) = (named("one"), named("two"));
         let mut pages = PageModelRust::default();
         assert!(!pages.awaits_first(&Open::Home, &one), "none is open");
-        pages.turn_to(&one, Instant::now());
+        pages.turn_to(&one, Place::default(), Instant::now());
         pages.current = Some(Open::Home);
         pages.busy = true;
         assert!(pages.awaits_first(&Open::Home, &one));
@@ -2034,7 +2421,7 @@ mod tests {
             !pages.awaits_first(&Open::Home, &two),
             "the Home on its way is the other source's"
         );
-        pages.history.push(Open::Explore);
+        pages.history.push(visited(Open::Explore));
         assert!(!pages.awaits_first(&Open::Home, &one), "not the first");
         pages.history.clear();
         pages.busy = false;

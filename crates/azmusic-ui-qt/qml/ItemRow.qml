@@ -15,6 +15,10 @@ TrackRow {
     required property string kind
     // The address of the row's picture.
     required property string art
+    // The row's number among everything its list holds, which is what the
+    // models go by. It is not `index` on a page where some lines are
+    // cards.
+    required property int place
     // The heading the row is listed under.
     required property string section
     // What to open for a row that is not a track.

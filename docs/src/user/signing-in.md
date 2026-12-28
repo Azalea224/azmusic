@@ -201,9 +201,9 @@ until azmusic closes.
   what it starts as), anyone with the link, or anyone. **New
   playlist…** under the service's name in a song's *Add to playlist…*
   window does the same and puts the song in it.
-- **Rename** and **Delete** are on the page of a playlist you made. They
-  are not offered for anyone else's playlist, or for the lists the
-  service keeps for you, such as your liked songs.
+- **Rename…** and **Delete…** are behind the **…** button at the top of a
+  playlist you made. They are not offered for anyone else's playlist, or
+  for the lists the service keeps for you, such as your liked songs.
 - Deleting asks first, by the playlist's name. It deletes the playlist
   from your YouTube Music library, not just from azmusic, and cannot be
   undone.

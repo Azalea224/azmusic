@@ -109,4 +109,17 @@ QtObject {
         }
         return "music";
     }
+
+    // The picture for something that has none of its own, by what it is
+    // (`kind` in a list that mixes them).
+    function ofItem(kind) {
+        switch (kind) {
+        case "album":
+        case "artist":
+            return kind;
+        case "podcast":
+            return "microphone";
+        }
+        return "music";
+    }
 }

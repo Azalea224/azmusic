@@ -94,7 +94,7 @@ Rectangle {
                 // would push the others aside.
                 implicitWidth: Math.ceil(heavy.advanceWidth) + Theme.spacing * 3 + (segment.glyph.length > 0 ? Sizes.iconSmall + Theme.spacing : 0)
                 implicitHeight: (choice.tabs ? Sizes.control : Sizes.compact) - choice.inset * 2
-                focusPolicy: segment.index === choice.stop ? Qt.StrongFocus : Qt.ClickFocus
+                focusPolicy: segment.index === choice.stop || segment.activeFocus ? Qt.StrongFocus : Qt.ClickFocus
                 Accessible.role: choice.tabs ? Accessible.PageTab : Accessible.RadioButton
                 Accessible.name: choice.label.length > 0 && !choice.tabs ? qsTr("%1: %2").arg(choice.label).arg(segment.text) : segment.text
                 Accessible.checked: segment.current

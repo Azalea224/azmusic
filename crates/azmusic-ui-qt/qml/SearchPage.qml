@@ -22,6 +22,39 @@ Item {
     // title to start from, which is empty.
     signal offlinePlaylistRequested(string origin, int row, string trackId, string title)
 
+    // What there is to search for. A source without podcasts has none to
+    // look for.
+    readonly property var filters: [
+        {
+            "name": "all",
+            "text": qsTr("All")
+        },
+        {
+            "name": "songs",
+            "text": qsTr("Songs")
+        },
+        {
+            "name": "albums",
+            "text": qsTr("Albums")
+        },
+        {
+            "name": "artists",
+            "text": qsTr("Artists")
+        },
+        {
+            "name": "playlists",
+            "text": qsTr("Playlists")
+        },
+        {
+            "name": "podcasts",
+            "text": qsTr("Podcasts")
+        },
+        {
+            "name": "episodes",
+            "text": qsTr("Episodes")
+        }
+    ].filter(kind => Sources.hasPodcasts || (kind.name !== "podcasts" && kind.name !== "episodes"))
+
     // Gives the keyboard to the search field, with what is in it
     // selected, to type over.
     function takeFocus() {
@@ -121,82 +154,16 @@ Item {
         }
 
         // What to search for.
-        RowLayout {
-            Layout.fillWidth: true
-            Layout.leftMargin: Theme.spacing * 3
+        PageTabs {
+            // Its first word stands under the field's edge, as under the
+            // title of any other page.
+            Layout.topMargin: -Theme.spacing
+            Layout.leftMargin: Theme.spacing * 1.5
             Layout.rightMargin: Theme.spacing * 3
-            spacing: Theme.spacing
-
-            Repeater {
-                model: [
-                    {
-                        "name": "all",
-                        "label": qsTr("All")
-                    },
-                    {
-                        "name": "songs",
-                        "label": qsTr("Songs")
-                    },
-                    {
-                        "name": "albums",
-                        "label": qsTr("Albums")
-                    },
-                    {
-                        "name": "artists",
-                        "label": qsTr("Artists")
-                    },
-                    {
-                        "name": "playlists",
-                        "label": qsTr("Playlists")
-                    },
-                    {
-                        "name": "podcasts",
-                        "label": qsTr("Podcasts")
-                    },
-                    {
-                        "name": "episodes",
-                        "label": qsTr("Episodes")
-                    }
-                ]
-
-                delegate: Button {
-                    id: chip
-
-                    required property var modelData
-                    readonly property bool chosen: SearchModel.filter === modelData.name
-
-                    text: modelData.label
-                    // A source without podcasts has none to look for.
-                    visible: Sources.hasPodcasts || (modelData.name !== "podcasts" && modelData.name !== "episodes")
-                    leftPadding: Theme.spacing * 2
-                    rightPadding: Theme.spacing * 2
-                    implicitHeight: Theme.baseSize * 2.2
-                    onClicked: SearchModel.changeFilter(modelData.name)
-                    Keys.onReturnPressed: chip.click()
-                    Keys.onEnterPressed: chip.click()
-                    Accessible.name: chip.chosen ? qsTr("%1, chosen").arg(text) : text
-
-                    contentItem: Label {
-                        textFormat: Text.PlainText
-                        text: chip.text
-                        color: chip.chosen ? Theme.accentText : Theme.text
-                        horizontalAlignment: Text.AlignHCenter
-                        verticalAlignment: Text.AlignVCenter
-                        font.pixelSize: Sizes.small
-                    }
-
-                    background: Rectangle {
-                        radius: height / 2
-                        color: chip.chosen ? Theme.accent : chip.down || chip.hovered ? Theme.surfaceRaised : "transparent"
-                        border.width: chip.visualFocus ? 2 : chip.chosen ? 0 : 1
-                        border.color: chip.visualFocus ? Theme.text : Theme.border
-                    }
-                }
-            }
-
-            Item {
-                Layout.fillWidth: true
-            }
+            label: qsTr("Search for")
+            options: page.filters
+            current: SearchModel.filter
+            onOpened: name => SearchModel.changeFilter(name)
         }
 
         Label {
@@ -240,7 +207,8 @@ Item {
             // The row the keyboard is on is brought into view at once.
             highlightMoveDuration: 0
             // Another search starts at its first row: `WheelScroll`
-            // puts the list on it once there is one.
+            // puts the list on it once there is one. Another source's
+            // starts where it was left, which `ListPlace` sees to.
             Connections {
                 target: SearchModel
 
@@ -274,11 +242,20 @@ Item {
                 current: kind === "track" && Player.hasTrack && Player.trackId === trackId
                 onActivated: {
                     if (kind === "track")
-                        SearchModel.play(index);
+                        SearchModel.play(place);
                     else
-                        page.pageRequested(kind, pageId);
+                        result.leave();
                 }
-                onMenuRequested: byKey => rowMenu.openFor(index, trackId, artistId, albumId, liked, disliked, byKey ? result : null, title)
+                onMenuRequested: byKey => {
+                    results.currentIndex = index;
+                    rowMenu.openFor(place, trackId, artistId, albumId, liked, disliked, byKey ? result : null, title);
+                }
+
+                // Clicked, it is where the user comes back to.
+                function leave() {
+                    results.currentIndex = index;
+                    page.pageRequested(kind, pageId);
+                }
             }
 
             ScrollBar.vertical: ScrollBar {
@@ -302,6 +279,12 @@ Item {
                 text: qsTr("Type the name of a song, an album or an artist, then press Enter.")
             }
         }
+    }
+
+    ListPlace {
+        view: results
+        scroller: scroller
+        model: SearchModel
     }
 
     TrackMenu {

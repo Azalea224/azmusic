@@ -7,8 +7,8 @@ every source.
 ## Saving a song
 
 Open a song's menu (right-click, or the three dots) and pick **Save for
-offline**. An album or a playlist has **Save for offline** at its top,
-which saves every song on the page.
+offline**. An album, a playlist and the songs of your library have **Save
+for offline** at the top, which saves every song on the page.
 
 A song that is saved carries a small mark before its artist in every list.
 It is still the same song: it can be liked, starts a radio and leads to its artist and
@@ -75,8 +75,10 @@ folder.
   computer*, below the playlists you have at the song's service, and puts
   the song in the one you press. **New playlist…** there makes one that
   starts with the song.
-- **Copy to offline playlist** at the top of an album or a playlist makes
-  one from everything on the page.
+- **Copy to offline playlist…**, behind the **…** button at the top of an
+  album or a playlist, makes one from everything on the page.
+- **New playlist**, on the *Playlists* part of the Offline library, makes
+  an empty one.
 - Adding a song also saves it, where its source can save. A song whose
   source cannot, or whose save failed, is listed all the same and plays
   from its source.

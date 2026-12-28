@@ -40,10 +40,20 @@ them and Enter runs the one that is marked, or what you typed when none
 is; a click runs one too. Escape puts the list away and leaves your words
 as they are, and Down brings it back.
 
-An album's or a playlist's page lists its songs, with **Play**, **Shuffle**
-and **Add to queue** at the top. An artist's page lists their top songs,
-albums and singles, each of which opens in turn. The arrow at the top left,
-Alt+Left or a mouse's back button goes back. A page you opened in the last
+Songs are listed in rows. Albums, artists, playlists and podcasts are
+shown by their covers, as many side by side as the window has room for.
+Where a page has several lists of them, each shows two lines at first,
+and **Show all** beside its heading shows the rest.
+
+The page of an album, an artist or a playlist has **Play** and
+**Shuffle** at the top, **Save for offline** where its songs can be
+[saved](offline.md), and a **…** button with the rest: *Add to queue*,
+*Copy to offline playlist...*, and *Rename...* and *Delete...* for a
+playlist of your own. An artist's page lists their top songs, albums and
+singles, each of which opens in turn.
+
+The arrow at the top left, Alt+Left or a mouse's back button goes back,
+to the place on the page where you were. A page you opened in the last
 five minutes is shown as it was then, without asking YouTube Music again;
 press F5 to fetch it afresh.
 
@@ -112,7 +122,7 @@ it shows nothing, or the wrong things, that is a bug to report, with what
 
 ## The queue, radio and autoplay
 
-The **⋯** button on a song (or a right click) opens its menu, which is in
+The **…** button on a song (or a right click) opens its menu, which is in
 four parts: playing it (*Play next*, *Add to queue* and *Start radio*, which
 plays the song and then songs like it), keeping it (*Like*, *Dislike*,
 [*Save for offline*](offline.md) and *Add to playlist…*), going somewhere
@@ -192,9 +202,11 @@ song to the player before the current one ends.
 Everything in the window can be reached without a mouse. Tab and Shift+Tab
 go from one control to the next: the sidebar, then the page, then the
 player bar. A list is one stop, and inside it the arrow keys, Home, End,
-Page Up and Page Down move from row to row. A choice between a few, such
-as the text size, is one stop too: Left and Right choose. What has the
-keyboard is drawn with a ring round it.
+Page Up and Page Down move from row to row. Between covers Left and Right
+move along a line, Up and Down from line to line and to a heading's *Show
+all*. A choice between a few, such as the text size, is one stop too:
+Left and Right choose. What has the keyboard is drawn with a ring round
+it.
 
 A button that is only an icon says what it does when you point at it or
 come to it with Tab.
@@ -225,6 +237,7 @@ In a list:
 | Key | What it does |
 |---|---|
 | Enter | Play the song, or open the album, artist or playlist |
+| Left, Right | Between covers: the one before or after |
 | Menu or Shift+F10 | Open the row's menu; Up, Down and Enter choose, Escape closes |
 | Alt+Up, Alt+Down | In the queue: move the song up or down |
 | Delete | In the queue: take the song out |
