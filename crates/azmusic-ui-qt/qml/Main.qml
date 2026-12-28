@@ -413,13 +413,18 @@ ApplicationWindow {
     readonly property bool keyboardOutOfSight: window.activeFocusItem !== null && !window.activeFocusItem.visible
 
     function settleKeyboard() {
-        if (!window.keyboardAdrift())
+        // Nothing has the keyboard while another window does, and what
+        // had it here is given it back by Qt. Settled meanwhile, it would
+        // go to the page under a menu or a dialog that is open.
+        if (!window.active || !window.keyboardAdrift())
             return;
         if (window.keyboardLed)
             window.focusPage();
         if (window.keyboardAdrift())
             nowhere.forceActiveFocus();
     }
+
+    onActiveChanged: Qt.callLater(window.settleKeyboard)
 
     onKeyboardOutOfSightChanged: {
         if (window.keyboardOutOfSight)
