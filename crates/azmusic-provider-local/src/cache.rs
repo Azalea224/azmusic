@@ -98,7 +98,13 @@ impl Art {
         let there = fs::read_dir(&folder)
             .into_iter()
             .flatten()
-            .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
+            .filter_map(|entry| {
+                let entry = entry.ok()?;
+                // The name of one can outlive a loss of power that what was
+                // in it did not.
+                let written = entry.metadata().is_ok_and(|file| file.len() > 0);
+                written.then(|| entry.file_name().into_string().ok())?
+            })
             .filter(|name| is_art_name(name))
             .collect();
         Self { folder, there }

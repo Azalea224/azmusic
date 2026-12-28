@@ -876,6 +876,11 @@ async fn a_cover_inside_a_file_is_kept_in_the_cache() {
     assert_eq!(again(&local).await.read, 1);
     assert!(file.is_file());
 
+    // So does one that a loss of power left empty.
+    fs::write(&file, b"").unwrap();
+    assert_eq!(again(&local).await.read, 1);
+    assert_eq!(fs::read(&file).unwrap(), JPEG);
+
     // With the last file that has it gone, so is the picture.
     fs::remove_file(one).unwrap();
     fs::remove_file(music.path().join("two.flac")).unwrap();
