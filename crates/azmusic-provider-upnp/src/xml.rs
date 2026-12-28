@@ -6,12 +6,12 @@
 //! A device's description, the envelope of an answer and the list inside
 //! it are all XML that anything on the network can send. So:
 //!
-//! - It is read by a streaming parser (`quick-xml`, with nothing switched
-//!   on) that fetches nothing and knows no entity but the five XML itself
-//!   defines and numbered characters. A document that declares a document
-//!   type is not read at all: that is where entities of its own, and the
-//!   addresses of others, would be declared, and nothing a media server
-//!   sends has one.
+//! - It is read by a streaming parser (`quick-xml`) that fetches nothing
+//!   and knows no entity but the five XML itself defines and numbered
+//!   characters. An `&` that begins none stands for itself. A document
+//!   that declares a document type is not read at all: that is where
+//!   entities of its own, and the addresses of others, would be declared,
+//!   and nothing a media server sends has one.
 //! - What is kept of it is a small tree, held to a depth, a number of
 //!   elements and a length of text ([`Limits`]). The input has been held
 //!   to a size before it gets here.
@@ -100,6 +100,10 @@ pub(crate) struct Document {
 /// there, or is marked.
 pub(crate) fn read(text: &str, limits: Limits) -> Document {
     let mut reader = Reader::from_str(text);
+    // Some servers escape a list and not the titles and addresses in it.
+    // The parser would end at the first `&` of one, and every row after it
+    // would be gone.
+    reader.config_mut().allow_dangling_amp = true;
     let mut open: Vec<Element> = Vec::new();
     let mut root = None;
     let mut read = 0_usize;
@@ -369,6 +373,26 @@ mod tests {
         );
         assert_eq!(rows[1].text_of("title"), None);
         assert!(!doc.sound());
+    }
+
+    #[test]
+    fn an_ampersand_that_was_not_escaped_stands_for_itself() {
+        let doc = root(
+            "<list><row><title>Salt & Rope &amp; Tar</title></row><row><title>R&B</title></row>\
+             <row><title>&&</title></row><row><title>Last</title></row></list>",
+            ROOMY,
+        );
+        assert!(doc.sound());
+        let titles: Vec<_> = doc.all("row").map(|row| row.text_of("title")).collect();
+        assert_eq!(
+            titles,
+            [
+                Some("Salt & Rope & Tar"),
+                Some("R&B"),
+                Some("&&"),
+                Some("Last")
+            ]
+        );
     }
 
     #[test]

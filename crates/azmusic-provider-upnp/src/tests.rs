@@ -2245,6 +2245,11 @@ async fn a_row_that_cannot_be_read_is_dropped_and_the_rest_kept() {
                  <res protocolInfo=\"http-get:*:audio/mpeg:*\">/1</res></item>"),
             odd("<item><dc:title>No id</dc:title><upnp:class>object.item.audioItem</upnp:class>\
                  <res protocolInfo=\"http-get:*:audio/mpeg:*\">/1</res></item>"),
+            // An ampersand as it is, from a server that escapes the list and
+            // not what is in it.
+            odd("<item id=\"amp\"><dc:title>Salt & Rope</dc:title>\
+                 <upnp:class>object.item.audioItem</upnp:class>\
+                 <res protocolInfo=\"http-get:*:audio/mpeg:*\">/1?a=1&b=2</res></item>"),
             // Something that is no row at all.
             odd("<desc id=\"d\">words</desc>"),
             good("second"),
@@ -2264,6 +2269,7 @@ async fn a_row_that_cannot_be_read_is_dropped_and_the_rest_kept() {
             "Songs".to_owned(),
             vec![
                 "first".to_owned(),
+                "Salt & Rope".into(),
                 "second".into(),
                 "Backwards title".into()
             ]
