@@ -204,6 +204,21 @@ async fn a_pause_while_more_tracks_are_fetched_holds_when_they_come() {
     assert_eq!(shown(&fx), on(PlayerStatus::Paused, "t2"));
 }
 
+/// As when the listener goes to its very end while it is paused: mpv then
+/// ends it without playing anything.
+#[tokio::test]
+async fn a_track_that_ends_paused_leaves_the_next_paused() {
+    let mut fx = Fixture::new();
+    let tracks = fx.tracks[..2].to_vec();
+    fx.send(Command::PlayTracks { tracks, start: 0 }).await;
+    fx.send(Command::Pause).await;
+    fx.engine.finish();
+    fx.pump().await;
+    assert_eq!(fx.engine.loaded_url().as_deref(), Some("fake://t2"));
+    assert_eq!(fx.engine.state(), EngineState::Paused);
+    assert_eq!(shown(&fx), on(PlayerStatus::Paused, "t2"));
+}
+
 #[tokio::test]
 async fn a_paused_track_that_buffers_is_still_shown_as_paused() {
     let mut fx = Fixture::new();

@@ -3234,7 +3234,10 @@ impl App {
                 state.status = PlayerStatus::Stopped;
                 state.engine_unloaded();
             }
-            let begun = if moved { state.begin_load(true) } else { None };
+            // Sent to its very end while paused, it leaves the next paused,
+            // as an engine that goes on by itself does.
+            let play = state.status != PlayerStatus::Paused;
+            let begun = if moved { state.begin_load(play) } else { None };
             (begun, to_silence)
         };
         if let Some(begun) = &mut begun {
