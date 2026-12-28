@@ -24,7 +24,9 @@ use azmusic_model::{Lyrics, LyricsBody, TrackId};
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, oneshot};
 use wasmtime::component::{Component, HasSelf, Linker, ResourceTable};
-use wasmtime::{Config, Engine, ResourceLimiter, Store, StoreLimits, StoreLimitsBuilder, Trap};
+use wasmtime::{
+    Config, Engine, OptLevel, ResourceLimiter, Store, StoreLimits, StoreLimitsBuilder, Trap,
+};
 use wasmtime_wasi::{WasiCtx, WasiCtxBuilder, WasiCtxView, WasiView};
 
 use crate::http;
@@ -344,6 +346,9 @@ fn engine() -> Result<&'static Engine, String> {
             let mut config = Config::new();
             config.wasm_component_model(true);
             config.consume_fuel(true);
+            // Plugins are compiled at every start, and do little once they
+            // run: optimising them costs more than it gives back.
+            config.cranelift_opt_level(OptLevel::None);
             Engine::new(&config).map_err(|error| internal(&error))
         })
         .as_ref()
