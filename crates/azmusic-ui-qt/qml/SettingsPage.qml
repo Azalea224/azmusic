@@ -110,7 +110,7 @@ Item {
             Layout.rightMargin: Theme.spacing * 3
             text: qsTr("Settings")
             color: Theme.text
-            font.pixelSize: Theme.baseSize * 1.8
+            font.pixelSize: Sizes.title
             font.weight: Font.DemiBold
             Accessible.role: Accessible.Heading
         }

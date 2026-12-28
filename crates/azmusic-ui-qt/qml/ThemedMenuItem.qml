@@ -16,6 +16,9 @@ MenuItem {
     // Whether this is the one in use, of a menu that chooses between its
     // entries: it is ticked, and heavier.
     property bool chosen: false
+    // A few words at the end that are part of it: what it stands at, or
+    // the keys that do the same.
+    property string note: ""
     // A few words at the end, where something is the matter with it.
     property string trouble: ""
 
@@ -47,6 +50,14 @@ MenuItem {
             font.weight: entry.chosen ? Font.DemiBold : Font.Normal
             verticalAlignment: Text.AlignVCenter
             elide: Text.ElideRight
+        }
+
+        Label {
+            textFormat: Text.PlainText
+            visible: entry.note.length > 0
+            text: entry.note
+            color: Theme.textMuted
+            font.pixelSize: Sizes.small
         }
 
         Label {

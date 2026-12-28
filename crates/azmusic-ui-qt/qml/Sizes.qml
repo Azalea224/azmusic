@@ -14,6 +14,8 @@ QtObject {
     // Text that says something about what stands beside it: an artist
     // under a title, a hint, a time.
     readonly property int small: Math.round(Theme.baseSize * 0.9)
+    // The name of a page, the same on all of them.
+    readonly property int title: Math.round(Theme.baseSize * 1.8)
     // The name of a part of a page.
     readonly property int heading: Math.round(Theme.baseSize * 1.2)
 
