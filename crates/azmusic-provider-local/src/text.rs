@@ -3,6 +3,8 @@
 
 //! How names are compared, and how ids are made.
 
+use std::fmt::Write as _;
+
 use icu_normalizer::DecomposingNormalizerBorrowed;
 use sha2::{Digest, Sha256};
 
@@ -13,6 +15,10 @@ const LONGEST: usize = 500;
 /// `text` as a search compares it: without case, accents or the
 /// difference between one space and several.
 pub(crate) fn fold(text: &str) -> String {
+    // Most names, and looking each letter up is most of the work.
+    if text.is_ascii() {
+        return one_spaced(&text.to_ascii_lowercase());
+    }
     let plain: String = DecomposingNormalizerBorrowed::new_nfkd()
         .normalize_iter(text.chars().flat_map(char::to_lowercase))
         // The accents of Latin, Greek and Cyrillic letters. Marks of other
@@ -26,6 +32,9 @@ pub(crate) fn fold(text: &str) -> String {
 /// same artist or album. Case, spacing and the two ways of writing an
 /// accented letter do not count; the accent itself does.
 pub(crate) fn same_name(text: &str) -> String {
+    if text.is_ascii() {
+        return one_spaced(&text.to_ascii_lowercase());
+    }
     let plain: String = DecomposingNormalizerBorrowed::new_nfd()
         .normalize_iter(text.chars().flat_map(char::to_lowercase))
         .collect();
@@ -58,10 +67,11 @@ pub(crate) fn digest(parts: &[&[u8]]) -> String {
         hash.update((part.len() as u64).to_le_bytes());
         hash.update(part);
     }
-    hash.finalize()[..16]
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
+    let mut id = String::with_capacity(32);
+    for byte in &hash.finalize()[..16] {
+        let _ = write!(id, "{byte:02x}");
+    }
+    id
 }
 
 #[cfg(test)]
@@ -74,6 +84,7 @@ mod tests {
         // The same word with the accent as a letter of its own.
         assert_eq!(fold("E\u{301}clat"), fold("éclat"));
         assert_eq!(fold("ＦＵＬＬ width"), "full width");
+        assert_eq!(fold(" FULL\t width "), "full width");
         // A mark that makes another letter is kept.
         assert_ne!(fold("が"), fold("か"));
     }
@@ -82,6 +93,7 @@ mod tests {
     fn names_differ_by_their_accents_but_not_by_how_they_are_written() {
         assert_eq!(same_name("Ze\u{301}phyr "), same_name("zéphyr"));
         assert_ne!(same_name("Zephyr"), same_name("Zéphyr"));
+        assert_eq!(same_name("The  Kerbs"), "the kerbs");
     }
 
     #[test]
@@ -98,6 +110,7 @@ mod tests {
     fn an_id_depends_on_where_its_parts_are_cut() {
         assert_eq!(digest(&[b"ab", b"c"]), digest(&[b"ab", b"c"]));
         assert_ne!(digest(&[b"ab", b"c"]), digest(&[b"a", b"bc"]));
-        assert_eq!(digest(&[b"ab"]).len(), 32);
+        // Queues, lists and saved songs hold these.
+        assert_eq!(digest(&[b"ab", b"c"]), "43ee655579de01ca739b3f95c1c2d3f4");
     }
 }
