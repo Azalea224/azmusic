@@ -47,22 +47,24 @@ pub(crate) fn load(folder: &Path) -> HashMap<PathBuf, Record> {
     }
 }
 
-/// Writes the index. A file whose path is not UTF-8 is left out, since JSON
-/// cannot hold it: it is read again in the next run.
-pub(crate) fn save(folder: &Path, records: &HashMap<PathBuf, Record>) {
+/// Writes the index and says whether everything is in it now. A file whose
+/// path is not UTF-8 is left out, since JSON cannot hold it: it is read
+/// again in the next run.
+pub(crate) fn save(folder: &Path, records: &HashMap<PathBuf, Record>) -> bool {
     let saved = Saved {
         version: VERSION,
         records: records
             .values()
             .filter(|record| record.path.to_str().is_some())
-            .collect(),
+            .collect::<Vec<_>>(),
     };
     let result = serde_json::to_vec(&saved)
         .map_err(io::Error::from)
         .and_then(|text| write(folder, "index.json", &text));
-    if let Err(error) = result {
+    if let Err(error) = &result {
         tracing::warn!(%error, "the index of the music folders could not be kept");
     }
+    result.is_ok() && saved.records.len() == records.len()
 }
 
 /// Writes a file whole or not at all.

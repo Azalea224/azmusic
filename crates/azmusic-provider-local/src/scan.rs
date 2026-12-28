@@ -148,6 +148,8 @@ pub(crate) struct Outcome {
     pub(crate) playlists: Vec<PlaylistFile>,
     /// How many files were read, the others being unchanged.
     pub(crate) read: usize,
+    /// Whether anything in `known` is not as it was.
+    pub(crate) changed: bool,
     /// How many files and folders could not be read or were not music.
     pub(crate) unreadable: usize,
     /// Folders that could not be read or had nothing at all in them. What
@@ -170,6 +172,7 @@ pub(crate) fn scan(
         files: Vec::with_capacity(walk.files.len()),
         playlists: Vec::new(),
         read: 0,
+        changed: false,
         unreadable: walk.closed,
         away: walk.away,
     };
@@ -183,18 +186,20 @@ pub(crate) fn scan(
         if let Some(record) = known.get_mut(&found.path)
             && is_up_to_date(record, &found, art.as_deref())
         {
+            outcome.changed |= record.cover != found.cover;
             record.cover = found.cover;
         } else {
             outcome.read += 1;
             match read(&found, art.as_deref_mut()) {
                 Ok(record) => {
+                    outcome.changed = true;
                     known.insert(found.path.clone(), record);
                 }
                 Err(error) => {
                     // At debug, since the path says a good deal about the
                     // user and the log is what goes into bug reports.
                     tracing::debug!(path = %found.path.display(), %error, "a file cannot be read");
-                    known.remove(&found.path);
+                    outcome.changed |= known.remove(&found.path).is_some();
                     outcome.unreadable += 1;
                     continue;
                 }

@@ -109,9 +109,11 @@ struct Shared {
 
 #[derive(Debug, Default)]
 struct Known {
-    /// Whether the index from the last run was read.
-    loaded: bool,
-    records: HashMap<PathBuf, Record>,
+    /// Whether what was known from the last run was given out.
+    shown: bool,
+    /// `None` while all of it is in the cache: between two scans nobody
+    /// needs it, and it is as large as half the catalogue made of it.
+    records: Option<HashMap<PathBuf, Record>>,
 }
 
 impl LocalFiles {
@@ -249,36 +251,30 @@ impl Shared {
         }
         let folders = Folders::find(&given);
         let mut art = self.cache.as_deref().map(Art::open);
-        let first = !known.loaded;
-        if first {
-            known.loaded = true;
-            if let Some(cache) = &self.cache {
-                known.records = cache::load(cache);
-            }
-        }
-        if first || other_folders {
+        // What is still held here is not in the cache, or not all of it.
+        let unsaved = known.records.is_some();
+        let mut records = known.records.take().unwrap_or_else(|| {
+            let cache = self.cache.as_deref();
+            cache.map(cache::load).unwrap_or_default()
+        });
+        if !std::mem::replace(&mut known.shown, true) || other_folders {
             // What is known already can be played before the walk is over,
             // and what is in a folder that was taken out is gone at once.
-            let records = known
-                .records
-                .values()
-                .filter(|record| folders.hold(&record.path));
-            self.publish(records, &[], &folders, art.as_ref());
+            let held = records.values().filter(|record| folders.hold(&record.path));
+            self.publish(held, &[], &folders, art.as_ref());
         }
 
-        let outcome = scan::scan(
-            &folders,
-            &mut known.records,
-            art.as_mut(),
-            &go_on,
-            &|looked_at| self.tell(number, |status| status.looked_at = looked_at),
-        );
+        let outcome = scan::scan(&folders, &mut records, art.as_mut(), &go_on, &|looked_at| {
+            self.tell(number, |status| status.looked_at = looked_at)
+        });
         let Some(outcome) = outcome else {
+            known.records = Some(records);
             return;
         };
 
+        let before = records.len();
         let found: HashSet<&PathBuf> = outcome.files.iter().collect();
-        known.records.retain(|path, record| {
+        records.retain(|path, record| {
             found.contains(path)
                 // Not music, and remembered as that while it is there.
                 || (record.tags.is_none() && folders.hold(path) && path.exists())
@@ -289,17 +285,19 @@ impl Shared {
                 || (!folders.missing.is_empty() && !folders.hold(path))
                 || outcome.away.iter().any(|folder| path.starts_with(folder))
         });
-        let records = outcome
-            .files
-            .iter()
-            .filter_map(|path| known.records.get(path));
-        let tracks = self.publish(records, &outcome.playlists, &folders, art.as_ref());
-        if let Some(cache) = &self.cache {
-            cache::save(cache, &known.records);
-        }
+        let tracks = self.publish(
+            outcome.files.iter().filter_map(|path| records.get(path)),
+            &outcome.playlists,
+            &folders,
+            art.as_ref(),
+        );
+        let changed = unsaved || outcome.changed || records.len() != before;
+        let saved = self
+            .cache
+            .as_deref()
+            .is_some_and(|cache| !changed || cache::save(cache, &records));
         if let Some(art) = &mut art {
-            let used = known
-                .records
+            let used = records
                 .values()
                 .filter_map(|record| match &record.inside {
                     Inside::Kept(name) => Some(name.as_str()),
@@ -307,6 +305,9 @@ impl Shared {
                 })
                 .collect();
             art.keep_only(&used);
+        }
+        if !saved {
+            known.records = Some(records);
         }
         tracing::info!(
             tracks,

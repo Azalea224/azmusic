@@ -7,7 +7,7 @@ mod files;
 
 use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt as _;
-use std::os::unix::fs::{PermissionsExt as _, symlink};
+use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _, symlink};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use std::{fs, time::SystemTime};
@@ -721,6 +721,43 @@ async fn a_cover_beside_the_tracks_is_theirs() {
     fs::remove_file(music.path().join("harbour/Folder.jpg")).unwrap();
     assert_eq!(again(&local).await.read, 0);
     assert_eq!(picture_of(&track_named(&local, "Low Tide").await), None);
+}
+
+#[tokio::test]
+async fn the_index_is_written_when_something_changed_and_only_then() {
+    let (music, cache) = (Scratch::new(), Scratch::new());
+    small_library(&music);
+    let index = cache.path().join("index.json");
+    // It is written beside the old one and takes its place.
+    let written = || fs::metadata(&index).unwrap().ino();
+    let start = || {
+        let local = LocalFiles::new(Some(cache.path().to_owned()));
+        local.set_folders(vec![music.path().to_owned()]);
+        local
+    };
+    let local = start();
+    wait(&local).await;
+    let mut last = written();
+    again(&local).await;
+    wait(&start()).await;
+    assert_eq!(written(), last);
+
+    music.file("harbour/cover.jpg", JPEG);
+    assert_eq!(again(&local).await.read, 0);
+    assert_ne!(std::mem::replace(&mut last, written()), last);
+    fs::remove_file(music.path().join("harbour/b.flac")).unwrap();
+    assert_eq!(again(&local).await.read, 0);
+    assert_ne!(std::mem::replace(&mut last, written()), last);
+    music.file("new.wav", &wav(1));
+    assert_eq!(again(&local).await.read, 1);
+    assert_ne!(written(), last);
+
+    // All of it is known in the next run.
+    let local = start();
+    let status = wait(&local).await;
+    assert_eq!((status.tracks, status.read), (5, 0));
+    let ferry = track_named(&local, "Slow Ferry").await;
+    assert!(picture_of(&ferry).is_some());
 }
 
 #[tokio::test]
