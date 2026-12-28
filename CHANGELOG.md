@@ -30,6 +30,19 @@ From the first tagged release this file is generated from commit messages by
 - The source on show is always named at the top of the sidebar, with one
   source as well. The version number moved out of the sidebar; it is in
   the settings under *About*.
+- The settings are in six tabs, *Sources*, *Playback*, *Appearance*,
+  *Desktop*, *Plugins* and *About*, and open at the last one used. What
+  leads to them opens the right one: *Manage sources…*, *Update to…* in
+  the sidebar, and the offer of the lyrics plugin.
+- They say less at once. A setting has a sentence where its name does not
+  say it all, and an *i* beside the name shows the rest. What is handed
+  to whom, what a plugin may do and what you risk stay in plain sight.
+- Each music source is one line in the settings, with how it stands and
+  the one thing it waits for; its folders, its sign-out and the like are
+  shown by a press on the line. *Fetch audio with my sign-in* is there
+  too, under YouTube Music, the one source it is for.
+- Importing the Electron app's settings asks first, and says what it
+  replaces.
 - In the settings, a switch stands at the end of its row, and a choice
   between a few is one control in place of a row of buttons.
 - Building needs Qt Quick Shapes, which Debian and Ubuntu package apart

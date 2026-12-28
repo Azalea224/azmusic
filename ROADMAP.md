@@ -384,7 +384,7 @@ headless windows, in the demo.
   another place in the queue, with a line where it will land and the
   edges scrolling; Alt+Up, Alt+Down and Delete do the same from the
   keyboard. The window has shortcuts for playing, getting about and the
-  window itself, listed at the end of the settings. Every control is
+  window itself, listed in the settings under *About*. Every control is
   reached with Tab and shows a ring; a list is one stop and takes the
   arrows. The exit check "search, the lists and the transport can be
   worked without a mouse" was met with keys alone in a headless window
@@ -526,7 +526,7 @@ milestone 9) and the log and diagnostics page (milestone 8) are built;
 see where those milestones stand above. Not built: a title bar drawn by azmusic, with the
 Electron app's File and View menus, is put off until after 1.0: the
 system's title bar is used. The settings are a page of the main window,
-not a second window.
+not a second window; since 29 December 2026 that page has six tabs.
 
 azmusic draws its own controls from design tokens
 ([decision record 6](docs/src/adr/0006-themes.md)), so a desktop's Qt theme

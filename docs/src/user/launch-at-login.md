@@ -1,6 +1,6 @@
 # Starting at login
 
-*Settings → Window → Launch at login* makes your desktop start azmusic
+*Settings → Desktop → Launch at login* makes your desktop start azmusic
 when you log in.
 
 ## How it works

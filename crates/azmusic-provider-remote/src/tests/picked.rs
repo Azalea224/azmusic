@@ -103,6 +103,10 @@ impl Provider for Servers {
     fn categories_name(&self) -> Option<String> {
         Some("Folders".into())
     }
+
+    fn account_streams(&self) -> Option<String> {
+        Some("Asks as you.".into())
+    }
 }
 
 #[tokio::test]
@@ -130,6 +134,9 @@ async fn what_a_source_says_of_itself_and_what_it_finds_cross_the_link() {
     assert_eq!(remote.server_sign_in(), servers.server_sign_in());
     assert_eq!(remote.library_sections(), servers.library_sections());
     assert_eq!(remote.categories_name().as_deref(), Some("Folders"));
+    // Its words would stand by a switch that is every source's: they
+    // would have the user hand over what they say nothing of.
+    assert_eq!(remote.account_streams(), None);
 
     // One look for each time it is asked, and what was found is plain.
     let found = remote.sign_in_choices().await.expect("it looked");

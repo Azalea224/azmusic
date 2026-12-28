@@ -28,8 +28,8 @@ Rectangle {
     signal pageRequested(string name)
     // Sent when the user asks to sign in.
     signal signInRequested
-    // Sent when the user asks to see which music sources there are.
-    signal sourcesRequested
+    // Sent by what leads to one tab of the settings, with its name.
+    signal settingsRequested(string tab)
 
     // The music sources that are switched on, from the `Sources`
     // singleton's JSON.
@@ -225,7 +225,7 @@ Rectangle {
                     glyph: "settings"
                     text: qsTr("Manage sources\u2026")
                     Accessible.description: qsTr("Opens the settings, to switch sources on and off")
-                    onTriggered: sidebar.sourcesRequested()
+                    onTriggered: sidebar.settingsRequested("sources")
                 }
             }
         }
@@ -308,7 +308,7 @@ Rectangle {
             Layout.fillWidth: true
             visible: Updates.state === "available" || Updates.state === "ready"
             text: Updates.state === "ready" ? qsTr("Restart to update") : qsTr("Update to %1").arg(Updates.version)
-            onClicked: sidebar.pageRequested("settings")
+            onClicked: sidebar.settingsRequested("about")
         }
 
         // How far the saving of songs to play offline is, while any are

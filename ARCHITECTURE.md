@@ -152,5 +152,5 @@ asking is playing.
 | Let plugins do something new | The WIT file in `azmusic-plugin-api`, then the host (`runtime.rs`) and the SDK |
 | Let plugins draw something new | A widget in the WIT file, the host's mapping, `PluginWidget` in the core, then `extensions.rs` and `PluginWidgets.qml` |
 | Ship another plugin with azmusic | A crate in `plugins/`, and its id where `packaging/build-plugins.sh` is called |
-| Add a setting | `azmusic-core::settings`; give it a default. A `Command` changes it, and `Preferences` (or `Theme`) and `SettingsPage.qml` show it |
+| Add a setting | `azmusic-core::settings`; give it a default. A `Command` changes it, and `Preferences` (or `Theme`) and one of the tabs of `SettingsPage.qml` (`SettingsPlayback.qml` and its like) show it |
 | Add a desktop integration | A module in `azmusic-integrations` that listens to `App` events |

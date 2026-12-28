@@ -879,6 +879,14 @@ impl Provider for YtMusicProvider {
         )
     }
 
+    fn account_streams(&self) -> Option<String> {
+        Some(
+            "Gives your YouTube Music cookies to yt-dlp for each song. Needed for what only \
+             Premium members may hear, and when YouTube asks for proof that you are not a bot."
+                .to_owned(),
+        )
+    }
+
     /// An episode of a podcast is a track, and is saved like one.
     ///
     /// A song is saved as the account, always: only somebody signed in

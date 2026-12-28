@@ -58,7 +58,9 @@ pub mod qobject {
         /// on with `advice` on how. `notice` is `null` for a source with
         /// nothing to agree to, and otherwise the `words` the user is to
         /// agree to before it is switched on and whether they have
-        /// (`agreed`).
+        /// (`agreed`). `accountStreams` is what it means to have audio
+        /// asked for as the user's account, in the source's own words,
+        /// or `null` for a source that has no such switch.
         ///
         /// `addOns` is JSON text too: an array with, for each music
         /// source that can be installed beside azmusic and is not, its
@@ -376,6 +378,7 @@ fn rows_json(sources: &[Source]) -> String {
             "state": state,
             "account": account,
             "note": source.note,
+            "accountStreams": source.account_streams,
             "folders": source.folders,
             "application": application,
             "notice": notice,
@@ -795,6 +798,7 @@ mod tests {
                 agreed: false,
             }),
             note: String::new(),
+            account_streams: (id == "one").then(|| "Asks as you.".to_owned()),
             server: azmusic_core::ServerSignIn::default(),
             library: azmusic_core::LibrarySection::ALL.to_vec(),
             categories: None,
@@ -841,6 +845,9 @@ mod tests {
         assert!(rows[0]["notice"].is_null());
         assert_eq!(rows[1]["notice"]["words"], "It is \"risky\".\nReally.\n");
         assert_eq!(rows[1]["notice"]["agreed"], false);
+        // The switch for it is only shown where there are words.
+        assert_eq!(rows[0]["accountStreams"], "Asks as you.");
+        assert!(rows[1]["accountStreams"].is_null());
     }
 
     #[test]

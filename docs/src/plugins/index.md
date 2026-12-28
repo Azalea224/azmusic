@@ -58,7 +58,7 @@ The places a plugin can show widgets:
 | `player-bar` | Small controls beside the transport buttons |
 | `sidebar` | A panel in the sidebar |
 | `overlay` | A page of the plugin's own in the sidebar, such as lyrics; a list of lines put there also floats its picked-out line over the other pages as a caption |
-| `settings` | The plugin's own part of the settings page |
+| `settings` | The plugin's own part of *Settings → Plugins* |
 
 The widgets are a line of text, a button, a toggle, a slider, and a list of
 lines with one picked out. A list may say when in the track each line
@@ -70,7 +70,7 @@ permission for.
 
 Put the plugin's folder, named after its id, in
 `~/.local/share/azmusic/plugins/` (`$XDG_DATA_HOME/azmusic/plugins/` if
-that variable is set), then switch it on in Settings. azmusic shows what
+that variable is set), then switch it on in *Settings → Plugins*. azmusic shows what
 the plugin asks to be allowed before it runs for the first time. Plugins
 that ship with azmusic are listed there first and are off until switched
 on. The lyrics plugin is also offered where the lyrics would be: until it

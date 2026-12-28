@@ -208,8 +208,8 @@ and an address YouTube turns away.
   Overlay plugin with what it asks for; **Switch on** gives the page
   back and floats the line being sung over its foot. A well-known song's
   line moves with the singing, a press on it or **Lyrics** in the
-  sidebar opens all of them, and *Settings → Floating lyrics →
-  Scrolling* shows the line between its neighbours; a press on another
+  sidebar opens all of them, and *Settings → Appearance →
+  Floating lyrics → Scrolling* shows the line between its neighbours; a press on another
   line of the Lyrics page takes the song there; the mini player (Ctrl+M)
   shows the line beside the title; a song no source has says so. With the plugin's network access failing (unplug,
   or a song only the service has) the service's own lyrics are shown
@@ -267,7 +267,7 @@ they get.
 - *Launch at login* on: `~/.config/autostart/io.github.azalea224.azmusic.desktop`
   appears and names the program that is running; after logging out and
   in azmusic is running. Off: the file is gone.
-- Every shortcut in **Settings → Keyboard** does what the list says,
+- Every shortcut in **Settings → About → Keyboard shortcuts** does what the list says,
   and Tab reaches every control of the main window with the focus
   always visible.
 - With yt-dlp taken off the `PATH`, the notice at the top of the window
@@ -297,8 +297,10 @@ they get.
 
 - A change in the settings survives a restart, and `settings.toml`
   holds it.
-- With the old app's `settings.json` in place, the settings offer to
-  import it and say what did not carry over.
+- The settings open at the tab that was open last. *Manage sources…*
+  opens *Sources*, and *Update to…* in the sidebar *About*.
+- With the old app's `settings.json` in place, *Settings → About* offers
+  to import it, asks before it does, and says what did not carry over.
 - Theme: *Dark* and *Light* look right. *Portal* follows the desktop's
   light or dark choice, and its accent where the desktop has one, as
   they change. *System* takes the desktop's Qt colours (on Plasma, and
@@ -331,14 +333,14 @@ they get.
 ### Discord
 
 - With Discord's own client running, and again with Vesktop: switch on
-  *Show what I am listening to on my Discord profile* and play a song.
+  *Settings → Desktop → Show what I am listening to* and play a song.
   The profile says *Listening to azmusic* with the title, the artists,
   the cover and a bar that moves; pausing takes the bar away; quitting
   azmusic takes the song away within a few seconds. Nothing in CI can
   check this: the tests only ever meet a stand-in for Discord. See
   [The Discord application](#the-discord-application).
 - **Add a link to the song** puts one button on the profile, which
-  opens the song. **Hide what I am listening to for now** clears the
+  opens the song. **Hide it for now** clears the
   profile and playing on shows nothing.
 - A fresh install has the Discord switch off. Left running for five
   minutes beside arRPC or Vesktop, the song stays on the profile.

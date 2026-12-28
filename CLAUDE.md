@@ -1183,7 +1183,7 @@ choice was made. The shape to keep in mind:
   be copied either is left as it is, the save is refused, and
   `keep_settings_saved` tells the user once of any save that fails. Tests
   and the headless checks must point `XDG_CONFIG_HOME` at a scratch
-  directory. The settings page keeps nothing: `Preferences` and `Theme`
+  directory. The settings pages keep nothing: `Preferences` and `Theme`
   send `Command::SetGeneral`, `SetAppearance` and the rest, and show what
   comes back.
 - **The theme is worked out in the interface, from a setting the core
@@ -1415,6 +1415,20 @@ Things that cost time once and are not obvious from the code:
   (bind `on`, never `checked`) or a `SettingRow` with its control in it,
   mostly a `SegmentedChoice`. Both singletons are QML files listed apart
   in `build.rs`, which is what makes them ones.
+- **The settings are six tabs, each a file of its own**
+  (`SettingsSources.qml`, `SettingsPlayback.qml` and so on, in a
+  `SettingsTab`), built when first shown by `SettingsPage.qml`, which
+  also names them. `showSettings(tab)` in `Main.qml` opens one of them,
+  `showMainPage("settings")` the last one used. A hint is a sentence,
+  and only where the name does not say it; the rest is `more`, behind
+  the *i*. **What is handed to whom, what the user agrees to and what
+  they risk is never put behind it.** A source is a `SourceSettings`: its
+  line, and under it what a press shows. "Fetch audio with my sign-in"
+  is there for a source that has words for it
+  (`Provider::account_streams`). It is one setting for all of them, so
+  only YouTube Music has words, and an add-on is not asked for any: who
+  agreed to a second source's words would hand YouTube's cookies over
+  too. A second source needs a setting for each first.
 - **Signing out in the sidebar asks first**, in a popup over the foot,
   since the way out is beside the gear, and stands where the gear is for a source
   with nobody signed in.

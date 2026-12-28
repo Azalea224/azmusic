@@ -133,6 +133,7 @@ pub struct FakeProvider {
     save_gate: Arc<tokio::sync::Notify>,
     /// When set, what the user is to be told before the first save.
     save_notice: Option<String>,
+    account_streams: Option<String>,
     /// When set, what the user is to agree to before the source is
     /// switched on. Shared by every copy of the provider.
     notice: Arc<Mutex<Option<String>>>,
@@ -543,6 +544,7 @@ impl FakeProvider {
             saving: Arc::default(),
             save_gate: Arc::default(),
             save_notice: None,
+            account_streams: None,
             notice: Arc::default(),
             pasted_link: false,
             lacking: Vec::new(),
@@ -827,6 +829,15 @@ impl FakeProvider {
     #[must_use]
     pub fn with_save_notice(mut self, words: impl Into<String>) -> Self {
         self.save_notice = Some(words.into());
+        self
+    }
+
+    /// Has the provider say what it means to have audio asked for as the
+    /// user's account ([`Provider::account_streams`]), which is all that
+    /// becomes of it: its streams are the same either way.
+    #[must_use]
+    pub fn with_account_streams(mut self, words: impl Into<String>) -> Self {
+        self.account_streams = Some(words.into());
         self
     }
 
@@ -1412,6 +1423,10 @@ impl Provider for FakeProvider {
             None => format!("fake://{}", track.raw()),
         };
         Ok(Playback::Stream(StreamDescriptor::from_url(url)))
+    }
+
+    fn account_streams(&self) -> Option<String> {
+        self.account_streams.clone()
     }
 
     fn save_notice(&self) -> Option<String> {

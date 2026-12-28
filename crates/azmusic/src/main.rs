@@ -630,10 +630,16 @@ impl SecretStore for SignInStore {
 fn demo_backends(runtime: &Handle) -> Backends {
     // It says something before it saves a song, as a real service may,
     // so that the question can be seen and answered without one.
-    let mut provider = FakeProvider::new().with_generated(10_000).with_save_notice(
-        "Fake Music is made up, and so is this notice: a real service says here what \
+    let mut provider = FakeProvider::new()
+        .with_generated(10_000)
+        .with_save_notice(
+            "Fake Music is made up, and so is this notice: a real service says here what \
              saving its songs means for your account. Nothing leaves this computer.",
-    );
+        )
+        .with_account_streams(
+            "Fake Music is made up and does nothing with this. A real service says here who \
+             is given your sign-in for each song.",
+        );
     if std::env::var_os("AZMUSIC_DEMO_REQUIREMENTS").is_some_and(|value| value == "1") {
         provider = provider.with_requirements_of(Arc::new(YtDlpResolver::new()));
     }

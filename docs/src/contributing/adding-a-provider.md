@@ -124,7 +124,10 @@ nothing else.
    whether you keep the password itself: the window tells the user
    what you say. Say which parts your library has with
    `library_sections`, and what your categories are with
-   `categories_name` if they are not moods and genres. If you play from folders the
+   `categories_name` if they are not moods and genres. Leave
+   `account_streams` alone: it is the words beside *Fetch audio with my
+   sign-in*, which is one setting for every source, and YouTube Music has
+   them. If you play from folders the
    user names, answer `plays_folders` and let the executable tell you
    which.
 

@@ -227,6 +227,14 @@ ApplicationWindow {
         }
     }
 
+    // Opens the settings at one of their tabs, by its name in
+    // `SettingsPage.tabs`. `showMainPage` opens them at the last one.
+    function showSettings(tab) {
+        // The tab first: the keyboard goes to the tab on show.
+        window.built(settingsPage).showTab(tab);
+        window.showMainPage("settings");
+    }
+
     // The colours Qt was given by the desktop, which the System theme is
     // made from where the desktop has no colour scheme file to read.
     SystemPalette {
@@ -643,10 +651,7 @@ ApplicationWindow {
                 overlayHasLyrics: pluginOffer.visible || pluginOverlay.hasLyrics
                 onPageRequested: name => window.showMainPage(name)
                 onSignInRequested: window.signInDialog().openFor("")
-                onSourcesRequested: {
-                    window.showMainPage("settings");
-                    window.built(settingsPage).showSources();
-                }
+                onSettingsRequested: tab => window.showSettings(tab)
             }
 
             Rectangle {
@@ -787,7 +792,7 @@ ApplicationWindow {
                         window.offerOpen = false;
                     }
                     onCloseRequested: window.toggleOffer()
-                    onSettingsRequested: window.showMainPage("settings")
+                    onSettingsRequested: window.showSettings("plugins")
                 }
             }
         }

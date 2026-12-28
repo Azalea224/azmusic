@@ -52,7 +52,7 @@ nearly always a block that passes. azmusic saves one song at a time for
 that reason. The decision is yours.
 
 What is saved is the audio as YouTube sends it, usually Opus in a `.webm`
-file, at the quality chosen in the settings. *High*, which is what
+file, at the quality chosen in *Settings → Playback*. *High*, which is what
 azmusic starts with, asks for the best stream there is. Without a
 Premium membership that is Opus at about 130 kbit/s, which yt-dlp's own
 lists call "medium": nothing better is given out, whatever is asked for.
@@ -86,7 +86,7 @@ folder.
 The saved songs and the offline playlists are shown as one more [music
 source](sources.md), **Offline**. It appears in the list at the top of
 the sidebar the first time you save something, and can be switched off
-and on in *Settings → Music sources* like the others. Its library has the
+and on in *Settings → Sources* like the others. Its library has the
 playlists and every saved song; its search looks through both.
 
 ## Where the files are
@@ -97,8 +97,8 @@ in `library.json`. They are ordinary audio files that you can copy
 elsewhere. A file that is deleted there is noticed the next time the song
 plays, which then comes from its source again.
 
-*Settings → Offline* shows how many songs are saved and how much room
-they take, and sets the quality to save at.
+*Settings → Playback* shows under *Saved songs* how many there are and how
+much room they take, and sets the quality to save at.
 
 ## Good to know
 

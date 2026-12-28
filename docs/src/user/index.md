@@ -198,13 +198,14 @@ found; Up from the first result goes back to the field. Enter presses the
 button or flips the switch the keyboard is on, and so does Space once you
 have gone to it with Tab; anywhere else Space is play and pause. On a
 slider the arrow keys move it: the seek bar by five seconds, the volume by
-1%. In the settings Page Up and Page Down move the page. The mini player
+1%. In the settings Left and Right go from tab to tab once you have come
+to them with Tab, and Page Up and Page Down move the page. The mini player
 has the playing keys, Ctrl+M and Ctrl+Q.
 
 These are keys of the window, not of the desktop: they do nothing while
 another application has the keyboard. Your keyboard's media keys work
-everywhere, through the desktop. The list is also at the end of
-*Settings*.
+everywhere, through the desktop. The list is also in *Settings → About →
+Keyboard shortcuts*.
 
 ## Plugins
 
@@ -219,7 +220,7 @@ on in *Settings → Plugins*, where they are listed first:
   opens that page too, and Escape or any other page leaves it. On that
   page, a press on any line of lyrics that come with times takes the
   song to that line.
-  *Settings → Floating lyrics* chooses between one line, a scrolling
+  *Settings → Appearance → Floating lyrics* chooses between one line, a scrolling
   display that shows the line between the one before and the one after,
   and nothing floating at all. The mini player follows the same choice:
   it shows the line beside the title, and the scrolling display once its
@@ -277,13 +278,38 @@ and the compositor may only mark the window as wanting attention.
 ## Settings
 
 The gear at the bottom of the sidebar opens the settings, as *Settings* in
-the tray icon's menu and Ctrl+, do. They have:
+the tray icon's menu and Ctrl+, do. They are in six tabs, and open at the
+one you had open last. A small *i* beside a setting's name shows more
+about it.
 
-- **Music sources**: a switch for YouTube Music, Local files, Jellyfin
-  and Subsonic, the folders local music is played from, and each
-  source's sign-in. See [music sources](sources.md).
-- **Offline**: the quality songs are [saved](offline.md) at, how many
+**Sources**
+
+A line for each [music source](sources.md) with its switch, how it stands,
+and the one thing it waits for, such as *Sign in* or *Add a folder...*.
+Press the line for the rest:
+
+- the folders local music is played from, and *Sign out*;
+- **Fetch audio with my sign-in**, under YouTube Music and off unless you
+  switch it on: gives your cookies to yt-dlp for each song. See
+  [signing in](signing-in.md#fetching-audio-with-your-sign-in) for when
+  you need it and what it involves.
+
+**Playback**
+
+- **Carry on with similar music when the queue ends** (autoplay, which
+  the queue page also has).
+- **Audio quality**: low, normal or high. See [below](#audio-quality).
+- **Add what I play to my history**, on unless you switch it off: tells
+  the source a song comes from about each song as it starts, while you
+  are signed in there. See [signing in](signing-in.md#your-history) for
+  what YouTube Music is sent; a Jellyfin or Subsonic server is told the
+  same way, and the radio directory is told which station you start,
+  which it counts.
+- **Saved songs**: the quality songs are [saved](offline.md) at, how many
   are saved, how much room they take and where they are kept.
+
+**Appearance**
+
 - **Theme.** *System* follows your desktop's Qt colours and *Portal* its
   light or dark setting, both while azmusic runs; then come the built-in
   themes and any [theme files](../themes/index.md) of your own. Each is
@@ -292,41 +318,38 @@ the tray icon's menu and Ctrl+, do. They have:
   where it has one.
 - **Text size**: small, medium or large.
 - **Floating lyrics**: how lyrics are shown over the page you are on,
-  and in the mini player, while they are switched on. *One line* is the line being sung, *Scrolling* is
-  that line between its neighbours, and *Off* leaves lyrics to their own
-  page in the sidebar.
+  and in the mini player, while they are switched on. *One line* is the
+  line being sung, *Scrolling* is that line between its neighbours, and
+  *Off* leaves lyrics to their own page in the sidebar.
+
+**Desktop**
+
 - **Keep playing in the tray when the window is closed**, and **Start
   hidden in the tray**. Both need a tray icon to come back from, and do
   nothing on a desktop that shows none.
+- **Launch at login**: see [starting at login](launch-at-login.md) for
+  what it writes, and for the desktops that need a helper for it.
 - **Draw the window without the graphics card**: the processor draws
   it then, and no graphics driver is loaded. azmusic takes a good deal
   less memory that way (about a third less on an NVIDIA card) and
   looks the same; the processor has more to do while something on
   show moves. It takes effect the next time azmusic starts.
-- **Launch at login**: see [starting at login](launch-at-login.md) for
-  what it writes, and for the desktops that need a helper for it.
-- **Carry on with similar music when the queue ends** (autoplay, which
-  the queue page also has).
-- **Fetch audio with my sign-in**, off unless you switch it on: gives
-  your cookies to yt-dlp for each song. See
-  [signing in](signing-in.md#fetching-audio-with-your-sign-in) for when
-  you need it and what it involves.
-- **Audio quality**: low, normal or high. See [below](#audio-quality).
-- **Add what I play to my history**, on unless you switch it off: tells
-  the source a song comes from about each song as it starts, while you
-  are signed in there. See [signing in](signing-in.md#your-history) for
-  what YouTube Music is sent; a Jellyfin or Subsonic server is told the
-  same way.
 - **Discord**: show the song you are listening to on your Discord
   profile. Off unless you switch it on; see [Discord](#discord).
-- **Plugins**: a switch for each, with what it asks to be allowed. The
-  ones that come with azmusic are first.
-- **Updates**, for an AppImage: see [updating](updating.md).
-- **Log and diagnostics**, under *About*: see
-  [below](#the-log-and-diagnostics-page).
-- **Import** of the old Electron app's settings, when they are on the
-  computer: see [coming from the Electron app](migrating.md).
-- **Keyboard**: the list of [keys](#keyboard).
+
+**Plugins**
+
+A switch for each, with what it asks to be allowed. The ones that come
+with azmusic are first.
+
+**About**
+
+- The version and, for an AppImage, whether there is a newer one: see
+  [updating](updating.md).
+- **Keyboard shortcuts**: the list of [keys](#keyboard).
+- **Log and diagnostics**: see [below](#the-log-and-diagnostics-page).
+- **Settings from the Electron app**, when they are on the computer: see
+  [coming from the Electron app](migrating.md).
 
 Everything is saved as you change it, in `~/.config/azmusic/settings.toml`
 (or under `XDG_CONFIG_HOME`), together with the volume and the speed.
@@ -378,8 +401,8 @@ with `AZMUSIC_LOG=debug` for more detail.
 
 ## Discord
 
-*Settings* has **Show what I am listening to on my Discord profile**, off
-until you switch it on. With it on, and a Discord running on the same
+*Settings → Desktop* has **Show what I am listening to** under *Discord*,
+off until you switch it on. With it on, and a Discord running on the same
 computer, your profile says *Listening to azmusic* with the song's title,
 its artists, its album and cover, and how far through it is. Pausing takes
 the time away and keeps the song; stopping, switching it off and closing
@@ -387,7 +410,7 @@ azmusic take the song away.
 
 - **Add a link to the song** puts a button on it that opens the song on
   the music service.
-- **Hide what I am listening to for now** shows nothing and stays
+- **Hide it for now** shows nothing and stays
   connected, for when one album is nobody's business.
 
 What is sent is only that: nothing of your account on the music service,

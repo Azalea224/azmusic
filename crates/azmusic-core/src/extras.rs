@@ -149,6 +149,11 @@ pub struct Source {
     /// A sentence about how it stands, from whoever looks after it: how
     /// far a look through folders has got, for one. Empty as a rule.
     pub note: String,
+    /// What it means to have its audio asked for as the user's account
+    /// ([`Provider::account_streams`](azmusic_provider::Provider::account_streams)),
+    /// which `playback.signed_in_streams` decides. `None` for a source
+    /// that asks the same way whatever that says.
+    pub account_streams: Option<String>,
     /// What signing in to a server of it takes beside the address, and
     /// whether the password itself is kept
     /// ([`Provider::server_sign_in`](azmusic_provider::Provider::server_sign_in)).

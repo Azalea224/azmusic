@@ -8,8 +8,8 @@ How azmusic is kept up to date depends on how it was installed.
 | Arch package (`azmusic`, `azmusic-git`) | pacman, or building the package again |
 | A build from a checkout | `git pull` and building again |
 
-Only the AppImage updates itself. Everywhere else the update part of the
-settings says so and azmusic never asks anyone about new versions.
+Only the AppImage updates itself. Everywhere else *Settings → About*
+says so and azmusic never asks anyone about new versions.
 
 yt-dlp is separate from all of this: it is its own program, and you update
 it the way you installed it.
@@ -17,8 +17,9 @@ it the way you installed it.
 ## The AppImage
 
 About half a minute after it starts, azmusic asks GitHub once which
-release is the latest. If that is newer than what is running, the settings
-show it, with a link to what changed. Nothing is downloaded at that point.
+release is the latest. If that is newer than what is running, the sidebar
+says so, and a press there opens *Settings → About*, with a link to what
+changed. Nothing is downloaded at that point.
 
 Press **Update** and azmusic downloads the new AppImage, checks it, and
 puts it where the old one is: same folder, same file name. The file name
@@ -28,7 +29,7 @@ that is running carries on as it was. **Restart now** closes it and starts
 the new version; or just carry on, and the new version runs the next time
 you start azmusic.
 
-**Check now** in the settings looks straight away.
+**Check now** in *Settings → About* looks straight away.
 
 If an update fails, the settings say why and the AppImage you have is left
 exactly as it was.
@@ -111,7 +112,7 @@ tagged source. azmusic does not run this check itself.
 
 ### Switching it off
 
-- **Settings → Updates → Look for a newer version when azmusic starts** stops the look at start-up.
+- **Settings → About → Look for a newer version when azmusic starts** stops the look at start-up.
   *Check now* still works.
 - Starting azmusic with `AZMUSIC_NO_UPDATE=1` in the environment switches
   the whole thing off, as if it were not an AppImage. This is meant for

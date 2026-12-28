@@ -1,7 +1,7 @@
 # Music sources
 
-azmusic plays from more than one place. *Settings* begins with **Music
-sources**, a switch for each:
+azmusic plays from more than one place. *Settings → Sources* has a switch
+for each:
 
 | Source | What it plays | Signing in |
 |---|---|---|
@@ -22,13 +22,14 @@ switches itself on the first time a song is saved or an offline playlist
 is made. A source that is
 switched off is not shown and is asked nothing: with YouTube Music off,
 azmusic makes no request to YouTube and does not look for yt-dlp. One
-source always stays on.
+source always stays on. What a source has to set up is under its line in
+the settings: press the line to see it.
 
 The button at the top of the sidebar names the source whose home, search
 and library are on show. Press it to pick another of those that are
 switched on; one with *Sign in again* beside it no longer takes your
-sign-in. **Manage sources…** at the foot of that list opens the switches
-in the settings. Each source is found where you left it: the page you had
+sign-in. **Manage sources…** at the foot of that list opens *Settings →
+Sources*. Each source is found where you left it: the page you had
 open, the ones to go back to and what you had searched for, until azmusic
 is closed. How far down the page you were is not kept. Opening the
 settings leaves the page you were on, so a source you leave from there
@@ -52,7 +53,7 @@ address would be your own server's.
 ## Add-on sources
 
 A music source can also be a program of its own, installed after azmusic:
-an *add-on source*. *Settings* lists the ones azmusic knows of and does not
+an *add-on source*. *Settings → Sources* lists the ones azmusic knows of and does not
 find installed under **More sources**, with what each is, what you risk
 with it, and **How to get it**, which opens its page in your web browser.
 azmusic downloads none of them: you install one as you install yt-dlp, and
@@ -356,10 +357,10 @@ else, so no company learns what you look for or listen to.
 - **New episodes** are looked for when Podcasts comes on show, and about
   every half hour while it stays there; never while it is switched off or
   another source is on show. A feed that could not be reached is said
-  under the source's switch in the settings, not in a notice.
+  under the source's name in the settings, not in a notice.
 - **Import the shows another program follows**: have it export them as
-  an OPML file, then use *Import podcasts from a file...* under the
-  source's switch in *Settings*. Nothing is asked of the shows' servers
+  an OPML file, then press the source's line in *Settings → Sources* and
+  use *Import...*. Nothing is asked of the shows' servers
   for that; their episodes are fetched when the source is next looked
   at, which is at once if it is on show.
 

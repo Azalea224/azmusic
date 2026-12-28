@@ -137,10 +137,10 @@ instead.
 
 ## 7. Switch it on
 
-Start azmusic and open Settings. The plugin is listed under Plugins as
+Start azmusic and open *Settings → Plugins*. The plugin is listed there as
 "Example", switched off. Switch it on: azmusic shows that it asks to see
 what is playing, and runs it once you agree. Play a few songs and the
-sidebar counts them. The plugin's own switch is on the settings page too.
+sidebar counts them. The plugin's own switch is on that tab too.
 
 After building the plugin again, copy the new `plugin.wasm` over the old
 one and restart azmusic.

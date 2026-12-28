@@ -121,8 +121,9 @@ signed in or not. Two things need more than that:
   this". It happens on VPNs and hosting providers, and after many requests
   in a short time.
 
-**Settings → Playback → Fetch audio with my sign-in** makes azmusic give
-your cookies to yt-dlp for each song. It is off until you switch it on,
+**Fetch audio with my sign-in** makes azmusic give your cookies to yt-dlp
+for each song. It is in **Settings → Sources**, under YouTube Music: press
+its line to see it. It is off until you switch it on,
 and does nothing while you are signed out.
 
 What that means:

@@ -452,6 +452,22 @@ pub trait Provider: Send + Sync {
         None
     }
 
+    /// What it means for the user to have audio asked for as their
+    /// account ([`ResolveOptions::as_account`]), in a sentence or two:
+    /// what is handed to whom, and what it is good for. The settings show
+    /// it under the switch for that, with this source. `None`, unless the
+    /// provider says otherwise, is for one that asks the same way
+    /// whatever that says, and has no such switch. Answered without
+    /// asking anything.
+    ///
+    /// The setting is one for all sources, so **only one source may have
+    /// words for it**: who agrees to one's words would switch it on for
+    /// the other as well. That one is YouTube Music, and an add-on is not
+    /// asked.
+    fn account_streams(&self) -> Option<String> {
+        None
+    }
+
     /// Who is signed in.
     async fn auth_state(&self) -> AuthState {
         AuthState::SignedOut

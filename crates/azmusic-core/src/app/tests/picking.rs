@@ -93,6 +93,10 @@ impl Provider for Servers {
     fn categories_name(&self) -> Option<String> {
         Some("Folders".into())
     }
+
+    fn account_streams(&self) -> Option<String> {
+        Some("Asks as you.".into())
+    }
 }
 
 /// The made-up service, which is on, and the servers, which are off.
@@ -127,6 +131,7 @@ async fn a_source_says_how_it_is_signed_in_to_what_its_library_has_and_what_its_
     assert_eq!(sources[0].library, LibrarySection::ALL);
     assert_eq!(sources[0].categories, None);
     assert_eq!(sources[0].kind, SourceKind::Service);
+    assert_eq!(sources[0].account_streams, None);
     assert_eq!(app.categories_name(&id("fake")), None);
     assert_eq!(app.library_sections(&id("fake")), LibrarySection::ALL);
 
@@ -145,6 +150,7 @@ async fn a_source_says_how_it_is_signed_in_to_what_its_library_has_and_what_its_
     );
     assert_eq!(sources[1].categories.as_deref(), Some("Folders"));
     assert_eq!(sources[1].kind, SourceKind::Network);
+    assert_eq!(sources[1].account_streams.as_deref(), Some("Asks as you."));
     assert_eq!(
         app.categories_name(&id("servers")).as_deref(),
         Some("Folders")

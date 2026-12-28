@@ -1746,6 +1746,7 @@ impl App {
                         words,
                     }),
                     note: notes.get(id).cloned().unwrap_or_default(),
+                    account_streams: provider.account_streams(),
                     server: provider.server_sign_in(),
                     library: provider.library_sections(),
                     categories: provider.categories_name(),

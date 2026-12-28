@@ -15,6 +15,8 @@ GridLayout {
 
     property string text: ""
     property string hint: ""
+    property string more: ""
+    property bool trouble: false
     default property alias control: slot.data
 
     readonly property bool beside: row.width >= slot.implicitWidth + Theme.baseSize * 28
@@ -30,6 +32,8 @@ GridLayout {
         Layout.fillWidth: true
         text: row.text
         hint: row.hint
+        more: row.more
+        trouble: row.trouble
     }
 
     RowLayout {

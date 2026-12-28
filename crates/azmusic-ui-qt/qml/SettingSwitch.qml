@@ -16,6 +16,7 @@ ThemedSwitch {
 
     property bool on: false
     property string hint: ""
+    property string more: ""
 
     Layout.fillWidth: true
     atEnd: true
@@ -37,6 +38,7 @@ ThemedSwitch {
             width: parent.width - control.indicator.width - Theme.spacing * 3
             text: control.text
             hint: control.hint
+            more: control.more
         }
     }
 }
