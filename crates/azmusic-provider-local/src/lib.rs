@@ -283,8 +283,11 @@ impl Shared {
                 // Not music, and remembered as that while it is there.
                 || (record.tags.is_none() && folders.hold(path) && path.exists())
                 // A drive that is not plugged in comes back, and is not to
-                // be read from one end to the other again when it does.
-                || folders.missing.iter().any(|folder| path.starts_with(folder))
+                // be read from one end to the other again when it does. Its
+                // folder may be a link, which now leads nowhere, or be there
+                // with nothing in it.
+                || (!folders.missing.is_empty() && !folders.hold(path))
+                || outcome.away.iter().any(|folder| path.starts_with(folder))
         });
         let records = outcome
             .files

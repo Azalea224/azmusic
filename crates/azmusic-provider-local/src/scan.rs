@@ -136,6 +136,8 @@ struct Walk {
     playlists: Vec<PathBuf>,
     /// Folders inside the folders that could not be read.
     closed: usize,
+    /// Those, and the ones with nothing in them.
+    away: Vec<PathBuf>,
 }
 
 /// What a finished scan found.
@@ -148,6 +150,9 @@ pub(crate) struct Outcome {
     pub(crate) read: usize,
     /// How many files and folders could not be read or were not music.
     pub(crate) unreadable: usize,
+    /// Folders that could not be read or had nothing at all in them. What
+    /// was known of files in there says nothing about where those are now.
+    pub(crate) away: Vec<PathBuf>,
 }
 
 /// Looks through the folders and brings `known` up to date. `None` when
@@ -166,6 +171,7 @@ pub(crate) fn scan(
         playlists: Vec::new(),
         read: 0,
         unreadable: walk.closed,
+        away: walk.away,
     };
     for (at, found) in walk.files.into_iter().enumerate() {
         if !go_on() {
@@ -279,12 +285,18 @@ fn walk(folders: &Folders, go_on: &dyn Fn() -> bool) -> Option<Walk> {
         }
         let Ok(entries) = fs::read_dir(&folder) else {
             walk.closed += 1;
+            walk.away.push(folder);
             continue;
         };
+        let mut entries = entries.flatten().peekable();
+        if entries.peek().is_none() {
+            walk.away.push(folder);
+            continue;
+        }
         let mut inside = Vec::new();
         let mut found = Vec::new();
         let mut covers = Vec::new();
-        for entry in entries.flatten() {
+        for entry in entries {
             let name = PathBuf::from(entry.file_name());
             if is_hidden(name.as_os_str()) {
                 continue;

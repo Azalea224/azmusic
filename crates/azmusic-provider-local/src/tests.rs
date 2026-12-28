@@ -7,7 +7,7 @@ mod files;
 
 use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt as _;
-use std::os::unix::fs::symlink;
+use std::os::unix::fs::{PermissionsExt as _, symlink};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use std::{fs, time::SystemTime};
@@ -512,6 +512,49 @@ async fn a_folder_that_is_away_is_named_and_comes_back_unread() {
     assert_eq!(status.missing, [usb.clone(), "relative".into()]);
 
     fs::rename(&unplugged, &usb).unwrap();
+    let status = again(&local).await;
+    assert_eq!((status.tracks, status.read), (2, 0));
+}
+
+/// The folder a drive is mounted at stays behind with nothing in it, and
+/// `~/Music` is often a link to one.
+#[tokio::test]
+async fn a_drive_that_is_not_mounted_comes_back_unread() {
+    let (home, drive) = (Scratch::new(), Scratch::new());
+    home.file("here.wav", &wav(1));
+    drive.file("mount/Music/one.wav", &wav(1));
+    let (mount, unplugged) = (drive.path().join("mount"), drive.path().join("unplugged"));
+    let link = home.path().join("link");
+    symlink(mount.join("Music"), &link).unwrap();
+    for folder in [mount.clone(), link] {
+        let local = scanned(&folder).await;
+        assert_eq!(titles(&tracks(&local).await), ["one"]);
+        fs::rename(&mount, &unplugged).unwrap();
+        fs::create_dir(&mount).unwrap();
+        assert_eq!(again(&local).await.tracks, 0);
+        fs::remove_dir(&mount).unwrap();
+        fs::rename(&unplugged, &mount).unwrap();
+        let status = again(&local).await;
+        assert_eq!((status.tracks, status.read), (1, 0), "{folder:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_folder_that_was_closed_for_a_while_is_not_read_again() {
+    let music = Scratch::new();
+    music.file("open/one.wav", &wav(1));
+    music.file("closed/two.wav", &wav(1));
+    let closed = music.path().join("closed");
+    let let_in = |mode| fs::set_permissions(&closed, fs::Permissions::from_mode(mode)).unwrap();
+    let local = scanned(music.path()).await;
+    let_in(0o000);
+    if fs::read_dir(&closed).is_ok() {
+        // Nothing is closed to whoever runs this.
+        return;
+    }
+    let status = again(&local).await;
+    let_in(0o700);
+    assert_eq!((status.tracks, status.unreadable), (1, 1));
     let status = again(&local).await;
     assert_eq!((status.tracks, status.read), (2, 0));
 }
