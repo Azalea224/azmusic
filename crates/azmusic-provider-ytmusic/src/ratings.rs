@@ -11,7 +11,7 @@
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
-use azmusic_model::{Item, LikeStatus};
+use azmusic_model::{Item, LikeStatus, Track};
 use azmusic_provider::LibrarySection;
 
 /// How long a rating made here outweighs what the service lists.
@@ -58,22 +58,43 @@ impl RecentRatings {
         let before = items.len();
         items.retain_mut(|item| {
             // An episode of a podcast is rated as a song is.
-            let Some(track) = item.track_mut() else {
-                return true;
-            };
-            let Some((status, _)) = self.made.get(track.id.raw()) else {
-                return true;
-            };
-            track.like = *status;
-            section != LibrarySection::Liked || *status == LikeStatus::Liked
+            item.track_mut()
+                .is_none_or(|track| self.belongs(section == LibrarySection::Liked, track))
         });
         before - items.len()
+    }
+
+    /// The same for the tracks of a playlist, which may be the `liked`
+    /// songs.
+    pub(crate) fn settle_tracks(
+        &mut self,
+        liked: bool,
+        tracks: &mut Vec<Track>,
+        now: Instant,
+    ) -> usize {
+        self.forget_old(now);
+        if self.made.is_empty() {
+            return 0;
+        }
+        let before = tracks.len();
+        tracks.retain_mut(|track| self.belongs(liked, track));
+        before - tracks.len()
+    }
+
+    /// Gives a listed track the rating made here, if one was. Whether it
+    /// still belongs on the list, which may be of the `liked` songs.
+    fn belongs(&self, liked: bool, track: &mut Track) -> bool {
+        let Some((status, _)) = self.made.get(track.id.raw()) else {
+            return true;
+        };
+        track.like = *status;
+        !liked || *status == LikeStatus::Liked
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use azmusic_model::{ProviderId, Track, TrackId};
+    use azmusic_model::{ProviderId, TrackId};
 
     use super::*;
 

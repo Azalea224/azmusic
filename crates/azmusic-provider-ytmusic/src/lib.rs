@@ -803,7 +803,21 @@ impl Provider for YtMusicProvider {
         if !self.is_mine(id.provider(), id.raw()) {
             return Err(ProviderError::NotFound(id.to_string()));
         }
-        let (mut playlist, tracks) = self.catalog.playlist(id).await?;
+        let (mut playlist, mut tracks) = self.catalog.playlist(id).await?;
+        // The same list as the library's part of that name, with the same
+        // lag.
+        let liked = id.raw() == "LM";
+        if liked {
+            for track in &mut tracks {
+                track.like = LikeStatus::Liked;
+            }
+        }
+        let left_out = self
+            .recent()
+            .settle_tracks(liked, &mut tracks, std::time::Instant::now());
+        playlist.track_count = playlist
+            .track_count
+            .map(|count| count.saturating_sub(u32::try_from(left_out).unwrap_or(u32::MAX)));
         // The liked songs and the like are the service's lists, whatever
         // their page looks like: nothing is added to them as to a
         // playlist, and nobody renames or deletes them.
@@ -2107,6 +2121,33 @@ mod tests {
         // looks like.
         let liked: PlaylistId = "ytmusic:LM".parse().unwrap();
         assert!(!provider.playlist(&liked).await.unwrap().0.editable);
+    }
+
+    #[tokio::test]
+    async fn a_rating_made_here_shows_on_the_liked_songs_opened_as_a_playlist() {
+        let (provider, _stub) = watched_provider();
+        provider.sign_in(good_cookies()).await.unwrap();
+        // The stub's pages go on listing the song whatever is done to it,
+        // and say nothing of a like.
+        let song: TrackId = "ytmusic:abcdefghijk".parse().unwrap();
+        let liked: PlaylistId = "ytmusic:LM".parse().unwrap();
+        let other: PlaylistId = "ytmusic:PLother".parse().unwrap();
+        let (page, tracks) = provider.playlist(&liked).await.unwrap();
+        assert_eq!(page.track_count, Some(1));
+        assert_eq!(tracks[0].like, LikeStatus::Liked);
+
+        provider.rate(&song, LikeStatus::Liked).await.unwrap();
+        let (_, tracks) = provider.playlist(&other).await.unwrap();
+        assert_eq!(tracks[0].like, LikeStatus::Liked);
+
+        provider.rate(&song, LikeStatus::Indifferent).await.unwrap();
+        let (page, tracks) = provider.playlist(&liked).await.unwrap();
+        assert_eq!(tracks, [], "the like was taken back");
+        assert_eq!(page.track_count, Some(0));
+        // Another playlist still has the song.
+        let (page, tracks) = provider.playlist(&other).await.unwrap();
+        assert_eq!(tracks[0].like, LikeStatus::Indifferent);
+        assert_eq!(page.track_count, Some(1));
     }
 
     #[tokio::test]
