@@ -317,6 +317,8 @@ Rectangle {
 
                     Label {
                         textFormat: Text.PlainText
+                        id: reached
+
                         // Room for the length, so that the slider stays
                         // where it is as the time gets longer.
                         Layout.minimumWidth: length.implicitWidth
@@ -360,6 +362,10 @@ Rectangle {
                         id: length
 
                         textFormat: Text.PlainText
+                        // As much room as on the other side, so that the
+                        // slider is under the buttons with nothing playing
+                        // too.
+                        Layout.minimumWidth: reached.implicitWidth
                         text: Player.live ? qsTr("Live") : Player.durationText
                         color: Theme.textMuted
                         font.pixelSize: Theme.baseSize * 0.85

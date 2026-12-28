@@ -57,8 +57,23 @@ From the first tagged release this file is generated from commit messages by
   other pages if you choose that on the page. **Lyrics are looked up only
   while the page is open or that is chosen**; whoever had the line on
   keeps it.
+- A song's menu has icons and is in four parts. A song in the queue has
+  the same menu, so it can be liked, or lead to a radio, its artist or
+  its album, from there.
+- *Add to playlist…* opens one window, with your playlists at the service
+  and the ones on this computer under headings of their own, and says
+  when the song is in.
+- Signing in to YouTube Music opens on the browsers found on this
+  computer; a cookies file is one press away.
+- What stands in a song's row is on one line, and the lengths are in a
+  column.
 - Building needs Qt Quick Shapes, which Debian and Ubuntu package apart
   (`qml6-module-qtquick-shapes`).
+
+### Fixed
+
+- Leaving the window and coming back while a dialog is open no longer
+  hands the keyboard to the page behind it.
 
 ## [0.6.0] - 2026-12-27
 

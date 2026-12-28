@@ -597,8 +597,8 @@ choice was made. The shape to keep in mind:
   (`offline.rs` in `azmusic-ui-qt`) and sends a save from the list that
   holds the track (`saveRow`, `addRowToOffline`, `newOfflinePlaylist` on
   `PageModel`, `SearchModel` and `QueueModel`): a command needs the
-  whole track, and only the list has it. The two that open a second
-  menu or a dialog first take the track's id beside the row, since the
+  whole track, and only the list has it. The two that open a window
+  or a dialog first take the track's id beside the row, since the
   row may be another song by then. Each track row has the role `saved`
   (`no`, `waiting`, `saving`, `saved`, `failed`); a binding that calls
   `Offline.stateOf` reads `Offline.revision` to run again. Saving is
@@ -1476,6 +1476,30 @@ Things that cost time once and are not obvious from the code:
 - **A `Binding` with `when: !slider.pressed` needs `restoreMode:
   Binding.RestoreNone`**: a key press counts as a press, and the default
   restores the value from before the binding.
+- **Every dialog is a `ThemedDialog`**: the safe choice first, the main
+  one last, the buttons always in sight. Its body stays `visible`
+  however little it holds, since what gets the keyboard while out of
+  sight loses it to the page behind. Do not name a member of a dialog or
+  a menu after one of `Popup`'s or `Menu`'s (`enter`, `exit`, `title`):
+  it is hidden or refused.
+- **There is one song menu**, `TrackMenu.qml`, the queue's included, in
+  four groups. A page opens it with `openFor`, the song's title last, and
+  makes the row current first (`TrackRow.askForMenu`), which is how the
+  keyboard comes back to it.
+- **The service's playlists and the offline ones meet in one window**
+  (`AddToPlaylistDialog.qml`, made on first use) **and in no model.**
+  The first come from `Account` and take songs of the source on show
+  only; the second come from `Offline`, take any song and save it too,
+  which the window says. "Added … to …" is said once the core confirms
+  it (`Account.addToPlaylist`, `Offline.sayWhenAdded`); the promise for
+  an offline playlist lapses after ten seconds, or it would speak for a
+  later add.
+- **`settleKeyboard` does nothing while the window is not the active
+  one**, and runs again when it is. Qt gives the keyboard back to what
+  had it; settled meanwhile, it went to the page behind an open dialog.
+- **Until `Account.browsersLooked` is set nobody knows that there are no
+  browsers**: the sign-in window opens on them, and goes over to the
+  cookies file by itself only once they were looked for.
 - **A hidden menu entry must also be disabled**, or the arrow keys stop
   on it.
 - **A row menu goes by the row's number**, so each page puts its menu

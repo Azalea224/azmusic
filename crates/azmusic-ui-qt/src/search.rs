@@ -128,7 +128,7 @@ pub mod qobject {
         /// Adds the track with this id to the offline playlist with
         /// this id. The track was on `row` when its menu was opened and
         /// is looked for by its id if the rows have changed since: the
-        /// list of playlists is a second menu, open after the first.
+        /// list of playlists is a window of its own, open after the menu.
         #[qinvokable]
         #[cxx_name = "addRowToOffline"]
         fn add_row_to_offline(
