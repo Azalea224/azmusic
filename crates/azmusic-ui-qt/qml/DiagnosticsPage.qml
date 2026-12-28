@@ -139,6 +139,8 @@ Item {
         spacing: Theme.spacing * 1.5
 
         RowLayout {
+            id: head
+
             Layout.fillWidth: true
             spacing: Theme.spacing * 2
 
@@ -177,8 +179,14 @@ Item {
         // The facts. They fit on most windows; on a small one they scroll,
         // so the log below always has room.
         Rectangle {
+            id: facts
+
+            // What the head, the buttons, the log at its least and the
+            // room around them leave.
+            readonly property real room: page.height - head.height - tools.height - log.Layout.minimumHeight - Theme.spacing * 10.5
+
             Layout.fillWidth: true
-            Layout.preferredHeight: Math.min(about.implicitHeight + Theme.spacing * 2, page.height * 0.42)
+            Layout.preferredHeight: Math.max(Theme.baseSize * 4, Math.min(about.implicitHeight + Theme.spacing * 2, page.height * 0.42, facts.room))
             radius: Theme.radius
             color: Theme.surface
             border.width: aboutScroll.activeFocus ? 2 : 1
@@ -273,11 +281,16 @@ Item {
             }
         }
 
-        RowLayout {
+        // On one line where they fit, and on more in a small window.
+        Flow {
+            id: tools
+
             Layout.fillWidth: true
             spacing: Theme.spacing
 
             PageButton {
+                id: again
+
                 // Not disabled while it looks: the keyboard would leave it.
                 text: Diagnostics.checking ? qsTr("Checking…") : qsTr("Check again")
                 Accessible.description: qsTr("Looks again for what playback needs")
@@ -287,18 +300,26 @@ Item {
                 }
             }
 
+            // What is left of the line: the log's own are at its end.
             Item {
-                Layout.fillWidth: true
+                width: Math.max(0, tools.width - again.width - count.width - problems.width - everything.width - clear.width - tools.spacing * 5)
+                height: again.height
             }
 
             Label {
+                id: count
+
                 textFormat: Text.PlainText
+                height: again.height
+                verticalAlignment: Text.AlignVCenter
                 text: Diagnostics.count === 1 ? qsTr("1 line") : qsTr("%L1 lines").arg(Diagnostics.count)
                 color: Theme.textMuted
                 font.pixelSize: Sizes.small
             }
 
             PageButton {
+                id: problems
+
                 text: qsTr("Errors and warnings")
                 primary: Diagnostics.errorsOnly
                 Accessible.role: Accessible.RadioButton
@@ -307,6 +328,8 @@ Item {
             }
 
             PageButton {
+                id: everything
+
                 text: qsTr("Everything")
                 primary: !Diagnostics.errorsOnly
                 Accessible.role: Accessible.RadioButton
@@ -315,6 +338,8 @@ Item {
             }
 
             PageButton {
+                id: clear
+
                 text: qsTr("Clear")
                 Accessible.name: qsTr("Clear the log")
                 onClicked: Diagnostics.clearLog()
@@ -323,6 +348,8 @@ Item {
 
         // The log, newest at the bottom and kept in view.
         Rectangle {
+            id: log
+
             Layout.fillWidth: true
             Layout.fillHeight: true
             Layout.minimumHeight: Theme.baseSize * 8
