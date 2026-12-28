@@ -137,7 +137,10 @@ fn is_credit(text: &str) -> bool {
         return false;
     };
     let part = part.trim();
-    !part.is_empty() && part.chars().count() <= 40 && !name.trim().is_empty()
+    // "男：", "女：" and "合：" say who sings the line of a duet: he, she,
+    // both. Every line of one may open so.
+    let singers = part.chars().all(|c| matches!(c, '男' | '女' | '合'));
+    !singers && part.chars().count() <= 40 && !name.trim().is_empty()
 }
 
 /// Splits `[tag]rest` into the tag's contents and the rest.
@@ -279,6 +282,18 @@ mod tests {
             ["First line", "", "Piano : in the middle", "Last line"]
         );
         assert_eq!(lines[0].at_ms, 5000);
+    }
+
+    #[test]
+    fn who_sings_a_line_is_not_a_credit() {
+        // How a duet says which of the two it is, and that both are.
+        let text = "[00:00.00] 作词：Somebody\n[00:05.00] 男：one\n[00:09.00] 女：two\n\
+                    [00:12.00] 合：three\n[00:15.00] 男女：four\n";
+        let words: Vec<_> = without_credits(parse(text))
+            .into_iter()
+            .map(|line| line.text)
+            .collect();
+        assert_eq!(words, ["男：one", "女：two", "合：three", "男女：four"]);
     }
 
     #[test]
