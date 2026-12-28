@@ -460,7 +460,7 @@ Item {
                 else
                     PageModel.open(kind, pageId);
             }
-            onMenuRequested: byKey => rowMenu.openFor(index, trackId, artistId, albumId, liked, disliked, byKey ? listed : null)
+            onMenuRequested: byKey => rowMenu.openFor(index, trackId, artistId, albumId, liked, disliked, byKey ? listed : null, title)
         }
 
         ScrollBar.vertical: ScrollBar {

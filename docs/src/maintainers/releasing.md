@@ -177,7 +177,8 @@ and an address YouTube turns away.
   Starting the first takes around ten seconds signed out; the one after
   it starts within about a second.
 - The queue page: jump to a song, remove one, clear; **Play next** and
-  **Add to queue** from a song's menu; drag a song to another place,
+  **Add to queue** from a song's menu; a queued song's menu goes to its
+  artist and album and likes it; drag a song to another place,
   and move one with Alt+Up and Alt+Down; shuffle on and off puts the
   order back; repeat one and repeat all do what they say; previous goes
   back.
@@ -229,7 +230,8 @@ These lines need a real account. The pages behind most of them are read
 without a recorded reply to test against, so this is the only check
 they get.
 
-- Sign-in works with fresh cookies: from a browser by name, from a
+- Sign-in works with fresh cookies: from a browser by name, which is what
+  the window opens on, and behind **Use a cookies file instead** from a
   `cookies.txt` file through the desktop's file chooser, and pasted.
   The account's name and picture appear; a restart keeps the sign-in;
   **Sign out** forgets it, and the keyring no longer holds it.
@@ -240,7 +242,8 @@ they get.
   off it. Dislike a song and take that back; the web app agrees each
   time.
 - Playlists: make one (title, description, privacy), add a song to it
-  and remove one, rename it, delete it after the confirmation. The web
+  with **Add to playlist…** in the song's menu, which says so when it is
+  done, and remove one, rename it, delete it after the confirmation. The web
   app shows each change. A playlist that is not yours offers no rename
   or delete.
 - History: with *Add what I play to my history* on, a song
@@ -289,8 +292,9 @@ they get.
   copy** deletes the file. Signed out, the entry is not there.
 - An album's **Save for offline** saves its songs one after another,
   the sidebar says how far it has got, and **Cancel** stops it.
-- **Add to offline playlist...** with a song of each source that is on
-  makes one playlist that lists them all; it is still there after a
+- **Add to playlist…** with a song of each source that is on, and then
+  **New playlist…** and that playlist under *On this computer*, makes one
+  playlist that lists them all; it is still there after a
   restart, and deleting it removes no file.
 - A song of a Jellyfin or a Subsonic server is saved and plays with the
   server unreachable.

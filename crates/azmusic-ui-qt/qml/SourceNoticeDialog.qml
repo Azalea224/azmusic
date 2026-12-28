@@ -13,7 +13,7 @@ import QtQuick.Controls.Basic
 import QtQuick.Layouts
 import io.github.azalea224.azmusic
 
-Popup {
+ThemedDialog {
     id: dialog
 
     property string sourceId: ""
@@ -29,128 +29,38 @@ Popup {
         dialog.open();
     }
 
-    readonly property real room: Overlay.overlay ? Overlay.overlay.height : 480
-
-    anchors.centerIn: Overlay.overlay
-    width: Math.min(Theme.baseSize * 34, (Overlay.overlay ? Overlay.overlay.width : 640) - Theme.spacing * 6)
-    modal: true
-    focus: true
-    padding: Theme.spacing * 3
+    heading: qsTr("Switch on %1?").arg(dialog.sourceName)
     closePolicy: Popup.CloseOnEscape
 
-    onAboutToShow: {
-        scroll.contentY = 0;
-        // The safe answer is the one Space and Enter give.
-        notNow.forceActiveFocus(Qt.TabFocusReason);
+    // The safe answer is the one Space and Enter give.
+    onAboutToShow: notNow.forceActiveFocus(Qt.TabFocusReason)
+
+    // The source's own words, as many as there are: a long notice
+    // scrolls, and the buttons stay in sight.
+    Label {
+        textFormat: Text.PlainText
+        Layout.fillWidth: true
+        text: dialog.words.trim()
+        color: Theme.text
+        wrapMode: Text.WordWrap
     }
 
-    Overlay.modal: Rectangle {
-        color: "#99000000"
-    }
+    buttons: [
+        PageButton {
+            id: notNow
 
-    background: Rectangle {
-        radius: Theme.radius
-        color: Theme.surface
-        border.width: 1
-        border.color: Theme.border
-    }
-
-    contentItem: ColumnLayout {
-        spacing: Theme.spacing * 2
-
-        Label {
-            textFormat: Text.PlainText
-            Layout.fillWidth: true
-            text: qsTr("Switch on %1?").arg(dialog.sourceName)
-            color: Theme.text
-            font.pixelSize: Theme.baseSize * 1.4
-            font.weight: Font.DemiBold
-            wrapMode: Text.WordWrap
-            Accessible.role: Accessible.Heading
-        }
-
-        // The source's own words, as many as there are: a long notice
-        // scrolls, and the buttons stay in sight.
-        Flickable {
-            id: scroll
-
-            readonly property bool scrolls: scroll.contentHeight > scroll.height + 1
-
-            Layout.fillWidth: true
-            // Wider than the words, so that the ring drawn around them
-            // while the keyboard is here touches none.
-            Layout.leftMargin: -Theme.spacing
-            Layout.rightMargin: -Theme.spacing
-            Layout.preferredHeight: Math.min(notice.implicitHeight, dialog.room * 0.5)
-            contentWidth: width
-            contentHeight: notice.implicitHeight
-            clip: true
-            boundsBehavior: Flickable.StopAtBounds
-            // Reached with Tab only where there is something to scroll.
-            activeFocusOnTab: scroll.scrolls
-
-            ScrollBar.vertical: ScrollBar {
-                policy: scroll.scrolls ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff
-            }
-
-            WheelScroll {
-                id: paging
-
-                view: scroll
-            }
-
-            Keys.onUpPressed: paging.turn(0.5)
-            Keys.onDownPressed: paging.turn(-0.5)
-            Keys.onPressed: event => paging.key(event)
-
-            Label {
-                id: notice
-
-                textFormat: Text.PlainText
-                x: Theme.spacing
-                width: scroll.width - Theme.spacing * 3
-                text: dialog.words.trim()
-                color: Theme.text
-                wrapMode: Text.WordWrap
-            }
-
-            // Where the keyboard is.
-            Rectangle {
-                parent: scroll
-                anchors.fill: parent
-                visible: scroll.activeFocus
-                color: "transparent"
-                radius: Theme.radius
-                border.width: 2
-                border.color: Theme.accent
+            text: qsTr("Not now")
+            Accessible.description: qsTr("The source stays off")
+            onClicked: dialog.close()
+        },
+        PageButton {
+            text: qsTr("I understand, switch it on")
+            primary: true
+            Accessible.name: qsTr("I understand, switch %1 on").arg(dialog.sourceName)
+            onClicked: {
+                Sources.agree(dialog.sourceId, dialog.words);
+                dialog.close();
             }
         }
-
-        RowLayout {
-            Layout.fillWidth: true
-            spacing: Theme.spacing
-
-            Item {
-                Layout.fillWidth: true
-            }
-
-            PageButton {
-                id: notNow
-
-                text: qsTr("Not now")
-                Accessible.description: qsTr("The source stays off")
-                onClicked: dialog.close()
-            }
-
-            PageButton {
-                text: qsTr("I understand, switch it on")
-                primary: true
-                Accessible.name: qsTr("I understand, switch %1 on").arg(dialog.sourceName)
-                onClicked: {
-                    Sources.agree(dialog.sourceId, dialog.words);
-                    dialog.close();
-                }
-            }
-        }
-    }
+    ]
 }

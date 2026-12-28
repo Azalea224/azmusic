@@ -1,14 +1,16 @@
 // SPDX-FileCopyrightText: 2026 Azalea224 and azmusic contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// What can be done with a track on a row: queue it, start a radio from it,
-// go to its artist or album, copy a link to it, save it to play offline
-// or put it in an offline playlist and, signed in, like or dislike it or
-// put it in a playlist of its service, one there already or a new one.
+// What can be done with a song on a row, on any page and in the queue, in
+// four groups: play it, keep it, go to what it is of, and take it away.
 //
 // The list that owns the row does the queueing and the saving, since it
 // has the whole track, so this only says what was picked. Rating and the
 // service's playlists go straight to `Account`.
+//
+// An entry that is not shown is switched off as well: the arrow keys pass
+// over an entry that is off, and would stop on one that is only out of
+// sight. A line between two groups is there while both have an entry.
 import QtQuick
 import QtQuick.Controls.Basic
 import io.github.azalea224.azmusic
@@ -19,10 +21,18 @@ ThemedMenu {
     // The row the menu was opened for, and what is on it.
     property int row: -1
     property string trackId: ""
+    property string songTitle: ""
     property string artistId: ""
     property string albumId: ""
     property bool liked: false
     property bool disliked: false
+
+    // Whether the row is one of the queue: it can then be jumped to,
+    // moved and taken out, and is not added to the queue once more.
+    property bool queued: false
+    // For such a row: the row that is playing, and how many there are.
+    property int currentRow: -1
+    property int rows: 0
 
     // The playlist the row is in, when it is one the user may take tracks
     // out of; empty otherwise.
@@ -53,6 +63,17 @@ ThemedMenu {
     // own source, where that takes changes to them.
     readonly property bool signedIn: Account.state === "in" && Account.editsPlaylists && menu.sourceId === Sources.current
 
+    // Saving. A song that is not saved is offered to be, where its
+    // source can; one that is saved, or on its way, is offered to be let
+    // go of, whether or not its source could save it again.
+    readonly property bool canKeep: menu.canSave && (menu.saveWord === "no" || menu.saveWord === "failed")
+    readonly property bool canLetGo: menu.saveWord === "saved" || menu.saveWord === "waiting" || menu.saveWord === "saving" || (menu.saveWord === "failed" && !menu.canSave)
+
+    // Whether there is a playlist the song could go into, one still to
+    // be made included: any song into one on this computer.
+    readonly property bool canAdd: menu.signedIn || Offline.available
+    readonly property bool canTakeOut: menu.playlistId.length > 0 && (menu.inOfflinePlaylist || menu.signedIn)
+
     signal playNextRequested(int row)
     signal enqueueRequested(int row)
     signal radioRequested(int row)
@@ -66,13 +87,20 @@ ThemedMenu {
     // or asks for a new one to put it in.
     signal offlineAddRequested(int row, string trackId, string playlistId)
     signal newOfflinePlaylistRequested(int row, string trackId)
+    // Sent for a row of the queue: to jump to it, to move it to another
+    // row, and to take it out.
+    signal playRequested(int row)
+    signal moveRequested(int row, int to)
+    signal removeRequested(int row)
 
     // Opens the menu for a row of a list with the roles of `ItemRow`: at
     // the pointer, or by `anchor`, the row, when it was asked for from
-    // the keyboard.
-    function openFor(row, trackId, artistId, albumId, liked, disliked, anchor) {
+    // the keyboard. `title` is what the song is called, for the window
+    // that puts it in a playlist to say; it can be left out.
+    function openFor(row, trackId, artistId, albumId, liked, disliked, anchor, title) {
         menu.row = row;
         menu.trackId = trackId;
+        menu.songTitle = title ?? "";
         menu.artistId = artistId;
         menu.albumId = albumId;
         menu.liked = liked;
@@ -86,84 +114,72 @@ ThemedMenu {
         menu.popupFor(anchor);
     }
 
+    width: Theme.baseSize * (menu.queued ? 20 : 17)
+
+    // Play it.
     ThemedMenuItem {
-        text: qsTr("Play next")
-        onTriggered: menu.playNextRequested(menu.row)
+        visible: menu.queued
+        enabled: menu.queued
+        glyph: "play"
+        text: qsTr("Play now")
+        onTriggered: menu.playRequested(menu.row)
     }
 
     ThemedMenuItem {
+        // In the queue that is behind the song that is playing, wherever
+        // this one is now.
+        enabled: !menu.queued || (menu.row !== menu.currentRow && menu.row !== menu.currentRow + 1)
+        glyph: "play-next"
+        text: qsTr("Play next")
+        onTriggered: {
+            if (menu.queued)
+                menu.moveRequested(menu.row, menu.row > menu.currentRow ? menu.currentRow + 1 : menu.currentRow);
+            else
+                menu.playNextRequested(menu.row);
+        }
+    }
+
+    ThemedMenuItem {
+        visible: !menu.queued
+        enabled: !menu.queued
+        glyph: "queue"
         text: qsTr("Add to queue")
         onTriggered: menu.enqueueRequested(menu.row)
     }
 
     ThemedMenuItem {
+        visible: menu.queued
+        enabled: menu.queued && menu.row > 0
+        glyph: "move-up"
+        text: qsTr("Move up")
+        note: qsTr("Alt+Up")
+        onTriggered: menu.moveRequested(menu.row, menu.row - 1)
+    }
+
+    ThemedMenuItem {
+        visible: menu.queued
+        enabled: menu.queued && menu.row >= 0 && menu.row < menu.rows - 1
+        glyph: "move-down"
+        text: qsTr("Move down")
+        note: qsTr("Alt+Down")
+        onTriggered: menu.moveRequested(menu.row, menu.row + 1)
+    }
+
+    ThemedMenuItem {
+        glyph: "radio"
         text: qsTr("Start radio")
         onTriggered: menu.radioRequested(menu.row)
     }
 
-    ThemedMenuItem {
-        text: qsTr("Go to artist")
-        enabled: menu.artistId.length > 0
-        onTriggered: menu.pageRequested("artist", menu.artistId)
-    }
-
-    ThemedMenuItem {
-        text: qsTr("Go to album")
-        enabled: menu.albumId.length > 0
-        onTriggered: menu.pageRequested("album", menu.albumId)
-    }
-
-    // An entry that is not shown is switched off as well: the arrow keys
-    // pass over an entry that is off, and would stop on one that is only
-    // out of sight.
-    ThemedMenuItem {
-        visible: menu.shareLink.length > 0
-        enabled: menu.shareLink.length > 0
-        text: qsTr("Share: copy link")
-        onTriggered: clipboard.share(menu.shareLink)
-    }
-
-    // Saving. A song that is not saved is offered to be, where its
-    // source can; one that is saved, or on its way, is offered to be let
-    // go of, whether or not its source could save it again.
-    ThemedMenuItem {
-        readonly property bool offered: menu.canSave && (menu.saveWord === "no" || menu.saveWord === "failed")
-
-        visible: offered
-        enabled: offered
-        text: menu.saveWord === "failed" ? qsTr("Try saving for offline again") : qsTr("Save for offline")
-        onTriggered: menu.saveRequested(menu.row)
-    }
-
-    ThemedMenuItem {
-        readonly property bool offered: menu.saveWord === "saved" || menu.saveWord === "waiting" || menu.saveWord === "saving" || (menu.saveWord === "failed" && !menu.canSave)
-
-        visible: offered
-        enabled: offered
-        text: menu.saveWord === "saved" ? qsTr("Remove saved copy") : menu.saveWord === "failed" ? qsTr("Forget the failed save") : qsTr("Do not save for offline")
-        onTriggered: Offline.removeSaved(menu.trackId)
-    }
-
-    // For a song of any source: an offline playlist mixes them.
-    ThemedMenuItem {
-        visible: Offline.available
-        enabled: Offline.available
-        text: qsTr("Add to offline playlist...")
-        // The first menu closes as this is picked; the list of playlists
-        // opens where it was.
-        onTriggered: offlinePlaylists.follow(menu)
-    }
-
-    ThemedMenuItem {
-        visible: menu.inOfflinePlaylist
-        enabled: menu.inOfflinePlaylist
-        text: qsTr("Remove from playlist")
-        onTriggered: Account.removeFromPlaylist(menu.playlistId, menu.trackId)
+    // Keep it.
+    ThemedMenuSeparator {
+        visible: menu.canRate || menu.canKeep || menu.canAdd
     }
 
     ThemedMenuItem {
         visible: menu.canRate
         enabled: menu.canRate
+        glyph: menu.liked ? "heart-filled" : "heart"
         text: menu.liked ? qsTr("Remove from liked songs") : qsTr("Like")
         onTriggered: Account.rate(menu.trackId, !menu.liked)
     }
@@ -171,32 +187,82 @@ ThemedMenu {
     ThemedMenuItem {
         visible: menu.canRate
         enabled: menu.canRate
+        glyph: menu.disliked ? "thumb-down-filled" : "thumb-down"
         text: menu.disliked ? qsTr("Remove dislike") : qsTr("Dislike")
         onTriggered: Account.dislike(menu.trackId, !menu.disliked)
     }
 
     ThemedMenuItem {
-        visible: menu.signedIn
-        // Also with no playlist yet: a new one can be made there.
-        enabled: menu.signedIn
-        text: qsTr("Add to playlist...")
-        // The first menu closes as this is picked; the list of playlists
-        // opens where it was.
-        onTriggered: {
-            if (menu.byKey) {
-                playlists.popup(menu.parent, menu.x, menu.y);
-                playlists.currentIndex = 0;
-            } else {
-                playlists.popup();
-            }
-        }
+        visible: menu.canKeep
+        enabled: menu.canKeep
+        glyph: "download"
+        text: menu.saveWord === "failed" ? qsTr("Try saving for offline again") : qsTr("Save for offline")
+        onTriggered: menu.saveRequested(menu.row)
+    }
+
+    // Also with no playlist yet: a new one can be made there.
+    ThemedMenuItem {
+        visible: menu.canAdd
+        enabled: menu.canAdd
+        glyph: "add-to-playlist"
+        text: qsTr("Add to playlist\u2026")
+        onTriggered: menu.playlistWindow().openFor(menu.row, menu.trackId, menu.songTitle)
+    }
+
+    // Go to what it is of. These are always there, if switched off for a
+    // song that names no artist or album.
+    ThemedMenuSeparator {}
+
+    ThemedMenuItem {
+        enabled: menu.artistId.length > 0
+        glyph: "artist"
+        text: qsTr("Go to artist")
+        onTriggered: menu.pageRequested("artist", menu.artistId)
     }
 
     ThemedMenuItem {
-        visible: menu.signedIn && menu.playlistId.length > 0 && !menu.inOfflinePlaylist
-        enabled: menu.signedIn && menu.playlistId.length > 0 && !menu.inOfflinePlaylist
-        text: qsTr("Remove from playlist")
+        enabled: menu.albumId.length > 0
+        glyph: "album"
+        text: qsTr("Go to album")
+        onTriggered: menu.pageRequested("album", menu.albumId)
+    }
+
+    ThemedMenuItem {
+        visible: menu.shareLink.length > 0
+        enabled: menu.shareLink.length > 0
+        glyph: "link"
+        text: qsTr("Share: copy link")
+        onTriggered: clipboard.share(menu.shareLink)
+    }
+
+    // Take it away.
+    ThemedMenuSeparator {
+        visible: menu.canTakeOut || menu.queued || menu.canLetGo
+    }
+
+    ThemedMenuItem {
+        visible: menu.canTakeOut
+        enabled: menu.canTakeOut
+        glyph: "remove"
+        text: qsTr("Remove from this playlist")
         onTriggered: Account.removeFromPlaylist(menu.playlistId, menu.trackId)
+    }
+
+    ThemedMenuItem {
+        visible: menu.queued
+        enabled: menu.queued
+        glyph: "remove"
+        text: qsTr("Remove from queue")
+        note: qsTr("Delete")
+        onTriggered: menu.removeRequested(menu.row)
+    }
+
+    ThemedMenuItem {
+        visible: menu.canLetGo
+        enabled: menu.canLetGo
+        glyph: menu.saveWord === "saved" ? "delete" : "remove"
+        text: menu.saveWord === "saved" ? qsTr("Remove saved copy") : menu.saveWord === "failed" ? qsTr("Forget the failed save") : qsTr("Do not save for offline")
+        onTriggered: Offline.removeSaved(menu.trackId)
     }
 
     // What puts the link on the clipboard. It is a property and not a
@@ -205,38 +271,22 @@ ThemedMenu {
         id: clipboard
     }
 
-    // The offline playlists a track can be added to.
-    property OfflinePlaylistMenu offlinePlaylistMenu: OfflinePlaylistMenu {
-        id: offlinePlaylists
+    // The window for putting the song in a playlist, made the first time
+    // it is asked for. It is the menu's own, so that a page has nothing
+    // to do with it but to answer what it asks for.
+    property AddToPlaylistDialog playlistsMade: null
 
-        onNewRequested: menu.newOfflinePlaylistRequested(menu.row, menu.trackId)
-        onPicked: playlistId => menu.offlineAddRequested(menu.row, menu.trackId, playlistId)
+    property Component playlistsComponent: Component {
+        AddToPlaylistDialog {
+            onNewRequested: trackId => menu.newPlaylistRequested(trackId)
+            onNewOfflineRequested: (row, trackId) => menu.newOfflinePlaylistRequested(row, trackId)
+            onOfflinePicked: (row, trackId, playlistId) => menu.offlineAddRequested(row, trackId, playlistId)
+        }
     }
 
-    // The playlists a track can be added to.
-    property ThemedMenu playlistMenu: ThemedMenu {
-        id: playlists
-
-        // Always there, so a track can be put in a playlist by somebody
-        // who has none yet. The playlists follow it.
-        ThemedMenuItem {
-            text: qsTr("New playlist...")
-            onTriggered: menu.newPlaylistRequested(menu.trackId)
-        }
-
-        Instantiator {
-            model: Account.playlistNames
-
-            delegate: Action {
-                required property int index
-                required property string modelData
-
-                text: modelData
-                onTriggered: Account.addToPlaylist(Account.playlistIds[index], menu.trackId)
-            }
-
-            onObjectAdded: (index, object) => playlists.insertAction(index + 1, object)
-            onObjectRemoved: (index, object) => playlists.removeAction(object)
-        }
+    function playlistWindow() {
+        if (!menu.playlistsMade)
+            menu.playlistsMade = menu.playlistsComponent.createObject(menu.parent);
+        return menu.playlistsMade;
     }
 }

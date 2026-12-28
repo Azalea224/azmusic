@@ -16,15 +16,17 @@
 #![allow(missing_debug_implementations)]
 
 use std::pin::Pin;
+use std::time::{Duration, Instant};
 
 use azmusic_core::{
     App, AudioQuality, Command, Event, OFFLINE_SOURCE, OfflineUsage, SaveNotice, SaveState, Saves,
 };
-use azmusic_model::{ProviderId, TrackId};
-use cxx_qt::Threading;
+use azmusic_model::{PlaylistId, ProviderId, TrackId};
+use cxx_qt::{CxxQtType, Threading};
 use cxx_qt_lib::{QList, QString, QStringList};
 use tokio::sync::broadcast::error::RecvError;
 
+use crate::account::named;
 use crate::context::{self, Context};
 use crate::{diagnostics, items};
 
@@ -128,10 +130,25 @@ pub mod qobject {
         #[cxx_name = "chooseQuality"]
         fn choose_quality(self: Pin<&mut Offline>, name: &QString);
 
+        /// Has it said, once it is so, that a song went into the offline
+        /// playlist with this id. Call it just before the list that holds
+        /// the song is asked to add it: that list hears nothing back, and
+        /// the core says no more than that the playlist changed. `added`
+        /// follows, with the song called `title`, which may be empty;
+        /// after a failure, which the core tells, nothing does.
+        #[qinvokable]
+        #[cxx_name = "sayWhenAdded"]
+        fn say_when_added(self: Pin<&mut Offline>, playlist_id: &QString, title: &QString);
+
         /// Makes an offline playlist with nothing in it.
         #[qinvokable]
         #[cxx_name = "createPlaylist"]
         fn create_playlist(self: Pin<&mut Offline>, title: &QString);
+
+        /// A song the user added to an offline playlist is in it. `words`
+        /// say what went where, for showing in passing.
+        #[qsignal]
+        fn added(self: Pin<&mut Offline>, words: QString);
 
         /// The last of the songs asked for was dealt with. `summary`
         /// says how many were saved and how many could not be, for
@@ -163,6 +180,8 @@ pub struct OfflineRust {
     folder: QString,
     quality: QString,
     revision: f64,
+    /// The song on its way into an offline playlist, if one is.
+    awaited: Option<Awaited>,
 }
 
 impl Default for OfflineRust {
@@ -183,6 +202,7 @@ impl Default for OfflineRust {
             folder: QString::default(),
             quality: QString::from(quality_name(AudioQuality::High)),
             revision: 0.0,
+            awaited: None,
         }
     }
 }
@@ -307,6 +327,74 @@ impl Batch {
         ended
             .then(|| summary_words(saves.done, saves.not_saved))
             .flatten()
+    }
+}
+
+/// What to say of a song that went into a playlist. A song that did not
+/// say what it is called is left out.
+pub(crate) fn added_words(song: &str, playlist: &str) -> String {
+    match (song.is_empty(), playlist.is_empty()) {
+        (false, false) => format!("Added \u{201c}{song}\u{201d} to {playlist}."),
+        (true, false) => format!("Added to {playlist}."),
+        (false, true) => format!("Added \u{201c}{song}\u{201d} to the playlist."),
+        (true, true) => "Added to the playlist.".to_owned(),
+    }
+}
+
+/// How long to wait for the word that a song is in an offline playlist.
+/// Writing it down takes a moment, and where nothing was asked for in the
+/// end, as when the song has left the list it was picked from, a change
+/// made to that playlist later is not to be taken for it.
+const PATIENCE: Duration = Duration::from_secs(10);
+
+/// A song on its way into an offline playlist.
+#[derive(Debug)]
+struct Awaited {
+    into: PlaylistId,
+    /// What to say once it is there.
+    words: String,
+    /// When it was asked for.
+    since: Instant,
+}
+
+/// What an event says of a song on its way into an offline playlist.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum OnItsWay {
+    /// This playlist changed: the song is in it, if this is the one.
+    Arrived(PlaylistId),
+    /// It may not have got there, or nobody heard that it did.
+    Lost,
+}
+
+impl OnItsWay {
+    /// Reads an event, or `None` for events that were missed. A failure
+    /// may be about something else, and then nothing is said of the song:
+    /// better than to say that it is where it is not.
+    fn read(event: Option<&Event>) -> Option<Self> {
+        match event {
+            None | Some(Event::Error(_)) => Some(Self::Lost),
+            Some(Event::PlaylistChanged(playlist))
+                if playlist.provider().as_str() == OFFLINE_SOURCE =>
+            {
+                Some(Self::Arrived(playlist.clone()))
+            }
+            Some(_) => None,
+        }
+    }
+
+    /// What to say at this moment, given what is awaited, which is
+    /// settled by this unless it is about another playlist.
+    fn settle(&self, awaited: &mut Option<Awaited>, now: Instant) -> Option<String> {
+        match self {
+            Self::Lost => {
+                *awaited = None;
+                None
+            }
+            Self::Arrived(playlist) => awaited
+                .take_if(|awaited| awaited.into == *playlist)
+                .filter(|awaited| now.duration_since(awaited.since) < PATIENCE)
+                .map(|awaited| awaited.words),
+        }
     }
 }
 
@@ -444,6 +532,29 @@ impl qobject::Offline {
         }
     }
 
+    /// Waits to say that a song is where it was put. See the bridge
+    /// declaration.
+    pub fn say_when_added(mut self: Pin<&mut Self>, playlist_id: &QString, title: &QString) {
+        let words = added_words(
+            &title.to_string(),
+            &named(&self.playlist_ids, &self.playlist_names, playlist_id),
+        );
+        self.as_mut().rust_mut().awaited =
+            playlist_id.to_string().parse().ok().map(|into| Awaited {
+                into,
+                words,
+                since: Instant::now(),
+            });
+    }
+
+    /// Says so, if what the core said means that it is.
+    fn heard(mut self: Pin<&mut Self>, news: &OnItsWay) {
+        let words = news.settle(&mut self.as_mut().rust_mut().awaited, Instant::now());
+        if let Some(words) = words {
+            self.added(QString::from(words));
+        }
+    }
+
     /// Makes an empty offline playlist. See the bridge declaration.
     pub fn create_playlist(self: Pin<&mut Self>, title: &QString) {
         items::send_if(items::offline_new_command(&title.to_string(), Vec::new()));
@@ -504,6 +615,13 @@ impl cxx_qt::Initialize for qobject::Offline {
                 };
                 all = false;
                 let everything = event.is_none();
+                if let Some(news) = OnItsWay::read(event.as_ref())
+                    && qt_thread
+                        .queue(move |offline| offline.heard(&news))
+                        .is_err()
+                {
+                    break;
+                }
                 let mut bump = everything;
                 match &event {
                     Some(Event::SaveChanged { .. }) => bump = true,
@@ -803,5 +921,66 @@ mod tests {
         }));
         assert!(!about_offline_playlist(&Event::PlaylistDeleted(id("fake"))));
         assert!(!about_offline_playlist(&Event::SavesChanged));
+    }
+
+    #[test]
+    fn a_song_is_said_to_be_in_a_playlist_once_it_is() {
+        let id = |raw: &str| -> PlaylistId { raw.parse().expect("valid") };
+        let changed = |raw: &str| Event::PlaylistChanged(id(raw));
+        let now = Instant::now();
+        let hear = |awaited: &mut _, event: Option<&Event>| {
+            OnItsWay::read(event).and_then(|news| news.settle(awaited, now))
+        };
+        let asked = |since| {
+            Some(Awaited {
+                into: id("offline:0011223344556677"),
+                words: "Added.".to_owned(),
+                since,
+            })
+        };
+        let into = || asked(now);
+
+        // Another playlist's change is not it, nor is one of a service.
+        let mut awaited = into();
+        let others = ["offline:8899aabbccddeeff", "fake:0011223344556677"];
+        for other in others {
+            assert_eq!(hear(&mut awaited, Some(&changed(other))), None, "{other}");
+        }
+        let arrived = changed("offline:0011223344556677");
+        assert_eq!(
+            hear(&mut awaited, Some(&arrived)).as_deref(),
+            Some("Added.")
+        );
+        // A song taken out of it later is not one put in.
+        assert_eq!(hear(&mut awaited, Some(&arrived)), None);
+
+        // After a failure, and after events nobody heard, nothing is said.
+        let failure = Event::Error("The disk is full.".to_owned());
+        for lost in [Some(&failure), None] {
+            let mut awaited = into();
+            assert_eq!(hear(&mut awaited, lost), None);
+            assert_eq!(hear(&mut awaited, Some(&arrived)), None, "{lost:?}");
+        }
+
+        // What was asked for long ago never got there, whatever changes
+        // in the playlist now.
+        if let Some(long_ago) = now.checked_sub(PATIENCE) {
+            assert_eq!(hear(&mut asked(long_ago), Some(&arrived)), None);
+        }
+    }
+
+    #[test]
+    fn what_went_where_is_said_with_the_names_there_are() {
+        assert_eq!(
+            added_words("Morning Static", "Road trip"),
+            "Added \u{201c}Morning Static\u{201d} to Road trip."
+        );
+        assert_eq!(added_words("", "Road trip"), "Added to Road trip.");
+        assert_eq!(added_words("", ""), "Added to the playlist.");
+        // Names are words, whatever is in them.
+        assert_eq!(
+            added_words("100%2 {song}", "%1"),
+            "Added \u{201c}100%2 {song}\u{201d} to %1."
+        );
     }
 }

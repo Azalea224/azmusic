@@ -10,8 +10,8 @@ Open a song's menu (right-click, or the three dots) and pick **Save for
 offline**. An album or a playlist has **Save for offline** at its top,
 which saves every song on the page.
 
-A song that is saved carries a small mark in every list. It is still the
-same song: it can be liked, starts a radio and leads to its artist and
+A song that is saved carries a small mark before its artist in every list.
+It is still the same song: it can be liked, starts a radio and leads to its artist and
 album as before, when there is a network. When it is its turn to play,
 azmusic opens the file and asks the service nothing.
 
@@ -22,7 +22,7 @@ songs are not tried: something is wrong that trying again would not
 mend, and a service that is refusing this computer should not be asked
 over and over. Songs of the other sources go on being saved.
 
-**Remove saved copy** in the song's menu deletes the file. The song stays
+**Remove saved copy**, last in the song's menu, deletes the file. The song stays
 wherever it was listed.
 
 ## What each source needs
@@ -71,8 +71,10 @@ it, and it can hold songs from every source side by side: a song from
 YouTube Music, one from your Jellyfin server and a file from your music
 folder.
 
-- **Add to offline playlist...** in any song's menu puts the song in one,
-  or in a new one.
+- **Add to playlist…** in any song's menu lists them under *On this
+  computer*, below the playlists you have at the song's service, and puts
+  the song in the one you press. **New playlist…** there makes one that
+  starts with the song.
 - **Copy to offline playlist** at the top of an album or a playlist makes
   one from everything on the page.
 - Adding a song also saves it, where its source can save. A song whose

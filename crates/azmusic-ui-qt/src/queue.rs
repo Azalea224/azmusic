@@ -17,7 +17,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 
 use azmusic_core::{Command, Event};
-use azmusic_model::{Track, TrackId};
+use azmusic_model::{LikeStatus, Track, TrackId};
 use cxx_qt::{CxxQtType, Threading};
 use cxx_qt_lib::{
     QByteArray, QHash, QHashPair_i32_QByteArray, QList, QModelIndex, QString, QVariant,
@@ -110,6 +110,26 @@ pub mod qobject {
         #[cxx_name = "trackId"]
         fn track_id(self: &QueueModel, row: i32) -> QString;
 
+        /// The id of the page of the first artist of the track on `row`
+        /// who has one, and of its album's; nothing where there is none.
+        #[qinvokable]
+        #[cxx_name = "artistId"]
+        fn artist_id(self: &QueueModel, row: i32) -> QString;
+        #[qinvokable]
+        #[cxx_name = "albumId"]
+        fn album_id(self: &QueueModel, row: i32) -> QString;
+
+        /// How the signed-in user has rated the track on `row`: `liked`,
+        /// `disliked`, or nothing.
+        #[qinvokable]
+        fn rating(self: &QueueModel, row: i32) -> QString;
+
+        /// Plays the track on `row` and then tracks like it, in place of
+        /// the queue.
+        #[qinvokable]
+        #[cxx_name = "startRadio"]
+        fn start_radio(self: Pin<&mut QueueModel>, row: i32);
+
         /// Moves the track on row `from` to row `to`.
         #[qinvokable]
         #[cxx_name = "moveRow"]
@@ -149,7 +169,7 @@ pub mod qobject {
         /// Adds the track with this id to the offline playlist with
         /// this id. The track was on `row` when its menu was opened and
         /// is looked for by its id if the rows have changed since: the
-        /// list of playlists is a second menu, open after the first.
+        /// list of playlists is a window of its own, open after the menu.
         #[qinvokable]
         #[cxx_name = "addRowToOffline"]
         fn add_row_to_offline(
@@ -407,6 +427,27 @@ fn landing(from: usize, before: usize, len: usize) -> Option<usize> {
     (to != from).then_some(to)
 }
 
+/// The page of the first of a track's artists who has one, or nothing.
+fn artist_page(track: &Track) -> String {
+    let mut pages = track.artists.iter().filter_map(|artist| artist.id.as_ref());
+    pages.next().map(ToString::to_string).unwrap_or_default()
+}
+
+/// The page of a track's album, or nothing.
+fn album_page(track: &Track) -> String {
+    let page = track.album.as_ref().and_then(|album| album.id.as_ref());
+    page.map(ToString::to_string).unwrap_or_default()
+}
+
+/// The name QML uses for a rating.
+fn rating_name(like: LikeStatus) -> &'static str {
+    match like {
+        LikeStatus::Liked => "liked",
+        LikeStatus::Disliked => "disliked",
+        LikeStatus::Indifferent => "",
+    }
+}
+
 /// A row number as Qt counts them.
 fn qt_row(row: usize) -> i32 {
     i32::try_from(row).unwrap_or(i32::MAX)
@@ -436,7 +477,9 @@ impl cxx_qt::Initialize for qobject::QueueModel {
         context.runtime.spawn(async move {
             loop {
                 let queued = match events.recv().await {
-                    Ok(Event::QueueChanged) => {
+                    // A rating is kept with the queued track, which the
+                    // row's menu goes by, and changes nothing a row shows.
+                    Ok(Event::QueueChanged | Event::Rated { .. }) => {
                         let (tracks, current) =
                             (context.app.queue(), context.app.snapshot().queue_index);
                         qt_thread.queue(move |model| model.show(tracks, current))
@@ -656,12 +699,33 @@ impl qobject::QueueModel {
 
     /// The id of a row's track. See the bridge declaration.
     pub fn track_id(&self, row: i32) -> QString {
-        let id = usize::try_from(row)
-            .ok()
-            .and_then(|row| self.tracks.get(row))
-            .map(|track| track.id.to_string())
-            .unwrap_or_default();
-        QString::from(id.as_str())
+        QString::from(
+            self.track_at(row)
+                .map(|t| t.id.to_string())
+                .unwrap_or_default(),
+        )
+    }
+
+    /// The page of a row's artist. See the bridge declaration.
+    pub fn artist_id(&self, row: i32) -> QString {
+        QString::from(self.track_at(row).map(artist_page).unwrap_or_default())
+    }
+
+    /// The page of a row's album. See the bridge declaration.
+    pub fn album_id(&self, row: i32) -> QString {
+        QString::from(self.track_at(row).map(album_page).unwrap_or_default())
+    }
+
+    /// How a row's track is rated. See the bridge declaration.
+    pub fn rating(&self, row: i32) -> QString {
+        QString::from(self.track_at(row).map_or("", |t| rating_name(t.like)))
+    }
+
+    /// Starts a radio from a row. See the bridge declaration.
+    pub fn start_radio(self: Pin<&mut Self>, row: i32) {
+        if let Some((context, track)) = context::get().zip(self.track_at(row).cloned()) {
+            Self::send(context, Command::StartRadio(track));
+        }
     }
 
     /// Moves a row. See the bridge declaration.
@@ -772,7 +836,7 @@ impl qobject::QueueModel {
 
 #[cfg(test)]
 mod tests {
-    use azmusic_model::{Artwork, LikeStatus};
+    use azmusic_model::{AlbumId, AlbumRef, ArtistId, ArtistRef, Artwork};
 
     use super::*;
 
@@ -877,6 +941,37 @@ mod tests {
                 assert_eq!(reworded(&old, &new, &change), [(told, told)], "{after}");
             }
         }
+    }
+
+    #[test]
+    fn a_rows_menu_is_told_where_its_song_leads_and_how_it_is_rated() {
+        let provider = || azmusic_model::ProviderId::new("fake").expect("valid");
+        let mut track = tracks(&["a"]).remove(0);
+        assert_eq!(artist_page(&track), "", "nobody named");
+        assert_eq!(album_page(&track), "");
+        track.artists = vec![
+            ArtistRef {
+                id: None,
+                name: "A guest".to_owned(),
+            },
+            ArtistRef {
+                id: Some(ArtistId::new(provider(), "band").expect("valid")),
+                name: "The band".to_owned(),
+            },
+        ];
+        track.album = Some(AlbumRef {
+            id: Some(AlbumId::new(provider(), "record").expect("valid")),
+            title: "The record".to_owned(),
+        });
+        assert_eq!(artist_page(&track), "fake:band", "the first with a page");
+        assert_eq!(album_page(&track), "fake:record");
+        let names = [
+            LikeStatus::Liked,
+            LikeStatus::Disliked,
+            LikeStatus::Indifferent,
+        ]
+        .map(rating_name);
+        assert_eq!(names, ["liked", "disliked", ""]);
     }
 
     #[test]

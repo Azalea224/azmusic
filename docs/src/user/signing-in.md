@@ -17,22 +17,13 @@ azmusic never sees your password.
 ## How to do it
 
 1. Log in to [music.youtube.com](https://music.youtube.com) in your browser.
-2. Export the cookies for that site to a `cookies.txt` file, with a browser
-   extension made for that. The file should hold YouTube's cookies only;
-   azmusic ignores any others it finds.
-3. In azmusic, press **Sign in** at the bottom of the sidebar, press
-   **Choose file...** and pick the file in your desktop's file chooser.
-   Typing the file's path works too.
-4. Press **Sign in**. Your name appears in the sidebar when it worked.
-5. Delete the `cookies.txt` file. azmusic has what it needs, and the file
-   is as good as a password to your account while it lies around.
+2. In azmusic, press **Sign in** at the bottom of the sidebar. The window
+   that opens has a button for each browser it found on this computer:
+   press yours. Your name appears in the sidebar when it worked.
 
-Instead of a file you can paste the cookies themselves: the value of the
-`Cookie` header of a request your browser made to music.youtube.com, as its
-developer tools show it.
-
-If the browser is on the same computer, azmusic can also fetch them out of
-it, with no file and nothing to paste: see the next part.
+What that does is in [the next part](#reading-the-cookies-from-a-browser).
+Where your browser is not listed, or you would rather not have it read,
+use [a cookies file](#using-a-cookies-file).
 
 ## Reading the cookies from a browser
 
@@ -41,16 +32,13 @@ it, with no file and nothing to paste: see the next part.
 > a real browser or the real service. If it fails for you, please say so in
 > an issue, with the message azmusic showed.
 
-1. Log in to [music.youtube.com](https://music.youtube.com) in your browser.
-2. In azmusic, press **Sign in**, and under **Read from a browser** press
-   the browser's name.
-
 The browsers offered are the ones yt-dlp can read that have been used on
 this computer: Firefox, Chrome, Chromium, Brave, Edge, Vivaldi, Opera and
 Whale, each listed only when its folder of profiles is where yt-dlp looks
 for it. The profile read is the one used most recently. A browser that is
 not listed (LibreWolf, Zen, a Chromium installed as a Flatpak) cannot be
-read this way: export a `cookies.txt` file from it instead.
+read this way: export [a `cookies.txt` file](#using-a-cookies-file) from it
+instead.
 
 What happens when you press the name:
 
@@ -87,6 +75,23 @@ Cookies read from the browser window you go on using stop working after a
 while, as exported ones do: see
 [below](#if-the-sign-in-stops-working-after-a-few-hours). Reading them
 again is one press.
+
+## Using a cookies file
+
+1. Export the cookies for music.youtube.com to a `cookies.txt` file, with a
+   browser extension made for that. The file should hold YouTube's cookies
+   only; azmusic ignores any others it finds.
+2. In azmusic, press **Sign in**, then **Use a cookies file instead**. Where
+   no browser was found the window opens on this part.
+3. Press **Choose file…** and pick the file in your desktop's file chooser.
+   Typing the file's path works too.
+4. Press **Sign in**. Your name appears in the sidebar when it worked.
+5. Delete the `cookies.txt` file. azmusic has what it needs, and the file
+   is as good as a password to your account while it lies around.
+
+Instead of a file you can paste the cookies themselves: the value of the
+`Cookie` header of a request your browser made to music.youtube.com, as its
+developer tools show it.
 
 ## What azmusic does with the cookies
 
@@ -175,8 +180,10 @@ until azmusic closes.
   the thumb shows when you point at the row, and stays while the song is
   disliked; **Dislike** is in the song's menu too. Pressing the one that
   is set takes the rating back, and a song is never both.
-- **Add to playlist...** in a song's menu, and **Remove from playlist** on
-  the songs of a playlist you made.
+- Your playlists in the window that [**Add to
+  playlist…**](index.md#adding-a-song-to-a-playlist) in a song's menu
+  opens, and **Remove from this playlist** in the menu of a song on the
+  page of a playlist you made.
 - [Making, renaming and deleting playlists](#your-playlists).
 - [Your history](#your-history): what you play in azmusic is added to it,
   unless you switch that off.
@@ -192,8 +199,8 @@ until azmusic closes.
 - **New playlist**, on the *Playlists* part of the library, asks for a
   title, an optional description, and who may see it: only you (which is
   what it starts as), anyone with the link, or anyone. **New
-  playlist...** at the top of a song's *Add to playlist...* list does the
-  same and puts the song in it.
+  playlist…** under the service's name in a song's *Add to playlist…*
+  window does the same and puts the song in it.
 - **Rename** and **Delete** are on the page of a playlist you made. They
   are not offered for anyone else's playlist, or for the lists the
   service keeps for you, such as your liked songs.

@@ -44,7 +44,7 @@ ItemDelegate {
 
     // How the row's track stands with being saved to play offline:
     // "saved", "waiting", "saving" or "failed" put a small mark before
-    // its length, and anything else none.
+    // its artists, and anything else none.
     property string savedMark: ""
     // Why the track could not be saved, for a mark that says so; empty
     // otherwise.
@@ -65,6 +65,13 @@ ItemDelegate {
         }
     }
 
+    // Whether there is too little width for more than the title and what
+    // everybody needs beside it.
+    readonly property bool narrow: row.width < Theme.baseSize * 36
+
+    // Whether the pointer is on the row, its buttons included.
+    readonly property bool pointedAt: row.hovered || heart.hovered || dislike.hovered || more.hovered
+
     // Sent when the user picks this track, by mouse or keyboard.
     signal activated
     // Sent when the user asks what else can be done with this track: the
@@ -83,9 +90,23 @@ ItemDelegate {
     // Sent when the user presses the dislike button.
     signal dislikeToggled
 
-    implicitHeight: Theme.baseSize * (row.detailLine.length > 0 ? 5.2 : 4)
+    // The row a menu is of becomes the one the keyboard is on in its
+    // list, for the menu, and any window it opens, to hand it back to.
+    function askForMenu(byKey) {
+        const view = row.ListView.view;
+        if (view)
+            view.currentIndex = row.index;
+        row.menuRequested(byKey);
+    }
+
+    implicitHeight: Math.round(Theme.baseSize * (row.detailLine.length > 0 ? 5.2 : 4))
     leftPadding: Theme.spacing * 3
     rightPadding: Theme.spacing * 2
+    // All of the height is for what the row holds, which stands in the
+    // middle of it: a control's own padding would leave less than the
+    // picture is high, and push everything down.
+    topPadding: 0
+    bottomPadding: 0
     Accessible.name: row.current ? qsTr("%1 by %2, playing").arg(row.title).arg(row.artists) : qsTr("%1 by %2").arg(row.title).arg(row.artists)
     Accessible.description: row.savedWords
 
@@ -109,7 +130,7 @@ ItemDelegate {
             row.activated();
         } else if (event.key === Qt.Key_Menu || (event.key === Qt.Key_F10 && shift)) {
             if (row.hasMenu)
-                row.menuRequested(true);
+                row.askForMenu(true);
         } else if (alt && row.movable && (event.key === Qt.Key_Up || event.key === Qt.Key_Down)) {
             row.moveRequested(event.key === Qt.Key_Up ? -1 : 1);
         } else if (row.movable && event.key === Qt.Key_Delete) {
@@ -137,22 +158,25 @@ ItemDelegate {
     TapHandler {
         acceptedButtons: Qt.RightButton
         enabled: row.hasMenu
-        onTapped: row.menuRequested(false)
+        onTapped: row.askForMenu(false)
     }
 
     background: Rectangle {
-        color: row.down || row.hovered || row.activeFocus ? Theme.surfaceRaised : row.current ? Theme.surface : "transparent"
+        color: row.down || row.pointedAt || row.activeFocus ? Theme.surfaceRaised : row.current ? Theme.surface : "transparent"
         border.width: row.activeFocus ? 2 : 0
         border.color: Theme.text
     }
 
+    // From left to right: the picture or the number, the words, and then
+    // the heart, the length and the menu, which are as wide on every row
+    // and so stand one under the other down the list.
     contentItem: RowLayout {
-        spacing: Theme.spacing * 2
+        spacing: 0
 
         CoverArt {
             visible: row.showArt
-            Layout.preferredWidth: Theme.baseSize * 2.9
-            Layout.preferredHeight: Theme.baseSize * 2.9
+            Layout.preferredWidth: Math.round(Theme.baseSize * 2.9)
+            Layout.preferredHeight: Math.round(Theme.baseSize * 2.9)
             source: row.showArt ? row.artSource : ""
 
             // The play mark goes over the picture of the track that is
@@ -173,10 +197,11 @@ ItemDelegate {
         }
 
         // The position in the list, or a play mark on the track that is
-        // playing.
+        // playing. It takes the picture's room, so that titles start at
+        // the same place on every page.
         Item {
             visible: !row.showArt
-            Layout.preferredWidth: Theme.baseSize * 3.5
+            Layout.preferredWidth: Math.round(Theme.baseSize * 2.9)
             Layout.fillHeight: true
 
             Label {
@@ -202,6 +227,8 @@ ItemDelegate {
 
         ColumnLayout {
             Layout.fillWidth: true
+            Layout.leftMargin: Theme.spacing * 2
+            Layout.rightMargin: Theme.spacing
             spacing: Theme.spacing / 4
 
             Label {
@@ -217,7 +244,31 @@ ItemDelegate {
 
             RowLayout {
                 Layout.fillWidth: true
-                spacing: Theme.spacing
+                spacing: Theme.spacing * 0.75
+
+                // Whether the track is saved to play offline, or on its
+                // way to be: a small mark, told apart by its shape and
+                // said in words to whoever points at it or cannot see it.
+                // It stands before the artists, where it moves nothing
+                // but them.
+                Icon {
+                    id: savedIcon
+
+                    visible: row.savedWords.length > 0
+                    small: true
+                    glyph: row.savedMark === "saved" ? "saved" : row.savedMark === "failed" ? "save-failed" : "saving"
+                    ink: Theme.textMuted
+                    Accessible.role: Accessible.StaticText
+                    Accessible.name: row.savedWords
+
+                    HoverHandler {
+                        id: overSaved
+                    }
+
+                    ToolTip.visible: savedIcon.visible && overSaved.hovered
+                    ToolTip.delay: 600
+                    ToolTip.text: row.savedWhy.length > 0 ? qsTr("Could not be saved: %1").arg(row.savedWhy) : row.savedWords
+                }
 
                 Label {
                     textFormat: Text.PlainText
@@ -243,6 +294,7 @@ ItemDelegate {
                     color: Theme.textMuted
                     elide: Text.ElideRight
                     font.pixelSize: Sizes.small
+                    horizontalAlignment: Text.AlignLeft
                 }
             }
 
@@ -255,80 +307,69 @@ ItemDelegate {
                 color: Theme.textMuted
                 elide: Text.ElideRight
                 font.pixelSize: Sizes.small
+                horizontalAlignment: Text.AlignLeft
             }
         }
 
+        // Kept out of sight until the row is pointed at or the keyboard
+        // reaches it, so a list is not a column of thumbs; a dislike that
+        // is set always shows, since it is the way to take it back. A
+        // narrow row has no room to keep for it: the menu has it too.
         IconButton {
+            id: dislike
+
+            visible: row.canLike && (!row.narrow || row.isDisliked)
+            glyph: row.isDisliked ? "thumb-down-filled" : "thumb-down"
+            subtle: !row.isDisliked
+            small: true
+            // Not a stop for Tab: a list is one stop, and the row's menu
+            // has the dislike for the keyboard.
+            focusPolicy: Qt.NoFocus
+            opacity: row.isDisliked || row.pointedAt || row.activeFocus ? 1 : 0
+            onClicked: row.dislikeToggled()
+            says: row.isDisliked ? qsTr("Remove dislike from %1").arg(row.title) : qsTr("Dislike %1").arg(row.title)
+            tip: row.isDisliked ? qsTr("Remove dislike") : qsTr("Dislike")
+        }
+
+        IconButton {
+            id: heart
+
             visible: row.canLike
             glyph: row.isLiked ? "heart-filled" : "heart"
             subtle: !row.isLiked
             small: true
-            // Not a stop for Tab on every row: the row's menu likes too.
+            // Like the thumb, not a stop for Tab: the menu likes too.
             focusPolicy: Qt.NoFocus
             onClicked: row.likeToggled()
             says: row.isLiked ? qsTr("Remove %1 from liked songs").arg(row.title) : qsTr("Like %1").arg(row.title)
             tip: row.isLiked ? qsTr("Remove from liked songs") : qsTr("Like")
         }
 
-        // Kept out of sight until the row is pointed at or the keyboard
-        // reaches it, so a list is not a column of thumbs; a dislike that
-        // is set always shows, since it is the way to take it back.
-        IconButton {
-            id: dislike
-
-            visible: row.canLike
-            glyph: row.isDisliked ? "thumb-down-filled" : "thumb-down"
-            subtle: !row.isDisliked
-            small: true
-            // Like the heart, not a stop for Tab: a list is one stop, and
-            // the row's menu has the dislike for the keyboard.
-            focusPolicy: Qt.NoFocus
-            opacity: row.isDisliked || row.hovered || dislike.hovered || row.activeFocus ? 1 : 0
-            onClicked: row.dislikeToggled()
-            says: row.isDisliked ? qsTr("Remove dislike from %1").arg(row.title) : qsTr("Dislike %1").arg(row.title)
-            tip: row.isDisliked ? qsTr("Remove dislike") : qsTr("Dislike")
-        }
-
-        // Whether the track is saved to play offline, or on its way to
-        // be: a small mark, told apart by its shape and said in words to
-        // whoever points at it or cannot see it. Its room is kept on a
-        // row without one wherever songs can be saved, so that what
-        // stands beside it lines up from row to row.
-        Icon {
-            id: savedIcon
-
-            readonly property bool marked: row.savedWords.length > 0
-
-            visible: savedIcon.marked || Offline.available
-            opacity: savedIcon.marked ? 1 : 0
-            Layout.preferredWidth: Theme.baseSize * 1.8
-            Layout.preferredHeight: Theme.baseSize * 1.8
-            small: true
-            glyph: row.savedMark === "saved" ? "saved" : row.savedMark === "failed" ? "save-failed" : "saving"
-            ink: Theme.textMuted
-            Accessible.role: Accessible.StaticText
-            Accessible.name: row.savedWords
-            Accessible.ignored: !savedIcon.marked
-
-            HoverHandler {
-                id: overSaved
-
-                enabled: savedIcon.marked
-            }
-
-            ToolTip.visible: savedIcon.marked && overSaved.hovered
-            ToolTip.delay: 600
-            ToolTip.text: row.savedWhy.length > 0 ? qsTr("Could not be saved: %1").arg(row.savedWhy) : row.savedWords
-        }
-
+        // The length ends at the same place on every row, in room enough
+        // for nearly any song's. An episode's is told in words, hours and
+        // all.
         Label {
+            id: lasts
+
             textFormat: Text.PlainText
+            Layout.preferredWidth: Math.ceil(Math.max(lasts.implicitWidth, longest.advanceWidth))
             text: row.duration
             color: Theme.textMuted
+            horizontalAlignment: Text.AlignRight
             font.pixelSize: Sizes.small
+
+            TextMetrics {
+                id: longest
+
+                font: lasts.font
+                text: row.detailLine.length > 0 ? "0 hr 00 min" : "00:00"
+            }
         }
 
         IconButton {
+            id: more
+
+            Layout.leftMargin: Theme.spacing / 2
             glyph: "more"
             subtle: true
             small: true
@@ -337,7 +378,7 @@ ItemDelegate {
             enabled: row.hasMenu
             // The Menu key does this for the row the keyboard is on.
             focusPolicy: Qt.NoFocus
-            onClicked: row.menuRequested(false)
+            onClicked: row.askForMenu(false)
             says: qsTr("More actions for %1").arg(row.title)
             tip: qsTr("More")
         }

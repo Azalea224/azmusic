@@ -71,7 +71,9 @@ pub mod qobject {
         ///
         /// `browserNames` and `browserIds` are the web browsers on this
         /// computer that a sign-in could be read out of, in the same
-        /// order, as last looked for with `lookForBrowsers`.
+        /// order, as last looked for with `lookForBrowsers`, and
+        /// `browsersLooked` is set once that has been answered for the
+        /// source aimed at: until then nobody knows that there are none.
         /// `playlistBusy` is set while a playlist is being made, renamed
         /// or deleted, and `playlistError` says why the last of those
         /// failed. `playlistTitleLimit` is how long a playlist's title
@@ -91,6 +93,7 @@ pub mod qobject {
         #[qproperty(QStringList, playlist_ids, cxx_name = "playlistIds")]
         #[qproperty(QStringList, browser_names, cxx_name = "browserNames")]
         #[qproperty(QStringList, browser_ids, cxx_name = "browserIds")]
+        #[qproperty(bool, browsers_looked, cxx_name = "browsersLooked")]
         #[qproperty(bool, playlist_busy, cxx_name = "playlistBusy")]
         #[qproperty(QString, playlist_error, cxx_name = "playlistError")]
         #[qproperty(f64, playlist_title_limit, cxx_name = "playlistTitleLimit")]
@@ -279,10 +282,17 @@ pub mod qobject {
         #[cxx_name = "dismissPlaylistError"]
         fn dismiss_playlist_error(self: Pin<&mut Account>);
 
-        /// Adds a track to the end of a playlist.
+        /// Adds a track to the end of a playlist, one of `playlistIds`.
+        /// `added` follows when it worked, with the track called `title`,
+        /// which may be empty; the core tells a failure as any other.
         #[qinvokable]
         #[cxx_name = "addToPlaylist"]
-        fn add_to_playlist(self: Pin<&mut Account>, playlist_id: &QString, track_id: &QString);
+        fn add_to_playlist(
+            self: Pin<&mut Account>,
+            playlist_id: &QString,
+            track_id: &QString,
+            title: &QString,
+        );
 
         /// Takes a track out of a playlist.
         #[qinvokable]
@@ -304,6 +314,11 @@ pub mod qobject {
         #[qsignal]
         #[cxx_name = "playlistDone"]
         fn playlist_done(self: Pin<&mut Account>);
+
+        /// A track the user added to a playlist is in it. `words` say
+        /// what went where, for showing in passing.
+        #[qsignal]
+        fn added(self: Pin<&mut Account>, words: QString);
 
         /// The user picked a file in the desktop's file chooser.
         #[qsignal]
@@ -341,6 +356,7 @@ pub struct AccountRust {
     playlist_ids: QStringList,
     browser_names: QStringList,
     browser_ids: QStringList,
+    browsers_looked: bool,
     playlist_busy: bool,
     playlist_error: QString,
     playlist_title_limit: f64,
@@ -395,6 +411,7 @@ impl Default for AccountRust {
             playlist_ids: QStringList::default(),
             browser_names: QStringList::default(),
             browser_ids: QStringList::default(),
+            browsers_looked: false,
             playlist_busy: false,
             playlist_error: QString::default(),
             playlist_title_limit: f64::from(PLAYLIST_TITLE_LIMIT),
@@ -970,8 +987,14 @@ impl qobject::Account {
                 .map(|browser| (browser.name, browser.id))
                 .unzip();
             let _ = qt_thread.queue(move |mut account| {
+                // The window may be for another source by now.
+                if account.target(context) != provider {
+                    return;
+                }
                 account.as_mut().set_browser_names(string_list(&names));
                 account.as_mut().set_browser_ids(string_list(&ids));
+                // Last: whoever hears of it reads the two as they now are.
+                account.as_mut().set_browsers_looked(true);
             });
         });
     }
@@ -1031,6 +1054,12 @@ impl qobject::Account {
         // names it, and what is typed there is for no other.
         let target =
             ProviderId::new(source_id.to_string()).unwrap_or_else(|_| self.shown_source(context));
+        // The browsers found for one source are none of another's.
+        if self.aimed.as_ref() != Some(&target) {
+            self.as_mut().set_browsers_looked(false);
+            self.as_mut().set_browser_names(QStringList::default());
+            self.as_mut().set_browser_ids(QStringList::default());
+        }
         self.as_mut().rust_mut().aimed = Some(target.clone());
         let source = context
             .app
@@ -1524,13 +1553,38 @@ impl qobject::Account {
     }
 
     /// Adds to a playlist. See the bridge declaration.
-    pub fn add_to_playlist(self: Pin<&mut Self>, playlist_id: &QString, track_id: &QString) {
-        if let Some((playlist, track)) = ids(playlist_id, track_id) {
-            crate::items::send(vec![Command::AddToPlaylist {
+    pub fn add_to_playlist(
+        self: Pin<&mut Self>,
+        playlist_id: &QString,
+        track_id: &QString,
+        title: &QString,
+    ) {
+        let Some(context) = context::get() else {
+            return;
+        };
+        let Some((playlist, track)) = ids(playlist_id, track_id) else {
+            return;
+        };
+        // What the playlist is called as it is picked: by the time the
+        // service has answered, another source's may be listed here.
+        let words = crate::offline::added_words(
+            &title.to_string(),
+            &named(&self.playlist_ids, &self.playlist_names, playlist_id),
+        );
+        let qt_thread = self.qt_thread();
+        context.runtime.spawn(async move {
+            let command = Command::AddToPlaylist {
                 playlist,
                 tracks: vec![track],
-            }]);
-        }
+            };
+            // The core has told the user of a failure.
+            match context.app.dispatch(command).await {
+                Ok(()) => {
+                    let _ = qt_thread.queue(move |account| account.added(QString::from(words)));
+                }
+                Err(error) => tracing::warn!(%error, "the song was not added to the playlist"),
+            }
+        });
     }
 
     /// Removes from a playlist. See the bridge declaration.
@@ -1542,6 +1596,17 @@ impl qobject::Account {
             }]);
         }
     }
+}
+
+/// What the playlist with this id is called, of two lists in the same
+/// order; nothing for one that is not among them.
+pub(crate) fn named(ids: &QStringList, names: &QStringList, id: &QString) -> String {
+    let (ids, names) = (QList::<QString>::from(ids), QList::<QString>::from(names));
+    ids.iter()
+        .zip(names.iter())
+        .find(|(known, _)| *known == id)
+        .map(|(_, name)| name.to_string())
+        .unwrap_or_default()
 }
 
 /// A playlist's and a track's id from QML, if both are ids.
@@ -1811,6 +1876,17 @@ mod tests {
         assert_eq!(names, ["Late"]);
         assert_eq!(ids, ["ytmusic:PLa"]);
         assert!(!heard(&mut names, &mut ids, &Event::QueueChanged));
+    }
+
+    #[test]
+    fn a_playlist_is_named_by_its_id() {
+        let list = |strings: &[&str]| {
+            string_list(&strings.iter().map(|&s| s.to_owned()).collect::<Vec<_>>())
+        };
+        let ids = list(&["fake:1", "fake:2"]);
+        let names = list(&["Road trip", "Rain"]);
+        assert_eq!(named(&ids, &names, &QString::from("fake:2")), "Rain");
+        assert_eq!(named(&ids, &names, &QString::from("fake:3")), "");
     }
 
     #[test]

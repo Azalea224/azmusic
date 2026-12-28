@@ -653,6 +653,19 @@ ApplicationWindow {
         function onBatchEnded(summary) {
             notice.show(summary);
         }
+
+        function onAdded(words) {
+            notice.show(words);
+        }
+    }
+
+    // A song is in a playlist of its service.
+    Connections {
+        target: Account
+
+        function onAdded(words) {
+            notice.show(words);
+        }
     }
 
     // A playlist deleted while it was the only page open: back to what
@@ -728,6 +741,8 @@ ApplicationWindow {
                 QueuePage {
                     id: queuePage
 
+                    onPageRequested: (kind, id) => window.browse(kind, id)
+                    onNewPlaylistRequested: trackId => window.playlistDialog().openNew(trackId)
                     onOfflinePlaylistRequested: (origin, row, trackId, title) => window.playlistDialog().openOffline(origin, row, trackId, title)
                 }
 

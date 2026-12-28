@@ -21,6 +21,12 @@ Item {
     // song in: where the song is ("queue"), its row, its id, and a title
     // to start from, which is empty.
     signal offlinePlaylistRequested(string origin, int row, string trackId, string title)
+    // Sent when a song's menu asks for a new playlist of its service to
+    // put the song in.
+    signal newPlaylistRequested(string trackId)
+    // Sent when a song's menu asks for its artist or album: `kind` and
+    // `id` are what `PageModel.open` takes.
+    signal pageRequested(string kind, string id)
 
     // Gives the keyboard to the list, on the song that is playing.
     function takeFocus() {
@@ -192,8 +198,8 @@ Item {
                 opacity: index === QueueModel.dragRow ? 0.4 : 1
                 onActivated: QueueModel.play(index)
                 onMenuRequested: byKey => {
-                    rowMenu.row = index;
-                    rowMenu.popupFor(byKey ? queued : null);
+                    const rating = QueueModel.rating(index);
+                    rowMenu.openFor(index, QueueModel.trackId(index), QueueModel.artistId(index), QueueModel.albumId(index), rating === "liked", rating === "disliked", byKey ? queued : null, title);
                 }
                 onMoveRequested: by => QueueModel.moveRow(index, index + by)
                 onRemoveRequested: QueueModel.remove(index)
@@ -366,104 +372,20 @@ Item {
         }
     }
 
-    ThemedMenu {
+    TrackMenu {
         id: rowMenu
 
-        // The row the menu was opened for.
-        property int row: -1
-        // The address of that row's song at its service, for sharing;
-        // empty for a song that has none.
-        property string shareLink: ""
-        // The id of that row's song, how the song stands with being
-        // saved to play offline, and whether its source can save it: all
-        // as they were when the menu opened.
-        property string trackId: ""
-        property string saveWord: "no"
-        property bool canSave: false
-
-        // What puts the link on the clipboard: a property and not a
-        // child, or the menu would list it as an entry.
-        property LinkClipboard linkClipboard: LinkClipboard {
-            id: clipboard
-        }
-
-        // The offline playlists the song can be added to: a property
-        // for the same reason.
-        property OfflinePlaylistMenu offlinePlaylistMenu: OfflinePlaylistMenu {
-            id: offlinePlaylists
-
-            onNewRequested: page.offlinePlaylistRequested("queue", rowMenu.row, rowMenu.trackId, "")
-            onPicked: playlistId => QueueModel.addRowToOffline(rowMenu.row, rowMenu.trackId, playlistId)
-        }
-
-        onAboutToShow: {
-            rowMenu.trackId = QueueModel.trackId(rowMenu.row);
-            rowMenu.shareLink = Sources.trackLink(rowMenu.trackId);
-            rowMenu.saveWord = Offline.available ? Offline.stateOf(rowMenu.trackId) : "no";
-            rowMenu.canSave = Offline.available && Sources.canSave(rowMenu.trackId);
-        }
-
-        Action {
-            text: qsTr("Play now")
-            onTriggered: QueueModel.play(rowMenu.row)
-        }
-
-        Action {
-            text: qsTr("Play next")
-            // Behind the song that is playing, wherever this one is now.
-            enabled: rowMenu.row !== QueueModel.currentRow && rowMenu.row !== QueueModel.currentRow + 1
-            onTriggered: QueueModel.moveRow(rowMenu.row, rowMenu.row > QueueModel.currentRow ? QueueModel.currentRow + 1 : QueueModel.currentRow)
-        }
-
-        // These two are also Alt+Up and Alt+Down on the row.
-        Action {
-            text: qsTr("Move up")
-            enabled: rowMenu.row > 0
-            onTriggered: QueueModel.moveRow(rowMenu.row, rowMenu.row - 1)
-        }
-
-        Action {
-            text: qsTr("Move down")
-            enabled: rowMenu.row >= 0 && rowMenu.row < QueueModel.length - 1
-            onTriggered: QueueModel.moveRow(rowMenu.row, rowMenu.row + 1)
-        }
-
-        Action {
-            text: qsTr("Share: copy link")
-            enabled: rowMenu.shareLink.length > 0
-            onTriggered: clipboard.share(rowMenu.shareLink)
-        }
-
-        // Saving, as in every other song's menu. An entry that is not
-        // shown is switched off as well, so the arrow keys pass it.
-        ThemedMenuItem {
-            readonly property bool offered: rowMenu.canSave && (rowMenu.saveWord === "no" || rowMenu.saveWord === "failed")
-
-            visible: offered
-            enabled: offered
-            text: rowMenu.saveWord === "failed" ? qsTr("Try saving for offline again") : qsTr("Save for offline")
-            onTriggered: QueueModel.saveRow(rowMenu.row)
-        }
-
-        ThemedMenuItem {
-            readonly property bool offered: rowMenu.saveWord === "saved" || rowMenu.saveWord === "waiting" || rowMenu.saveWord === "saving" || (rowMenu.saveWord === "failed" && !rowMenu.canSave)
-
-            visible: offered
-            enabled: offered
-            text: rowMenu.saveWord === "saved" ? qsTr("Remove saved copy") : rowMenu.saveWord === "failed" ? qsTr("Forget the failed save") : qsTr("Do not save for offline")
-            onTriggered: Offline.removeSaved(rowMenu.trackId)
-        }
-
-        ThemedMenuItem {
-            visible: Offline.available
-            enabled: Offline.available
-            text: qsTr("Add to offline playlist...")
-            onTriggered: offlinePlaylists.follow(rowMenu)
-        }
-
-        Action {
-            text: qsTr("Remove from queue")
-            onTriggered: QueueModel.remove(rowMenu.row)
-        }
+        queued: true
+        currentRow: QueueModel.currentRow
+        rows: QueueModel.length
+        onPlayRequested: row => QueueModel.play(row)
+        onMoveRequested: (row, to) => QueueModel.moveRow(row, to)
+        onRemoveRequested: row => QueueModel.remove(row)
+        onRadioRequested: row => QueueModel.startRadio(row)
+        onPageRequested: (kind, id) => page.pageRequested(kind, id)
+        onSaveRequested: row => QueueModel.saveRow(row)
+        onNewPlaylistRequested: trackId => page.newPlaylistRequested(trackId)
+        onOfflineAddRequested: (row, trackId, playlistId) => QueueModel.addRowToOffline(row, trackId, playlistId)
+        onNewOfflinePlaylistRequested: (row, trackId) => page.offlinePlaylistRequested("queue", row, trackId, "")
     }
 }

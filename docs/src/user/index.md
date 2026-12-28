@@ -112,10 +112,32 @@ it shows nothing, or the wrong things, that is a bug to report, with what
 
 ## The queue, radio and autoplay
 
-The **⋯** button on a song (or a right click) opens its menu: *Play next*,
-*Add to queue* and *Start radio*, which plays the song and then songs like
-it. The queue button at the right of the player bar opens the queue, where
-a song's menu jumps to it, moves it up or down, or removes it.
+The **⋯** button on a song (or a right click) opens its menu, which is in
+four parts: playing it (*Play next*, *Add to queue* and *Start radio*, which
+plays the song and then songs like it), keeping it (*Like*, *Dislike*,
+[*Save for offline*](offline.md) and *Add to playlist…*), going somewhere
+from it (its artist, its album, or a link to share), and taking it away
+from where it is. What cannot be done with a song is not in its menu.
+
+The queue button at the right of the player bar opens the queue. A song's
+menu there is the same one, and also plays it now, moves it up or down, and
+removes it from the queue.
+
+### Adding a song to a playlist
+
+**Add to playlist…** opens a window with the playlists there are. Yours at
+the service are under the service's name, when the song is from the source
+on show and you are [signed in](signing-in.md) to it; those kept by azmusic
+are under *On this computer* (see [Offline
+playlists](offline.md#offline-playlists)), and take a song of any source.
+Press one and the song is in it, which a line at the foot of the window
+says. **New playlist…** under either heading makes one that starts with the
+song.
+
+With more than eight playlists there is a field at the top: type a part of
+a name and only the playlists that have it are listed. Up and Down go
+through the list, also from the field; Enter picks, and Escape closes the
+window without adding anything.
 
 To put a song somewhere else in the queue, drag it there with the mouse: a
 line shows where it will land, and holding it near the top or the bottom
@@ -203,7 +225,7 @@ In a list:
 | Key | What it does |
 |---|---|
 | Enter | Play the song, or open the album, artist or playlist |
-| Menu or Shift+F10 | Open the row's menu; arrows and Enter choose, Escape closes |
+| Menu or Shift+F10 | Open the row's menu; Up, Down and Enter choose, Escape closes |
 | Alt+Up, Alt+Down | In the queue: move the song up or down |
 | Delete | In the queue: take the song out |
 

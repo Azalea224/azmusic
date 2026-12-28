@@ -39,5 +39,22 @@ Menu {
         border.color: Theme.border
     }
 
+    // As the style's own, but for the bar: a menu with more entries than
+    // a small window has room for shows that it goes on.
+    contentItem: ListView {
+        id: entries
+
+        implicitHeight: entries.contentHeight
+        model: menu.contentModel
+        interactive: entries.contentHeight > entries.height + 1
+        boundsBehavior: Flickable.StopAtBounds
+        clip: true
+        currentIndex: menu.currentIndex
+
+        ScrollBar.vertical: ScrollBar {
+            policy: entries.interactive ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff
+        }
+    }
+
     delegate: ThemedMenuItem {}
 }

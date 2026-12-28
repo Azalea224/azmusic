@@ -19,7 +19,7 @@ import QtQuick.Controls.Basic
 import QtQuick.Layouts
 import io.github.azalea224.azmusic
 
-Popup {
+ThemedDialog {
     id: dialog
 
     // "new", "rename" or "delete".
@@ -143,11 +143,17 @@ Popup {
             Account.createPlaylist(title.text, description.text, dialog.privacy, dialog.trackId);
     }
 
-    anchors.centerIn: Overlay.overlay
-    width: Math.min(Theme.baseSize * 32, (Overlay.overlay ? Overlay.overlay.width : 640) - Theme.spacing * 6)
-    modal: true
-    focus: true
-    padding: Theme.spacing * 3
+    heading: {
+        if (dialog.mode === "rename")
+            return qsTr("Rename playlist");
+        if (dialog.mode === "delete")
+            return qsTr("Delete this playlist?");
+        if (!dialog.makesOffline)
+            return qsTr("New playlist");
+        return dialog.origin === "copy" ? qsTr("Copy to an offline playlist") : qsTr("New offline playlist");
+    }
+    status: !Account.playlistBusy ? Account.playlistError : dialog.mode === "delete" ? qsTr("Deleting\u2026") : qsTr("Saving\u2026")
+    failed: !Account.playlistBusy
     closePolicy: Account.playlistBusy ? Popup.NoAutoClose : Popup.CloseOnEscape | Popup.CloseOnPressOutside
 
     onAboutToShow: {
@@ -173,185 +179,105 @@ Popup {
         }
     }
 
-    Overlay.modal: Rectangle {
-        color: "#99000000"
-    }
-
-    background: Rectangle {
-        radius: Theme.radius
-        color: Theme.surface
-        border.width: 1
-        border.color: Theme.border
-    }
-
-    // A one-line field in the theme's colours.
-    component Field: TextField {
-        id: field
-
+    // Deleting: what goes, by name, and that it does not come back.
+    Label {
         Layout.fillWidth: true
-        implicitHeight: Theme.baseSize * 2.8
-        leftPadding: Theme.spacing * 1.5
-        rightPadding: Theme.spacing * 1.5
-        enabled: !Account.playlistBusy
+        visible: dialog.mode === "delete"
+        text: dialog.keptHere ? qsTr("“%1” will be deleted from this computer, with the list of songs in it. The songs it lists stay saved. This cannot be undone.").arg(dialog.playlistTitle) : qsTr("“%1” will be deleted from your %2 library, with the list of songs in it. This cannot be undone.").arg(dialog.playlistTitle).arg(Account.service)
         color: Theme.text
-        placeholderTextColor: Theme.textMuted
-        selectionColor: Theme.accent
-        selectedTextColor: Theme.accentText
+        wrapMode: Text.WordWrap
+        // A title is the user's own words, not markup.
+        textFormat: Text.PlainText
+    }
+
+    ThemedField {
+        id: title
+
+        visible: dialog.mode !== "delete"
+        enabled: !Account.playlistBusy
+        maximumLength: Account.playlistTitleLimit
+        placeholderText: qsTr("Title")
+        Accessible.name: qsTr("Playlist title")
         onAccepted: dialog.submit()
+    }
 
-        background: Rectangle {
-            radius: Theme.radius
-            color: Theme.background
-            border.width: field.activeFocus ? 2 : 1
-            border.color: field.activeFocus ? Theme.accent : Theme.border
+    ThemedField {
+        id: description
+
+        visible: dialog.mode === "new" && !dialog.keptHere
+        enabled: !Account.playlistBusy
+        maximumLength: 5000
+        placeholderText: qsTr("Description (optional)")
+        Accessible.name: qsTr("Playlist description, optional")
+        onAccepted: dialog.submit()
+    }
+
+    ColumnLayout {
+        Layout.fillWidth: true
+        visible: dialog.mode === "new"
+        spacing: Theme.spacing
+
+        SegmentedChoice {
+            visible: !dialog.keptHere
+            enabled: !Account.playlistBusy
+            label: qsTr("Who can see it")
+            options: dialog.privacies
+            chosen: dialog.privacy
+            onPicked: name => dialog.privacy = name
+        }
+
+        Label {
+            textFormat: Text.PlainText
+            Layout.fillWidth: true
+            // An offline playlist is nobody else's to see.
+            text: dialog.keptHere ? qsTr("Kept on this computer only. Songs of every source can go in, and those that can be saved are.") : (dialog.privacies.find(entry => entry.name === dialog.privacy) ?? dialog.privacies[0]).hint
+            color: Theme.textMuted
+            wrapMode: Text.WordWrap
+        }
+
+        Label {
+            textFormat: Text.PlainText
+            Layout.fillWidth: true
+            visible: dialog.trackId.length > 0 || (dialog.makesOffline && dialog.origin === "copy")
+            text: dialog.makesOffline && dialog.origin === "copy" ? qsTr("It starts with the songs of the open page.") : qsTr("The song you picked will be its first.")
+            color: Theme.textMuted
+            wrapMode: Text.WordWrap
         }
     }
 
-    contentItem: ColumnLayout {
-        spacing: Theme.spacing * 2
+    buttons: [
+        PageButton {
+            id: cancel
 
-        Label {
-            textFormat: Text.PlainText
-            Layout.fillWidth: true
-            text: dialog.mode === "new" ? (!dialog.makesOffline ? qsTr("New playlist") : dialog.origin === "copy" ? qsTr("Copy to an offline playlist") : qsTr("New offline playlist")) : dialog.mode === "rename" ? qsTr("Rename playlist") : qsTr("Delete this playlist?")
-            color: Theme.text
-            font.pixelSize: Theme.baseSize * 1.4
-            font.weight: Font.DemiBold
-            wrapMode: Text.WordWrap
-            Accessible.role: Accessible.Heading
-        }
-
-        // Deleting: what goes, by name, and that it does not come back.
-        Label {
-            Layout.fillWidth: true
-            visible: dialog.mode === "delete"
-            text: dialog.keptHere ? qsTr("“%1” will be deleted from this computer, with the list of songs in it. The songs it lists stay saved. This cannot be undone.").arg(dialog.playlistTitle) : qsTr("“%1” will be deleted from your %2 library, with the list of songs in it. This cannot be undone.").arg(dialog.playlistTitle).arg(Account.service)
-            color: Theme.text
-            wrapMode: Text.WordWrap
-            // A title is the user's own words, not markup.
-            textFormat: Text.PlainText
-        }
-
-        Field {
-            id: title
-
+            text: qsTr("Cancel")
+            enabled: !Account.playlistBusy
+            onClicked: dialog.close()
+        },
+        PageButton {
             visible: dialog.mode !== "delete"
-            maximumLength: Account.playlistTitleLimit
-            placeholderText: qsTr("Title")
-            Accessible.name: qsTr("Playlist title")
-        }
+            text: dialog.mode === "new" ? qsTr("Create") : qsTr("Rename")
+            primary: true
+            enabled: !Account.playlistBusy && dialog.titleGiven
+            onClicked: dialog.submit()
+        },
+        // In the colour of a warning and not the window's main button: it
+        // is the one answer that cannot be taken back.
+        PageButton {
+            id: confirm
 
-        Field {
-            id: description
+            visible: dialog.mode === "delete"
+            text: qsTr("Delete playlist")
+            enabled: !Account.playlistBusy
+            onClicked: dialog.submit()
 
-            visible: dialog.mode === "new" && !dialog.keptHere
-            maximumLength: 5000
-            placeholderText: qsTr("Description (optional)")
-            Accessible.name: qsTr("Playlist description, optional")
-        }
-
-        ColumnLayout {
-            Layout.fillWidth: true
-            visible: dialog.mode === "new"
-            spacing: Theme.spacing
-
-            Flow {
-                Layout.fillWidth: true
-                visible: !dialog.keptHere
-                spacing: Theme.spacing
-
-                Repeater {
-                    model: dialog.privacies
-
-                    PageButton {
-                        required property var modelData
-
-                        text: modelData.text
-                        primary: dialog.privacy === modelData.name
-                        enabled: !Account.playlistBusy
-                        onClicked: dialog.privacy = modelData.name
-                        Accessible.role: Accessible.RadioButton
-                        Accessible.name: qsTr("%1: %2").arg(modelData.text).arg(modelData.hint)
-                        Accessible.checked: dialog.privacy === modelData.name
-                    }
-                }
-            }
-
-            Label {
+            contentItem: Label {
                 textFormat: Text.PlainText
-                Layout.fillWidth: true
-                // An offline playlist is nobody else's to see.
-                text: dialog.keptHere ? qsTr("Kept on this computer only. It can hold songs from any of your music sources; the ones that can be saved are saved to play offline.") : (dialog.privacies.find(entry => entry.name === dialog.privacy) ?? dialog.privacies[0]).hint
-                color: Theme.textMuted
-                wrapMode: Text.WordWrap
-            }
-
-            Label {
-                textFormat: Text.PlainText
-                Layout.fillWidth: true
-                visible: dialog.trackId.length > 0 || (dialog.makesOffline && dialog.origin === "copy")
-                text: dialog.makesOffline && dialog.origin === "copy" ? qsTr("It starts with the songs of the page that is open.") : qsTr("The song you picked will be its first.")
-                color: Theme.textMuted
-                wrapMode: Text.WordWrap
+                text: confirm.text
+                color: Theme.danger
+                horizontalAlignment: Text.AlignHCenter
+                verticalAlignment: Text.AlignVCenter
+                font.weight: Font.DemiBold
             }
         }
-
-        Label {
-            textFormat: Text.PlainText
-            Layout.fillWidth: true
-            visible: text.length > 0
-            text: {
-                if (!Account.playlistBusy)
-                    return Account.playlistError;
-                return dialog.mode === "delete" ? qsTr("Deleting...") : qsTr("Saving...");
-            }
-            color: Account.playlistBusy ? Theme.textMuted : Theme.danger
-            wrapMode: Text.WordWrap
-        }
-
-        RowLayout {
-            Layout.fillWidth: true
-            spacing: Theme.spacing
-
-            Item {
-                Layout.fillWidth: true
-            }
-
-            PageButton {
-                id: cancel
-
-                text: qsTr("Cancel")
-                enabled: !Account.playlistBusy
-                onClicked: dialog.close()
-            }
-
-            PageButton {
-                visible: dialog.mode !== "delete"
-                text: dialog.mode === "new" ? qsTr("Create") : qsTr("Rename")
-                primary: true
-                enabled: !Account.playlistBusy && dialog.titleGiven
-                onClicked: dialog.submit()
-            }
-
-            // Not the window's main action, and in the colour of a
-            // warning: it is the one answer that cannot be taken back.
-            PageButton {
-                id: confirm
-
-                visible: dialog.mode === "delete"
-                text: qsTr("Delete playlist")
-                enabled: !Account.playlistBusy
-                onClicked: dialog.submit()
-
-                contentItem: Label {
-                    textFormat: Text.PlainText
-                    text: confirm.text
-                    color: Theme.danger
-                    horizontalAlignment: Text.AlignHCenter
-                    verticalAlignment: Text.AlignVCenter
-                    font.weight: Font.DemiBold
-                }
-            }
-        }
-    }
+    ]
 }
