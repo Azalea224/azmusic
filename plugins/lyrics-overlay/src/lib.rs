@@ -337,12 +337,18 @@ fn ask(id: &str, wanted: &Wanted) -> Option<Answer> {
     // The log can then show that nothing was asked when nobody was looking.
     debug!("looking for a song's lyrics");
     let began = Instant::now();
+    // The song that plays by then waits for this to end, and nobody reads
+    // the words of the one before.
+    let left = || player::state().track.is_none_or(|track| track.id != id);
     let mut unreached = Vec::new();
 
     match ask_netease(wanted) {
         Ok(Some(lyrics)) => return Some(Answer::Found(lyrics, from(NETEASE))),
         Ok(None) => {}
         Err(Unreached) => unreached.push(NETEASE),
+    }
+    if left() {
+        return None;
     }
 
     if began.elapsed() > PATIENCE {
@@ -353,6 +359,9 @@ fn ask(id: &str, wanted: &Wanted) -> Option<Answer> {
             Ok(None) => {}
             Err(Unreached) => unreached.push(LRCLIB),
         }
+    }
+    if left() {
+        return None;
     }
 
     if began.elapsed() > PATIENCE {
