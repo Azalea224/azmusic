@@ -27,7 +27,7 @@ use azmusic_model::{
 };
 use azmusic_provider::{
     Capabilities, Capability, LibrarySection, NewPlaylist, Playback, Provider, ProviderError,
-    ResolveOptions, Result,
+    ResolveOptions, Result, SourceKind,
 };
 
 use super::OFFLINE_SOURCE;
@@ -100,6 +100,10 @@ impl Provider for OfflineSource {
 
     fn display_name(&self) -> &str {
         "Offline"
+    }
+
+    fn kind(&self) -> SourceKind {
+        SourceKind::Saved
     }
 
     fn capabilities(&self) -> Capabilities {

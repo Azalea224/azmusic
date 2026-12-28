@@ -66,7 +66,7 @@ Item {
                     textFormat: Text.PlainText
                     color: Theme.textMuted
                     elide: Text.ElideRight
-                    font.pixelSize: Theme.baseSize * 0.9
+                    font.pixelSize: Sizes.small
                 }
             }
 
@@ -271,7 +271,7 @@ Item {
                                 textFormat: Text.PlainText
                                 color: Theme.text
                                 elide: Text.ElideRight
-                                font.pixelSize: Theme.baseSize * 0.9
+                                font.pixelSize: Sizes.small
                                 font.weight: Font.DemiBold
                             }
 
@@ -298,7 +298,7 @@ Item {
                                 textFormat: Text.PlainText
                                 color: Theme.textMuted
                                 elide: Text.ElideRight
-                                font.pixelSize: Theme.baseSize * 0.85
+                                font.pixelSize: Sizes.small
                             }
                         }
 
@@ -320,7 +320,7 @@ Item {
                             textFormat: Text.PlainText
                             color: Theme.textMuted
                             elide: Text.ElideRight
-                            font.pixelSize: Theme.baseSize * 0.85
+                            font.pixelSize: Sizes.small
                         }
                     }
                 }

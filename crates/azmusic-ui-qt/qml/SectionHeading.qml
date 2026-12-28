@@ -28,7 +28,7 @@ Item {
         text: heading.section
         color: Theme.text
         elide: Text.ElideRight
-        font.pixelSize: Theme.baseSize * 1.15
+        font.pixelSize: Sizes.heading
         font.weight: Font.DemiBold
         Accessible.role: Accessible.Heading
     }

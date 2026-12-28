@@ -43,7 +43,7 @@ use azmusic_model::{
 };
 use azmusic_provider::{
     Capabilities, Capability, LibrarySection, Playback, Provider, ProviderError, ResolveOptions,
-    Result, StreamDescriptor,
+    Result, SourceKind, StreamDescriptor,
 };
 
 use directory::Directory;
@@ -267,6 +267,10 @@ impl Provider for RadioProvider {
 
     fn display_name(&self) -> &str {
         "Internet radio"
+    }
+
+    fn kind(&self) -> SourceKind {
+        SourceKind::Radio
     }
 
     fn capabilities(&self) -> Capabilities {

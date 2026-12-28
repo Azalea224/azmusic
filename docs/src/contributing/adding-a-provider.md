@@ -18,7 +18,8 @@ nothing else.
 2. **Implement `Provider`.** Four methods are required: `id`,
    `display_name`, `capabilities`, and `playback`, which turns a track id
    into something playable. Everything else has a default that reports
-   "unsupported".
+   "unsupported". Say what sort of source it is with `kind`, too: the
+   window picks its icon by that, since no service's logo is used.
 
 3. **Advertise only what works.** Return a capability from `capabilities()`
    once the matching methods are implemented. The interface hides what a

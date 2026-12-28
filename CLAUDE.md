@@ -117,8 +117,7 @@ Environment notes:
   sign-in was tried, against a few lines of Python on `127.0.0.1`
   answering Jellyfin's paths (plain `http` to this computer goes past
   `HTTPS_PROXY`), and Subsonic's the same way (`/rest/<endpoint>.view`,
-  the token checked as the MD5 of password and salt). With one source
-  on there is no switcher, and the sidebar's entries sit higher.
+  the token checked as the MD5 of password and salt).
 - **An ordinary run (no `--demo`) can be tried without reaching YouTube**
   inside `unshare --map-current-user -n`, which has no network at all.
   Only an ordinary run keeps the login entry, so that is how to try it;
@@ -153,10 +152,14 @@ Environment notes:
     `XDG_RUNTIME_DIR` is scratch, with `QT_QPA_PLATFORM=wayland`, `DISPLAY`
     unset and `dbus-run-session -- azmusic --new-instance`.
   - `grim` takes the picture. Clicks and the wheel need a client of
-    wlroots' virtual pointer. Keys come from `wtype`, after a click in the
+    wlroots' virtual pointer, which has to stay connected for as long as
+    something is to be seen pointed at (a tooltip), with no `hide_cursor`
+    in sway's config: hiding the cursor counts as leaving the window. Keys come from `wtype`, after a click in the
     window, and **in one call that begins with a pause**: `wtype -s 400 -M
     ctrl -k f -m ctrl -s 400 rain -k Return`. Each call is a keyboard of
-    its own, and what one sends at once is lost.
+    its own, and what one sends at once is lost. As it ends the window
+    loses the keyboard and what had it: a walk with Tab is one call, with
+    pauses for `grim` in between.
 - The System theme in a headless run takes whatever palette the platform
   theme named in `QT_QPA_PLATFORMTHEME` gives, so screenshots differ from
   machine to machine unless a test picks a built-in theme. The portal a
@@ -253,12 +256,30 @@ choice was made. The shape to keep in mind:
   signed in, not what it needs. `App::source` is the one on show and
   `App::sources` the list; the interface asks `Context::source()` wherever
   it used to hold one provider, and the `Sources` singleton (`sources.rs`)
-  is what QML reads. On `Event::SourceChanged` every page model starts
-  afresh. The queue holds tracks of any source, so anything about one
+  is what QML reads. On `Event::SourceChanged` every page model turns to
+  the new source (see *Each source keeps its place* below). The queue
+  holds tracks of any source, so anything about one
   track (like, comments, lyrics) goes by that track's own provider:
   `Sources.ratable` in QML, never `Account.state`, which is the source on
   show. A name in `enabled` that is no provider of this run (the demo's
   `fake` in an ordinary run) is left where it is. Decision record 11.
+- **A provider says what sort of source it is** (`Provider::kind`), and
+  the window picks its icon by that (`Icons.ofSource`): never a service's
+  logo. It is the program's own word, so an add-on is always `AddOn` and
+  is not asked.
+- **Each source keeps its place.** `PageModel` has one `PageCache` for
+  each source and the page and history the user left in each
+  (`turn_to`, `take_up`, `resume` in `pages.rs`), `SearchModel` one
+  search (`change_source`), and `Main.qml` which of the two was on show
+  (`leaveSource`, `enterSource`). Two of the three hear of a switch apart
+  from each other, so everything in `PageModel` that opens a page, asks
+  for one or follows an event calls `turn` first. The settings close the
+  open page, so a source left from there has no place. A search that
+  failed, or whose source has another account or was looked at again
+  since (`outdated_by`), is made again when it is gone back to. An
+  answer goes into the cache of the source it was asked of, and **what
+  the user changes is applied to all the caches** (`caches`): keep that
+  when adding an event. Nothing is asked of a source that is not on show.
 - **A source with a notice is off until the user has agreed to it**
   (`Provider::notice`, decision record 14). `App::on` leaves it out
   whatever the settings name, and `App::provider`, which is how the core
@@ -1384,6 +1405,19 @@ Things that cost time once and are not obvious from the code:
   `LC_NUMERIC` afterwards. Keep both.
 - A QML load failure must exit non-zero (see `run` in the UI crate's `lib.rs`);
   the start-up check in CI relies on it.
+- **Icons, sizes and controls have one home each.** `Icons.qml` holds
+  the outlines, all from Tabler Icons (MIT, so `LICENSE-ICONS.md` is
+  shipped with every package) under azmusic's own names; `Icon.qml` draws
+  one, with `QtQuick.Shapes`, which works with the software renderer too.
+  An unknown name is a warning in the log and draws nothing. `Sizes.qml`
+  has the heights of controls and the sizes of text and icons. An
+  `IconButton` must have `says`. A setting is a `SettingSwitch`
+  (bind `on`, never `checked`) or a `SettingRow` with its control in it,
+  mostly a `SegmentedChoice`. Both singletons are QML files listed apart
+  in `build.rs`, which is what makes them ones.
+- **Signing out in the sidebar asks first**, in a popup over the foot,
+  since the way out is beside the gear, and stands where the gear is for a source
+  with nobody signed in.
 - **Every window shortcut is in `Shortcuts.qml`**, used by the main
   window and the mini player (but for `Ctrl+Shift+D`, which is in
   `Main.qml` so it also works from the mini player). Add one there, then

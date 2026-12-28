@@ -157,8 +157,12 @@ song to the player before the current one ends.
 Everything in the window can be reached without a mouse. Tab and Shift+Tab
 go from one control to the next: the sidebar, then the page, then the
 player bar. A list is one stop, and inside it the arrow keys, Home, End,
-Page Up and Page Down move from row to row. What has the keyboard is drawn
-with a ring round it.
+Page Up and Page Down move from row to row. A choice between a few, such
+as the text size, is one stop too: Left and Right choose. What has the
+keyboard is drawn with a ring round it.
+
+A button that is only an icon says what it does when you point at it or
+come to it with Tab.
 
 These keys work anywhere in the window. While you type in a field (the
 search box, the volume, a colour) they are left alone, so a space typed
@@ -272,7 +276,8 @@ and the compositor may only mark the window as wanting attention.
 
 ## Settings
 
-*Settings*, at the bottom of the sidebar and in the tray icon's menu, has:
+The gear at the bottom of the sidebar opens the settings, as *Settings* in
+the tray icon's menu and Ctrl+, do. They have:
 
 - **Music sources**: a switch for YouTube Music, Local files, Jellyfin
   and Subsonic, the folders local music is played from, and each

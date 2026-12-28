@@ -57,7 +57,7 @@ use azmusic_model::{
 use azmusic_provider::{
     Account, AuthState, Capabilities, Capability, Credentials, LibrarySection, Needed, NewPlaylist,
     Playback, Provider, ProviderError, ResolveOptions, Result, SaveTarget, SavedFile, SecretStore,
-    ServerSignIn, SignInMethod, StreamDescriptor,
+    ServerSignIn, SignInMethod, SourceKind, StreamDescriptor,
 };
 use reqwest::StatusCode;
 use serde::{Deserialize, Serialize};
@@ -743,6 +743,10 @@ impl Provider for LyrionProvider {
 
     fn display_name(&self) -> &str {
         "Lyrion Music Server"
+    }
+
+    fn kind(&self) -> SourceKind {
+        SourceKind::Server
     }
 
     fn capabilities(&self) -> Capabilities {

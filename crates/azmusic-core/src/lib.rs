@@ -37,7 +37,7 @@ pub use app::{
 pub use azmusic_provider::{
     Account, Application, AudioQuality, AuthState, Browser, Capability, Credentials, Imported,
     LibrarySection, LinkSignIn, Needed, PlaylistPrivacy, ProviderError, Requirement,
-    RequirementState, ServerSignIn, SignInChoice, SignInMethod,
+    RequirementState, ServerSignIn, SignInChoice, SignInMethod, SourceKind,
 };
 pub use diagnostics::{LOG_LINES, LogBuffer, LogLevel, LogLine};
 pub use extras::{

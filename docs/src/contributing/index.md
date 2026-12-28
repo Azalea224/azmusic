@@ -65,7 +65,14 @@ a singleton by the name in brackets.
 A new QML file or bridge file must be listed in the crate's `build.rs`.
 
 - Take colours and sizes from the `Theme` singleton (`Theme.accent`,
-  `Theme.spacing`). Never write a colour or a pixel size directly in QML.
+  `Theme.spacing`) and the `Sizes` one, which has the heights of controls,
+  the sizes of text and those of icons. Never write a colour or a pixel
+  size directly in QML.
+- Use the controls that are there: `IconButton` for a button with an icon
+  and no words (`says` is what a tooltip and a screen reader get),
+  `PageButton` for one with words, `SettingSwitch`, `SettingRow` and
+  `SegmentedChoice` in the settings. An icon is `Icon` with a name from
+  `Icons.qml`; never a character or an image file.
 - Wrap user-visible text in `qsTr()` so it can be translated later.
 - Keep logic out of QML. If a QML function is more than a few lines, it
   belongs in Rust where it can be tested.

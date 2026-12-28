@@ -139,20 +139,60 @@ ApplicationWindow {
         return true;
     }
 
-    // Another music source came on show: its first page takes the place
-    // of what was open, unless that is a page of azmusic's own.
+    // The source whose pages the window has, and where the user was in
+    // each of the others when they left it: the page, the sidebar entry
+    // it is under and what "back" leads to. The pages themselves and the
+    // searches are kept by `PageModel` and `SearchModel`.
+    property string sourceOnShow: ""
+    readonly property var places: ({})
+
+    // Notes where the user is in a source they are leaving. A page of
+    // azmusic's own is no place in it.
+    function leaveSource(id) {
+        const over = window.page === "queue" || window.page === "comments";
+        const page = over ? window.pageBeforeQueue : window.page;
+        if (page === "browse" || page === "search")
+            window.places[id] = {
+                "page": page,
+                "root": window.root,
+                "before": window.pageBeforeBrowsing
+            };
+        else
+            delete window.places[id];
+    }
+
+    // Goes to where the user was in the source that has come on show,
+    // or to its first page if this is their first visit to it.
+    function enterSource(id) {
+        const place = window.places[id];
+        const open = PageModel.resume();
+        if (!place || !window.sourceHas(place.root) || (place.page === "browse" && !open)) {
+            window.showMainPage(Sources.landing);
+            return;
+        }
+        window.overlayAway = true;
+        if (place.page === "search")
+            PageModel.close();
+        window.root = place.root;
+        window.pageBeforeBrowsing = place.before;
+        window.page = place.page;
+    }
+
+    // Another music source came on show, whose pages take the place of
+    // what was open, unless that is a page of azmusic's own.
     Connections {
         target: Sources
 
         function onCurrentChanged() {
-            // A search of the other source's is not this one's, and
-            // neither is a kind of thing this one does not have. The
-            // words go first: another filter searches for them again.
-            SearchModel.search("");
-            SearchModel.changeFilter("all");
-            if (window.page === "settings" || window.page === "diagnostics")
-                return;
-            window.showMainPage(Sources.landing);
+            const before = window.sourceOnShow;
+            window.sourceOnShow = Sources.current;
+            window.leaveSource(before);
+            // What was searched for in the other source is not found in
+            // this one, and may be of a kind this one does not have.
+            SearchModel.changeSource(before, Sources.current);
+            searchPage.showQuery();
+            if (window.page !== "settings" && window.page !== "diagnostics")
+                window.enterSource(Sources.current);
         }
     }
 
@@ -204,6 +244,7 @@ ApplicationWindow {
     // The first thing shown is what the service suggests.
     Component.onCompleted: {
         window.handPaletteOver();
+        window.sourceOnShow = Sources.current;
         window.showMainPage(Sources.landing);
     }
 
@@ -427,6 +468,10 @@ ApplicationWindow {
     }
     title: Player.hasTrack ? qsTr("%1 - %2").arg(Player.title).arg(App.name) : App.name
     color: Theme.background
+    // The one thing Qt draws by itself here is the words a button shows
+    // when it is pointed at.
+    palette.toolTipBase: Theme.surfaceRaised
+    palette.toolTipText: Theme.text
 
     // Start-up check for CI: see QUIT_AFTER_START_ENV in the Rust crate.
     Timer {
@@ -595,8 +640,13 @@ ApplicationWindow {
                 Layout.preferredWidth: 220
                 page: pluginOverlay.visible || pluginOffer.visible ? "overlay" : window.page === "queue" ? "queue" : window.root
                 overlayName: pluginOffer.visible ? qsTr("Lyrics") : pluginOverlay.showing ? pluginOverlay.title : ""
+                overlayHasLyrics: pluginOffer.visible || pluginOverlay.hasLyrics
                 onPageRequested: name => window.showMainPage(name)
                 onSignInRequested: window.signInDialog().openFor("")
+                onSourcesRequested: {
+                    window.showMainPage("settings");
+                    window.built(settingsPage).showSources();
+                }
             }
 
             Rectangle {

@@ -160,7 +160,7 @@ Item {
                     Layout.fillWidth: true
                     text: qsTr("How azmusic is running, and its recent log. Nothing here is secret: no cookies, and nothing about your account beyond whether you are signed in.")
                     color: Theme.textMuted
-                    font.pixelSize: Theme.baseSize * 0.9
+                    font.pixelSize: Sizes.small
                     wrapMode: Text.WordWrap
                 }
             }
@@ -295,7 +295,7 @@ Item {
                 textFormat: Text.PlainText
                 text: Diagnostics.count === 1 ? qsTr("1 line") : qsTr("%L1 lines").arg(Diagnostics.count)
                 color: Theme.textMuted
-                font.pixelSize: Theme.baseSize * 0.9
+                font.pixelSize: Sizes.small
             }
 
             PageButton {
@@ -413,7 +413,7 @@ Item {
                         textFormat: Text.PlainText
                         wrapMode: Text.WrapAnywhere
                         font.family: "monospace"
-                        font.pixelSize: Theme.baseSize * 0.85
+                        font.pixelSize: Sizes.small
                         font.weight: row.level === "warn" || row.level === "error" ? Font.DemiBold : Font.Normal
                         color: row.level === "error" ? Theme.danger : row.level === "debug" || row.level === "trace" ? Theme.textMuted : Theme.text
                     }

@@ -14,13 +14,17 @@ import io.github.azalea224.azmusic
 Switch {
     id: control
 
+    // Whether the switch stands at the end of its row, after the words,
+    // as in the settings.
+    property bool atEnd: false
+
     spacing: Theme.spacing
     opacity: control.enabled ? 1 : 0.5
     Keys.onReturnPressed: control.click()
     Keys.onEnterPressed: control.click()
 
     indicator: Rectangle {
-        x: control.leftPadding
+        x: control.atEnd ? control.width - width - control.rightPadding : control.leftPadding
         y: control.topPadding + (control.availableHeight - height) / 2
         implicitWidth: Theme.baseSize * 2.6
         implicitHeight: Theme.baseSize * 1.4

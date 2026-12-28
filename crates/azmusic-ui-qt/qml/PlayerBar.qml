@@ -71,28 +71,9 @@ Rectangle {
                 wrapMode: Text.WordWrap
             }
 
-            Button {
-                id: dismiss
-
+            PageButton {
                 text: qsTr("Dismiss")
                 onClicked: Player.dismissError()
-                Keys.onReturnPressed: dismiss.click()
-                Keys.onEnterPressed: dismiss.click()
-
-                contentItem: Label {
-                    textFormat: Text.PlainText
-                    text: dismiss.text
-                    color: Theme.text
-                    horizontalAlignment: Text.AlignHCenter
-                    verticalAlignment: Text.AlignVCenter
-                }
-
-                background: Rectangle {
-                    radius: Theme.radius
-                    color: dismiss.down || dismiss.hovered ? Theme.surfaceRaised : "transparent"
-                    border.width: dismiss.visualFocus ? 2 : 1
-                    border.color: dismiss.visualFocus ? Theme.text : Theme.border
-                }
             }
         }
 
@@ -190,26 +171,20 @@ Rectangle {
                     }
                 }
 
-                TransportButton {
+                IconButton {
                     visible: bar.canRate
                     glyph: Player.liked ? "heart-filled" : "heart"
                     subtle: !Player.liked
                     onClicked: Account.rate(Player.trackId, !Player.liked)
-                    Accessible.name: Player.liked ? qsTr("Remove from liked songs") : qsTr("Like")
-                    ToolTip.visible: hovered
-                    ToolTip.delay: 600
-                    ToolTip.text: Accessible.name
+                    says: Player.liked ? qsTr("Remove from liked songs") : qsTr("Like")
                 }
 
-                TransportButton {
+                IconButton {
                     visible: bar.canRate
                     glyph: Player.disliked ? "thumb-down-filled" : "thumb-down"
                     subtle: !Player.disliked
                     onClicked: Account.dislike(Player.trackId, !Player.disliked)
-                    Accessible.name: Player.disliked ? qsTr("Remove dislike") : qsTr("Dislike")
-                    ToolTip.visible: hovered
-                    ToolTip.delay: 600
-                    ToolTip.text: Accessible.name
+                    says: Player.disliked ? qsTr("Remove dislike") : qsTr("Dislike")
                 }
             }
 
@@ -218,42 +193,42 @@ Rectangle {
                 spacing: Theme.spacing
 
 
-                TransportButton {
+                IconButton {
                     glyph: "shuffle"
                     toggle: true
                     active: Player.shuffle
                     onClicked: Player.toggleShuffle()
-                    Accessible.name: Player.shuffle ? qsTr("Shuffle: on") : qsTr("Shuffle: off")
+                    says: Player.shuffle ? qsTr("Shuffle: on") : qsTr("Shuffle: off")
                 }
 
-                TransportButton {
+                IconButton {
                     glyph: "previous"
                     enabled: Player.hasTrack
                     onClicked: Player.previous()
-                    Accessible.name: qsTr("Previous")
+                    says: qsTr("Previous")
                 }
 
-                TransportButton {
+                IconButton {
                     glyph: Player.status === "playing" || Player.status === "loading" ? "pause" : "play"
                     primary: true
                     enabled: Player.hasTrack
                     onClicked: Player.toggle()
-                    Accessible.name: glyph === "pause" ? qsTr("Pause") : qsTr("Play")
+                    says: glyph === "pause" ? qsTr("Pause") : qsTr("Play")
                 }
 
-                TransportButton {
+                IconButton {
                     glyph: "next"
                     enabled: Player.hasTrack
                     onClicked: Player.next()
-                    Accessible.name: qsTr("Next")
+                    says: qsTr("Next")
                 }
 
-                TransportButton {
+                IconButton {
                     glyph: Player.repeat === "one" ? "repeat-one" : "repeat"
                     toggle: true
                     active: Player.repeat !== "off"
                     onClicked: Player.cycleRepeat()
-                    Accessible.name: {
+                    says: {
                         if (Player.repeat === "all")
                             return qsTr("Repeat: the whole queue");
                         if (Player.repeat === "one")
@@ -419,39 +394,33 @@ Rectangle {
                     showIcon: bar.width >= Theme.baseSize * 54
                 }
 
-                TransportButton {
+                IconButton {
                     glyph: "mini"
                     subtle: true
                     onClicked: bar.miniRequested()
-                    Accessible.name: qsTr("Mini player")
-                    ToolTip.visible: hovered
-                    ToolTip.delay: 600
-                    ToolTip.text: qsTr("Mini player (Ctrl+M)")
+                    says: qsTr("Mini player")
+                    tip: qsTr("Mini player (Ctrl+M)")
                 }
 
                 // What listeners wrote under the track that is playing.
                 // Not there for a service that has no comments.
-                TransportButton {
+                IconButton {
                     visible: CommentsModel.available && (Player.hasTrack || bar.commentsOpen)
                     glyph: "comments"
                     toggle: true
                     active: bar.commentsOpen
                     onClicked: bar.commentsToggled()
-                    Accessible.name: bar.commentsOpen ? qsTr("Hide the comments") : qsTr("Show the comments")
-                    ToolTip.visible: hovered
-                    ToolTip.delay: 600
-                    ToolTip.text: qsTr("Comments")
+                    says: bar.commentsOpen ? qsTr("Hide the comments") : qsTr("Show the comments")
+                    tip: qsTr("Comments")
                 }
 
-                TransportButton {
+                IconButton {
                     glyph: "queue"
                     toggle: true
                     active: bar.queueOpen
                     onClicked: bar.queueToggled()
-                    Accessible.name: bar.queueOpen ? qsTr("Hide the queue") : qsTr("Show the queue")
-                    ToolTip.visible: hovered
-                    ToolTip.delay: 600
-                    ToolTip.text: qsTr("Queue")
+                    says: bar.queueOpen ? qsTr("Hide the queue") : qsTr("Show the queue")
+                    tip: qsTr("Queue")
                 }
             }
         }

@@ -10,7 +10,8 @@ import io.github.azalea224.azmusic
 Menu {
     id: menu
 
-    // Whether the menu was last opened from the keyboard.
+    // Whether the menu was last opened from the keyboard. A menu that is
+    // opened by a button of its own, with `open`, is told so by it.
     property bool byKey: false
 
     // Opens the menu at the pointer or, given the item it was asked for

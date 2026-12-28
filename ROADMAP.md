@@ -567,9 +567,10 @@ request and built in rather than as plugins
 ([decision record 11](docs/src/adr/0011-music-sources.md)). They are not
 part of what 1.0 is measured by.
 
-- ✅ **A switch for each source** in the settings, a list in the sidebar
-  to pick the one on show while more than one is on, and a sign-in window
-  that asks what the source needs. A source that is off is asked nothing.
+- ✅ **A switch for each source** in the settings, a button at the top of
+  the sidebar that names the one on show and lists the others, and a
+  sign-in window that asks what the source needs. Each source is found
+  where it was left. A source that is off is asked nothing.
 - 🟨 **Local files**: folders on this computer, read by their tags, with
   covers and `.m3u` playlists. Seen playing in a headless window from a
   made-up folder; not yet tried on a real collection.

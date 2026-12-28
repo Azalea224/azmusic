@@ -12,6 +12,7 @@ use azmusic_model::{ProviderId, TrackId};
 use azmusic_provider::{
     Account, AuthState, Capabilities, Capability, Credentials, LibrarySection, Needed, Playback,
     Provider, ProviderError, ResolveOptions, Result, ServerSignIn, SignInChoice, SignInMethod,
+    SourceKind,
 };
 use serde_json::json;
 
@@ -91,6 +92,10 @@ impl Provider for Servers {
         }
     }
 
+    fn kind(&self) -> SourceKind {
+        SourceKind::Network
+    }
+
     fn library_sections(&self) -> Vec<LibrarySection> {
         vec![LibrarySection::Albums, LibrarySection::Tracks]
     }
@@ -111,6 +116,9 @@ async fn what_a_source_says_of_itself_and_what_it_finds_cross_the_link() {
     assert_eq!(remote.server_sign_in(), ServerSignIn::default());
     assert_eq!(remote.library_sections(), LibrarySection::ALL);
     assert_eq!(remote.categories_name(), None);
+    // It is an add-on, whatever the program's own provider is.
+    assert_eq!(servers.kind(), SourceKind::Network);
+    assert_eq!(remote.kind(), SourceKind::AddOn);
     // And nothing was looked for: describing a source searches nothing.
     assert_eq!(remote.auth_state().await, AuthState::SignedOut);
     assert_eq!(servers.looks.load(Ordering::SeqCst), 0);

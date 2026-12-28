@@ -56,7 +56,7 @@ Item {
                 Label {
                     textFormat: Text.PlainText
                     color: Theme.textMuted
-                    font.pixelSize: Theme.baseSize * 0.9
+                    font.pixelSize: Sizes.small
                     text: {
                         if (QueueModel.length === 0)
                             return qsTr("Empty");
@@ -81,34 +81,11 @@ Item {
                 }
             }
 
-            Button {
-                id: clear
-
-                implicitHeight: Theme.baseSize * 2.4
-                leftPadding: Theme.spacing * 2
-                rightPadding: Theme.spacing * 2
+            PageButton {
                 enabled: QueueModel.length > 0
-                opacity: enabled ? 1 : 0.5
                 text: qsTr("Clear")
                 Accessible.name: qsTr("Clear the queue")
                 onClicked: QueueModel.clear()
-                Keys.onReturnPressed: clear.click()
-                Keys.onEnterPressed: clear.click()
-
-                contentItem: Label {
-                    textFormat: Text.PlainText
-                    text: clear.text
-                    color: Theme.text
-                    horizontalAlignment: Text.AlignHCenter
-                    verticalAlignment: Text.AlignVCenter
-                }
-
-                background: Rectangle {
-                    radius: Theme.radius
-                    color: clear.down || clear.hovered ? Theme.surfaceRaised : "transparent"
-                    border.width: clear.visualFocus ? 2 : 1
-                    border.color: clear.visualFocus ? Theme.text : Theme.border
-                }
             }
         }
 

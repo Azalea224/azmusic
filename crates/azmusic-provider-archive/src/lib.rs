@@ -49,7 +49,7 @@ use azmusic_model::{
 };
 use azmusic_provider::{
     Capabilities, Capability, LibrarySection, LinkTarget, Playback, Provider, ProviderError,
-    ResolveOptions, Result, SaveTarget, SavedFile, StreamDescriptor,
+    ResolveOptions, Result, SaveTarget, SavedFile, SourceKind, StreamDescriptor,
 };
 use tokio::time::Instant;
 use url::Url;
@@ -337,6 +337,10 @@ impl Provider for ArchiveProvider {
 
     fn display_name(&self) -> &str {
         "Internet Archive"
+    }
+
+    fn kind(&self) -> SourceKind {
+        SourceKind::Archive
     }
 
     fn capabilities(&self) -> Capabilities {

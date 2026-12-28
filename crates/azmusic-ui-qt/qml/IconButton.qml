@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Azalea224 and azmusic contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// A round icon button, for the player bar and the track lists.
+// A round button with an icon and no words, so what it does is said when
+// it is pointed at or the keyboard is on it, and to a screen reader.
 import QtQuick
 import QtQuick.Controls.Basic
 import io.github.azalea224.azmusic
@@ -9,8 +10,13 @@ import io.github.azalea224.azmusic
 AbstractButton {
     id: button
 
-    // The icon: see TransportIcon for the names.
-    property string glyph: "play"
+    // The icon: a name from `Icons`.
+    property string glyph: ""
+    // What the button does, in a few words. Every one of them says it.
+    required property string says
+    // What the pointer is told, where that is more: a shortcut, as a
+    // rule. Or less, where `says` names the song for a screen reader.
+    property string tip: button.says
     // The main button of the group is filled with the accent colour.
     property bool primary: false
     // For a button that switches something on and off: whether it is on.
@@ -22,12 +28,19 @@ AbstractButton {
     // A button that should not draw the eye, such as one repeated on every
     // row of a list, is drawn muted until it is pointed at or focused.
     property bool subtle: false
+    // One in a row of a list, with the smaller icon.
+    property bool small: false
 
-    implicitWidth: Theme.baseSize * (button.primary ? 3 : 2.6)
-    implicitHeight: implicitWidth
+    implicitWidth: button.small ? Sizes.compact : button.primary ? Math.round(Theme.baseSize * 3) : Sizes.control
+    implicitHeight: button.implicitWidth
     opacity: button.enabled ? 1 : 0.5
     Keys.onReturnPressed: button.click()
     Keys.onEnterPressed: button.click()
+    Accessible.name: button.says
+
+    ToolTip.visible: button.tip.length > 0 && (button.hovered || button.visualFocus)
+    ToolTip.delay: 600
+    ToolTip.text: button.tip
 
     background: Rectangle {
         radius: width / 2
@@ -36,8 +49,9 @@ AbstractButton {
         border.color: Theme.text
     }
 
-    contentItem: TransportIcon {
+    contentItem: Icon {
         glyph: button.glyph
+        small: button.small
         ink: {
             if (button.primary)
                 return Theme.accentText;
@@ -51,7 +65,7 @@ AbstractButton {
         Rectangle {
             anchors.horizontalCenter: parent.horizontalCenter
             anchors.bottom: parent.bottom
-            anchors.bottomMargin: Theme.spacing / 4
+            anchors.bottomMargin: 1
             visible: button.toggle && button.active
             width: Theme.spacing / 2
             height: width

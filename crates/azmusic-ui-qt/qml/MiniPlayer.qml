@@ -46,6 +46,9 @@ ApplicationWindow {
     title: Player.hasTrack ? qsTr("%1 - %2").arg(Player.title).arg(App.name) : App.name
     color: Theme.surface
     font.pixelSize: Theme.baseSize
+    // As in the main window: for the words a button shows.
+    palette.toolTipBase: Theme.surfaceRaised
+    palette.toolTipText: Theme.text
 
     // An empty family in the theme means "keep the system font".
     Binding {
@@ -154,26 +157,26 @@ ApplicationWindow {
                 Layout.fillWidth: true
                 spacing: Theme.spacing / 2
 
-                TransportButton {
+                IconButton {
                     glyph: "previous"
                     enabled: Player.hasTrack
                     onClicked: Player.previous()
-                    Accessible.name: qsTr("Previous")
+                    says: qsTr("Previous")
                 }
 
-                TransportButton {
+                IconButton {
                     glyph: Player.status === "playing" || Player.status === "loading" ? "pause" : "play"
                     primary: true
                     enabled: Player.hasTrack
                     onClicked: Player.toggle()
-                    Accessible.name: glyph === "pause" ? qsTr("Pause") : qsTr("Play")
+                    says: glyph === "pause" ? qsTr("Pause") : qsTr("Play")
                 }
 
-                TransportButton {
+                IconButton {
                     glyph: "next"
                     enabled: Player.hasTrack
                     onClicked: Player.next()
-                    Accessible.name: qsTr("Next")
+                    says: qsTr("Next")
                 }
 
                 Label {
@@ -193,14 +196,12 @@ ApplicationWindow {
                     visible: !(Player.hasTrack && (Player.duration > 0 || Player.live))
                 }
 
-                TransportButton {
+                IconButton {
                     glyph: "window"
                     subtle: true
                     onClicked: mini.restoreRequested()
-                    Accessible.name: qsTr("Back to the full window")
-                    ToolTip.visible: hovered
-                    ToolTip.delay: 600
-                    ToolTip.text: qsTr("Back to the full window (Ctrl+M)")
+                    says: qsTr("Back to the full window")
+                    tip: qsTr("Back to the full window (Ctrl+M)")
                 }
             }
         }

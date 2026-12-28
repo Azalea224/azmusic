@@ -164,11 +164,9 @@ ItemDelegate {
                 opacity: 0.6
             }
 
-            TransportIcon {
+            Icon {
                 anchors.centerIn: parent
                 visible: row.current
-                width: Theme.baseSize * 1.3
-                height: width
                 glyph: "play"
                 ink: Theme.accent
             }
@@ -189,15 +187,14 @@ ItemDelegate {
                 color: Theme.textMuted
                 horizontalAlignment: Text.AlignRight
                 verticalAlignment: Text.AlignVCenter
-                font.pixelSize: Theme.baseSize * 0.9
+                font.pixelSize: Sizes.small
             }
 
-            TransportIcon {
+            Icon {
                 anchors.right: parent.right
                 anchors.verticalCenter: parent.verticalCenter
                 visible: row.current
-                width: Theme.baseSize * 1.6
-                height: width
+                small: true
                 glyph: "play"
                 ink: Theme.accent
             }
@@ -245,7 +242,7 @@ ItemDelegate {
                     text: row.artists
                     color: Theme.textMuted
                     elide: Text.ElideRight
-                    font.pixelSize: Theme.baseSize * 0.9
+                    font.pixelSize: Sizes.small
                 }
             }
 
@@ -257,37 +254,39 @@ ItemDelegate {
                 textFormat: Text.PlainText
                 color: Theme.textMuted
                 elide: Text.ElideRight
-                font.pixelSize: Theme.baseSize * 0.85
+                font.pixelSize: Sizes.small
             }
         }
 
-        TransportButton {
+        IconButton {
             visible: row.canLike
             glyph: row.isLiked ? "heart-filled" : "heart"
             subtle: !row.isLiked
-            implicitWidth: Theme.baseSize * 2.2
+            small: true
             // Not a stop for Tab on every row: the row's menu likes too.
             focusPolicy: Qt.NoFocus
             onClicked: row.likeToggled()
-            Accessible.name: row.isLiked ? qsTr("Remove %1 from liked songs").arg(row.title) : qsTr("Like %1").arg(row.title)
+            says: row.isLiked ? qsTr("Remove %1 from liked songs").arg(row.title) : qsTr("Like %1").arg(row.title)
+            tip: row.isLiked ? qsTr("Remove from liked songs") : qsTr("Like")
         }
 
         // Kept out of sight until the row is pointed at or the keyboard
         // reaches it, so a list is not a column of thumbs; a dislike that
         // is set always shows, since it is the way to take it back.
-        TransportButton {
+        IconButton {
             id: dislike
 
             visible: row.canLike
             glyph: row.isDisliked ? "thumb-down-filled" : "thumb-down"
             subtle: !row.isDisliked
-            implicitWidth: Theme.baseSize * 2.2
+            small: true
             // Like the heart, not a stop for Tab: a list is one stop, and
             // the row's menu has the dislike for the keyboard.
             focusPolicy: Qt.NoFocus
             opacity: row.isDisliked || row.hovered || dislike.hovered || row.activeFocus ? 1 : 0
             onClicked: row.dislikeToggled()
-            Accessible.name: row.isDisliked ? qsTr("Remove dislike from %1").arg(row.title) : qsTr("Dislike %1").arg(row.title)
+            says: row.isDisliked ? qsTr("Remove dislike from %1").arg(row.title) : qsTr("Dislike %1").arg(row.title)
+            tip: row.isDisliked ? qsTr("Remove dislike") : qsTr("Dislike")
         }
 
         // Whether the track is saved to play offline, or on its way to
@@ -295,7 +294,7 @@ ItemDelegate {
         // whoever points at it or cannot see it. Its room is kept on a
         // row without one wherever songs can be saved, so that what
         // stands beside it lines up from row to row.
-        TransportIcon {
+        Icon {
             id: savedIcon
 
             readonly property bool marked: row.savedWords.length > 0
@@ -304,6 +303,7 @@ ItemDelegate {
             opacity: savedIcon.marked ? 1 : 0
             Layout.preferredWidth: Theme.baseSize * 1.8
             Layout.preferredHeight: Theme.baseSize * 1.8
+            small: true
             glyph: row.savedMark === "saved" ? "saved" : row.savedMark === "failed" ? "save-failed" : "saving"
             ink: Theme.textMuted
             Accessible.role: Accessible.StaticText
@@ -325,20 +325,21 @@ ItemDelegate {
             textFormat: Text.PlainText
             text: row.duration
             color: Theme.textMuted
-            font.pixelSize: Theme.baseSize * 0.9
+            font.pixelSize: Sizes.small
         }
 
-        TransportButton {
+        IconButton {
             glyph: "more"
             subtle: true
-            implicitWidth: Theme.baseSize * 2.2
+            small: true
             // Kept in the layout when hidden, so lengths stay in a column.
             opacity: row.hasMenu ? 1 : 0
             enabled: row.hasMenu
             // The Menu key does this for the row the keyboard is on.
             focusPolicy: Qt.NoFocus
             onClicked: row.menuRequested(false)
-            Accessible.name: qsTr("More actions for %1").arg(row.title)
+            says: qsTr("More actions for %1").arg(row.title)
+            tip: qsTr("More")
         }
     }
 }

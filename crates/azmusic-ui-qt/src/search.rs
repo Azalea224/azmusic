@@ -11,10 +11,11 @@
 // `QAbstractListModel` is an opaque C++ type and cannot derive `Debug`.
 #![allow(missing_debug_implementations)]
 
+use std::collections::HashMap;
 use std::pin::Pin;
 
 use azmusic_core::{Command, Event, Heard};
-use azmusic_model::{SearchFilter, SearchQuery, Track, TrackId};
+use azmusic_model::{ProviderId, SearchFilter, SearchQuery, Track, TrackId};
 use cxx_qt::{CxxQtType, Threading};
 use cxx_qt_lib::{QHash, QHashPair_i32_QByteArray, QList, QModelIndex, QString, QVariant};
 
@@ -89,6 +90,15 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "changeFilter"]
         fn change_filter(self: Pin<&mut SearchModel>, filter: &QString);
+
+        /// Another music source came on show: puts the search of the one
+        /// before (`from`, its id) aside and takes up what was last
+        /// searched for in the new one (`to`), or nothing. The source is
+        /// asked only if it had not answered when it was left, or if what
+        /// it answered may no longer hold.
+        #[qinvokable]
+        #[cxx_name = "changeSource"]
+        fn change_source(self: Pin<&mut SearchModel>, from: &QString, to: &QString);
 
         /// Plays the track on `row`, with the other tracks listed with it
         /// as the queue. Does nothing on a row that is not a track.
@@ -186,7 +196,9 @@ impl cxx_qt::Initialize for qobject::SearchModel {
                         event @ (Event::Rated { .. }
                         | Event::SaveChanged { .. }
                         | Event::PlaylistEdited { title: Some(_), .. }
-                        | Event::PlaylistDeleted(_)),
+                        | Event::PlaylistDeleted(_)
+                        | Event::AccountChanged(_)
+                        | Event::SourceRefreshed(_)),
                     )) => qt_thread.queue(move |model| model.heard(event)),
                     Some(Heard::Event(_)) => continue,
                     // All of the above but how songs stand with being
@@ -211,7 +223,11 @@ impl qobject::SearchModel {
             Event::Rated { track, status } => {
                 roles.append(items::LIKED_ROLE);
                 roles.append(items::DISLIKED_ROLE);
-                items::mark_rated(&mut self.as_mut().rust_mut().rows, &track, status)
+                let mut state = self.as_mut().rust_mut();
+                for left in state.left.values_mut() {
+                    items::mark_rated(&mut left.rows, &track, status);
+                }
+                items::mark_rated(&mut state.rows, &track, status)
             }
             Event::SaveChanged { tracks, .. } => {
                 self.saved_changed(Some(&tracks));
@@ -223,9 +239,18 @@ impl qobject::SearchModel {
                 ..
             } => {
                 roles.append(items::TITLE_ROLE);
-                items::rename_playlist(&mut self.as_mut().rust_mut().rows, &playlist, &title)
+                let mut state = self.as_mut().rust_mut();
+                for left in state.left.values_mut() {
+                    items::rename_playlist(&mut left.rows, &playlist, &title);
+                }
+                items::rename_playlist(&mut state.rows, &playlist, &title)
             }
             Event::PlaylistDeleted(playlist) => {
+                for left in self.as_mut().rust_mut().left.values_mut() {
+                    for at in items::rows_showing_playlist(&left.rows, &playlist) {
+                        left.rows.remove(at);
+                    }
+                }
                 let gone = items::rows_showing_playlist(&self.rows, &playlist);
                 if !gone.is_empty() {
                     // SAFETY: begin and end are called as a pair around
@@ -237,6 +262,14 @@ impl qobject::SearchModel {
                     }
                     unsafe { self.as_mut().end_reset_model() };
                 }
+                return;
+            }
+            // What was found is another account's, or was looked for
+            // before the source changed what it has. On show it stays
+            // under the user's eyes; gone back to, it is searched again.
+            Event::AccountChanged(source) | Event::SourceRefreshed(source) => {
+                let on_show = context::get().is_some_and(|context| context.source() == source);
+                self.as_mut().rust_mut().outdated_by(&source, on_show);
                 return;
             }
             _ => return,
@@ -289,6 +322,46 @@ pub struct SearchModelRust {
     /// Counts searches, so a slow answer to an old query cannot overwrite a
     /// newer one.
     generation: u64,
+    /// Whether the source on show has changed since it was searched, so
+    /// that it is asked again when it is left and gone back to.
+    outdated: bool,
+    /// The searches of the sources that are not on show, by source id.
+    left: HashMap<String, Left>,
+}
+
+/// A search in a source the user has left for another.
+#[derive(Debug, Default)]
+struct Left {
+    query: QString,
+    filter: QString,
+    rows: Vec<Row>,
+    /// Whether to search again when the source is gone back to: the
+    /// answer was still to come, there was none, or it no longer holds.
+    ask_again: bool,
+}
+
+impl SearchModelRust {
+    /// Notes that what was found in `source` may not be what is found
+    /// there now, whether it is `on_show` or was left.
+    fn outdated_by(&mut self, source: &ProviderId, on_show: bool) {
+        if let Some(left) = self.left.get_mut(source.as_str()) {
+            left.rows.clear();
+            left.ask_again = true;
+        } else if on_show {
+            self.outdated = true;
+        }
+    }
+
+    /// What there is to keep of the search on show as its source is left,
+    /// but for the rows, which go with a reset of the model.
+    fn put_aside(&self) -> Left {
+        Left {
+            query: self.query.clone(),
+            filter: self.filter.clone(),
+            rows: Vec::new(),
+            ask_again: self.busy || self.outdated || !self.error.is_empty(),
+        }
+    }
 }
 
 impl Default for SearchModelRust {
@@ -300,6 +373,8 @@ impl Default for SearchModelRust {
             error: QString::default(),
             rows: Vec::new(),
             generation: 0,
+            outdated: false,
+            left: HashMap::new(),
         }
     }
 }
@@ -310,6 +385,7 @@ impl qobject::SearchModel {
         let text = text.to_string().trim().to_owned();
         let generation = self.generation + 1;
         self.as_mut().rust_mut().generation = generation;
+        self.as_mut().rust_mut().outdated = false;
         self.as_mut().set_query(QString::from(text.as_str()));
         self.as_mut().set_error(QString::default());
 
@@ -357,6 +433,42 @@ impl qobject::SearchModel {
         self.as_mut().set_filter(filter.clone());
         let query = self.query.clone();
         self.search(&query);
+    }
+
+    /// Changes to another source's search. See the bridge declaration.
+    pub fn change_source(mut self: Pin<&mut Self>, from: &QString, to: &QString) {
+        if from == to {
+            return;
+        }
+        let next = self
+            .as_mut()
+            .rust_mut()
+            .left
+            .remove(&to.to_string())
+            .unwrap_or_else(|| Left {
+                filter: QString::from("all"),
+                ..Left::default()
+            });
+        let mut left = self.put_aside();
+        // What the source that is left has yet to answer is not shown
+        // in this one.
+        let generation = self.generation + 1;
+        self.as_mut().rust_mut().generation = generation;
+        // SAFETY: begin and end are called as a pair around the change, on
+        // the Qt thread, as QAbstractItemModel requires.
+        unsafe { self.as_mut().begin_reset_model() };
+        left.rows = std::mem::replace(&mut self.as_mut().rust_mut().rows, next.rows);
+        unsafe { self.as_mut().end_reset_model() };
+        self.as_mut().rust_mut().left.insert(from.to_string(), left);
+        self.as_mut().set_filter(next.filter);
+        self.as_mut().set_query(next.query.clone());
+        self.as_mut().set_error(QString::default());
+        self.as_mut().set_busy(false);
+        self.as_mut().rust_mut().outdated = false;
+        if next.ask_again {
+            // Nothing is asked where nothing was searched for.
+            self.search(&next.query);
+        }
     }
 
     /// Plays a row. See the bridge declaration.
@@ -464,5 +576,35 @@ mod tests {
         assert_eq!(filter_named("podcasts"), Some(SearchFilter::Podcasts));
         assert_eq!(filter_named("episodes"), Some(SearchFilter::Episodes));
         assert_eq!(filter_named("anything else"), None);
+    }
+
+    #[test]
+    fn a_search_that_no_longer_holds_is_made_again_when_gone_back_to() {
+        let named = |id: &str| ProviderId::new(id).expect("a provider id");
+        let mut model = SearchModelRust {
+            query: QString::from("rain"),
+            ..SearchModelRust::default()
+        };
+        assert!(!model.put_aside().ask_again, "it was answered");
+        model.error = QString::from("sign in to use this");
+        assert!(model.put_aside().ask_again, "a failure is not kept");
+        model.error = QString::default();
+        model.busy = true;
+        assert!(model.put_aside().ask_again, "it was not answered");
+        model.busy = false;
+
+        // Another account, or another look at the folders: of a source
+        // that was left, of one that has no search, and of the one here.
+        let left = model.put_aside();
+        model.left.insert("one".to_owned(), left);
+        let left = model.put_aside();
+        model.left.insert("two".to_owned(), left);
+        model.outdated_by(&named("one"), false);
+        assert!(model.left["one"].ask_again);
+        assert!(!model.left["two"].ask_again);
+        model.outdated_by(&named("three"), false);
+        assert!(!model.outdated);
+        model.outdated_by(&named("four"), true);
+        assert!(model.put_aside().ask_again);
     }
 }

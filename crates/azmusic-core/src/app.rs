@@ -1729,6 +1729,7 @@ impl App {
                 Some(Source {
                     id: id.clone(),
                     name: provider.display_name().to_owned(),
+                    kind: provider.kind(),
                     on: on.contains(id),
                     current: current.as_ref() == Some(id),
                     sign_in: provider.sign_in_methods(),

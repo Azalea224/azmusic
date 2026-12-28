@@ -109,7 +109,7 @@ Item {
         Layout.fillWidth: true
         Layout.topMargin: Theme.spacing * 2
         color: Theme.text
-        font.pixelSize: Theme.baseSize * 1.3
+        font.pixelSize: Sizes.heading
         font.weight: Font.DemiBold
         Accessible.role: Accessible.Heading
     }
@@ -129,6 +129,11 @@ Item {
         Layout.fillWidth: true
         color: Theme.textMuted
         wrapMode: Text.WordWrap
+    }
+
+    // Shows the music sources, which are what the page begins with.
+    function showSources() {
+        scroll.contentY = 0;
     }
 
     Flickable {
@@ -303,7 +308,7 @@ Item {
 
                                 Layout.fillWidth: true
                                 Layout.maximumWidth: Theme.baseSize * 28
-                                implicitHeight: Theme.baseSize * 2.6
+                                implicitHeight: Sizes.control
                                 leftPadding: Theme.spacing * 1.5
                                 rightPadding: Theme.spacing * 1.5
                                 color: Theme.text
@@ -469,12 +474,11 @@ Item {
                 text: qsTr("Appearance")
             }
 
-            Name {
+            SettingWords {
+                Layout.fillWidth: true
+                Layout.bottomMargin: Theme.spacing / 2
                 text: qsTr("Theme")
-            }
-
-            Hint {
-                text: qsTr("System follows your desktop's Qt colours and Portal follows its light or dark setting, both as they change.")
+                hint: qsTr("System follows your desktop's Qt colours and Portal follows its light or dark setting, both as they change.")
             }
 
             Flow {
@@ -551,7 +555,7 @@ Item {
                                 elide: Text.ElideRight
                                 maximumLineCount: 2
                                 wrapMode: Text.WordWrap
-                                font.pixelSize: Theme.baseSize * 0.95
+                                font.pixelSize: Sizes.small
                             }
 
                             Rectangle {
@@ -582,38 +586,36 @@ Item {
                 text: qsTr("Your own theme files and .colors schemes go in %1 and are read again as you save them.").arg(Theme.themesFolder)
             }
 
-            Name {
+            SettingRow {
                 text: qsTr("Accent colour")
-            }
 
-            Flow {
-                Layout.fillWidth: true
-                spacing: Theme.spacing
-
-                PageButton {
-                    text: qsTr("The theme's")
-                    primary: Theme.accentSource === "theme"
-                    onClicked: Theme.chooseAccent("theme", "")
-                }
-
-                PageButton {
-                    text: qsTr("Custom")
-                    primary: Theme.accentSource === "custom"
-                    onClicked: Theme.chooseAccent("custom", Theme.customAccent)
-                }
-
-                PageButton {
-                    visible: Theme.kdeAccent.length > 0
-                    text: qsTr("KDE Plasma's")
-                    primary: Theme.accentSource === "kde"
-                    onClicked: Theme.chooseAccent("kde", "")
-                }
-
-                PageButton {
-                    visible: Theme.portalAccent.length > 0
-                    text: qsTr("The desktop's")
-                    primary: Theme.accentSource === "portal"
-                    onClicked: Theme.chooseAccent("portal", "")
+                SegmentedChoice {
+                    label: qsTr("Accent colour")
+                    // The desktop's own only where it has one.
+                    options: [
+                        {
+                            "name": "theme",
+                            "text": qsTr("The theme's")
+                        },
+                        {
+                            "name": "custom",
+                            "text": qsTr("Custom")
+                        },
+                        ...(Theme.kdeAccent.length > 0 ? [
+                                {
+                                    "name": "kde",
+                                    "text": qsTr("KDE Plasma's")
+                                }
+                            ] : []),
+                        ...(Theme.portalAccent.length > 0 ? [
+                                {
+                                    "name": "portal",
+                                    "text": qsTr("The desktop's")
+                                }
+                            ] : [])
+                    ]
+                    chosen: Theme.accentSource
+                    onPicked: name => Theme.chooseAccent(name, name === "custom" ? Theme.customAccent : "")
                 }
             }
 
@@ -675,7 +677,7 @@ Item {
 
                     visible: Theme.accentSource === "custom"
                     implicitWidth: Theme.baseSize * 8
-                    implicitHeight: Theme.baseSize * 2.2
+                    implicitHeight: Sizes.compact
                     leftPadding: Theme.spacing * 1.5
                     rightPadding: Theme.spacing * 1.5
                     color: Theme.text
@@ -704,16 +706,12 @@ Item {
                 }
             }
 
-            Name {
+            SettingRow {
                 text: qsTr("Text size")
-            }
 
-            Flow {
-                Layout.fillWidth: true
-                spacing: Theme.spacing
-
-                Repeater {
-                    model: [
+                SegmentedChoice {
+                    label: qsTr("Text size")
+                    options: [
                         {
                             "name": "small",
                             "text": qsTr("Small")
@@ -727,31 +725,18 @@ Item {
                             "text": qsTr("Large")
                         }
                     ]
-
-                    PageButton {
-                        required property var modelData
-
-                        text: modelData.text
-                        primary: Theme.fontSize === modelData.name
-                        onClicked: Theme.chooseFontSize(modelData.name)
-                    }
+                    chosen: Theme.fontSize
+                    onPicked: name => Theme.chooseFontSize(name)
                 }
             }
 
-            Name {
+            SettingRow {
                 text: qsTr("Floating lyrics")
-            }
+                hint: qsTr("While lyrics are on, the line being sung floats over the foot of the page you are on, and shows in the mini player. All of them are on the Lyrics page, in the sidebar.")
 
-            Hint {
-                text: qsTr("While lyrics are on, the line being sung floats over the foot of the page you are on, and shows in the mini player. All of them are on the Lyrics page, in the sidebar.")
-            }
-
-            Flow {
-                Layout.fillWidth: true
-                spacing: Theme.spacing
-
-                Repeater {
-                    model: [
+                SegmentedChoice {
+                    label: qsTr("Floating lyrics")
+                    options: [
                         {
                             "name": "line",
                             "text": qsTr("One line")
@@ -765,14 +750,8 @@ Item {
                             "text": qsTr("Off")
                         }
                     ]
-
-                    PageButton {
-                        required property var modelData
-
-                        text: modelData.text
-                        primary: Theme.floatingLyrics === modelData.name
-                        onClicked: Theme.chooseFloatingLyrics(modelData.name)
-                    }
+                    chosen: Theme.floatingLyrics
+                    onPicked: name => Theme.chooseFloatingLyrics(name)
                 }
             }
 
@@ -780,124 +759,65 @@ Item {
                 text: qsTr("Window")
             }
 
-            ThemedSwitch {
-                id: closeToTray
-
-                Layout.fillWidth: true
-                leftPadding: 0
+            SettingSwitch {
                 text: qsTr("Keep playing in the tray when the window is closed")
+                on: Preferences.closeToTray
                 onToggled: Preferences.chooseCloseToTray(checked)
-
-                Binding {
-                    closeToTray.checked: Preferences.closeToTray
-                }
             }
 
-            ThemedSwitch {
-                id: startMinimized
-
-                Layout.fillWidth: true
-                leftPadding: 0
+            SettingSwitch {
                 text: qsTr("Start hidden in the tray")
+                hint: App.trayPresent ? "" : qsTr("This desktop is showing no tray at the moment, so the window always opens and closing it quits.")
+                on: Preferences.startMinimized
                 onToggled: Preferences.chooseStartMinimized(checked)
-
-                Binding {
-                    startMinimized.checked: Preferences.startMinimized
-                }
             }
 
-            Hint {
-                visible: !App.trayPresent
-                text: qsTr("This desktop is showing no tray at the moment, so the window always opens and closing it quits.")
-            }
-
-            ThemedSwitch {
-                id: softwareRendering
-
-                Layout.fillWidth: true
-                leftPadding: 0
-                text: qsTr("Draw the window without the graphics card")
-                onToggled: Preferences.chooseSoftwareRendering(checked)
-
-                Binding {
-                    softwareRendering.checked: Preferences.softwareRendering
-                }
-            }
-
-            Hint {
+            SettingSwitch {
                 // What this run draws with, which is what was chosen
                 // when it started.
-                readonly property bool now: GraphicsInfo.api === GraphicsInfo.Software
+                readonly property bool drawnBySoftware: GraphicsInfo.api === GraphicsInfo.Software
 
-                text: Preferences.softwareRendering === now ? qsTr("The processor then draws the window. azmusic takes a good deal less memory that way, and the processor has more to do while a list scrolls or lyrics move.") : qsTr("This takes effect the next time azmusic starts.")
+                text: qsTr("Draw the window without the graphics card")
+                hint: Preferences.softwareRendering === drawnBySoftware ? qsTr("The processor then draws the window. azmusic takes a good deal less memory that way, and the processor has more to do while a list scrolls or lyrics move.") : qsTr("This takes effect the next time azmusic starts.")
+                on: Preferences.softwareRendering
+                onToggled: Preferences.chooseSoftwareRendering(checked)
             }
 
-            ThemedSwitch {
-                id: launchAtLogin
-
-                Layout.fillWidth: true
-                leftPadding: 0
+            SettingSwitch {
                 text: qsTr("Launch at login")
+                hint: Preferences.loginNeedsHelper ? qsTr("If azmusic does not start when you log in: this desktop may not start applications by itself, and then needs a helper that runs autostart entries, such as uwsm or dex.") : ""
+                // It goes back by itself when the desktop's autostart entry
+                // could not be written or removed.
+                on: Preferences.launchAtLogin
                 onToggled: Preferences.chooseLaunchAtLogin(checked)
-
-                // The setting goes back by itself when the desktop's
-                // autostart entry could not be written or removed.
-                Binding {
-                    launchAtLogin.checked: Preferences.launchAtLogin
-                }
-            }
-
-            Hint {
-                visible: Preferences.loginNeedsHelper
-                text: qsTr("If azmusic does not start when you log in: this desktop may not start applications by itself, and then needs a helper that runs autostart entries, such as uwsm or dex.")
             }
 
             Heading {
                 text: qsTr("Playback")
             }
 
-            ThemedSwitch {
-                id: autoplay
-
-                Layout.fillWidth: true
-                leftPadding: 0
+            SettingSwitch {
                 text: qsTr("Carry on with similar music when the queue ends")
+                on: Preferences.autoplay
                 onToggled: Preferences.chooseAutoplay(checked)
-
-                Binding {
-                    autoplay.checked: Preferences.autoplay
-                }
             }
 
-            ThemedSwitch {
-                id: signedInStreams
-
-                Layout.fillWidth: true
-                leftPadding: 0
+            SettingSwitch {
                 text: qsTr("Fetch audio with my sign-in")
+                hint: Account.state === "in" ? qsTr("Gives your YouTube Music cookies to yt-dlp for each song. Needed for what only Premium members may hear, and when YouTube asks for proof that you are not a bot.") : qsTr("Gives your YouTube Music cookies to yt-dlp for each song, once you are signed in. Needed for what only Premium members may hear, and when YouTube asks for proof that you are not a bot.")
+                on: Preferences.signedInStreams
                 onToggled: Preferences.chooseSignedInStreams(checked)
-
-                Binding {
-                    signedInStreams.checked: Preferences.signedInStreams
-                }
             }
 
-            Hint {
-                text: Account.state === "in" ? qsTr("Gives your YouTube Music cookies to yt-dlp for each song. Needed for what only Premium members may hear, and when YouTube asks for proof that you are not a bot.") : qsTr("Gives your YouTube Music cookies to yt-dlp for each song, once you are signed in. Needed for what only Premium members may hear, and when YouTube asks for proof that you are not a bot.")
-            }
-
-            Name {
+            // Each is a wish the service follows as far as it will, which
+            // the hint says.
+            SettingRow {
                 text: qsTr("Audio quality")
-            }
+                hint: qsTr("These are wishes: %1 decides what a song and a listener are given, and a song with no stream of the size asked for plays at the nearest there is. High is better than Normal only with a paid membership and \"Fetch audio with my sign-in\" switched on; everyone else is given nothing above Normal. A change holds from the next song that is loaded, and the one playing carries on as it is.").arg(Offline.available && Sources.current === Offline.sourceId ? qsTr("the source a song comes from") : Account.service)
 
-            // One of three, like the text size. Each is a wish the
-            // service follows as far as it will, which the hint says.
-            Flow {
-                Layout.fillWidth: true
-                spacing: Theme.spacing
-
-                Repeater {
-                    model: [
+                SegmentedChoice {
+                    label: qsTr("Audio quality")
+                    options: [
                         {
                             "name": "low",
                             "text": qsTr("Low (about 50 kbit/s)")
@@ -911,44 +831,19 @@ Item {
                             "text": qsTr("High (up to 256 kbit/s)")
                         }
                     ]
-
-                    PageButton {
-                        id: quality
-
-                        required property var modelData
-
-                        text: quality.modelData.text
-                        primary: Preferences.audioQuality === quality.modelData.name
-                        Accessible.role: Accessible.RadioButton
-                        Accessible.name: qsTr("Audio quality: %1").arg(quality.text)
-                        Accessible.checked: quality.primary
-                        onClicked: Preferences.chooseAudioQuality(quality.modelData.name)
-                    }
+                    chosen: Preferences.audioQuality
+                    onPicked: name => Preferences.chooseAudioQuality(name)
                 }
             }
 
-            Hint {
-                text: qsTr("These are wishes: %1 decides what a song and a listener are given, and a song with no stream of the size asked for plays at the nearest there is. High is better than Normal only with a paid membership and \"Fetch audio with my sign-in\" switched on; everyone else is given nothing above Normal. A change holds from the next song that is loaded, and the one playing carries on as it is.").arg(Offline.available && Sources.current === Offline.sourceId ? qsTr("the source a song comes from") : Account.service)
-            }
-
-            ThemedSwitch {
-                id: reportPlays
-
-                Layout.fillWidth: true
-                leftPadding: 0
+            SettingSwitch {
                 text: qsTr("Add what I play to my history")
-                onToggled: Preferences.chooseReportPlays(checked)
-
-                Binding {
-                    reportPlays.checked: Preferences.reportPlays
-                }
-            }
-
-            Hint {
                 // Said of whichever source a song comes from: the core
                 // tells only a source that takes this and is signed in
                 // to, or that has no sign-in at all.
-                text: qsTr("Tells the source a song comes from about each song as it starts playing here, while you are signed in there, as its own player does: the song shows in your history and counts towards what is suggested to you. A source nobody signs in to, as a directory of radio stations is, is told that a station was started, which is how it knows what is popular. Switched off, no source is told what you play.")
+                hint: qsTr("Tells the source a song comes from about each song as it starts playing here, while you are signed in there, as its own player does: the song shows in your history and counts towards what is suggested to you. A source nobody signs in to, as a directory of radio stations is, is told that a station was started, which is how it knows what is popular. Switched off, no source is told what you play.")
+                on: Preferences.reportPlays
+                onToggled: Preferences.chooseReportPlays(checked)
             }
 
             // Songs saved to play offline. Not there at all in an
@@ -963,18 +858,14 @@ Item {
                 text: qsTr("A song saved to play offline is fetched once and plays from its file from then on, with no network. Save a song, an album or a playlist from its menu or its page. Offline playlists are kept on this computer only and can mix songs from every source.")
             }
 
-            Name {
+            SettingRow {
                 visible: Offline.available
                 text: qsTr("Quality of saved songs")
-            }
+                hint: qsTr("A wish, as the audio quality above is: the source a song comes from saves the nearest it lets you have. A change holds from the next song that is saved; what is saved stays as it is.")
 
-            Flow {
-                Layout.fillWidth: true
-                visible: Offline.available
-                spacing: Theme.spacing
-
-                Repeater {
-                    model: [
+                SegmentedChoice {
+                    label: qsTr("Quality of saved songs")
+                    options: [
                         {
                             "name": "low",
                             "text": qsTr("Low")
@@ -988,36 +879,17 @@ Item {
                             "text": qsTr("High")
                         }
                     ]
-
-                    PageButton {
-                        id: savedQuality
-
-                        required property var modelData
-
-                        text: savedQuality.modelData.text
-                        primary: Offline.quality === savedQuality.modelData.name
-                        Accessible.role: Accessible.RadioButton
-                        Accessible.name: qsTr("Quality of saved songs: %1").arg(savedQuality.text)
-                        Accessible.checked: savedQuality.primary
-                        onClicked: Offline.chooseQuality(savedQuality.modelData.name)
-                    }
+                    chosen: Offline.quality
+                    onPicked: name => Offline.chooseQuality(name)
                 }
             }
 
-            Hint {
-                visible: Offline.available
-                text: qsTr("A wish, as the audio quality above is: the source a song comes from saves the nearest it lets you have. A change holds from the next song that is saved; what is saved stays as it is.")
-            }
-
-            Name {
+            SettingWords {
+                Layout.fillWidth: true
+                Layout.topMargin: Theme.spacing / 2
                 visible: Offline.available
                 text: qsTr("Saved on this computer")
-            }
-
-            Hint {
-                visible: Offline.available
-                color: Theme.text
-                text: Offline.songs === 0 ? qsTr("No songs yet.") : Offline.songs === 1 ? qsTr("1 song, %1.").arg(Offline.size) : qsTr("%L1 songs, %2.").arg(Offline.songs).arg(Offline.size)
+                hint: Offline.songs === 0 ? qsTr("No songs yet.") : Offline.songs === 1 ? qsTr("1 song, %1.").arg(Offline.size) : qsTr("%L1 songs, %2.").arg(Offline.songs).arg(Offline.size)
             }
 
             Hint {
@@ -1037,48 +909,27 @@ Item {
                 text: Preferences.discordNote.length > 0 ? Preferences.discordNote : qsTr("This azmusic cannot show what plays on Discord.")
             }
 
-            ThemedSwitch {
-                id: discordEnabled
-
-                Layout.fillWidth: true
-                leftPadding: 0
+            SettingSwitch {
                 visible: Preferences.discordState !== "unavailable"
                 text: qsTr("Show what I am listening to on my Discord profile")
+                on: Preferences.discordEnabled
                 onToggled: Preferences.chooseDiscordEnabled(checked)
-
-                Binding {
-                    discordEnabled.checked: Preferences.discordEnabled
-                }
             }
 
-            ThemedSwitch {
-                id: discordLink
-
-                Layout.fillWidth: true
-                leftPadding: 0
+            SettingSwitch {
                 visible: Preferences.discordState !== "unavailable"
                 enabled: Preferences.discordEnabled
                 text: qsTr("Add a link to the song")
+                on: Preferences.discordLink
                 onToggled: Preferences.chooseDiscordLink(checked)
-
-                Binding {
-                    discordLink.checked: Preferences.discordLink
-                }
             }
 
-            ThemedSwitch {
-                id: discordHidden
-
-                Layout.fillWidth: true
-                leftPadding: 0
+            SettingSwitch {
                 visible: Preferences.discordState !== "unavailable"
                 enabled: Preferences.discordEnabled
                 text: qsTr("Hide what I am listening to for now")
+                on: Preferences.discordHidden
                 onToggled: Preferences.chooseDiscordHidden(checked)
-
-                Binding {
-                    discordHidden.checked: Preferences.discordHidden
-                }
             }
 
             Hint {
@@ -1295,18 +1146,11 @@ Item {
                 text: qsTr("This azmusic was installed as a package, or built from source, and is updated the same way. Only the AppImage updates itself.")
             }
 
-            ThemedSwitch {
-                id: automaticUpdates
-
-                Layout.fillWidth: true
-                leftPadding: 0
+            SettingSwitch {
                 visible: Updates.state !== "unsupported"
                 text: qsTr("Look for a newer version when azmusic starts")
+                on: Updates.automatic
                 onToggled: Updates.chooseAutomatic(checked)
-
-                Binding {
-                    automaticUpdates.checked: Updates.automatic
-                }
             }
 
             Hint {

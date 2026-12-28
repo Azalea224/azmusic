@@ -257,6 +257,33 @@ impl std::fmt::Debug for Credentials {
     }
 }
 
+/// What sort of place a source's music comes from, for the picture the
+/// window puts beside its name ([`Provider::kind`]). It says nothing of
+/// what the source can do: that is its capabilities.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum SourceKind {
+    /// A music service on the internet, which is also what a provider
+    /// that says nothing is taken for.
+    #[default]
+    Service,
+    /// Folders on this computer.
+    Folder,
+    /// A music server of the user's own, or of somebody they know.
+    Server,
+    /// Devices found on the user's network.
+    Network,
+    /// Radio stations.
+    Radio,
+    /// Podcasts.
+    Podcasts,
+    /// A public archive.
+    Archive,
+    /// What azmusic has saved on this computer from the other sources.
+    Saved,
+    /// A program installed beside azmusic, whatever it plays.
+    AddOn,
+}
+
 /// A part of the user's library.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -348,6 +375,12 @@ pub trait Provider: Send + Sync {
 
     /// Name shown to users, such as `YouTube Music`.
     fn display_name(&self) -> &str;
+
+    /// What sort of source this is, for the picture beside its name.
+    /// Answered without asking anything.
+    fn kind(&self) -> SourceKind {
+        SourceKind::Service
+    }
 
     /// The optional features this provider supports.
     fn capabilities(&self) -> Capabilities;
@@ -721,6 +754,7 @@ mod tests {
         );
         assert_eq!(provider.library_sections(), LibrarySection::ALL);
         assert_eq!(provider.categories_name(), None);
+        assert_eq!(provider.kind(), SourceKind::Service);
     }
 
     #[tokio::test]

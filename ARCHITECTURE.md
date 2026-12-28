@@ -146,7 +146,8 @@ asking is playing.
 | Support a feature of a service | The `Provider` trait and its `Capability`, then the provider |
 | Add a music service | A new crate implementing `Provider`; run the conformance suite |
 | Let a service's songs be saved | `Provider::save` and `Capability::Saving` in its crate: write into the `SaveTarget`'s scratch folder and hand back a file the target holds. The core queues, checks, names and keeps it |
-| Add a colour or size the interface can use | A token in `azmusic-theme` (and in every file in `themes/`), then `ThemeTokens` in `theme.rs` (QML sees it as `Theme`) |
+| Add a colour or size the interface can use | A token in `azmusic-theme` (and in every file in `themes/`), then `ThemeTokens` in `theme.rs` (QML sees it as `Theme`). A size worked out from the text size goes in `Sizes.qml` |
+| Add an icon | Its outline from Tabler Icons in `Icons.qml`, under azmusic's own name for it |
 | Add a built-in theme | A file in `themes/` and its id in `azmusic-theme`'s `library.rs` |
 | Let plugins do something new | The WIT file in `azmusic-plugin-api`, then the host (`runtime.rs`) and the SDK |
 | Let plugins draw something new | A widget in the WIT file, the host's mapping, `PluginWidget` in the core, then `extensions.rs` and `PluginWidgets.qml` |

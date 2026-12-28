@@ -150,6 +150,13 @@ pub mod qobject {
         #[cxx_name = "openFirst"]
         fn open_first(self: Pin<&mut PageModel>, kind: &QString);
 
+        /// Takes up the pages of the source that has come on show where
+        /// the user left them, with the ones to go back to. Says whether
+        /// a page is open now: none is where this source was left with
+        /// none, or is shown for the first time.
+        #[qinvokable]
+        fn resume(self: Pin<&mut PageModel>) -> bool;
+
         /// Returns to the page that was open before this one.
         #[qinvokable]
         fn back(self: Pin<&mut PageModel>);
@@ -348,6 +355,12 @@ pub struct PageModelRust {
     /// The source that was on show when a page was last opened, whose
     /// pages all of these are.
     source: Option<ProviderId>,
+    /// Where the user was in each source they have left for another.
+    left: HashMap<ProviderId, Left>,
+    /// Whether the page being taken up is a podcast's that the user
+    /// follows. [`qobject::PageModel::show`] takes it: a show whose page
+    /// cannot be read is still let go of from there.
+    taken_up_followed: bool,
     /// Counts requests, so a slow answer for a page the user has left
     /// cannot replace the one they went to.
     generation: u64,
@@ -355,18 +368,94 @@ pub struct PageModelRust {
     cache: PageCache,
 }
 
+/// Where the user was in a source that is not on show. It is kept until
+/// azmusic is closed, but for the pages themselves, which are asked for
+/// again after as long as any other.
+#[derive(Debug, Default)]
+struct Left {
+    /// The page that was open, if one was.
+    page: Option<Open>,
+    /// Whether that is the page of a podcast the user follows.
+    followed: bool,
+    /// The pages before it, oldest first.
+    history: Vec<Open>,
+    /// What the source gave a short while ago.
+    cache: PageCache,
+}
+
 impl PageModelRust {
     /// Notes which source is on show. Where it is another than before,
-    /// every page kept and every page before this one is the other
-    /// source's and is forgotten. Says whether it was.
-    fn turn_to(&mut self, source: &ProviderId) -> bool {
+    /// the pages of the one before are put aside with the way back
+    /// through them, what the new one gave lately is at hand again, and
+    /// no page is open: [`Self::take_up`] has the one it was left at.
+    /// Says whether it was another.
+    fn turn_to(&mut self, source: &ProviderId, now: Instant) -> bool {
         if self.source.as_ref() == Some(source) {
             return false;
         }
-        self.source = Some(source.clone());
-        self.cache.clear();
-        self.history.clear();
+        let left = Left {
+            page: self.current.take(),
+            followed: self.subscribed,
+            history: std::mem::take(&mut self.history),
+            cache: std::mem::take(&mut self.cache),
+        };
+        if let Some(before) = self.source.replace(source.clone()) {
+            self.left.insert(before, left);
+        }
+        for left in self.left.values_mut() {
+            left.cache.drop_old(now);
+        }
+        if let Some(left) = self.left.get_mut(source) {
+            self.cache = std::mem::take(&mut left.cache);
+        }
         true
+    }
+
+    /// The page the source on show was left at, for opening again, with
+    /// the pages before it put back. It is given out once.
+    fn take_up(&mut self) -> Option<Open> {
+        let left = self.left.get_mut(self.source.as_ref()?)?;
+        let page = left.page.take()?;
+        self.taken_up_followed = left.followed;
+        self.history = std::mem::take(&mut left.history);
+        Some(page)
+    }
+
+    /// What is kept of each source, the one on show and the ones that
+    /// were left, since what the user changes shows in all of them.
+    fn caches(&mut self) -> impl Iterator<Item = (&ProviderId, &mut PageCache)> {
+        let shown = self.source.iter().zip(std::iter::once(&mut self.cache));
+        let left = self.left.iter_mut();
+        shown.chain(left.map(|(source, left)| (source, &mut left.cache)))
+    }
+
+    /// What is kept of one source.
+    fn cache_of(&mut self, source: &ProviderId) -> Option<&mut PageCache> {
+        if self.source.as_ref() == Some(source) {
+            return Some(&mut self.cache);
+        }
+        self.left.get_mut(source).map(|left| &mut left.cache)
+    }
+
+    /// Follows a podcast being followed or let go of in the sources that
+    /// were left, one of which may have been left at its page.
+    fn followed_elsewhere(&mut self, page: &Open, on: bool) {
+        for left in self.left.values_mut() {
+            if left.page.as_ref() == Some(page) {
+                left.followed = on;
+            }
+        }
+    }
+
+    /// Follows a playlist being deleted in the sources that were left:
+    /// there is no going back to its page.
+    fn gone_elsewhere(&mut self, page: &Open) {
+        for left in self.left.values_mut() {
+            left.history.retain(|before| before != page);
+            if left.page.as_ref() == Some(page) {
+                left.page = left.history.pop();
+            }
+        }
     }
 
     /// Whether `page` of the source on show has been asked for as the
@@ -452,10 +541,15 @@ impl PageCache {
         }
     }
 
-    /// A page, if it was fetched recently enough to show again.
-    fn get(&mut self, page: &Open, now: Instant) -> Option<Shown> {
+    /// Drops the pages that were fetched too long ago to show again.
+    fn drop_old(&mut self, now: Instant) {
         self.pages
             .retain(|kept| now.saturating_duration_since(kept.fetched) < KEPT_FOR);
+    }
+
+    /// A page, if it was fetched recently enough to show again.
+    fn get(&mut self, page: &Open, now: Instant) -> Option<Shown> {
+        self.drop_old(now);
         self.pages
             .iter()
             .find(|kept| &kept.page == page)
@@ -468,7 +562,8 @@ impl PageCache {
         self.pages.retain(|kept| &kept.page != page);
     }
 
-    /// Drops everything, as when another source comes on show.
+    /// Drops everything, as when the source has looked at what it has
+    /// again.
     fn clear(&mut self) {
         self.epoch += 1;
         self.pages.clear();
@@ -484,7 +579,7 @@ impl PageCache {
     }
 
     /// Follows a rating on every page kept. `listed_here` says whether
-    /// the track is of the source on show, whose lists are the ones kept.
+    /// the track is of the source whose lists are the ones kept.
     fn rated(&mut self, track: &TrackId, status: LikeStatus, listed_here: bool) {
         // A page being fetched was asked for before this, and would come
         // with the rating from then: it is shown, and not kept.
@@ -560,8 +655,7 @@ impl PageCache {
     /// so where it is kept, and the lists of what is followed, which are
     /// the source's home and the podcasts of its library, are asked for
     /// afresh the next time they are opened. `listed_here` says whether
-    /// the podcast is of the source on show, whose lists are the ones
-    /// kept.
+    /// the podcast is of the source whose lists are the ones kept.
     fn followed(&mut self, podcast: &PodcastId, on: bool, listed_here: bool) {
         // A page being fetched was asked for before this: it is shown,
         // and not kept.
@@ -836,12 +930,13 @@ fn podcast_page(podcast: azmusic_model::Podcast, episodes: Vec<azmusic_model::Ep
     }
 }
 
-/// Fetches a page through the App and lays it out.
-async fn load(context: &Context, page: &Open) -> Result<Shown, CoreError> {
+/// Fetches a page through the App and lays it out. `on_show` is the source
+/// it was opened in, which may have been left since.
+async fn load(context: &Context, page: &Open, on_show: &ProviderId) -> Result<Shown, CoreError> {
     let page = match page {
         Open::Catalogue(page) => page,
         Open::Moods => {
-            let page = context.app.moods(&context.source()).await?;
+            let page = context.app.moods(on_show).await?;
             return Ok(Shown {
                 title: page.title,
                 // Only what a press can open is drawn as a button.
@@ -861,7 +956,7 @@ async fn load(context: &Context, page: &Open) -> Result<Shown, CoreError> {
             });
         }
         Open::Home => {
-            let page = context.app.home(&context.source()).await?;
+            let page = context.app.home(on_show).await?;
             return Ok(Shown {
                 title: "Home".to_owned(),
                 rows: items::rows_of(page.shelves),
@@ -869,7 +964,7 @@ async fn load(context: &Context, page: &Open) -> Result<Shown, CoreError> {
             });
         }
         Open::Explore => {
-            let page = context.app.explore(&context.source()).await?;
+            let page = context.app.explore(on_show).await?;
             return Ok(Shown {
                 title: "Explore".to_owned(),
                 rows: items::rows_of(page.shelves),
@@ -877,7 +972,7 @@ async fn load(context: &Context, page: &Open) -> Result<Shown, CoreError> {
             });
         }
         Open::Library(section) => {
-            let items = context.app.library(&context.source(), *section).await?;
+            let items = context.app.library(on_show, *section).await?;
             return Ok(Shown {
                 title: "Library".to_owned(),
                 rows: items
@@ -957,6 +1052,7 @@ impl qobject::PageModel {
             tracing::warn!(kind = %kind, id = %id, "not a page that can be opened");
             return;
         };
+        self.as_mut().turn();
         if self.current.as_ref() == Some(&page) {
             return;
         }
@@ -973,6 +1069,7 @@ impl qobject::PageModel {
 
     /// Opens a page as the first one. See the bridge declaration.
     pub fn open_first(mut self: Pin<&mut Self>, kind: &QString) {
+        self.as_mut().turn();
         let coming = match (page_here(&kind.to_string(), ""), context::get()) {
             (Some(page), Some(context)) => self.awaits_first(&page, &context.source()),
             _ => false,
@@ -983,8 +1080,52 @@ impl qobject::PageModel {
         }
     }
 
+    /// Takes up a source's pages. See the bridge declaration.
+    pub fn resume(mut self: Pin<&mut Self>) -> bool {
+        self.as_mut().turn();
+        if self.current.is_none()
+            && let Some(page) = self.as_mut().rust_mut().take_up()
+        {
+            self.as_mut().show(page);
+        }
+        self.current.is_some()
+    }
+
+    /// Follows a change of the source on show, by whichever way it is
+    /// heard of first: the window is told of it apart from this. With a
+    /// page open, the page the new source was left at takes its place,
+    /// or its first page where it was not shown before.
+    fn turn(mut self: Pin<&mut Self>) {
+        let Some(context) = context::get() else {
+            return;
+        };
+        let source = context.source();
+        let was_open = self.current.is_some();
+        if !self.as_mut().rust_mut().turn_to(&source, Instant::now()) {
+            return;
+        }
+        let has_moods = context.app.can(&source, Capability::Moods);
+        self.as_mut().set_has_moods(has_moods);
+        if !was_open {
+            return;
+        }
+        let page = if self.left.contains_key(&source) {
+            self.as_mut().rust_mut().take_up()
+        } else {
+            page_here(
+                crate::sources::Pages::of(&context.app, &source).landing(),
+                "",
+            )
+        };
+        match page {
+            Some(page) => self.show(page),
+            None => self.close(),
+        }
+    }
+
     /// Goes back a page. See the bridge declaration.
     pub fn back(mut self: Pin<&mut Self>) {
+        self.as_mut().turn();
         if let Some(previous) = self.as_mut().rust_mut().history.pop() {
             self.show(previous);
         }
@@ -992,6 +1133,7 @@ impl qobject::PageModel {
 
     /// Asks for the page again. See the bridge declaration.
     pub fn reload(mut self: Pin<&mut Self>) {
+        self.as_mut().turn();
         if let Some(page) = self.as_mut().rust_mut().current.take() {
             self.as_mut().rust_mut().cache.forget(&page);
             self.show(page);
@@ -1021,18 +1163,17 @@ impl qobject::PageModel {
     /// Makes `page` the open one: shows it as it was fetched a short while
     /// ago, or fetches it.
     fn show(mut self: Pin<&mut Self>, page: Open) {
-        if let Some(context) = context::get() {
-            self.as_mut().rust_mut().turn_to(&context.source());
-        }
         let generation = self.generation + 1;
         let can_go_back = !self.history.is_empty();
         let (section, id) = names_of(&page);
         // The page that is up asked for again, as by *Try again*: the
         // rows that led here are gone by now, and what it said of itself
         // still holds.
-        let said_before = *self.subscribed()
-            && self.kind().to_string() == kind_name(&page)
-            && self.page_id().to_string() == id;
+        let taken_up = std::mem::take(&mut self.as_mut().rust_mut().taken_up_followed);
+        let said_before = taken_up
+            || *self.subscribed()
+                && self.kind().to_string() == kind_name(&page)
+                && self.page_id().to_string() == id;
         self.as_mut().rust_mut().generation = generation;
         self.as_mut().rust_mut().current = Some(page.clone());
         self.as_mut().set_kind(QString::from(kind_name(&page)));
@@ -1073,28 +1214,29 @@ impl qobject::PageModel {
         self.as_mut().put(Shown::default());
         self.as_mut().set_subscribed(followed);
 
-        let Some(context) = context::get() else {
+        let (Some(context), Some(on_show)) = (context::get(), self.source.clone()) else {
             return;
         };
         self.as_mut().set_busy(true);
-        let source = source_of(&page, &context.source()).clone();
+        let source = source_of(&page, &on_show).clone();
         let epoch = self.cache.epoch_of(&source);
         let qt_thread = self.qt_thread();
         context.runtime.spawn(async move {
-            let result = load(context, &page).await;
+            let result = load(context, &page, &on_show).await;
             // The closure runs on the Qt thread. Queuing fails only if the
             // model is gone, in which case there is nobody to tell.
             let _ = qt_thread.queue(move |mut model| {
-                // Kept even if the user has gone elsewhere meanwhile: the
-                // service was asked, and they may come back. Not if
-                // something was dropped since, such as on a sign-out: the
-                // answer is from before that.
-                if let Ok(shown) = &result
-                    && model.cache.epoch_of(&source) == epoch
-                {
-                    let (page, shown) = (page.clone(), shown.clone());
+                // Kept even if the user has gone elsewhere meanwhile, to
+                // another source for one: the service was asked, and they
+                // may come back. Not if something was dropped since, such
+                // as on a sign-out: the answer is from before that.
+                if let Ok(shown) = &result {
                     let mut state = model.as_mut().rust_mut();
-                    state.cache.keep(page, shown, Instant::now());
+                    if let Some(cache) = state.cache_of(&on_show)
+                        && cache.epoch_of(&source) == epoch
+                    {
+                        cache.keep(page.clone(), shown.clone(), Instant::now());
+                    }
                 }
                 if model.generation != generation {
                     return;
@@ -1153,14 +1295,14 @@ impl qobject::PageModel {
 
     /// Follows what the core says changed. A rating is shown on the rows
     /// where they are; anything bigger fetches the page again.
+    /// The pages kept of the sources that were left follow it too.
     fn heard(mut self: Pin<&mut Self>, event: Event) {
+        self.as_mut().turn();
         match event {
             Event::Rated { track, status } => {
-                let listed_here = on_show(track.provider());
-                self.as_mut()
-                    .rust_mut()
-                    .cache
-                    .rated(&track, status, listed_here);
+                for (source, cache) in self.as_mut().rust_mut().caches() {
+                    cache.rated(&track, status, track.provider() == source);
+                }
                 let unliked_here = status != LikeStatus::Liked
                     && self.current == Some(Open::Library(LibrarySection::Liked));
                 if unliked_here {
@@ -1178,8 +1320,13 @@ impl qobject::PageModel {
             Event::SaveChanged { tracks, .. } => self.saved_changed(Some(&tracks)),
             Event::PlaylistChanged(changed) => {
                 let listed_here = on_show(changed.provider());
+                if !listed_here {
+                    self.as_mut().relisted_elsewhere(changed.provider());
+                }
                 let page = Open::Catalogue(PageRef::Playlist(changed));
-                self.as_mut().rust_mut().cache.forget(&page);
+                for (_, cache) in self.as_mut().rust_mut().caches() {
+                    cache.forget(&page);
+                }
                 if self.current == Some(page) {
                     self.reload();
                 } else if listed_here && on_show_is_offline() {
@@ -1191,6 +1338,10 @@ impl qobject::PageModel {
                 // an offline one made from a song's menu, is no part of
                 // the lists here.
                 if !on_show(playlist.id.provider()) {
+                    if let Some(cache) = self.as_mut().rust_mut().cache_of(playlist.id.provider()) {
+                        cache.playlist_made();
+                    }
+                    self.relisted_elsewhere(playlist.id.provider());
                     return;
                 }
                 self.as_mut().rust_mut().cache.playlist_made();
@@ -1207,47 +1358,37 @@ impl qobject::PageModel {
                 title: Some(title),
                 ..
             } => {
-                self.as_mut()
-                    .rust_mut()
-                    .cache
-                    .playlist_renamed(&playlist, &title);
+                for (_, cache) in self.as_mut().rust_mut().caches() {
+                    cache.playlist_renamed(&playlist, &title);
+                }
                 self.as_mut().renamed(&playlist, &title);
             }
             Event::PlaylistDeleted(playlist) => {
-                self.as_mut().rust_mut().cache.playlist_deleted(&playlist);
+                for (_, cache) in self.as_mut().rust_mut().caches() {
+                    cache.playlist_deleted(&playlist);
+                }
+                let page = Open::Catalogue(PageRef::Playlist(playlist.clone()));
+                self.as_mut().rust_mut().gone_elsewhere(&page);
                 self.gone(&playlist);
             }
             Event::SourceChanged => {
                 let Some(context) = context::get() else {
                     return;
                 };
-                let source = context.source();
-                let has_moods = context.app.can(&source, Capability::Moods);
-                self.as_mut().set_has_moods(has_moods);
-                // With a page open, the new source's first page takes
-                // its place. The window goes there too (`Sources.landing`,
-                // `open_first`), and may hear of the switch before this
-                // does: a page of the new source is then open already.
-                if self.as_mut().rust_mut().turn_to(&source)
-                    && self.as_mut().rust_mut().current.take().is_some()
-                {
-                    let landing = crate::sources::Pages::of(&context.app, &source).landing();
-                    match page_here(landing, "") {
-                        Some(page) => self.show(page),
-                        None => self.close(),
-                    }
-                }
+                // The switch itself was followed above.
+                let has_moods = context.app.can(&context.source(), Capability::Moods);
+                self.set_has_moods(has_moods);
             }
             Event::SourceRefreshed(source) => {
                 let Some(context) = context::get() else {
                     return;
                 };
-                // A page of another source is never kept beside this
-                // one's, so everything kept is this source's or nobody's.
+                if let Some(cache) = self.as_mut().rust_mut().cache_of(&source) {
+                    cache.clear();
+                }
                 if source != context.source() {
                     return;
                 }
-                self.as_mut().rust_mut().cache.clear();
                 // What it suggests and what it holds are what changed.
                 // An album or a playlist is left as it is on show: the
                 // list would jump under the user for a look through
@@ -1259,11 +1400,11 @@ impl qobject::PageModel {
             }
             Event::SubscriptionChanged { podcast, on } => {
                 let listed_here = on_show(podcast.provider());
-                self.as_mut()
-                    .rust_mut()
-                    .cache
-                    .followed(&podcast, on, listed_here);
+                for (source, cache) in self.as_mut().rust_mut().caches() {
+                    cache.followed(&podcast, on, podcast.provider() == source);
+                }
                 let own = Open::Catalogue(PageRef::Podcast(podcast));
+                self.as_mut().rust_mut().followed_elsewhere(&own, on);
                 if self.current == Some(own) {
                     self.set_subscribed(on);
                 } else if listed_here
@@ -1280,10 +1421,9 @@ impl qobject::PageModel {
                     return;
                 };
                 let on_show = context.source();
-                self.as_mut()
-                    .rust_mut()
-                    .cache
-                    .forget_source(&provider, &on_show);
+                for (source, cache) in self.as_mut().rust_mut().caches() {
+                    cache.forget_source(&provider, source);
+                }
                 let lists = matches!(self.current, Some(Open::Home | Open::Library(_)));
                 if provider == on_show && lists && !self.busy {
                     self.reload();
@@ -1296,10 +1436,9 @@ impl qobject::PageModel {
                 // Each source is signed in to by itself, at start-up one
                 // after another: the others' pages stay as they are.
                 let on_show = context.source();
-                self.as_mut()
-                    .rust_mut()
-                    .cache
-                    .forget_source(&changed, &on_show);
+                for (source, cache) in self.as_mut().rust_mut().caches() {
+                    cache.forget_source(&changed, source);
+                }
                 let again = self.current.as_ref().is_some_and(|page| {
                     depends_on_account(page, self.needs_sign_in, &changed, &on_show)
                 });
@@ -1308,6 +1447,20 @@ impl qobject::PageModel {
                 }
             }
             _ => {}
+        }
+    }
+
+    /// Follows an offline playlist that was made or changed while another
+    /// source is on show: the Offline source's lists of playlists are
+    /// read again when it is gone back to. `source` is the playlist's.
+    fn relisted_elsewhere(mut self: Pin<&mut Self>, source: &ProviderId) {
+        let offline = context::get().and_then(|context| context.app.offline_source());
+        if offline.as_ref() != Some(source) {
+            return;
+        }
+        if let Some(cache) = self.as_mut().rust_mut().cache_of(source) {
+            cache.forget(&Open::Home);
+            cache.forget(&PLAYLISTS);
         }
     }
 
@@ -1746,33 +1899,124 @@ mod tests {
     }
 
     #[test]
-    fn a_switch_of_source_is_followed_once_whoever_hears_of_it_first() {
+    fn a_switch_of_source_is_followed_once_and_the_way_back_is_kept() {
         let named = |id: &str| ProviderId::new(id).expect("a provider id");
         let (one, two) = (named("one"), named("two"));
         let start = Instant::now();
         let mut pages = PageModelRust::default();
-        assert!(pages.turn_to(&one));
+        assert!(pages.turn_to(&one, start));
+        assert_eq!(pages.take_up(), None, "it was not shown before");
         pages
             .cache
             .keep(Open::Explore, page("Explore", Vec::new()), start);
         pages.history.push(Open::Explore);
         pages.current = Some(Open::Home);
-        assert!(!pages.turn_to(&one), "it was on show already");
+        assert!(!pages.turn_to(&one, start), "it was on show already");
         assert!(pages.cache.get(&Open::Explore, start).is_some());
         assert_eq!(pages.history, [Open::Explore]);
 
-        // The other source's pages go, and what the new one has given
-        // since stays when the switch is heard of a second time.
-        assert!(pages.turn_to(&two));
+        // The other source starts with nothing of this one's, and what
+        // it has given since stays when the switch is heard of again.
+        assert!(pages.turn_to(&two, start));
+        assert_eq!(pages.current, None);
+        assert_eq!(pages.take_up(), None);
         assert_eq!(pages.cache.get(&Open::Explore, start), None);
         assert!(pages.history.is_empty());
-        let asked_at = pages.cache.epoch();
         pages
             .cache
-            .keep(Open::Home, page("Home", Vec::new()), start);
-        assert!(!pages.turn_to(&two));
+            .keep(Open::Home, page("Home of two", Vec::new()), start);
+        assert!(!pages.turn_to(&two, start));
         assert!(pages.cache.get(&Open::Home, start).is_some());
-        assert_eq!(pages.cache.epoch(), asked_at, "and is kept as it comes");
+
+        // Back at the first, it is where it was left: the page, the ones
+        // before it, and what it gave, without being asked again.
+        assert!(pages.turn_to(&one, start));
+        assert_eq!(pages.take_up(), Some(Open::Home));
+        assert_eq!(pages.history, [Open::Explore]);
+        assert_eq!(pages.cache.get(&Open::Home, start), None);
+        assert!(pages.cache.get(&Open::Explore, start).is_some());
+        assert_eq!(pages.take_up(), None, "it is given out once");
+    }
+
+    #[test]
+    fn a_source_that_was_left_with_no_page_open_is_not_taken_up_at_an_older_one() {
+        let named = |id: &str| ProviderId::new(id).expect("a provider id");
+        let (one, two) = (named("one"), named("two"));
+        let start = Instant::now();
+        let mut pages = PageModelRust::default();
+        pages.turn_to(&one, start);
+        pages.current = Some(Open::Explore);
+        pages.turn_to(&two, start);
+        // Gone back to, but not taken up: the user is in the settings.
+        pages.turn_to(&one, start);
+        pages.turn_to(&two, start);
+        pages.turn_to(&one, start);
+        assert_eq!(pages.take_up(), None);
+    }
+
+    #[test]
+    fn a_podcast_page_is_taken_up_knowing_whether_it_is_followed() {
+        let named = |id: &str| ProviderId::new(id).expect("a provider id");
+        let (one, two) = (named("fake"), named("two"));
+        let start = Instant::now();
+        let show = page_named("podcast", "fake:s1").expect("a podcast");
+        let mut pages = PageModelRust::default();
+        pages.turn_to(&one, start);
+        pages.current = Some(show.clone());
+        pages.subscribed = true;
+        pages.turn_to(&two, start);
+        pages.turn_to(&one, start);
+        assert_eq!(pages.take_up(), Some(show.clone()));
+        assert!(pages.taken_up_followed);
+
+        // Let go of while the other source was on show.
+        pages.current = Some(show.clone());
+        pages.turn_to(&two, start);
+        pages.followed_elsewhere(&show, false);
+        pages.turn_to(&one, start);
+        assert_eq!(pages.take_up(), Some(show));
+        assert!(!pages.taken_up_followed);
+    }
+
+    #[test]
+    fn what_changes_is_followed_in_the_sources_that_were_left() {
+        let (one, two) = (
+            ProviderId::new("fake").expect("a provider id"),
+            ProviderId::new("other").expect("a provider id"),
+        );
+        let start = Instant::now();
+        let own = page_named("playlist", "fake:p1").expect("a playlist");
+        let mut pages = PageModelRust::default();
+        pages.turn_to(&one, start);
+        let liked = vec![song("a", LikeStatus::Liked), song("b", LikeStatus::Liked)];
+        pages.cache.keep(LIKED, page("Liked", liked), start);
+        pages
+            .cache
+            .keep(own.clone(), page("Evening", Vec::new()), start);
+        pages.history = vec![Open::Home, own.clone()];
+        pages.current = Some(own.clone());
+        pages.turn_to(&two, start);
+        assert_eq!(pages.caches().count(), 2);
+
+        // A like taken back from the queue, say, which mixes sources.
+        let track = TrackId::new(one.clone(), "a").expect("a track id");
+        for (source, cache) in pages.caches() {
+            cache.rated(&track, LikeStatus::Indifferent, track.provider() == source);
+        }
+        let left = pages.cache_of(&one).expect("it is kept");
+        let shown = left.get(&LIKED, start).expect("kept");
+        assert_eq!(likes(&shown), [("b".to_owned(), LikeStatus::Liked)]);
+
+        // A page that was deleted is not what it is taken up at.
+        pages.gone_elsewhere(&own);
+        pages.turn_to(&one, start);
+        assert_eq!(pages.take_up(), Some(Open::Home));
+        assert!(pages.history.is_empty());
+
+        // What is too old to show again is let go of at the next switch.
+        let later = start + KEPT_FOR + Duration::from_secs(1);
+        pages.turn_to(&two, later);
+        assert!(pages.cache_of(&one).expect("kept").pages.is_empty());
     }
 
     #[test]
@@ -1781,7 +2025,7 @@ mod tests {
         let (one, two) = (named("one"), named("two"));
         let mut pages = PageModelRust::default();
         assert!(!pages.awaits_first(&Open::Home, &one), "none is open");
-        pages.turn_to(&one);
+        pages.turn_to(&one, Instant::now());
         pages.current = Some(Open::Home);
         pages.busy = true;
         assert!(pages.awaits_first(&Open::Home, &one));

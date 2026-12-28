@@ -41,6 +41,13 @@ precedence = "override"
 SPDX-FileCopyrightText = "2026 Azalea224 and azmusic contributors"
 SPDX-License-Identifier = "MIT OR Apache-2.0"
 
+# The licence of the icons in the window, which Icons.qml says too.
+[[annotations]]
+path = "LICENSE-ICONS.md"
+precedence = "override"
+SPDX-FileCopyrightText = "2020-2026 Paweł Kuna"
+SPDX-License-Identifier = "MIT"
+
 [[annotations]]
 path = "CODE_OF_CONDUCT.md"
 precedence = "override"

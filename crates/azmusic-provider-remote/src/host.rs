@@ -52,7 +52,7 @@ use azmusic_provider::{
     Account, AuthState, Capabilities, Credentials, Imported, LibrarySection, LinkSignIn,
     LinkTarget, Listened, NewPlaylist, Playback, Provider, ProviderError, Requirement,
     RequirementState, ResolveOptions, Result, SaveTarget, SavedFile, SecretStore, ServerSignIn,
-    SignInChoice, SignInMethod,
+    SignInChoice, SignInMethod, SourceKind,
 };
 use serde::de::DeserializeOwned;
 use serde_json::value::RawValue;
@@ -1569,6 +1569,13 @@ impl Provider for RemoteProvider {
 
     fn display_name(&self) -> &str {
         &self.manifest.name
+    }
+
+    /// An add-on, which azmusic knows for itself: what the program would
+    /// say of its own provider is not asked for, so none can pass for a
+    /// source that came with azmusic.
+    fn kind(&self) -> SourceKind {
+        SourceKind::AddOn
     }
 
     fn capabilities(&self) -> Capabilities {

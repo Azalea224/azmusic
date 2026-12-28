@@ -29,6 +29,12 @@ Item {
         field.selectAll();
     }
 
+    // Puts what was searched for in the field, where that is not what the
+    // user has just typed there: another source has come on show.
+    function showQuery() {
+        field.text = SearchModel.query;
+    }
+
     // Gives the keyboard back after a visit to another page: to what was
     // found, on the row it was on, or to the field when nothing was.
     function resume() {
@@ -176,7 +182,7 @@ Item {
                         color: chip.chosen ? Theme.accentText : Theme.text
                         horizontalAlignment: Text.AlignHCenter
                         verticalAlignment: Text.AlignVCenter
-                        font.pixelSize: Theme.baseSize * 0.9
+                        font.pixelSize: Sizes.small
                     }
 
                     background: Rectangle {

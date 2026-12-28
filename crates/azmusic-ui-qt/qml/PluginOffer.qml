@@ -176,7 +176,7 @@ Rectangle {
             visible: layer.stage === "off"
             text: qsTr("%1 stays in the settings either way, to be switched on or off there.").arg(layer.pluginName)
             color: Theme.textMuted
-            font.pixelSize: Theme.baseSize * 0.85
+            font.pixelSize: Sizes.small
             horizontalAlignment: Text.AlignHCenter
             wrapMode: Text.WordWrap
         }

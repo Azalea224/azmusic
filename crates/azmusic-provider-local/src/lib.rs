@@ -45,7 +45,7 @@ use azmusic_model::{
 };
 use azmusic_provider::{
     Capabilities, Capability, LibrarySection, Playback, Provider, ProviderError, ResolveOptions,
-    Result, StreamDescriptor,
+    Result, SourceKind, StreamDescriptor,
 };
 use tokio::sync::watch;
 
@@ -347,6 +347,10 @@ impl Provider for LocalFiles {
 
     fn display_name(&self) -> &str {
         "Local files"
+    }
+
+    fn kind(&self) -> SourceKind {
+        SourceKind::Folder
     }
 
     fn plays_folders(&self) -> bool {

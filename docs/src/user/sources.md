@@ -24,9 +24,18 @@ switched off is not shown and is asked nothing: with YouTube Music off,
 azmusic makes no request to YouTube and does not look for yt-dlp. One
 source always stays on.
 
-With more than one switched on, a list at the top of the sidebar picks the
-source whose home, search and library are on show. The sidebar only lists
-what that source has: Local files has no *Explore*, for one. **The queue
+The button at the top of the sidebar names the source whose home, search
+and library are on show. Press it to pick another of those that are
+switched on; one with *Sign in again* beside it no longer takes your
+sign-in. **Manage sources…** at the foot of that list opens the switches
+in the settings. Each source is found where you left it: the page you had
+open, the ones to go back to and what you had searched for, until azmusic
+is closed. How far down the page you were is not kept. Opening the
+settings leaves the page you were on, so a source you leave from there
+opens at its first page the next time.
+
+The sidebar only lists
+what the source has: Local files has no *Explore*, for one. **The queue
 can hold songs from all of them**, and a song that is playing goes on
 playing when you look at another source. A song is liked at the source it
 comes from, so a like button is only there for a song whose source has

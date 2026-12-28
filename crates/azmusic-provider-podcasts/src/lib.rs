@@ -50,7 +50,7 @@ use azmusic_model::{
 };
 use azmusic_provider::{
     Capabilities, Capability, LibrarySection, LinkTarget, Listened, OwnServer, Playback, Provider,
-    ProviderError, ResolveOptions, Result, StreamDescriptor,
+    ProviderError, ResolveOptions, Result, SourceKind, StreamDescriptor,
 };
 use tokio::sync::{OnceCell, Semaphore};
 use tokio::task::{JoinHandle, JoinSet, spawn_blocking};
@@ -1332,6 +1332,10 @@ impl Provider for PodcastsProvider {
 
     fn display_name(&self) -> &str {
         "Podcasts"
+    }
+
+    fn kind(&self) -> SourceKind {
+        SourceKind::Podcasts
     }
 
     fn capabilities(&self) -> Capabilities {

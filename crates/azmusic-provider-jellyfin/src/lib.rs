@@ -55,7 +55,7 @@ use azmusic_model::{
 use azmusic_provider::{
     Account, AudioQuality, AuthState, Capabilities, Capability, Credentials, LibrarySection,
     NewPlaylist, Playback, PlaylistPrivacy, Provider, ProviderError, ResolveOptions, Result,
-    SaveTarget, SavedFile, SecretStore, SignInMethod, StreamDescriptor,
+    SaveTarget, SavedFile, SecretStore, SignInMethod, SourceKind, StreamDescriptor,
 };
 use reqwest::StatusCode;
 use serde::{Deserialize, Serialize};
@@ -843,6 +843,10 @@ impl Provider for JellyfinProvider {
 
     fn display_name(&self) -> &str {
         self.name()
+    }
+
+    fn kind(&self) -> SourceKind {
+        SourceKind::Server
     }
 
     fn capabilities(&self) -> Capabilities {

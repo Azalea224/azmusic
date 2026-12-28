@@ -5,22 +5,67 @@
 // `visible` takes no room.
 import QtQuick
 import QtQuick.Controls.Basic
+import QtQuick.Layouts
 import io.github.azalea224.azmusic
 
 MenuItem {
     id: entry
 
-    implicitHeight: Theme.baseSize * 2.4
+    // An icon before the words, for a menu whose entries have them.
+    property string glyph: ""
+    // Whether this is the one in use, of a menu that chooses between its
+    // entries: it is ticked, and heavier.
+    property bool chosen: false
+    // A few words at the end, where something is the matter with it.
+    property string trouble: ""
+
+    implicitHeight: Sizes.compact
     height: entry.visible ? entry.implicitHeight : 0
     leftPadding: Theme.spacing * 1.5
     rightPadding: Theme.spacing * 1.5
 
-    contentItem: Label {
-        textFormat: Text.PlainText
-        text: entry.text
-        color: entry.enabled ? Theme.text : Theme.textMuted
-        verticalAlignment: Text.AlignVCenter
-        elide: Text.ElideRight
+    contentItem: RowLayout {
+        spacing: Theme.spacing * 1.5
+
+        // Made only where there is one: most entries have words alone.
+        Loader {
+            active: entry.glyph.length > 0
+            visible: active
+
+            sourceComponent: Icon {
+                small: true
+                glyph: entry.glyph
+                ink: entry.chosen ? Theme.text : Theme.textMuted
+            }
+        }
+
+        Label {
+            textFormat: Text.PlainText
+            Layout.fillWidth: true
+            text: entry.text
+            color: entry.enabled ? Theme.text : Theme.textMuted
+            font.weight: entry.chosen ? Font.DemiBold : Font.Normal
+            verticalAlignment: Text.AlignVCenter
+            elide: Text.ElideRight
+        }
+
+        Label {
+            textFormat: Text.PlainText
+            visible: entry.trouble.length > 0
+            text: entry.trouble
+            color: Theme.danger
+            font.pixelSize: Sizes.small
+        }
+
+        Loader {
+            active: entry.chosen
+            visible: active
+
+            sourceComponent: Icon {
+                small: true
+                glyph: "check"
+            }
+        }
     }
 
     background: Rectangle {

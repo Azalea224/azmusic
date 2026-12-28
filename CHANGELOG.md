@@ -9,6 +9,32 @@ From the first tagged release this file is generated from commit messages by
 
 ## [Unreleased]
 
+### Added
+
+- Each music source is found where you left it: the page that was open,
+  the pages to go back to, and the search with what it found. One left
+  from the settings opens at its first page.
+- The list of sources says which of them you have to sign in to again,
+  and leads to the settings with *Manage sources…*.
+- Every button that is only an icon says what it does when it is pointed
+  at or reached with Tab.
+- For sources: `Provider::kind`, by which the window picks an icon.
+  Everything an add-on source is asked stays as it was.
+
+### Changed
+
+- One set of icons throughout, from [Tabler Icons](https://tabler.io/icons)
+  (MIT), and the pages in the sidebar have them.
+- The settings are a gear at the foot of the sidebar, left of *Sign out*.
+- *Sign out* there asks first.
+- The source on show is always named at the top of the sidebar, with one
+  source as well. The version number moved out of the sidebar; it is in
+  the settings under *About*.
+- In the settings, a switch stands at the end of its row, and a choice
+  between a few is one control in place of a row of buttons.
+- Building needs Qt Quick Shapes, which Debian and Ubuntu package apart
+  (`qml6-module-qtquick-shapes`).
+
 ## [0.6.0] - 2026-12-27
 
 Six more sources, podcasts in the window, and a station played as the

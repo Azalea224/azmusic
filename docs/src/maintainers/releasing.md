@@ -305,6 +305,11 @@ they get.
   with qt6ct or a generated scheme), follows a change to them without a
   restart, and stays readable. One of the other built-in themes looks
   right.
+- The sidebar: the button at its top names the source on show and lists
+  the others; an album or a search left open in one is there again after
+  a visit to another. The gear and the way out are at the foot, and
+  **Sign out** asks first. Icons are sharp, also with *Draw the window
+  without the graphics card* on.
 - Accent: the theme's own, a typed `#rrggbb`, a swatch; on Plasma, the
   desktop's accent is offered and followed when it changes.
 - Text size: small, medium and large each change the whole window.

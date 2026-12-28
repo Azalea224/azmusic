@@ -125,6 +125,9 @@ pub struct Source {
     pub id: azmusic_model::ProviderId,
     /// Its name, for showing.
     pub name: String,
+    /// What sort of source it is
+    /// ([`Provider::kind`](azmusic_provider::Provider::kind)).
+    pub kind: azmusic_provider::SourceKind,
     /// Whether it is switched on.
     pub on: bool,
     /// Whether it is the one the window is showing.

@@ -109,7 +109,7 @@ use azmusic_model::{
 use azmusic_provider::{
     Account, AuthState, Capabilities, Capability, Credentials, LibrarySection, Needed, OwnServer,
     Playback, Provider, ProviderError, ResolveOptions, Result, SecretStore, ServerSignIn,
-    SignInChoice, SignInMethod, StreamDescriptor,
+    SignInChoice, SignInMethod, SourceKind, StreamDescriptor,
 };
 use serde::{Deserialize, Serialize};
 use tokio::sync::{Mutex, MutexGuard, OnceCell};
@@ -1209,6 +1209,10 @@ impl Provider for UpnpProvider {
 
     fn display_name(&self) -> &str {
         "UPnP/DLNA"
+    }
+
+    fn kind(&self) -> SourceKind {
+        SourceKind::Network
     }
 
     fn capabilities(&self) -> Capabilities {

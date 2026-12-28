@@ -100,8 +100,8 @@ again is one press.
 - They are **not** given to yt-dlp, the program that finds each song's
   audio, unless you switch that on: see
   [fetching audio with your sign-in](#fetching-audio-with-your-sign-in).
-- **Sign out**, the small button beside your name in the sidebar,
-  deletes them. If the keyring stayed locked or could not be reached at
+- **Sign out**, the button at the bottom right of the sidebar, asks once
+  and then deletes them. If the keyring stayed locked or could not be reached at
   that moment, its copy stays in it: azmusic does not use that copy again,
   and removes it the next time you sign in and out with the keyring
   unlocked. You can also delete the item in your keyring's own program.

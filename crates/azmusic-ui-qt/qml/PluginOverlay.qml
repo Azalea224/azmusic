@@ -28,12 +28,8 @@ Rectangle {
 
     // What the page is called: "Lyrics" when that is what its plugin says
     // it is for, and otherwise the plugin's name.
-    readonly property string title: {
-        if (overlay.entries.length === 0)
-            return "";
-        const provides = overlay.entries[0].provides ?? [];
-        return provides.indexOf("lyrics") >= 0 ? qsTr("Lyrics") : overlay.name;
-    }
+    readonly property string title: overlay.hasLyrics ? qsTr("Lyrics") : overlay.name
+    readonly property bool hasLyrics: (overlay.entries[0]?.provides ?? []).indexOf("lyrics") >= 0
 
     // The first thing any plugin says here in words: that it is looking,
     // that there are no lyrics, where they are from.

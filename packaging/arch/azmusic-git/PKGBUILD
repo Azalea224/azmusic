@@ -13,7 +13,7 @@ pkgrel=1
 pkgdesc='Native desktop music client with themes and sandboxed plugins (development version)'
 arch=('x86_64' 'aarch64')
 url='https://github.com/Azalea224/azmusic'
-license=('GPL-3.0-or-later')
+license=('GPL-3.0-or-later' 'MIT')
 depends=(
   'gcc-libs'
   'glibc'
@@ -102,8 +102,7 @@ package() {
     "$pkgdir/usr/share/metainfo/$id.metainfo.xml"
   install -Dm644 "packaging/linux/$id.svg" \
     "$pkgdir/usr/share/icons/hicolor/scalable/apps/$id.svg"
-  # The GPL is among the system's common licences; what azmusic adds to
-  # it, the permission for plugins, is not.
-  install -Dm644 LICENSE-PLUGINS.md \
-    "$pkgdir/usr/share/licenses/$pkgname/LICENSE-PLUGINS.md"
+  # The GPL is among the system's common licences; what goes with it is
+  # not: the permission for plugins, and the MIT licence of the icons.
+  install -Dm644 -t "$pkgdir/usr/share/licenses/$pkgname" LICENSE-*.md
 }

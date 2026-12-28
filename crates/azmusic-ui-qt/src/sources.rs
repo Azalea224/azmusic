@@ -15,7 +15,7 @@
 
 use std::pin::Pin;
 
-use azmusic_core::{AddOn, App, AuthState, Capability, Command, Event, Source};
+use azmusic_core::{AddOn, App, AuthState, Capability, Command, Event, Source, SourceKind};
 use azmusic_integrations::file_chooser;
 use azmusic_model::ProviderId;
 use cxx_qt::Threading;
@@ -42,7 +42,9 @@ pub mod qobject {
         /// The music sources. QML reaches it as the singleton `Sources`.
         ///
         /// `rows` is JSON text: an array with, for each source there is,
-        /// its `id`, its `name`, whether it is switched `on`, whether it
+        /// its `id`, its `name`, what sort of source it is (`kind`, a
+        /// name `Icons.ofSource` has a picture for), whether it is
+        /// switched `on`, whether it
         /// is the one on show (`current`), the ways it is signed in to
         /// (`signIn`: `browser`, `cookies`, `server`, `link`,
         /// `pasted-link`; none for a source without accounts), how its account stands (`state`:
@@ -328,6 +330,21 @@ impl Pages {
     }
 }
 
+/// The name QML uses for a sort of source.
+fn kind_name(kind: SourceKind) -> &'static str {
+    match kind {
+        SourceKind::Service => "service",
+        SourceKind::Folder => "folder",
+        SourceKind::Server => "server",
+        SourceKind::Network => "network",
+        SourceKind::Radio => "radio",
+        SourceKind::Podcasts => "podcasts",
+        SourceKind::Archive => "archive",
+        SourceKind::Saved => "saved",
+        SourceKind::AddOn => "add-on",
+    }
+}
+
 /// The sources as the JSON text QML draws from.
 fn rows_json(sources: &[Source]) -> String {
     let rows = sources.iter().map(|source| {
@@ -352,6 +369,7 @@ fn rows_json(sources: &[Source]) -> String {
         json!({
             "id": source.id.as_str(),
             "name": source.name,
+            "kind": kind_name(source.kind),
             "on": source.on,
             "current": source.current,
             "signIn": sign_in,
@@ -754,6 +772,11 @@ mod tests {
         Source {
             id: ProviderId::new(id).expect("a provider id"),
             name: format!("{id} music"),
+            kind: if id == "two" {
+                SourceKind::Folder
+            } else {
+                SourceKind::Service
+            },
             on,
             current,
             sign_in: vec![SignInMethod::Server, SignInMethod::Link],
@@ -792,6 +815,8 @@ mod tests {
         let rows: Value = serde_json::from_str(&rows).expect("JSON");
         assert_eq!(rows[0]["id"], "one");
         assert_eq!(rows[0]["name"], "one music");
+        assert_eq!(rows[0]["kind"], "service");
+        assert_eq!(rows[1]["kind"], "folder");
         assert_eq!(rows[0]["on"], true);
         assert_eq!(rows[0]["current"], true);
         assert_eq!(rows[0]["signIn"], json!(["server", "link"]));

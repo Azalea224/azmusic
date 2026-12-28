@@ -7,7 +7,7 @@
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use azmusic_provider::{Needed, ServerSignIn, SignInChoice};
+use azmusic_provider::{Needed, ServerSignIn, SignInChoice, SourceKind};
 
 use super::*;
 
@@ -82,6 +82,10 @@ impl Provider for Servers {
         }
     }
 
+    fn kind(&self) -> SourceKind {
+        SourceKind::Network
+    }
+
     fn library_sections(&self) -> Vec<LibrarySection> {
         vec![LibrarySection::Albums, LibrarySection::Tracks]
     }
@@ -122,6 +126,7 @@ async fn a_source_says_how_it_is_signed_in_to_what_its_library_has_and_what_its_
     assert_eq!(sources[0].server, ServerSignIn::default());
     assert_eq!(sources[0].library, LibrarySection::ALL);
     assert_eq!(sources[0].categories, None);
+    assert_eq!(sources[0].kind, SourceKind::Service);
     assert_eq!(app.categories_name(&id("fake")), None);
     assert_eq!(app.library_sections(&id("fake")), LibrarySection::ALL);
 
@@ -139,6 +144,7 @@ async fn a_source_says_how_it_is_signed_in_to_what_its_library_has_and_what_its_
         [LibrarySection::Albums, LibrarySection::Tracks]
     );
     assert_eq!(sources[1].categories.as_deref(), Some("Folders"));
+    assert_eq!(sources[1].kind, SourceKind::Network);
     assert_eq!(
         app.categories_name(&id("servers")).as_deref(),
         Some("Folders")

@@ -5,7 +5,6 @@
 // than normal keeps the pitch.
 import QtQuick
 import QtQuick.Controls.Basic
-import QtQuick.Layouts
 import io.github.azalea224.azmusic
 
 ThemedMenu {
@@ -24,59 +23,17 @@ ThemedMenu {
     Repeater {
         model: menu.presets
 
-        delegate: MenuItem {
+        delegate: ThemedMenuItem {
             id: entry
 
             required property var modelData
 
-            readonly property bool current: Math.abs(Player.speed - entry.modelData) < 0.001
-
-            implicitHeight: Theme.baseSize * 2.4
-            leftPadding: Theme.spacing * 1.5
-            rightPadding: Theme.spacing * 1.5
+            chosen: Math.abs(Player.speed - entry.modelData) < 0.001
             text: entry.modelData === 1 ? qsTr("%1 (normal)").arg(menu.written(1)) : menu.written(entry.modelData)
-            checkable: true
-            checked: entry.current
             Accessible.name: entry.text
+            Accessible.checkable: true
+            Accessible.checked: entry.chosen
             onTriggered: Player.changeSpeed(entry.modelData)
-
-            // No tick box: the mark is drawn below.
-            indicator: null
-
-            contentItem: RowLayout {
-                spacing: Theme.spacing
-
-                // The speed in use is marked with a dot and heavier text,
-                // so the mark does not rest on colour alone.
-                Item {
-                    Layout.preferredWidth: Theme.spacing
-                    Layout.preferredHeight: Theme.spacing
-
-                    Rectangle {
-                        anchors.centerIn: parent
-                        visible: entry.current
-                        width: Theme.spacing * 0.75
-                        height: width
-                        radius: width / 2
-                        color: Theme.accent
-                    }
-                }
-
-                Label {
-                    textFormat: Text.PlainText
-                    Layout.fillWidth: true
-                    text: entry.text
-                    color: Theme.text
-                    font.weight: entry.current ? Font.DemiBold : Font.Normal
-                    verticalAlignment: Text.AlignVCenter
-                    elide: Text.ElideRight
-                }
-            }
-
-            background: Rectangle {
-                radius: Theme.radius / 2
-                color: entry.highlighted ? Theme.border : "transparent"
-            }
         }
     }
 }

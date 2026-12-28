@@ -79,7 +79,7 @@ RowLayout {
         }
     }
 
-    TransportIcon {
+    Icon {
         Layout.preferredWidth: Theme.baseSize * 2
         Layout.preferredHeight: Theme.baseSize * 2
         visible: control.showIcon

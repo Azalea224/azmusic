@@ -163,17 +163,14 @@ Item {
             width: rows.width
             spacing: 0
 
-            TransportButton {
+            IconButton {
                 Layout.topMargin: Theme.spacing * 2
                 Layout.leftMargin: Theme.spacing * 2
                 visible: page.canLeave
                 glyph: "back"
                 subtle: true
                 onClicked: page.backRequested()
-                Accessible.name: qsTr("Back")
-                ToolTip.visible: hovered
-                ToolTip.delay: 600
-                ToolTip.text: qsTr("Back")
+                says: qsTr("Back")
             }
 
             // Home, explore and the library: a heading, and for the library
@@ -318,7 +315,7 @@ Item {
                         wrapMode: Text.WordWrap
                         maximumLineCount: 4
                         elide: Text.ElideRight
-                        font.pixelSize: Theme.baseSize * 0.9
+                        font.pixelSize: Sizes.small
                         Accessible.name: PageModel.description
                     }
 
