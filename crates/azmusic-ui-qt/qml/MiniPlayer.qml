@@ -310,8 +310,13 @@ ApplicationWindow {
             restoreMode: Binding.RestoreNone
         }
 
+        // The track it was taken hold of in: see the player bar's.
+        property string heldIn: ""
+
         onPressedChanged: {
-            if (!seek.pressed)
+            if (seek.pressed)
+                seek.heldIn = Player.trackId;
+            else if (seek.heldIn === Player.trackId)
                 Player.seek(seek.value);
         }
     }

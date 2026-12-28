@@ -350,9 +350,16 @@ Rectangle {
                             restoreMode: Binding.RestoreNone
                         }
 
+                        // The track it was taken hold of in. Let go of
+                        // after that one has ended, it leaves the next one
+                        // where it is.
+                        property string heldIn: ""
+
                         onPressedChanged: {
-                            if (!pressed)
-                                Player.seek(value);
+                            if (seek.pressed)
+                                seek.heldIn = Player.trackId;
+                            else if (seek.heldIn === Player.trackId)
+                                Player.seek(seek.value);
                         }
                     }
 
