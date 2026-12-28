@@ -12,8 +12,9 @@ use sha2::{Digest, Sha256};
 /// broken file or a joke, and every list would have to lay them out.
 const LONGEST: usize = 500;
 
-/// `text` as a search compares it: without case, accents or the
-/// difference between one space and several.
+/// `text` as a search compares it: without case, accents, the difference
+/// between one space and several, or that between the quotes and dashes of
+/// print and those of a keyboard.
 pub(crate) fn fold(text: &str) -> String {
     // Most names, and looking each letter up is most of the work.
     if text.is_ascii() {
@@ -24,6 +25,12 @@ pub(crate) fn fold(text: &str) -> String {
         // The accents of Latin, Greek and Cyrillic letters. Marks of other
         // scripts stay: there they make another letter.
         .filter(|c| !('\u{300}'..='\u{36f}').contains(c))
+        .map(|c| match c {
+            '‘' | '’' => '\'',
+            '“' | '”' => '"',
+            '\u{2010}' | '–' | '—' => '-',
+            _ => c,
+        })
         .collect();
     one_spaced(&plain)
 }
@@ -85,6 +92,9 @@ mod tests {
         assert_eq!(fold("E\u{301}clat"), fold("éclat"));
         assert_eq!(fold("ＦＵＬＬ width"), "full width");
         assert_eq!(fold(" FULL\t width "), "full width");
+        // As good taggers write them, and as a keyboard does.
+        assert_eq!(fold("Don’t “Go”"), fold("don't \"go\""));
+        assert_eq!(fold("Jay‐Z – Live"), fold("jay-z - live"));
         // A mark that makes another letter is kept.
         assert_ne!(fold("が"), fold("か"));
     }
