@@ -297,7 +297,7 @@ fn key_of(base: &str, kept: &[&str]) -> String {
 /// letters and the other in none, and neither says which recording it is:
 /// "夜に駆ける - Live" is not a song called "Live". Empty when the title
 /// has no letters at all.
-fn title_keys(title: &str) -> Vec<String> {
+pub(crate) fn title_keys(title: &str) -> Vec<String> {
     let whole = title_key(title);
     if whole.is_empty() {
         return Vec::new();
@@ -331,6 +331,23 @@ fn title_keys(title: &str) -> Vec<String> {
     keys.retain(|key| !key.is_empty());
     keys.dedup();
     keys
+}
+
+/// Every name the song of this title may go by, whichever recording of it
+/// the title is of: [`title_keys`], and the title without what stands in
+/// brackets or says after a dash which recording it is. For a place whose
+/// other recordings still give the words, though not their times.
+pub(crate) fn song_names(title: &str) -> Vec<String> {
+    let mut names = title_keys(title);
+    let (base, _) = parts(title);
+    names.push(key_of(&base, &[]));
+    if let Some((song, recording)) = base.rsplit_once(" - ")
+        && names_a_recording(recording)
+    {
+        names.push(key_of(song, &[]));
+    }
+    names.retain(|name| !name.is_empty());
+    names
 }
 
 /// Whether `text` says which recording of a song this is, in the words

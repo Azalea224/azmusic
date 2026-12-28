@@ -8,6 +8,7 @@ use azmusic_plugin_sdk::http;
 use serde_json::Value;
 
 use crate::lrc;
+use crate::netease::{song_names, title_keys};
 use crate::{Lyrics, Wanted};
 
 /// How far a record's length may be from the track's, in seconds, for its
@@ -53,10 +54,24 @@ pub(crate) fn read_record(json: &str) -> Option<Lyrics> {
 /// long as the track before any other, and timed lines before plain ones.
 /// The timed lines of a record of another length would be out of step
 /// (a live version, a radio edit), so such a record gives its plain text.
-pub(crate) fn read_search(json: &str, duration_s: Option<u64>) -> Option<Lyrics> {
+///
+/// LRCLIB looks for the words of the title anywhere in a title, and so
+/// answers "Home" with "Coming Home" as well. Only records that go by the
+/// track's own name are read, whichever recording they say they are; and
+/// for a track that names no artist, which any song of that name would
+/// fit, only those that are as long.
+pub(crate) fn read_search(json: &str, wanted: &Wanted) -> Option<Lyrics> {
+    let duration_s = wanted.duration_s;
+    let names = song_names(&wanted.title);
+    let titles = title_keys(&wanted.title);
     let reply: Value = serde_json::from_str(json).ok()?;
     let mut best: Option<(u8, Lyrics)> = None;
     for record in reply.as_array()? {
+        let title = record.get("trackName").and_then(Value::as_str);
+        let title = title.unwrap_or_default();
+        if !song_names(title).iter().any(|name| names.contains(name)) {
+            continue;
+        }
         let same_length = match (duration_s, record.get("duration").and_then(Value::as_f64)) {
             // Lengths are a few thousand seconds at most, well within f64.
             (Some(wanted), Some(found)) => (found - wanted as f64).abs() <= SAME_LENGTH,
@@ -64,9 +79,17 @@ pub(crate) fn read_search(json: &str, duration_s: Option<u64>) -> Option<Lyrics>
             (None, _) => true,
             (Some(_), None) => false,
         };
+        if wanted.artists.is_empty() && !(same_length && duration_s.is_some()) {
+            continue;
+        }
         let Some(lyrics) = lyrics_of(record, same_length) else {
             continue;
         };
+        // That a song's backing track has no words says nothing of the song.
+        let same_recording = || title_keys(title).iter().any(|key| titles.contains(key));
+        if lyrics == Lyrics::Instrumental && !same_recording() {
+            continue;
+        }
         let rank = u8::from(same_length) * 2 + u8::from(matches!(lyrics, Lyrics::Synced(_)));
         if best.as_ref().is_none_or(|(best_rank, _)| rank > *best_rank) {
             best = Some((rank, lyrics));
@@ -177,13 +200,26 @@ mod tests {
         assert_eq!(read_record("<html>not json</html>"), None);
     }
 
+    fn titled(title: &str, duration_s: Option<u64>) -> Wanted {
+        Wanted {
+            title: title.to_owned(),
+            artists: vec!["Somebody".to_owned()],
+            album: None,
+            duration_s,
+        }
+    }
+
     fn found(duration: f64, plain: &str, synced: &str) -> String {
+        named("A song", duration, plain, synced)
+    }
+
+    fn named(title: &str, duration: f64, plain: &str, synced: &str) -> String {
         let field = |text: &str| match text {
             "" => "null".to_owned(),
             text => format!("{text:?}"),
         };
         format!(
-            r#"{{"duration": {duration}, "instrumental": false, "plainLyrics": {}, "syncedLyrics": {}}}"#,
+            r#"{{"trackName": {title:?}, "duration": {duration}, "instrumental": false, "plainLyrics": {}, "syncedLyrics": {}}}"#,
             field(plain),
             field(synced)
         )
@@ -198,7 +234,7 @@ mod tests {
             found(234.5, "", "[00:01.00] timed"),
             found(233.0, "", ""),
         );
-        let Some(Lyrics::Synced(lines)) = read_search(&reply, Some(233)) else {
+        let Some(Lyrics::Synced(lines)) = read_search(&reply, &titled("A song", Some(233))) else {
             panic!("no synced lyrics");
         };
         assert_eq!(lines[0].text, "timed");
@@ -208,20 +244,90 @@ mod tests {
     fn search_does_not_trust_the_times_of_another_length() {
         let reply = format!("[{}]", found(300.0, "", "[00:01.00] live"));
         assert_eq!(
-            read_search(&reply, Some(233)),
+            read_search(&reply, &titled("A song", Some(233))),
             Some(Lyrics::Plain(vec!["live".to_owned()]))
         );
         // With no length to compare, the times are all there is to go on.
-        assert!(matches!(read_search(&reply, None), Some(Lyrics::Synced(_))));
+        assert!(matches!(
+            read_search(&reply, &titled("A song", None)),
+            Some(Lyrics::Synced(_))
+        ));
+    }
+
+    #[test]
+    fn a_song_that_only_has_the_words_of_the_title_in_its_own_is_another() {
+        // LRCLIB looks for the words of the title in every title.
+        let other = named("Coming Home", 233.0, "another", "[00:01.00] another");
+        let home = titled("Home", Some(233));
+        assert_eq!(read_search(&format!("[{other}]"), &home), None);
+        // And of another length its plain text is no better.
+        let other = named("Coming Home", 180.0, "another", "");
+        assert_eq!(read_search(&format!("[{other}]"), &home), None);
+
+        let words = |title: &str, home: &Wanted| {
+            let record = named(title, 300.0, "sung", "");
+            read_search(&format!("[{other},{record}]"), home).is_some()
+        };
+        for same in [
+            "home",
+            "Home (Live)",
+            "Home - Live at the Hall",
+            "Home (feat. Somebody)",
+            "Home - Remastered 2011",
+            "HOME [Radio Edit]",
+        ] {
+            assert!(words(same, &home), "{same}");
+        }
+        for another in ["Home Again", "Home - Coming Back", "Take Me Home (Live)"] {
+            assert!(!words(another, &home), "{another}");
+        }
+        assert!(words("アイドル", &titled("アイドル (Idol)", Some(233))));
+        assert!(words("Home", &titled("Home - Radio Edit", Some(233))));
+    }
+
+    #[test]
+    fn a_song_is_not_without_words_because_its_backing_track_is() {
+        let backing = named("Home (Instrumental)", 233.0, "", "").replace("false", "true");
+        let sung = named("Home", 240.0, "sung", "");
+        let home = titled("Home", Some(233));
+        assert_eq!(
+            read_search(&format!("[{backing},{sung}]"), &home),
+            Some(Lyrics::Plain(vec!["sung".to_owned()]))
+        );
+        assert_eq!(read_search(&format!("[{backing}]"), &home), None);
+        let backing_track = titled("Home (Instrumental)", Some(233));
+        assert_eq!(
+            read_search(&format!("[{backing}]"), &backing_track),
+            Some(Lyrics::Instrumental)
+        );
+    }
+
+    #[test]
+    fn a_title_alone_is_not_enough_to_tell_a_song_by() {
+        // A file with no artist in it. Many songs are called "Home".
+        let reply = format!("[{}]", found(300.0, "somebody's", ""));
+        let nobodys = |duration_s| Wanted {
+            artists: Vec::new(),
+            ..titled("A song", duration_s)
+        };
+        assert_eq!(read_search(&reply, &nobodys(Some(233))), None);
+        assert_eq!(read_search(&reply, &nobodys(None)), None);
+        assert!(read_search(&reply, &nobodys(Some(300))).is_some());
     }
 
     #[test]
     fn search_with_nothing_usable_finds_nothing() {
-        assert_eq!(read_search("[]", Some(233)), None);
+        assert_eq!(read_search("[]", &titled("A song", Some(233))), None);
         assert_eq!(
-            read_search(&format!("[{}]", found(233.0, "", "")), Some(233)),
+            read_search(
+                &format!("[{}]", found(233.0, "", "")),
+                &titled("A song", Some(233))
+            ),
             None
         );
-        assert_eq!(read_search(r#"{"statusCode": 500}"#, Some(233)), None);
+        assert_eq!(
+            read_search(r#"{"statusCode": 500}"#, &titled("A song", Some(233))),
+            None
+        );
     }
 }

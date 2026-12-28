@@ -433,7 +433,7 @@ fn ask_lrclib(wanted: &Wanted) -> Result<Option<Lyrics>, Unreached> {
         }
     }
     match http::get_text(&lrclib::search_url(wanted), &headers) {
-        Ok(json) => Ok(lrclib::read_search(&json, wanted.duration_s)),
+        Ok(json) => Ok(lrclib::read_search(&json, wanted)),
         Err(error) => {
             warn!("LRCLIB did not answer the search: {error}");
             Err(Unreached)
