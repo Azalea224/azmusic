@@ -289,7 +289,8 @@ on in *Settings → Plugins*, where they are listed first:
   service run from China, at `music.163.com`), and its title, artist,
   album and length to LRCLIB. NetEase's lyrics are only taken when the
   title, an artist and the length all match the song that is playing;
-  otherwise LRCLIB is asked. Where YouTube Music shows an artist's name
+  otherwise LRCLIB is asked, whose lyrics are only taken from a song that
+  goes by the same name. Where YouTube Music shows an artist's name
   in Latin letters and NetEase has it in the artist's own writing, the
   names cannot be told to be the same, and the song is taken when its
   title in that writing, or its album, matches as well and the length

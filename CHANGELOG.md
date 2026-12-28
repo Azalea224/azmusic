@@ -80,9 +80,35 @@ From the first tagged release this file is generated from commit messages by
 - Building needs Qt Quick Shapes and Qt's labs models, which Debian and
   Ubuntu package apart (`qml6-module-qtquick-shapes`,
   `qml6-module-qt-labs-qmlmodels`).
+- Opening a link to a song asks YouTube Music once in place of twice.
+- Opening a long playlist from a Subsonic server takes about half the
+  memory it did.
+- Plugins are loaded with some 30% less work for the processor.
 
 ### Fixed
 
+- YouTube Music: a yt-dlp configuration meant for downloads (an archive
+  of what was downloaded, a limit on downloads, SponsorBlock) no longer
+  keeps songs from playing.
+- YouTube Music: cookies left behind when azmusic was ended in the middle
+  of signing in from a browser are cleared away, and yt-dlp no longer
+  adds a browser's cookies to the sign-in it is handed.
+- YouTube Music: songs far down a long playlist can be removed from it.
+- YouTube Music: a like the service refused is reported and not shown as
+  made, and *Liked Music* opened as a playlist follows likes taken back.
+- YouTube Music: an album or artist named like a time, such as "4:44",
+  keeps its name.
+- UPnP/DLNA: a title with a bare "&" in it no longer costs the songs
+  that come after it in a list.
+- Subsonic: a few slow covers no longer keep a page's others from
+  showing.
+- Lyrion: a like made while a page loads is no longer shown as undone.
+- Lyrics: the words of another song with a similar title are no longer
+  shown, duets keep their lines, the times of single words are not shown
+  as words, and a song that was skipped is not asked about any further.
+- The progress bar the desktop shows no longer runs ahead for the whole
+  of a song that took a while to load.
+- A plugin no longer shows the song before when azmusic was very busy.
 - Leaving the window and coming back while a dialog is open no longer
   hands the keyboard to the page behind it.
 - The name of a page was cut off at the top when its songs came late.
