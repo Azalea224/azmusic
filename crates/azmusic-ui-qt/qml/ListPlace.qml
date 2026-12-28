@@ -30,6 +30,9 @@ Item {
 
     // Whether the list is at its very top, where a page starts.
     property bool atTop: true
+    // Whether it was as its head grew. A list that is only just longer
+    // than the view scrolls by itself then, to its end.
+    property bool wasAtTop: false
 
     visible: false
 
@@ -104,6 +107,7 @@ Item {
 
     function put(line, past) {
         const view = place.view;
+        place.wasAtTop = false;
         view.cancelFlick();
         if (line < 0) {
             view.positionViewAtBeginning();
@@ -118,8 +122,9 @@ Item {
     }
 
     function toTop() {
-        if (place.atTop && !place.scroller.glide.running)
+        if (place.wasAtTop && !place.scroller.glide.running)
             place.view.positionViewAtBeginning();
+        place.wasAtTop = false;
     }
 
     function putAgain() {
@@ -166,8 +171,10 @@ Item {
         // there is something to do with it: at the top the list goes
         // along, or the name of the page would be cut off.
         function onOriginYChanged() {
-            if (place.atTop)
-                Qt.callLater(place.toTop);
+            if (!place.atTop)
+                return;
+            place.wasAtTop = true;
+            Qt.callLater(place.toTop);
         }
 
         function onVisibleChanged() {
