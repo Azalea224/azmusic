@@ -726,20 +726,9 @@ impl CatalogSource for Catalog {
         // Taking a track out needs the id of its place in the list, which
         // only the playlist's own page gives.
         let page = format!("VL{playlist}");
-        let mut reply = self.playlist_page(playlist).await?;
-        let mut entries = Vec::new();
-        for _ in 0..=PLAYLIST_PARTS {
-            entries.extend(
-                listing::playlist_entries(&reply)
-                    .into_iter()
-                    .filter(|(video_id, _)| video_ids.contains(&video_id.as_str())),
-            );
-            let more = serde_json::from_str::<Value>(&reply)
-                .ok()
-                .and_then(|reply| browse::more_tracks_of(&reply));
-            let Some(more) = more else { break };
-            reply = self.send(more_of(&page, &more)).await?;
-        }
+        let first = self.playlist_page(playlist).await?;
+        let entries =
+            entries_of(&first, video_ids, |more| self.send(more_of(&page, &more))).await?;
         if entries.is_empty() {
             return Err(ProviderError::NotFound(
                 "the playlist does not hold that song".into(),
@@ -881,6 +870,36 @@ fn library_page(section: LibrarySection) -> Option<&'static str> {
         LibrarySection::Uploads => "FEmusic_library_privately_owned_tracks",
         LibrarySection::Liked => return None,
     })
+}
+
+/// Every place a playlist has these songs at, each with the song's id:
+/// from the playlist's page and the parts that follow it, which `ask`
+/// fetches.
+async fn entries_of<Asking>(
+    first: &str,
+    video_ids: &[&str],
+    ask: impl Fn(More) -> Asking,
+) -> Result<Vec<(String, String)>>
+where
+    Asking: Future<Output = Result<String>>,
+{
+    let read = |reply: &str| {
+        serde_json::from_str::<Value>(reply)
+            .map_err(|_| ProviderError::Incompatible("the playlist's page was not JSON".into()))
+    };
+    let first = read(first)?;
+    let mut entries = listing::playlist_entries(&first);
+    let mut more = browse::more_tracks_of(&first);
+    // As far as a playlist is shown.
+    for _ in 0..PLAYLIST_PARTS {
+        let Some(next) = more.take() else { break };
+        // A later part is laid out unlike the page.
+        let part = read(&ask(next).await?)?;
+        entries.extend(listing::playlist_entries(&part));
+        more = listing::more_in(&part);
+    }
+    entries.retain(|(video_id, _)| video_ids.contains(&video_id.as_str()));
+    Ok(entries)
 }
 
 /// Whether the service says a playlist edit was made.
@@ -1431,6 +1450,55 @@ mod tests {
         assert_eq!(asked, Err(ProviderError::AuthRequired));
         let asked = catalog.settle::<()>(Some(&second), Err(ProviderError::RateLimited));
         assert_eq!(asked, Err(ProviderError::RateLimited));
+    }
+
+    /// The first page and every later part each say in their own way how
+    /// to go on.
+    #[tokio::test]
+    async fn a_song_is_found_wherever_it_stands_in_a_long_playlist() {
+        let row = |video: &str, entry: String| {
+            json!({ "musicResponsiveListItemRenderer": {
+                "playlistItemData": { "videoId": video, "playlistSetVideoId": entry } } })
+        };
+        // The song is on the fourth part and, a second time, on the last.
+        let part = |number: usize, last: usize| {
+            let mut rows = vec![row("abcdefghijk", format!("other-{number}"))];
+            if number == 4 || number == last {
+                rows.push(row("dQw4w9WgXcQ", format!("wanted-{number}")));
+            }
+            if number < last {
+                rows.push(
+                    json!({ "continuationItemRenderer": { "continuationEndpoint": {
+                    "continuationCommand": { "token": (number + 1).to_string() } } } }),
+                );
+            }
+            rows
+        };
+        for (last, found, asked) in [
+            (6, vec!["wanted-4", "wanted-6"], 5),
+            // No further than a playlist is shown.
+            (99, vec!["wanted-4"], PLAYLIST_PARTS),
+        ] {
+            let first = json!({ "contents": { "twoColumnBrowseResultsRenderer": {
+                "secondaryContents": { "sectionListRenderer": { "contents": [
+                    { "musicPlaylistShelfRenderer": { "contents": part(1, last) } }] } } } } });
+            let asks = std::cell::Cell::new(0);
+            let entries = entries_of(&first.to_string(), &["dQw4w9WgXcQ"], |more| {
+                asks.set(asks.get() + 1);
+                let More::Token(token) = more else {
+                    panic!("a token of the new style")
+                };
+                let rows = part(token.parse().unwrap(), last);
+                std::future::ready(Ok(json!({ "onResponseReceivedActions": [
+                    { "appendContinuationItemsAction": { "continuationItems": rows } }] })
+                .to_string()))
+            })
+            .await
+            .unwrap();
+            let places: Vec<&str> = entries.iter().map(|(_, place)| place.as_str()).collect();
+            assert_eq!(places, found);
+            assert_eq!(asks.get(), asked);
+        }
     }
 
     /// Every way a request is made, against a service that takes the

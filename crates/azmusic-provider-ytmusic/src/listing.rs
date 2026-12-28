@@ -250,7 +250,7 @@ fn collect_tracks(
 
 /// The entries of a playlist in a reply: each track's id with the id of
 /// its place in the list, which is what removing it takes.
-pub(crate) fn playlist_entries(reply: &str) -> Vec<(String, String)> {
+pub(crate) fn playlist_entries(reply: &Value) -> Vec<(String, String)> {
     fn collect(value: &Value, entries: &mut Vec<(String, String)>) {
         match value {
             Value::Object(map) => {
@@ -273,9 +273,7 @@ pub(crate) fn playlist_entries(reply: &str) -> Vec<(String, String)> {
         }
     }
     let mut entries = Vec::new();
-    if let Ok(reply) = serde_json::from_str::<Value>(reply) {
-        collect(&reply, &mut entries);
-    }
+    collect(reply, &mut entries);
     entries
 }
 
@@ -410,7 +408,8 @@ mod tests {
 
     #[test]
     fn finds_each_entry_of_a_recorded_playlist() {
-        let entries = playlist_entries(include_str!("fixtures/playlist_long.json"));
+        let reply = include_str!("fixtures/playlist_long.json");
+        let entries = playlist_entries(&serde_json::from_str(reply).unwrap());
         assert_eq!(entries.len(), 4);
         assert_eq!(
             entries[1],
