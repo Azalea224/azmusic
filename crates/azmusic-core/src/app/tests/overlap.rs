@@ -1398,3 +1398,28 @@ async fn what_the_engine_goes_on_to_after_the_last_track_is_silenced() {
         assert_eq!(fx.app.snapshot().status, shown, "autoplay {autoplay}");
     }
 }
+
+/// The state is let go of between the end of the last track and the wait
+/// for more. What is chosen in that moment plays, and is not taken for the
+/// track that ended.
+#[tokio::test]
+async fn what_is_chosen_as_the_last_track_ends_is_not_waited_past() {
+    let mut fx = Fixture::new();
+    let mut settings = Settings::default();
+    settings.playback.autoplay = true;
+    fx.app.restore(settings);
+    let play = |track: usize| Command::PlayTracks {
+        tracks: fx.tracks[track..=track].to_vec(),
+        start: 0,
+    };
+    let (first, chosen) = (play(0), play(1));
+    fx.app.dispatch(first).await.expect("command succeeds");
+    let ended = fx.app.lock().load_generation;
+    fx.app.dispatch(chosen).await.expect("command succeeds");
+
+    let waits = fx.app.request_extension(false, Then::AdvanceAndWait(ended));
+    assert_eq!(waits, None);
+    fx.settle().await;
+    assert_eq!(fx.engine.loaded_url().as_deref(), Some("fake://t2"));
+    assert_eq!(shown(&fx), on(PlayerStatus::Playing, "t2"));
+}

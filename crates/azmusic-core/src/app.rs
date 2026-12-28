@@ -699,8 +699,10 @@ enum Then {
     Nothing,
     /// Move on to the first of them; the current track is still playing.
     Advance,
-    /// Move on to the first of them; nothing is playing meanwhile.
-    AdvanceAndWait,
+    /// Move on to the first of them; nothing is playing meanwhile. Only
+    /// if the load that ended ([`State::load_generation`]) is still the
+    /// last: what was chosen since is not to be waited past.
+    AdvanceAndWait(u64),
 }
 
 /// How long a track must stay the one to play before its stream is asked
@@ -3223,7 +3225,7 @@ impl App {
         } else {
             // With more tracks on their way "loading" is shown until they
             // arrive.
-            let waits = self.request_extension(false, Then::AdvanceAndWait);
+            let waits = self.request_extension(false, Then::AdvanceAndWait(generation));
             if waits.is_some() || to_silence {
                 self.emit_player();
             }
@@ -4136,6 +4138,9 @@ impl App {
             if state.closing {
                 return None;
             }
+            if matches!(then, Then::AdvanceAndWait(ended) if ended != state.load_generation) {
+                return None;
+            }
             let cursor = state.queue.current_index()?;
             let fetching = matches!(
                 state.extension,
@@ -4173,7 +4178,7 @@ impl App {
                 match then {
                     Then::Nothing => {}
                     Then::Advance => *advance = Some((cursor, state.load_generation)),
-                    Then::AdvanceAndWait => {
+                    Then::AdvanceAndWait(_) => {
                         state.load_generation += 1;
                         state.status = shown_while_waiting;
                         *waiting = Some(state.load_generation);
