@@ -714,7 +714,7 @@ impl CatalogSource for Catalog {
     }
 
     async fn rate(&self, video_id: &str, status: LikeStatus) -> Result<()> {
-        self.send(Post::rate(video_id, status)).await.map(|_| ())
+        rate_outcome(&self.send(Post::rate(video_id, status)).await?)
     }
 
     async fn playlist_add(&self, playlist: &str, video_ids: &[&str]) -> Result<()> {
@@ -870,6 +870,15 @@ fn library_page(section: LibrarySection) -> Option<&'static str> {
         LibrarySection::Uploads => "FEmusic_library_privately_owned_tracks",
         LibrarySection::Liked => return None,
     })
+}
+
+/// Whether a rating was taken. The service answers one with nothing that
+/// says so, but what it answers is JSON; a page in its place, as when it
+/// turns somebody away, comes without its status from `ytmapi-rs`.
+fn rate_outcome(reply: &str) -> Result<()> {
+    serde_json::from_str::<Value>(reply)
+        .map(|_| ())
+        .map_err(|_| ProviderError::Incompatible("the reply to a rating was not JSON".into()))
 }
 
 /// Every place a playlist has these songs at, each with the song's id:
@@ -1630,6 +1639,16 @@ mod tests {
         assert!(edit_outcome("{}").is_ok());
         let failed = json!({ "status": "STATUS_FAILED" }).to_string();
         assert!(edit_outcome(&failed).is_err());
+    }
+
+    #[test]
+    fn a_page_in_place_of_an_answer_is_no_rating() {
+        let taken = json!({ "responseContext": {}, "actions": [] }).to_string();
+        assert!(rate_outcome(&taken).is_ok());
+        let turned_away = "<html><title>Sorry...</title></html>";
+        let error = rate_outcome(turned_away).unwrap_err();
+        assert!(matches!(error, ProviderError::Incompatible(_)), "{error}");
+        assert!(rate_outcome("").is_err());
     }
 
     #[test]
