@@ -177,6 +177,9 @@ pub struct YtMusicProvider {
     recent: std::sync::Mutex<ratings::RecentRatings>,
     /// The playlists made, renamed and deleted in this session, likewise.
     recent_playlists: std::sync::Mutex<playlists::RecentPlaylists>,
+    /// The queue the last song asked for by itself came with, until its
+    /// radio is asked for.
+    came_with: std::sync::Mutex<Option<CameWith>>,
     /// Where the cookies are written for a stream asked for as the
     /// account. Without one, streams are always asked for as nobody.
     cookie_dir: Option<std::path::PathBuf>,
@@ -185,6 +188,17 @@ pub struct YtMusicProvider {
     browser_reader: std::path::PathBuf,
     browser_wait: std::time::Duration,
 }
+
+/// The queue after a song, as it came with the song itself.
+struct CameWith {
+    song: TrackId,
+    queue: Vec<Track>,
+    when: std::time::Instant,
+}
+
+/// How long such a queue is good for. Opening a link asks for the song and
+/// then at once for its radio.
+const COMES_WITH: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// What became of the sign-in kept from an earlier run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -339,6 +353,12 @@ impl YtMusicProvider {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
+    fn came_with(&self) -> std::sync::MutexGuard<'_, Option<CameWith>> {
+        self.came_with
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
     fn recent_playlists(&self) -> std::sync::MutexGuard<'_, playlists::RecentPlaylists> {
         self.recent_playlists
             .lock()
@@ -390,6 +410,7 @@ impl YtMusicProvider {
             kept: tokio::sync::Mutex::new(Kept::Untried),
             recent: std::sync::Mutex::default(),
             recent_playlists: std::sync::Mutex::default(),
+            came_with: std::sync::Mutex::default(),
             cookie_dir: None,
             browser_reader: std::path::PathBuf::from("yt-dlp"),
             browser_wait: browser::WAIT,
@@ -534,6 +555,7 @@ impl Provider for YtMusicProvider {
         // They were another account's, or a session's long past.
         self.recent().clear();
         self.recent_playlists().clear();
+        *self.came_with() = None;
         if let Err(error) = self.secrets.save(PROVIDER_ID, &header).await {
             // Signed in all the same, until azmusic closes.
             tracing::warn!(%error, "the sign-in could not be kept for next time");
@@ -547,6 +569,7 @@ impl Provider for YtMusicProvider {
         self.catalog.sign_out();
         self.recent().clear();
         self.recent_playlists().clear();
+        *self.came_with() = None;
         self.secrets
             .clear(PROVIDER_ID)
             .await
@@ -777,11 +800,18 @@ impl Provider for YtMusicProvider {
 
     async fn track(&self, id: &TrackId) -> Result<Track> {
         // The queue that follows a track starts with the track itself.
-        self.watch_queue(id)
-            .await?
-            .into_iter()
+        let queue = self.watch_queue(id).await?;
+        let track = queue
+            .iter()
             .find(|track| &track.id == id)
-            .ok_or_else(|| ProviderError::NotFound(id.to_string()))
+            .cloned()
+            .ok_or_else(|| ProviderError::NotFound(id.to_string()))?;
+        *self.came_with() = Some(CameWith {
+            song: id.clone(),
+            queue,
+            when: std::time::Instant::now(),
+        });
+        Ok(track)
     }
 
     async fn album(&self, id: &AlbumId) -> Result<(Album, Vec<Track>)> {
@@ -863,9 +893,16 @@ impl Provider for YtMusicProvider {
 
     async fn radio(&self, seed: &TrackId) -> Result<Vec<Track>> {
         let mut seen = std::collections::HashSet::from([seed.clone()]);
-        Ok(self
-            .watch_queue(seed)
-            .await?
+        // Taken, so that the radio asked for next time is a new one.
+        let came_with = self
+            .came_with()
+            .take()
+            .filter(|came| &came.song == seed && came.when.elapsed() < COMES_WITH);
+        let queue = match came_with {
+            Some(came) => came.queue,
+            None => self.watch_queue(seed).await?,
+        };
+        Ok(queue
             .into_iter()
             // The seed comes first in the reply, and a track can turn up
             // twice in a long queue.
@@ -1014,6 +1051,8 @@ mod tests {
         played: Vec<String>,
         /// Every token comments were asked for with.
         tokens: Vec<String>,
+        /// Every track the queue after it was asked for.
+        queues: Vec<String>,
     }
 
     /// A catalogue that answers from memory.
@@ -1046,6 +1085,7 @@ mod tests {
         /// The track asked about, two that follow it, and the first of
         /// those again, as a long queue from the service can repeat itself.
         async fn watch_queue(&self, provider: &ProviderId, video_id: &str) -> Result<Vec<Track>> {
+            self.state().queues.push(video_id.to_owned());
             if video_id == "unknownVideo" {
                 return Ok(vec![stub_track(provider, "abcdefghijk", "Low Tide")]);
             }
@@ -2148,6 +2188,31 @@ mod tests {
         let (page, tracks) = provider.playlist(&other).await.unwrap();
         assert_eq!(tracks[0].like, LikeStatus::Indifferent);
         assert_eq!(page.track_count, Some(1));
+    }
+
+    /// A link to a song is opened by asking for the song and then for its
+    /// radio, and one reply holds both.
+    #[tokio::test]
+    async fn a_song_and_the_radio_after_it_are_one_request() {
+        let (provider, stub) = watched_provider();
+        let song: TrackId = "ytmusic:dQw4w9WgXcQ".parse().unwrap();
+        let other: TrackId = "ytmusic:zyxwvutsrqp".parse().unwrap();
+        provider.track(&song).await.unwrap();
+        let radio = provider.radio(&song).await.unwrap();
+        assert_eq!(stub.state().queues, ["dQw4w9WgXcQ"]);
+
+        // The next radio is a new one, though it is told alike.
+        assert_eq!(provider.radio(&song).await.unwrap(), radio);
+        assert_eq!(stub.state().queues.len(), 2);
+
+        // Another song's is not taken for it, nor another account's.
+        provider.track(&song).await.unwrap();
+        provider.radio(&other).await.unwrap();
+        assert_eq!(stub.state().queues.len(), 4);
+        provider.track(&song).await.unwrap();
+        provider.sign_in(good_cookies()).await.unwrap();
+        provider.radio(&song).await.unwrap();
+        assert_eq!(stub.state().queues.len(), 6);
     }
 
     #[tokio::test]
