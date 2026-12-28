@@ -141,8 +141,9 @@ ApplicationWindow {
     }
 
     // Whether "back" leads anywhere: to an earlier page, or out of the
-    // pages opened from a search.
-    readonly property bool canGoBack: PageModel.canGoBack || window.root === "search"
+    // pages opened from a search or over the settings, as by the name of
+    // the artist in the player bar.
+    readonly property bool canGoBack: PageModel.canGoBack || window.root === "search" || window.root === "settings"
 
     // Goes back a page, or out of the albums, artists and playlists.
     function goBack() {
