@@ -827,10 +827,13 @@ async fn an_address_goes_out_in_the_clear_only_where_no_connection_is_taken() {
             .map_err(|failure| failure.error.to_string())
     };
 
-    // Nobody listens there: a port that was free a moment ago.
-    let free = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
-    let nobody = free.local_addr().expect("an address");
-    drop(free);
+    // Nobody listens there, and nobody else can: the port is taken for as
+    // long as the test runs, and a connection to it refused. One that was
+    // only free a moment ago may be another test's server by now.
+    let held = tokio::net::TcpSocket::new_v4().expect("a socket");
+    held.bind("127.0.0.1:0".parse().expect("an address"))
+        .expect("a port");
+    let nobody = held.local_addr().expect("an address");
     assert_eq!(
         look(&format!("https://{nobody}/feed?token=7")).await,
         Ok(())
