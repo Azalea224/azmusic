@@ -83,14 +83,21 @@ impl Login {
     }
 }
 
+/// Which songs are favourites, as far as is known.
+#[derive(Default)]
+struct Favourites {
+    /// Their addresses, and when they were asked for.
+    known: Option<(Instant, HashSet<String>)>,
+    /// How often one was added or taken away here.
+    changes: u64,
+}
+
 /// Where the user is signed in, and with what.
 pub(crate) struct Session {
     pub(crate) base: Url,
     /// Nothing for a server that asks nobody who they are.
     pub(crate) login: Option<Login>,
-    /// The addresses of the songs among the favourites, and when they were
-    /// asked for.
-    favourites: Mutex<Option<(Instant, HashSet<String>)>>,
+    favourites: Mutex<Favourites>,
     /// The name each playlist was last shown under. A number can come to
     /// mean another playlist, and what changes one goes by what the user
     /// saw.
@@ -145,18 +152,32 @@ impl Session {
     /// The favourites as they were known no longer than `within` ago.
     pub(crate) fn favourites(&self, within: Duration) -> Option<HashSet<String>> {
         hold(&self.favourites)
+            .known
             .as_ref()
             .filter(|(at, _)| at.elapsed() < within)
             .map(|(_, songs)| songs.clone())
     }
 
-    pub(crate) fn set_favourites(&self, songs: HashSet<String>) {
-        *hold(&self.favourites) = Some((Instant::now(), songs));
+    /// How often a favourite was added or taken away so far, to be looked
+    /// at before the server is asked for them all.
+    pub(crate) fn changes(&self) -> u64 {
+        hold(&self.favourites).changes
+    }
+
+    /// Takes note of them all, unless one has changed since there were so
+    /// many `changes`: what the server listed may be from before that.
+    pub(crate) fn set_favourites(&self, songs: HashSet<String>, changes: u64) {
+        let mut favourites = hold(&self.favourites);
+        if favourites.changes == changes {
+            favourites.known = Some((Instant::now(), songs));
+        }
     }
 
     /// Takes note of one song, where the favourites are known at all.
     pub(crate) fn set_favourite(&self, song: &str, is_one: bool) {
-        if let Some((_, songs)) = hold(&self.favourites).as_mut() {
+        let mut favourites = hold(&self.favourites);
+        favourites.changes += 1;
+        if let Some((_, songs)) = favourites.known.as_mut() {
             if is_one {
                 songs.insert(song.to_owned());
             } else {

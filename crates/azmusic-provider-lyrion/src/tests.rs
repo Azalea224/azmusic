@@ -1402,6 +1402,31 @@ async fn a_like_is_a_favourite_and_a_dislike_takes_it_back() {
 }
 
 #[tokio::test]
+async fn a_like_made_while_the_favourites_are_read_is_not_lost() {
+    let server = Server::start().await;
+    let ours = signed_in(&server).await;
+    let (kelp, tide) = (track_id(&server, 1), track_id(&server, 2));
+    let first = server.world().url(2);
+    server.world().favourites = vec![first];
+    // The list has been read, and the folder in it has not.
+    let list = server.hold("favorites");
+    let meanwhile = async {
+        list.asked.notified().await;
+        let folder = server.hold("favorites");
+        list.answer.notify_one();
+        folder.asked.notified().await;
+        ours.rate(&kelp, LikeStatus::Liked).await.expect("ok");
+        ours.rate(&tide, LikeStatus::Indifferent).await.expect("ok");
+        folder.answer.notify_one();
+    };
+    let (page, ()) = tokio::join!(ours.library(LibrarySection::Tracks), meanwhile);
+    page.expect("the songs");
+    let now = async |id| ours.track(id).await.expect("a track").like;
+    assert_eq!(now(&kelp).await, LikeStatus::Liked);
+    assert_eq!(now(&tide).await, LikeStatus::Indifferent);
+}
+
+#[tokio::test]
 async fn a_server_without_favourites_still_shows_its_songs() {
     let server = Server::start().await;
     let ours = signed_in(&server).await;

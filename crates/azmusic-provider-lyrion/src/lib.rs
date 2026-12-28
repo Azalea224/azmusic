@@ -461,6 +461,7 @@ impl LyrionProvider {
     /// each once. Folders are looked into; radio stations and whatever
     /// else can be a favourite are left out.
     async fn favourites(&self, session: &Arc<Session>) -> Result<Vec<String>> {
+        let changes = session.changes();
         let mut songs = Vec::new();
         let mut folders = vec![String::new()];
         let mut opened = 0;
@@ -500,7 +501,7 @@ impl LyrionProvider {
         let mut seen = HashSet::new();
         songs.retain(|url| seen.insert(url.clone()));
         songs.truncate(MOST_OF_FAVOURITES);
-        session.set_favourites(seen);
+        session.set_favourites(seen, changes);
         Ok(songs)
     }
 
@@ -510,12 +511,13 @@ impl LyrionProvider {
         if let Some(known) = session.favourites(KNOWN_FOR) {
             return Ok(known);
         }
+        let changes = session.changes();
         match self.favourites(session).await {
             Ok(songs) => Ok(songs.into_iter().collect()),
             Err(error @ (ProviderError::AuthExpired | ProviderError::Network(_))) => Err(error),
             Err(error) => {
                 tracing::debug!(%error, "the Lyrion server did not list its favourites");
-                session.set_favourites(HashSet::new());
+                session.set_favourites(HashSet::new(), changes);
                 Ok(HashSet::new())
             }
         }
