@@ -516,6 +516,27 @@ async fn a_folder_that_is_away_is_named_and_comes_back_unread() {
     assert_eq!((status.tracks, status.read), (2, 0));
 }
 
+/// Switching the source off takes its folders away, and on again gives
+/// them back.
+#[tokio::test]
+async fn folders_that_are_taken_away_and_given_back_are_not_read_again() {
+    let (music, cache) = (Scratch::new(), Scratch::new());
+    small_library(&music);
+    with_cover(&music.file("one.flac", &flac(1)), "One", JPEG);
+    let local = LocalFiles::new(Some(cache.path().to_owned()));
+    local.set_folders(vec![music.path().to_owned()]);
+    assert_eq!(wait(&local).await.read, 6);
+    local.set_folders(Vec::new());
+    let status = wait(&local).await;
+    assert!(!status.scanning && status.finished_at.is_some());
+    assert_eq!((status.tracks, status.missing.len()), (0, 0));
+    assert!(tracks(&local).await.is_empty());
+    local.set_folders(vec![music.path().to_owned()]);
+    let status = wait(&local).await;
+    assert_eq!((status.tracks, status.read), (6, 0));
+    assert!(picture_of(&track_named(&local, "One").await).is_some());
+}
+
 #[tokio::test]
 async fn taking_a_folder_out_takes_its_music_out() {
     let (one, two) = (Scratch::new(), Scratch::new());

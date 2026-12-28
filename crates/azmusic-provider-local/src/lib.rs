@@ -234,6 +234,19 @@ impl Shared {
             return;
         }
         let given = lock(&self.folders).clone();
+        if given.is_empty() {
+            // As while the source is switched off. What was read stays in
+            // the cache for when there is a folder again.
+            *known = Known::default();
+            self.publish(std::iter::empty(), &[], &Folders::default(), None);
+            self.tell(number, |status| {
+                *status = ScanStatus {
+                    finished_at: Some(SystemTime::now()),
+                    ..ScanStatus::default()
+                };
+            });
+            return;
+        }
         let folders = Folders::find(&given);
         let mut art = self.cache.as_deref().map(Art::open);
         let first = !known.loaded;
