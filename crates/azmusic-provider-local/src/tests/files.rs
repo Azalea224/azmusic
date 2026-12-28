@@ -137,6 +137,22 @@ fn ogg_page(kind: u8, position: u64, number: u32, packet: &[u8]) -> Vec<u8> {
 
 /// One track of AAC, described and empty.
 pub(super) fn m4a(seconds: u32) -> Vec<u8> {
+    m4a_with(seconds, &[])
+}
+
+/// The same with a title and a JPEG for a cover, of a size the tag reader
+/// would not write.
+pub(super) fn m4a_with_cover(title: &str, cover: &[u8]) -> Vec<u8> {
+    let data =
+        |kind: u8, content: &[u8]| atom(b"data", &[&[0, 0, 0, kind, 0, 0, 0, 0], content].concat());
+    let title = atom(b"\xa9nam", &data(1, title.as_bytes()));
+    let words = atom(b"ilst", &[title, atom(b"covr", &data(13, cover))].concat());
+    let hdlr = atom(b"hdlr", b"\0\0\0\0\0\0\0\0mdirappl\0\0\0\0\0\0\0\0\0");
+    let meta = atom(b"meta", &[&[0; 4][..], &hdlr, &words].concat());
+    m4a_with(1, &atom(b"udta", &meta))
+}
+
+fn m4a_with(seconds: u32, words: &[u8]) -> Vec<u8> {
     let times = [
         &[0; 12],
         &1000_u32.to_be_bytes()[..],
@@ -156,7 +172,8 @@ pub(super) fn m4a(seconds: u32) -> Vec<u8> {
     let mdia = atom(b"mdia", &[mdhd, hdlr, minf].concat());
     // The last letter as a number, or the spell-check takes the format's
     // own word for a mistake.
-    let moov = atom(b"moov", &[mvhd, atom(b"tra\x6b", &mdia)].concat());
+    let track = atom(b"tra\x6b", &mdia);
+    let moov = atom(b"moov", &[&mvhd[..], &track, words].concat());
     [
         atom(b"ftyp", b"M4A \0\0\0\0M4A mp42"),
         moov,

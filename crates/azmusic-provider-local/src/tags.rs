@@ -9,7 +9,7 @@ use std::io::{self, BufRead as _, Read, Seek};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
 
-use lofty::config::ParseOptions;
+use lofty::config::{GlobalOptions, ParseOptions, apply_global_options};
 use lofty::error::FileParseError;
 use lofty::file::{AudioFile, TaggedFile, TaggedFileExt};
 use lofty::picture::{Picture, PictureType};
@@ -29,6 +29,10 @@ const ENDINGS: [&str; 17] = [
 
 /// The largest picture taken out of a file.
 const LARGEST_PICTURE: usize = 12 * 1024 * 1024;
+
+/// The largest piece of a file that is read in one go. The words of an M4A
+/// file are in one piece with all its pictures, wanted or not.
+const LARGEST_PIECE: usize = 64 * 1024 * 1024;
 
 /// Whether a file with this name is taken for music.
 pub(crate) fn is_audio(name: &Path) -> bool {
@@ -79,6 +83,8 @@ pub(crate) enum Unreadable {
 /// A file whose tags cannot be read but whose sound can is still a track:
 /// the parts that may be broken are left out one after the other.
 pub(crate) fn read(path: &Path, picture: bool) -> Result<(Tags, Option<Embedded>), Unreadable> {
+    // This holds for the thread, and is no more than a note of a number.
+    apply_global_options(GlobalOptions::new().allocation_limit(LARGEST_PIECE));
     let everything = ParseOptions::new().read_cover_art(picture);
     let no_picture = ParseOptions::new().read_cover_art(false);
     let no_tags = ParseOptions::new().read_cover_art(false).read_tags(false);

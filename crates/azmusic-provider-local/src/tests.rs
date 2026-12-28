@@ -746,6 +746,19 @@ fn with_cover(path: &Path, title: &str, picture: &[u8]) {
     files::save(&comments, path);
 }
 
+/// An M4A file keeps its words and its covers in one piece, which the tag
+/// reader takes in whole or not at all.
+#[tokio::test]
+async fn a_cover_too_large_to_be_kept_takes_no_words_with_it() {
+    let (music, cache) = (Scratch::new(), Scratch::new());
+    let scan = [JPEG, &[0; 20 * 1024 * 1024]].concat();
+    music.file("a.m4a", &files::m4a_with_cover("Low Tide", &scan));
+    let local = LocalFiles::new(Some(cache.path().to_owned()));
+    local.set_folders(vec![music.path().to_owned()]);
+    wait(&local).await;
+    assert_eq!(titles(&tracks(&local).await), ["Low Tide"]);
+}
+
 #[tokio::test]
 async fn a_cover_inside_a_file_is_kept_in_the_cache() {
     let (music, cache) = (Scratch::new(), Scratch::new());
