@@ -80,6 +80,11 @@ const MOST_LOOKED_AT: usize = 50;
 /// How many feeds [`PodcastsProvider::refresh`] asks at a time.
 const AT_ONCE: usize = 3;
 
+/// After how many answers it writes down how the feeds stand. What is not
+/// written when azmusic is closed is asked for again at the next start, and
+/// where it is the first time a show is asked, whole.
+const BETWEEN_NOTES: usize = 10;
+
 /// How long a show's page waits for its feed when there are episodes to
 /// show already. The request goes on without it.
 const PATIENCE: Duration = Duration::from_secs(5);
@@ -512,8 +517,8 @@ impl Inner {
 
     /// Asks a show's feed for what is new, unless that was done a short
     /// while ago, and answers what there is of it that there was not. How
-    /// the feed stands is written down if `standing` is set;
-    /// whoever asks many does that once, at the end.
+    /// the feed stands is written down if `standing` is set; whoever asks
+    /// many does that for several at once.
     async fn renew(self: Arc<Self>, id: String, standing: bool) -> Result<News> {
         let kept = self.kept().await;
         let turn = self.turn(&id).lock_owned().await;
@@ -956,6 +961,7 @@ impl PodcastsProvider {
                 Arc::clone(&inner).renew(id, false).await
             });
         }
+        let mut heard = 0;
         while let Some(answer) = asking.join_next().await {
             match answer {
                 Ok(Ok(news)) => {
@@ -963,6 +969,10 @@ impl PodcastsProvider {
                     refreshed.first_heard += usize::from(news.first);
                 }
                 _ => refreshed.failed += 1,
+            }
+            heard += 1;
+            if heard % BETWEEN_NOTES == 0 {
+                self.inner.write(write_standing).await;
             }
         }
         self.inner.write(write_standing).await;

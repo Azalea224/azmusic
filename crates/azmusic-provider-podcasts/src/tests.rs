@@ -1022,7 +1022,7 @@ async fn a_mark_is_not_written_ahead_of_its_episodes() {
 }
 
 /// Hands over a list of shows of which the first never answers, and lets go
-/// of the look at them once every other has.
+/// of the look at them once every other has, and most of that is written.
 async fn cut_a_look_short(server: &Server, folder: &Scratch, shows: usize) {
     let mut list = String::from("<opml><body>");
     for number in 1..=shows {
@@ -1043,8 +1043,11 @@ async fn cut_a_look_short(server: &Server, folder: &Scratch, shows: usize) {
     let others_answered = async {
         let kept = provider.inner.kept().await;
         let waiting = || {
+            let list = std::fs::read_to_string(folder.file("subscriptions.json"));
+            let unwritten = list.map_or(shows, |list| list.matches("\"asked\":0,").count());
             let state = lock(&kept.state);
-            state.followed[1..].iter().any(|one| one.entry.asked == 0)
+            let mut others = state.followed[1..].iter();
+            others.any(|one| one.entry.asked == 0) || unwritten > BETWEEN_NOTES
         };
         while waiting() {
             tokio::time::sleep(Duration::from_millis(5)).await;
@@ -1061,6 +1064,18 @@ async fn cut_a_look_short(server: &Server, folder: &Scratch, shows: usize) {
 async fn a_feed_that_never_answers_does_not_hold_up_the_others() {
     let (server, folder) = (Server::start().await, Scratch::new());
     cut_a_look_short(&server, &folder, 40).await;
+}
+
+#[tokio::test]
+async fn what_a_look_heard_before_it_was_cut_short_is_not_asked_again() {
+    let (server, folder) = (Server::start().await, Scratch::new());
+    cut_a_look_short(&server, &folder, 40).await;
+    assert_eq!(server.take().len(), 40);
+    let provider = provider(&folder);
+    let asked = provider.refresh().await.asked;
+    // The silent one, and the last few.
+    assert!(asked <= BETWEEN_NOTES, "{asked} feeds were asked again");
+    assert_eq!(server.take().len(), asked);
 }
 
 #[tokio::test]
