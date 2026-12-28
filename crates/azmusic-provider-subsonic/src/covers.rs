@@ -33,7 +33,7 @@ use azmusic_provider::{ProviderError, Result};
 use openssl::hash::{Hasher, MessageDigest};
 use tokio::sync::Semaphore;
 use tokio::task::{JoinSet, spawn_blocking};
-use tokio::time::Instant;
+use tokio::time::{Instant, timeout};
 use url::Url;
 
 use crate::api::{Http, Picture, Session, hex};
@@ -210,9 +210,20 @@ impl Covers {
             }
             let (http, session) = (http.clone(), Arc::clone(session));
             let (folder, turns) = (folder.clone(), Arc::clone(&self.turns));
+            let late = Fetched {
+                id: id.clone(),
+                name: name.clone(),
+                got: Got::Trouble,
+            };
             fetching.spawn(async move {
                 let _turn = turns.acquire_owned().await;
-                fetch(&http, &session, folder, name, id).await
+                // A server may go and look for a picture on the internet.
+                // One that takes most of the wait is let be, or a few of
+                // them would have every turn at every visit, and what comes
+                // after them on the page would never be asked for.
+                timeout(wait * 3 / 4, fetch(&http, &session, folder, name, id))
+                    .await
+                    .unwrap_or(Ok(late))
             });
         }
         let deadline = Instant::now() + wait;

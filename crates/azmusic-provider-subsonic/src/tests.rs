@@ -182,6 +182,8 @@ struct World {
     says_nothing: bool,
     /// The status its covers come with. Nothing for one that never comes.
     cover_status: u16,
+    /// The covers that never come whatever the others do.
+    stuck: BTreeSet<String>,
     /// The number of the error it answers a cover with instead.
     cover_error: Option<u64>,
     /// What comes for a cover.
@@ -233,6 +235,7 @@ impl Server {
             played: Vec::new(),
             says_nothing: false,
             cover_status: 200,
+            stuck: BTreeSet::new(),
             cover_error: None,
             cover: PICTURE,
             sends: Raw::song(),
@@ -380,7 +383,9 @@ impl World {
             }
         });
         if given.is_ok() && seen.endpoint == "getCoverArt" && seen.get("id") != Some("no-such") {
-            return (self.cover_status, self.cover.to_vec());
+            let is_stuck = seen.get("id").is_some_and(|id| self.stuck.contains(id));
+            let status = if is_stuck { 0 } else { self.cover_status };
+            return (status, self.cover.to_vec());
         }
         if self.says_nothing && given.is_ok() && seen.endpoint == "scrobble" {
             return (200, b"{}".to_vec());
@@ -1391,8 +1396,31 @@ async fn a_page_does_not_wait_for_covers_without_end() {
     let home = ours.home().await.expect("it opens");
     assert_eq!(home.shelves[0].items.len(), 10);
     assert!(begun.elapsed() < Duration::from_secs(10));
-    // Nor is a server asked for more than a few at once.
-    assert_eq!(server.take("getCoverArt").len(), 4);
+    // Nor is a server asked for more than a few at once: four, and four
+    // more when those were given up on.
+    assert_eq!(server.take("getCoverArt").len(), 8);
+}
+
+#[tokio::test]
+async fn covers_that_never_come_do_not_keep_the_others_away() {
+    let server = Server::start().await;
+    let ours = signed_in(&server).await;
+    server.world().songs = 10;
+    server.world().stuck = (1..=4).map(|number| format!("cover-{number}")).collect();
+    let shown = async || {
+        let albums = ours.library(LibrarySection::Albums).await;
+        let albums = albums.expect("it opens");
+        let covers = albums.iter().filter(|item| match item {
+            Item::Album(album) => !album.artwork.0.is_empty(),
+            _ => panic!("an album"),
+        });
+        covers.count()
+    };
+    shown().await;
+    // They are let be, and the page does not wait for them again.
+    let begun = std::time::Instant::now();
+    assert_eq!(shown().await, 6);
+    assert!(begun.elapsed() < Duration::from_secs(2));
 }
 
 #[tokio::test]
