@@ -108,7 +108,7 @@ impl Favourites {
     /// where it is in the list.
     pub(crate) async fn keep(&self, station: Station) -> Result<()> {
         let mut kept = self.kept.lock().await;
-        let mut next = self.read(&mut kept).await?.clone();
+        let mut next = self.read_again(&mut kept).await?.clone();
         if next.stations.iter().any(|other| other.uuid == station.uuid) {
             return Ok(());
         }
@@ -124,7 +124,7 @@ impl Favourites {
     /// Lets go of a station. One that is not kept is nothing to do.
     pub(crate) async fn let_go(&self, uuid: &str) -> Result<()> {
         let mut kept = self.kept.lock().await;
-        let mut next = self.read(&mut kept).await?.clone();
+        let mut next = self.read_again(&mut kept).await?.clone();
         let before = next.stations.len();
         next.stations.retain(|station| station.uuid != uuid);
         if next.stations.len() == before {
@@ -138,7 +138,7 @@ impl Favourites {
     /// failure: the list is as good as it was.
     pub(crate) async fn bring_up_to_date(&self, station: &Station) {
         let mut kept = self.kept.lock().await;
-        let Ok(now) = self.read(&mut kept).await else {
+        let Ok(now) = self.read_again(&mut kept).await else {
             return;
         };
         let mut next = now.clone();
@@ -169,6 +169,13 @@ impl Favourites {
             *kept = Some(read);
         }
         kept.as_ref().ok_or_else(not_read)
+    }
+
+    /// The same, read from the file whatever is held of it: before a
+    /// change, since another azmusic may have made one.
+    async fn read_again<'a>(&self, kept: &'a mut Option<Kept>) -> Result<&'a Kept> {
+        *kept = None;
+        self.read(kept).await
     }
 
     /// Writes a new list, and goes by it only once it is on disk.

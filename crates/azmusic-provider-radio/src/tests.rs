@@ -892,6 +892,27 @@ async fn a_kept_station_plays_with_the_directory_out_of_reach_and_follows_it_whe
     assert_eq!(stream.url, "https://new.example/live");
 }
 
+/// Two of azmusic open on one folder, as with `--new-instance`.
+#[tokio::test]
+async fn a_station_kept_in_another_window_is_not_lost() {
+    let server = Server::start().await;
+    let scratch = Scratch::new();
+    let (one, other) = (server.provider(&scratch), server.provider(&scratch));
+    let liked = async |provider: &RadioProvider| {
+        let kept = provider.library(LibrarySection::Liked).await;
+        kept.expect("a list").len()
+    };
+    assert_eq!(liked(&one).await, 0);
+    let keep = LikeStatus::Liked;
+    other.rate(&track(SWISS), keep).await.expect("kept");
+    one.rate(&track(SMOOTH), keep).await.expect("kept");
+    assert_eq!(liked(&server.provider(&scratch)).await, 2);
+
+    let let_go = LikeStatus::Indifferent;
+    other.rate(&track(SWISS), let_go).await.expect("let go of");
+    assert_eq!(liked(&server.provider(&scratch)).await, 1);
+}
+
 fn write_kept(scratch: &Scratch, text: &str) -> PathBuf {
     std::fs::create_dir_all(scratch.folder()).expect("the folder");
     let file = scratch.folder().join("stations.json");
