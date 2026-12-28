@@ -604,7 +604,10 @@ choice was made. The shape to keep in mind:
   current track. While the track is still being found neither has it: a
   Play or a Pause is kept (`State::to_play`) and shown at once, a track
   that is to wait being `Paused` and not `Loading`, which MPRIS takes for
-  playing. Such a provider is asked only when it is the track's
+  playing. The same while the engine buffers (`State::buffering`): paused
+  as it goes straight on to a song of another format, mpv 0.37 never says
+  so, and with "loading" left on show the next press is another pause.
+  A provider with its own player is asked only when it is the track's
   turn (`plays_by_itself` keeps it out of `prepare_next`), since asking is
   playing. The player is told to stop before the next track is asked for
   (`let_go`, three seconds at most), what it says about an earlier load is

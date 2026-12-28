@@ -1423,3 +1423,66 @@ async fn what_is_chosen_as_the_last_track_ends_is_not_waited_past() {
     assert_eq!(fx.engine.loaded_url().as_deref(), Some("fake://t2"));
     assert_eq!(shown(&fx), on(PlayerStatus::Playing, "t2"));
 }
+
+/// mpv may say nothing of a Play or a Pause while it opens its output or
+/// waits for the network. Each press has to do what the button shows all
+/// the same, also before the engine has said a first word.
+#[tokio::test]
+async fn each_press_while_the_engine_buffers_undoes_the_one_before() {
+    for heard in [false, true] {
+        let fx = Fixture::new();
+        let tracks = fx.tracks[..1].to_vec();
+        let play = Command::PlayTracks { tracks, start: 0 };
+        fx.app.dispatch(play).await.expect("command succeeds");
+        if heard {
+            let buffering = AudioEvent::State(EngineState::Buffering);
+            fx.app.on_audio_event(buffering).await;
+        }
+
+        // The engine's own word of any press is not heard here.
+        for (shown, engine) in [
+            (PlayerStatus::Paused, EngineState::Paused),
+            (PlayerStatus::Loading, EngineState::Playing),
+            (PlayerStatus::Paused, EngineState::Paused),
+        ] {
+            let press = Command::TogglePlayPause;
+            fx.app.dispatch(press).await.expect("command succeeds");
+            assert_eq!(fx.app.snapshot().status, shown, "heard {heard}");
+            assert_eq!(fx.engine.state(), engine, "heard {heard}");
+        }
+    }
+}
+
+/// An address that is a playlist, as some stations' are: mpv is idle for a
+/// moment before it opens what the playlist names.
+#[tokio::test]
+async fn a_pause_holds_while_the_engine_reads_a_playlist() {
+    let fx = Fixture::new();
+    let tracks = fx.tracks[..1].to_vec();
+    let play = Command::PlayTracks { tracks, start: 0 };
+    fx.app.dispatch(play).await.expect("command succeeds");
+    let say = |state| fx.app.on_audio_event(AudioEvent::State(state));
+    say(EngineState::Buffering).await;
+    let pause = Command::Pause;
+    fx.app.dispatch(pause).await.expect("command succeeds");
+    for state in [EngineState::Idle, EngineState::Buffering] {
+        say(state).await;
+        assert_eq!(fx.app.snapshot().status, PlayerStatus::Paused, "{state:?}");
+    }
+}
+
+/// What was stopped while it buffered has nothing left to pause.
+#[tokio::test]
+async fn a_pause_after_a_stop_while_buffering_shows_nothing() {
+    let fx = Fixture::new();
+    let tracks = fx.tracks[..1].to_vec();
+    let play = Command::PlayTracks { tracks, start: 0 };
+    fx.app.dispatch(play).await.expect("command succeeds");
+    let buffering = AudioEvent::State(EngineState::Buffering);
+    fx.app.on_audio_event(buffering).await;
+    let stop = Command::Stop;
+    fx.app.dispatch(stop).await.expect("command succeeds");
+    let paused = fx.app.dispatch(Command::Pause).await;
+    assert!(paused.is_err(), "nothing is loaded");
+    assert_eq!(fx.app.snapshot().status, PlayerStatus::Stopped);
+}

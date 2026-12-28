@@ -863,6 +863,7 @@ impl State {
         self.taken_back = None;
         self.unloaded = true;
         self.unheard = false;
+        self.buffering = false;
         self.live = false;
     }
 
@@ -1017,6 +1018,11 @@ struct State {
     /// playing or paused before it says that a stream has ended or
     /// failed, so until then an end or a failure is the stream before's.
     unheard: bool,
+    /// Whether the engine has a stream and is buffering, by its last word
+    /// or for want of a first. It may then say nothing of a Play or a
+    /// Pause: mpv 0.37 does not, paused as it goes straight on to a song
+    /// of another format, until it plays on.
+    buffering: bool,
     /// Whether the stream the engine has is a broadcast
     /// ([`StreamDescriptor::live`]): it has no length and nowhere to seek
     /// to, nothing is found or queued to follow it, and its end is the
@@ -1221,6 +1227,7 @@ impl App {
             taken_back: None,
             unloaded: true,
             unheard: false,
+            buffering: false,
             live: false,
             at_normal_speed: false,
             load_delay: LOAD_DELAY,
@@ -2933,8 +2940,11 @@ impl App {
                         // While a track is being resolved the engine is
                         // idle, but the user should keep seeing "loading".
                         // And it was idle before it was handed the stream
-                        // it has yet to say a word of.
+                        // it has yet to say a word of. It is so for a
+                        // moment, too, between an address that turns out
+                        // to be a playlist and what that names.
                         if state.status == PlayerStatus::Loading
+                            || state.buffering
                             || state.unheard
                             || state.awaiting()
                         {
@@ -2948,6 +2958,7 @@ impl App {
                     } else {
                         state.unheard = false;
                     }
+                    state.buffering = engine_state == EngineState::Buffering;
                     state.status = match engine_state {
                         EngineState::Idle => PlayerStatus::Stopped,
                         // A track that was paused, or loaded to wait
@@ -3520,6 +3531,7 @@ impl App {
             // is the stream before's (`unheard`).
             state.unloaded = false;
             state.unheard = true;
+            state.buffering = true;
             state.taken_back = None;
             state.reused_stream = reused;
             state.live = stream.live;
@@ -3820,17 +3832,19 @@ impl App {
     /// While the track is still on its way neither has it, and a Play or
     /// a Pause is kept for when it is there ([`State::to_play`]) and
     /// shown at once. A seek has nothing to seek in then, and fails as
-    /// it does with nothing loaded.
+    /// it does with nothing loaded. While the engine buffers it is told,
+    /// and what was asked for is shown at once too, since it may say
+    /// nothing of it: with "loading" left on show, the press after a pause
+    /// would be another pause, and nothing would play on.
     async fn steer(&self, command: SessionCommand) -> Result<(), CoreError> {
         /// Who a command is for.
         enum For {
             Session(Arc<dyn PlayerSession>),
             Engine,
-            /// Whatever the track on its way will play in. Whether that
-            /// changed what is shown.
-            Later(bool),
+            /// Whatever the track on its way will play in.
+            Later,
         }
-        let whom = {
+        let (whom, changed) = {
             let mut state = self.lock();
             let wish = match command {
                 SessionCommand::Play => Some(true),
@@ -3855,25 +3869,28 @@ impl App {
             if matches!(command, SessionCommand::Seek(_)) {
                 state.sought();
             }
-            if let Some(own) = &state.own_player {
+            let whom = if let Some(own) = &state.own_player {
                 For::Session(own.session.clone())
             } else if wish.is_some() && state.awaiting() {
-                let shown = state.waiting_status();
-                let changed = state.status != shown;
-                state.status = shown;
-                For::Later(changed)
+                For::Later
             } else {
                 For::Engine
-            }
+            };
+            let shown = match whom {
+                For::Later => state.waiting_status(),
+                For::Engine if wish.is_some() && state.buffering => state.waiting_status(),
+                _ => state.status,
+            };
+            let changed = state.status != shown;
+            state.status = shown;
+            (whom, changed)
         };
+        if changed {
+            self.emit_player();
+        }
         match whom {
             For::Session(session) => return Ok(session.command(command).await?),
-            For::Later(changed) => {
-                if changed {
-                    self.emit_player();
-                }
-                return Ok(());
-            }
+            For::Later => return Ok(()),
             For::Engine => {}
         }
         match command {
