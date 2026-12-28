@@ -21,12 +21,13 @@ pub(crate) struct Line {
 /// A line may carry several times (`[00:10.00][01:10.00] Chorus`) and is
 /// then repeated at each. Lines without a time, such as `[ar: Artist]`, are
 /// left out, except `[offset: ms]`, which moves every line: a positive
-/// offset makes the lyrics come sooner. A line that cannot be read is
-/// skipped.
+/// offset makes the lyrics come sooner. The times some files give to each
+/// word are taken out of the words. A line that cannot be read is skipped.
 pub(crate) fn parse(text: &str) -> Vec<Line> {
     let mut lines = Vec::new();
     let mut offset_ms: i64 = 0;
-    for raw in text.lines() {
+    // Some files open with a byte order mark, which is not a space.
+    for raw in text.trim_start_matches('\u{feff}').lines() {
         let mut rest = raw.trim();
         let mut times = Vec::new();
         while let Some((tag, after)) = leading_tag(rest) {
@@ -40,10 +41,14 @@ pub(crate) fn parse(text: &str) -> Vec<Line> {
             }
             rest = after.trim_start();
         }
+        if times.is_empty() {
+            continue;
+        }
+        let words = without_word_times(rest);
         for at_ms in times {
             lines.push(Line {
                 at_ms,
-                text: rest.to_owned(),
+                text: words.clone(),
             });
         }
     }
@@ -53,6 +58,32 @@ pub(crate) fn parse(text: &str) -> Vec<Line> {
     }
     lines.sort_by_key(|line| line.at_ms);
     lines
+}
+
+/// The words of a line without the times that say when each is sung, as in
+/// `<00:12.00> And <00:12.40> so`. Any other bracket is part of the words.
+fn without_word_times(line: &str) -> String {
+    let mut words = String::with_capacity(line.len());
+    let mut rest = line;
+    while let Some(at) = rest.find(['<', '[']) {
+        let (before, tag) = rest.split_at(at);
+        words.push_str(before);
+        let close = if tag.starts_with('<') { '>' } else { ']' };
+        match tag[1..].split_once(close) {
+            Some((time, after)) if time_of(time).is_some() => {
+                // The spaces on either side of it are one.
+                let spaced = words.is_empty() || words.ends_with(' ');
+                rest = if spaced { after.trim_start() } else { after };
+            }
+            _ => {
+                words.push_str(&tag[..1]);
+                rest = &tag[1..];
+            }
+        }
+    }
+    words.push_str(rest);
+    words.truncate(words.trim_end().len());
+    words
 }
 
 /// The line being sung at `position_ms`: the last one that has started.
@@ -201,6 +232,29 @@ mod tests {
                 (5000, ""),
                 (9000, "[Chorus] la la"),
                 (12_500, "colon fraction")
+            ]
+        );
+    }
+
+    #[test]
+    fn a_mark_at_the_start_of_a_file_costs_no_line() {
+        assert_eq!(
+            read("\u{feff}[00:01.00] a\n[00:02.00] b\n"),
+            [(1000, "a"), (2000, "b")]
+        );
+    }
+
+    #[test]
+    fn the_time_of_a_word_is_not_a_word() {
+        let text = "[00:01.00] <00:01.00> One <00:01.50> two <00:02.10>\n\
+                    [00:03.00]Three [00:03.40]four[00:03.90] five\n\
+                    [00:05.00] I <3 you [x2] at [half past]\n";
+        assert_eq!(
+            read(text),
+            [
+                (1000, "One two"),
+                (3000, "Three four five"),
+                (5000, "I <3 you [x2] at [half past]"),
             ]
         );
     }
