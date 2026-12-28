@@ -1155,6 +1155,24 @@ async fn a_server_that_fails_is_passed_over_for_the_next() {
     assert!(third.take().is_empty() && first.take().is_empty());
 }
 
+/// One whose web server is up and whose directory behind it is not.
+#[tokio::test]
+async fn a_server_that_answers_with_a_page_is_passed_over_as_well() {
+    let [first, second, third] = three_servers().await;
+    let scratch = Scratch::new();
+    let provider = pool_of(&[&first, &second, &third], &scratch);
+    first.world().body = Some(b"<html>Back in a moment</html>".to_vec());
+    second.world().status = Some(302);
+    let found = provider
+        .search(&SearchQuery::new("jazz"))
+        .await
+        .expect("the third server answered");
+    assert_eq!(found.tracks().count(), 3);
+    assert_eq!((first.take().len(), second.take().len()), (1, 1));
+    provider.home().await.expect("a page");
+    assert!(first.take().is_empty() && second.take().is_empty());
+}
+
 #[tokio::test]
 async fn a_question_is_put_to_three_servers_and_no_more() {
     let [first, second, third] = three_servers().await;

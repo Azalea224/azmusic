@@ -167,11 +167,10 @@ impl Directory {
         path: &[&str],
         query: &[(&str, &str)],
     ) -> Result<Value> {
-        let body = match timeout(WHOLE_WAIT, self.get(what, path, query)).await {
-            Ok(body) => body?,
-            Err(_) => return Err(too_slow()),
-        };
-        serde_json::from_slice(&body).map_err(|_| unreadable())
+        match timeout(WHOLE_WAIT, self.get(what, path, query)).await {
+            Ok(answer) => answer,
+            Err(_) => Err(too_slow()),
+        }
     }
 
     /// Tells the directory that a station was started, which it counts
@@ -188,7 +187,7 @@ impl Directory {
         what: &'static str,
         path: &[&str],
         query: &[(&str, &str)],
-    ) -> Result<Vec<u8>> {
+    ) -> Result<Value> {
         let address = |base: &Url| {
             let mut url = base.clone();
             if let Ok(mut parts) = url.path_segments_mut() {
@@ -222,7 +221,7 @@ impl Directory {
                     };
                     tracing::debug!(what, attempt, "asking the radio directory");
                     match fetch(&client, address(base)).await {
-                        Ok(body) => return Ok(body),
+                        Ok(answer) => return Ok(answer),
                         Err(Failed::Everywhere(error)) => return Err(error),
                         Err(Failed::Here(error)) => {
                             tracing::debug!(what, %error, "a server of the radio directory failed; trying the next");
@@ -351,8 +350,10 @@ fn client(server: Option<(&str, SocketAddr)>) -> Result<reqwest::Client> {
     })
 }
 
-/// One request, and its answer read to [`MOST_READ`].
-async fn fetch(client: &reqwest::Client, url: Url) -> std::result::Result<Vec<u8>, Failed> {
+/// One request, and its answer read to [`MOST_READ`]. A server that
+/// answers something else than the directory does has none behind it just
+/// now, and another may.
+async fn fetch(client: &reqwest::Client, url: Url) -> std::result::Result<Value, Failed> {
     let mut response = client
         .get(url)
         .send()
@@ -368,7 +369,7 @@ async fn fetch(client: &reqwest::Client, url: Url) -> std::result::Result<Vec<u8
             status if status.is_server_error() => Failed::Here(ProviderError::Network(
                 "the radio directory is out of order".into(),
             )),
-            _ => Failed::Everywhere(unreadable()),
+            _ => Failed::Here(unreadable()),
         });
     }
     if response
@@ -386,10 +387,11 @@ async fn fetch(client: &reqwest::Client, url: Url) -> std::result::Result<Vec<u8
                 }
                 body.extend_from_slice(&chunk);
             }
-            Ok(None) => return Ok(body),
+            Ok(None) => break,
             Err(error) => return Err(Failed::Here(not_reached(&error))),
         }
     }
+    serde_json::from_slice(&body).map_err(|_| Failed::Here(unreadable()))
 }
 
 /// The address a directory is asked at: `http` or `https`, a host, and
