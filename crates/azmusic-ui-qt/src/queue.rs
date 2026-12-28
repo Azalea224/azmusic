@@ -318,7 +318,18 @@ enum Change {
         /// Where it is now.
         to: usize,
     },
-    /// Anything else: views start again.
+    /// The old tracks with others in the place of some that stood
+    /// together, as after a shuffle, which mixes what follows the track
+    /// that plays, or with a song put in to play next.
+    Replaced {
+        /// Where the first of them was, and where the others begin.
+        at: usize,
+        /// How many went.
+        gone: usize,
+        /// How many came.
+        come: usize,
+    },
+    /// Nothing is where it was at either end: views start again.
     Reset,
 }
 
@@ -338,7 +349,7 @@ fn change(old: &[Track], new: &[Track]) -> Change {
         if same(&old[at + 1..], &new[at..]) {
             Change::Removed(at)
         } else {
-            Change::Reset
+            replaced(old, new)
         }
     } else if old.len() == new.len() {
         // One track moved if, between the first and the last row that
@@ -357,10 +368,29 @@ fn change(old: &[Track], new: &[Track]) -> Change {
                 to: first,
             }
         } else {
-            Change::Reset
+            replaced(old, new)
         }
     } else {
-        Change::Reset
+        replaced(old, new)
+    }
+}
+
+/// The [`Change`] from `old` to `new` that leaves alone what the two begin
+/// and end with. A view that starts again goes back to its first row,
+/// away from the track that plays.
+fn replaced(old: &[Track], new: &[Track]) -> Change {
+    let alike = |(a, b): &(&Track, &Track)| a.id == b.id;
+    let at = old.iter().zip(new).take_while(alike).count();
+    let (old, new) = (&old[at..], &new[at..]);
+    let after = old.iter().rev().zip(new.iter().rev());
+    let after = after.take_while(alike).count();
+    if at + after == 0 {
+        return Change::Reset;
+    }
+    Change::Replaced {
+        at,
+        gone: old.len() - after,
+        come: new.len() - after,
     }
 }
 
@@ -373,14 +403,16 @@ fn reworded(old: &[Track], new: &[Track], change: &Change) -> Vec<(i32, i32)> {
         return Vec::new();
     }
     let was = |row: usize| match *change {
-        Change::Removed(at) if row >= at => row + 1,
-        Change::Moved { from, to } if row == to => from,
-        Change::Moved { from, to } if (from..to).contains(&row) => row + 1,
-        Change::Moved { from, to } if row > to && row <= from => row - 1,
-        _ => row,
+        Change::Removed(at) if row >= at => Some(row + 1),
+        Change::Moved { from, to } if row == to => Some(from),
+        Change::Moved { from, to } if (from..to).contains(&row) => Some(row + 1),
+        Change::Moved { from, to } if row > to && row <= from => Some(row - 1),
+        Change::Replaced { at, gone, come } if row >= at + come => Some(row - come + gone),
+        Change::Replaced { at, .. } if row >= at => None,
+        _ => Some(row),
     };
     items::runs_of(new.iter().enumerate().map(|(row, new)| {
-        old.get(was(row)).is_some_and(|old| {
+        was(row).and_then(|row| old.get(row)).is_some_and(|old| {
             old.title != new.title
                 || old.duration != new.duration
                 || old.explicit != new.explicit
@@ -410,6 +442,8 @@ fn follow(row: usize, change: &Change) -> Option<usize> {
         } else {
             row
         }),
+        Change::Replaced { at, .. } if row < at => Some(row),
+        Change::Replaced { at, gone, come } => (row >= at + gone).then(|| row - gone + come),
         Change::Reset => None,
     }
 }
@@ -531,6 +565,7 @@ impl qobject::QueueModel {
         // A drag in progress goes on with the track it started with,
         // wherever that is now, and ends if the track is gone.
         let dragged = self.dragged.and_then(|row| follow(row, &change));
+        let many = matches!(change, Change::Replaced { .. } | Change::Reset);
         // SAFETY (all blocks): each begin is paired with its end around the
         // change it announces, on the Qt thread, with the rows that change,
         // as QAbstractItemModel requires.
@@ -578,6 +613,25 @@ impl qobject::QueueModel {
                     unsafe { self.as_mut().end_reset_model() };
                 }
             }
+            Change::Replaced { at, gone, come } => {
+                if gone > 0 {
+                    let left = [&tracks[..at], &tracks[at + come..]].concat();
+                    let last = qt_row(at + gone - 1);
+                    unsafe {
+                        self.as_mut().begin_remove_rows(&root, qt_row(at), last);
+                    }
+                    self.as_mut().rust_mut().tracks = Arc::new(left);
+                    unsafe { self.as_mut().end_remove_rows() };
+                }
+                if come > 0 {
+                    let last = qt_row(at + come - 1);
+                    unsafe {
+                        self.as_mut().begin_insert_rows(&root, qt_row(at), last);
+                    }
+                    self.as_mut().rust_mut().tracks = tracks;
+                    unsafe { self.as_mut().end_insert_rows() };
+                }
+            }
             Change::Reset => {
                 unsafe { self.as_mut().begin_reset_model() };
                 self.as_mut().rust_mut().tracks = tracks;
@@ -593,7 +647,14 @@ impl qobject::QueueModel {
         self.as_mut().drag(dragged);
         let length = qml_number(self.tracks.len());
         self.as_mut().set_length(length);
-        self.set_current_row(current.map_or(-1.0, qml_number));
+        self.as_mut()
+            .set_current_row(current.map_or(-1.0, qml_number));
+        if many {
+            // Said though the number may be the same: a list whose rows
+            // went or that started again is not where it was, and brings
+            // the track that plays back into view on this.
+            self.current_row_changed();
+        }
     }
 
     /// Tells views that the saved state of these tracks changed, or, with
@@ -886,10 +947,76 @@ mod tests {
             change(&["a", "b", "c", "d"], &["d", "c", "b", "a"]),
             Change::Reset
         );
-        assert_eq!(change(&["a", "b", "c"], &["a", "b", "x"]), Change::Reset);
         assert_eq!(change(&["a", "b"], &["c"]), Change::Reset);
-        assert_eq!(change(&["a", "b", "c"], &["a"]), Change::Reset);
-        assert_eq!(change(&["a", "b"], &["x", "a", "b"]), Change::Reset);
+        assert_eq!(change(&["a", "b"], &[]), Change::Reset);
+        let replaced = |at, gone, come| Change::Replaced { at, gone, come };
+        assert_eq!(
+            change(&["a", "b", "c"], &["a", "b", "x"]),
+            replaced(2, 1, 1)
+        );
+        assert_eq!(change(&["a", "b", "c"], &["a"]), replaced(1, 2, 0));
+    }
+
+    /// A list that is told to start again goes to its top. Shuffling, and
+    /// putting a song in to play next, leave the track that plays and
+    /// what came before it where they were, and the list with them.
+    #[test]
+    fn a_shuffle_and_a_song_played_next_leave_the_rows_before_them() {
+        let change = |old: &[&str], new: &[&str]| change(&tracks(old), &tracks(new));
+        let replaced = |at, gone, come| Change::Replaced { at, gone, come };
+        let queue = ["a", "b", "c", "d", "e", "f"];
+        // "b" plays.
+        assert_eq!(
+            change(&queue, &["a", "b", "f", "d", "c", "e"]),
+            replaced(2, 4, 4)
+        );
+        assert_eq!(
+            change(&queue, &["a", "b", "x", "c", "d", "e", "f"]),
+            replaced(2, 0, 1)
+        );
+        assert_eq!(change(&["a", "b"], &["x", "a", "b"]), replaced(0, 0, 1));
+    }
+
+    /// Whatever the queue becomes, a view that does as it is told has the
+    /// same rows, and a drag and the words of a row go by the same tracks.
+    #[test]
+    fn a_view_that_follows_a_change_has_the_new_rows() {
+        let mut queues = vec![Vec::new()];
+        for from in 0.. {
+            let queue: &Vec<&str> = &queues[from];
+            if queue.len() == 4 {
+                break;
+            }
+            let longer = ["a", "b", "c"].map(|name| [queue.as_slice(), &[name]].concat());
+            queues.extend(longer);
+        }
+        for (old, new) in queues
+            .iter()
+            .flat_map(|old| queues.iter().map(move |new| (old, new)))
+        {
+            let change = change(&tracks(old), &tracks(new));
+            let mut view = old.clone();
+            match change {
+                Change::Same => {}
+                Change::Appended => view.extend_from_slice(&new[old.len()..]),
+                Change::Removed(at) => drop(view.remove(at)),
+                Change::Moved { from, to } => {
+                    let moved = view.remove(from);
+                    view.insert(to, moved);
+                }
+                Change::Replaced { at, gone, come } => {
+                    view.splice(at..at + gone, new[at..at + come].iter().copied());
+                }
+                Change::Reset => view.clone_from(new),
+            }
+            assert_eq!(&view, new, "{change:?} from {old:?}");
+            for (row, name) in old.iter().enumerate() {
+                if let Some(now) = follow(row, &change) {
+                    assert_eq!(new.get(now), Some(name), "{change:?} from {old:?}");
+                }
+            }
+            assert_eq!(reworded(&tracks(old), &tracks(new), &change), []);
+        }
     }
 
     #[test]
