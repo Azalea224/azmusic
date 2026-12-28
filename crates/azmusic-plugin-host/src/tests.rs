@@ -514,6 +514,39 @@ async fn the_position_is_told_twice_a_second_at_most_and_after_a_seek() {
     assert!(fx.widgets("blind", PluginSlot::Settings).is_empty());
 }
 
+// One thread, so that nothing is heard while the events are sent.
+#[tokio::test]
+async fn what_was_missed_while_far_behind_is_made_up_for() {
+    let Some(wasm) = guest() else { return };
+    let mut fx = Fixture::new();
+    let reader = Asks {
+        player: true,
+        ..Asks::default()
+    };
+    fx.install(wasm, "reader", reader);
+    fx.start();
+    fx.enable("reader").await;
+
+    // A change of the player and something the user did, and after them
+    // more events than are kept for one who is behind.
+    fx.send(Command::SetVolume(0.25)).await;
+    fx.act("reader", "ping", "missed").await;
+    for step in 0..300 {
+        let position = AudioEvent::Position(Duration::from_millis(step));
+        fx.app.on_audio_event(position).await;
+    }
+
+    eventually("how the player stands", || {
+        fx.text("reader", PluginSlot::PlayerBar)
+            .filter(|text| text.ends_with("|0.25"))
+    })
+    .await;
+    eventually("the answer to what the user did", || {
+        (fx.text("reader", PluginSlot::Overlay)? == "pong:missed").then_some(())
+    })
+    .await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn playback_is_controlled_only_by_a_plugin_allowed_to() {
     let Some(wasm) = guest() else { return };

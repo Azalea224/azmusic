@@ -15,10 +15,11 @@ use std::sync::mpsc::{SyncSender, sync_channel};
 use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 
-use azmusic_core::{App, Command, Event, PlayerSnapshot, PlayerStatus, PluginInfo};
+use azmusic_core::{
+    App, Command, Event, Heard, Listener, PlayerSnapshot, PlayerStatus, PluginInfo,
+};
 use tokio::runtime::Handle;
-use tokio::sync::broadcast::error::RecvError;
-use tokio::sync::{broadcast, mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot};
 
 use crate::discover::{Found, PluginDirs, scan};
 use crate::runtime::{Busy, Call, Inbox, Launch, Report, spawn};
@@ -84,7 +85,7 @@ impl PluginHost {
         let (control, controls) = mpsc::unbounded_channel();
         let (reports_in, reports) = mpsc::unbounded_channel();
         // Listening starts here, before anything can change.
-        let events = app.subscribe();
+        let events = app.listen();
         let manager = Manager {
             app,
             dirs,
@@ -189,7 +190,7 @@ struct Manager {
 impl Manager {
     async fn run(
         mut self,
-        mut events: broadcast::Receiver<Event>,
+        mut events: Listener,
         mut controls: mpsc::UnboundedReceiver<Control>,
         mut reports: mpsc::UnboundedReceiver<Report>,
     ) {
@@ -199,15 +200,16 @@ impl Manager {
         loop {
             tokio::select! {
                 _ = watch.tick() => self.set_aside_the_stuck().await,
-                event = events.recv() => match event {
-                    Ok(event) => self.on_event(event).await,
-                    // Whatever was missed, the settings are the part that
-                    // must not stay missed.
-                    Err(RecvError::Lagged(missed)) => {
-                        tracing::debug!(missed, "the plugin host fell behind the core's events");
+                heard = events.recv() => match heard {
+                    Some(Heard::Event(event)) => self.on_event(event).await,
+                    // What the user did meanwhile is still to come; the
+                    // settings and the player are read again.
+                    Some(Heard::Missed) => {
                         self.reconcile().await;
+                        let now = Event::Player(Box::new(self.app.snapshot()));
+                        self.on_event(now).await;
                     }
-                    Err(RecvError::Closed) => break,
+                    None => break,
                 },
                 control = controls.recv() => match control {
                     Some(Control::Rescan) => self.rescan().await,
