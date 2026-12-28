@@ -257,11 +257,12 @@ impl Shared {
             let cache = self.cache.as_deref();
             cache.map(cache::load).unwrap_or_default()
         });
+        let mut early = None;
         if !std::mem::replace(&mut known.shown, true) || other_folders {
             // What is known already can be played before the walk is over,
             // and what is in a folder that was taken out is gone at once.
             let held = records.values().filter(|record| folders.hold(&record.path));
-            self.publish(held, &[], &folders, art.as_ref());
+            early = Some(self.publish(held, &[], &folders, art.as_ref()));
         }
 
         let outcome = scan::scan(&folders, &mut records, art.as_mut(), &go_on, &|looked_at| {
@@ -285,13 +286,19 @@ impl Shared {
                 || (!folders.missing.is_empty() && !folders.hold(path))
                 || outcome.away.iter().any(|folder| path.starts_with(folder))
         });
-        let tracks = self.publish(
-            outcome.files.iter().filter_map(|path| records.get(path)),
-            &outcome.playlists,
-            &folders,
-            art.as_ref(),
-        );
         let changed = unsaved || outcome.changed || records.len() != before;
+        // At most starts nothing changed, and what was given out early is all
+        // there is.
+        let given_out = early.filter(|tracks| {
+            !changed
+                && outcome.playlists.is_empty()
+                && outcome.files.len() == *tracks
+                && outcome.files.iter().all(|path| folders.hold(path))
+        });
+        let tracks = given_out.unwrap_or_else(|| {
+            let records = outcome.files.iter().filter_map(|path| records.get(path));
+            self.publish(records, &outcome.playlists, &folders, art.as_ref())
+        });
         let saved = self
             .cache
             .as_deref()

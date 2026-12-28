@@ -723,6 +723,34 @@ async fn a_cover_beside_the_tracks_is_theirs() {
     assert_eq!(picture_of(&track_named(&local, "Low Tide").await), None);
 }
 
+/// What is given out before the folders were looked through is not always
+/// all there is: a song may be behind a link, and lists are not kept.
+#[tokio::test]
+async fn a_start_with_nothing_changed_has_everything_the_last_one_had() {
+    let (music, elsewhere, cache) = (Scratch::new(), Scratch::new(), Scratch::new());
+    music.file("here/one.wav", &wav(1));
+    let linked = elsewhere.file("two.wav", &wav(1));
+    let link = music.path().join("two.wav");
+    symlink(linked, &link).unwrap();
+    let list = music.path().join("list.m3u");
+    fs::write(&list, "here/one.wav\n").unwrap();
+    let start = async || {
+        let local = LocalFiles::new(Some(cache.path().to_owned()));
+        local.set_folders(vec![music.path().to_owned()]);
+        let status = wait(&local).await;
+        let lists = section(&local, LibrarySection::Playlists).await.len();
+        assert_eq!(tracks(&local).await.len(), status.tracks);
+        (status.tracks, status.read, lists)
+    };
+    assert_eq!(start().await, (2, 2, 1));
+    assert_eq!(start().await, (2, 0, 1));
+    fs::remove_file(list).unwrap();
+    assert_eq!(start().await, (2, 0, 0));
+    fs::remove_file(link).unwrap();
+    assert_eq!(start().await, (1, 0, 0));
+    assert_eq!(start().await, (1, 0, 0));
+}
+
 #[tokio::test]
 async fn the_index_is_written_when_something_changed_and_only_then() {
     let (music, cache) = (Scratch::new(), Scratch::new());
