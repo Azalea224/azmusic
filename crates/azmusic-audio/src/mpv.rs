@@ -494,7 +494,16 @@ impl MpvEngine {
 
     /// Has mpv load this in place of all it has, and the event thread know
     /// the stream for this load's.
+    ///
+    /// What mpv was told to load before and has yet to begin is waited for.
+    /// It takes a few milliseconds, and begun between the two commands it
+    /// would go by this load's number: its failure would be this one's.
     fn load_file(&self, told: &mut Told, address: &str) -> Result<(), libmpv2::Error> {
+        let at = |name: &str| self.mpv.get_property::<i64>(name).unwrap_or(-1);
+        let deadline = Instant::now() + LET_GO_LIMIT;
+        while at("playlist-playing-pos") != at("playlist-pos") && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(1));
+        }
         told.loads += 1;
         self.mpv
             .command("script-message", &[LOADING, &told.loads.to_string()])?;
