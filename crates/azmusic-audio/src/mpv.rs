@@ -1221,7 +1221,10 @@ mod tests {
 
     #[test]
     fn loads_paused_then_seeks_and_plays() {
-        let tone = Tone::new("paused");
+        // Of a file with less left than mpv's output holds, some 0.4 s, mpv
+        // says the end as it is told to play, and that it plays only if it
+        // gets to it before.
+        let tone = Tone::lasting("paused", 2);
         let engine = silent_engine();
         let mut events = engine.subscribe();
 
@@ -2028,9 +2031,14 @@ mod tests {
         let engine = silent_engine();
         let mut events = engine.subscribe();
         engine.load(&song.stream(&server), false).unwrap();
-        let seen = collect_until(&mut events, |e| {
+        let mut seen = collect_until(&mut events, |e| {
             *e == AudioEvent::State(EngineState::Paused)
         });
+        // Which mpv may say after that.
+        if lengths(&seen).is_empty() {
+            let length = |e: &AudioEvent| matches!(e, AudioEvent::Duration(_));
+            seen.extend(collect_until(&mut events, length));
+        }
         assert!((lengths(&seen)[0] - song.length()).abs() < 0.05, "{seen:?}");
 
         for wanted in [4.6, 0.7, 5.2] {
