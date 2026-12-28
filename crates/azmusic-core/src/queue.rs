@@ -582,4 +582,148 @@ mod tests {
         q.set_shuffled(false);
         assert_eq!(titles(&q), TEN);
     }
+
+    /// The queue as a list of names, each of them once: what is asked of
+    /// it is found by name, which leaves no position to get wrong.
+    #[derive(Default)]
+    struct Model {
+        rows: Vec<String>,
+        /// The same tracks as they stand once shuffle is off again. One
+        /// put behind another to play next shares its place, and those
+        /// that share one keep the order they are in.
+        home: Vec<Vec<String>>,
+        current: Option<String>,
+    }
+
+    impl Model {
+        fn at(rows: &[String], name: Option<&String>) -> Option<usize> {
+            rows.iter().position(|row| Some(row) == name)
+        }
+
+        fn go_home(&mut self) {
+            let rows = std::mem::take(&mut self.rows);
+            for place in &self.home {
+                let shared = rows.iter().filter(|name| place.contains(name));
+                self.rows.extend(shared.cloned());
+            }
+        }
+
+        /// What was mixed is only right if it is the same tracks.
+        fn take_mixed(&mut self, queue: &Queue) {
+            let from = Self::at(&self.rows, self.current.as_ref()).map_or(0, |at| at + 1);
+            let shown: Vec<String> = queue.tracks().iter().map(|t| t.title.clone()).collect();
+            assert_eq!(shown[..from], self.rows[..from]);
+            let (mut mixed, mut had) = (shown[from..].to_vec(), self.rows[from..].to_vec());
+            mixed.sort();
+            had.sort();
+            assert_eq!(mixed, had);
+            self.rows = shown;
+        }
+    }
+
+    #[test]
+    fn any_order_of_changes_leaves_what_a_plain_list_would() {
+        let mut dice = Dice(1);
+        for round in 1..300 {
+            // Mixed alike each time, so that a failure can be seen again.
+            let mut q = Queue {
+                dice: Dice(round),
+                ..Queue::new()
+            };
+            let (mut model, mut made) = (Model::default(), 0);
+            for _ in 0..60 {
+                let mut new = |count: usize| -> Vec<String> {
+                    made += count;
+                    (made - count..made).map(|n| n.to_string()).collect()
+                };
+                let (row, other) = (dice.below(q.len() + 1), dice.below(q.len() + 1));
+                let at = Model::at(&model.rows, model.current.as_ref());
+                match dice.below(12) {
+                    0 => {
+                        let names = new(dice.below(6));
+                        let start = dice.below(7);
+                        q.replace(names.iter().map(|n| track(n)).collect(), start);
+                        model.current = names.get(start).or(names.last()).cloned();
+                        model.home = names.iter().map(|n| vec![n.clone()]).collect();
+                        model.rows = names;
+                        if q.shuffled() {
+                            model.take_mixed(&q);
+                        }
+                    }
+                    1 | 2 => {
+                        let names = new(dice.below(4));
+                        q.append(names.iter().map(|n| track(n)));
+                        model.rows.extend(names.clone());
+                        model.home.extend(names.into_iter().map(|n| vec![n]));
+                    }
+                    3 | 4 => {
+                        let name = new(1).remove(0);
+                        q.play_next(track(&name));
+                        model.rows.insert(at.map_or(0, |at| at + 1), name.clone());
+                        // Behind the current one, or first of all.
+                        let on = model.current.as_ref();
+                        let place = model
+                            .home
+                            .iter()
+                            .position(|place| on.is_some_and(|on| place.contains(on)));
+                        if model.home.is_empty() {
+                            model.home.push(Vec::new());
+                        }
+                        model.home[place.unwrap_or(0)].push(name);
+                    }
+                    5 | 6 => {
+                        let removed = q.remove(row).map(|track| track.title);
+                        assert_eq!(removed.as_ref(), model.rows.get(row));
+                        if let Some(name) = removed {
+                            model.rows.remove(row);
+                            for place in &mut model.home {
+                                place.retain(|other| *other != name);
+                            }
+                            if model.rows.is_empty() {
+                                model.home.clear();
+                            }
+                            if model.current == Some(name) {
+                                model.current = model.rows.get(row).or(model.rows.last()).cloned();
+                            }
+                        }
+                    }
+                    7 | 8 => {
+                        let moves = row != other && row.max(other) < model.rows.len();
+                        assert_eq!(q.move_track(row, other), moves);
+                        if moves {
+                            let name = model.rows.remove(row);
+                            model.rows.insert(other, name);
+                        }
+                    }
+                    9 => {
+                        let shuffle = !q.shuffled();
+                        q.set_shuffled(shuffle);
+                        if shuffle {
+                            model.home = model.rows.iter().map(|n| vec![n.clone()]).collect();
+                            model.take_mixed(&q);
+                        } else {
+                            model.go_home();
+                        }
+                    }
+                    10 => q.set_repeat(
+                        [RepeatMode::Off, RepeatMode::All, RepeatMode::One][dice.below(3)],
+                    ),
+                    _ => {
+                        let next = at.map_or(0, |at| at + 1);
+                        let wraps = q.repeat() == RepeatMode::All;
+                        let next = model
+                            .rows
+                            .get(next)
+                            .or(model.rows.first().filter(|_| wraps));
+                        let next = next.cloned();
+                        assert_eq!(title(q.skip_next()), next.as_deref());
+                        model.current = next.or(model.current);
+                    }
+                }
+                assert_eq!(titles_of(q.tracks()), model.rows);
+                assert_eq!(title(q.current()), model.current.as_deref());
+                assert_eq!(q.places.len(), q.tracks.len());
+            }
+        }
+    }
 }
