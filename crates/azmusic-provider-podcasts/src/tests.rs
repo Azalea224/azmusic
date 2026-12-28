@@ -1021,6 +1021,48 @@ async fn a_mark_is_not_written_ahead_of_its_episodes() {
     assert!(written().contains("until-3"), "{}", written());
 }
 
+/// Hands over a list of shows of which the first never answers, and lets go
+/// of the look at them once every other has.
+async fn cut_a_look_short(server: &Server, folder: &Scratch, shows: usize) {
+    let mut list = String::from("<opml><body>");
+    for number in 1..=shows {
+        let path = format!("/{number}");
+        let feed = show(&format!("Show {number}"), 1..=1);
+        server.put(&path, Has::body(feed));
+        let _ = write!(list, "<outline xmlUrl=\"{}\"/>", server.at(&path));
+    }
+    list.push_str("</body></opml>");
+    server.put("/1", Has::status(200).after(NEVER));
+    let patient = Limits {
+        silence: NEVER,
+        whole: NEVER,
+        ..quick()
+    };
+    let provider = PodcastsProvider::with(folder.path().into(), patient, PATIENCE);
+    provider.import_opml(list.into()).await.expect("a list");
+    let others_answered = async {
+        let kept = provider.inner.kept().await;
+        let waiting = || {
+            let state = lock(&kept.state);
+            state.followed[1..].iter().any(|one| one.entry.asked == 0)
+        };
+        while waiting() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    };
+    tokio::select! {
+        _ = provider.refresh() => panic!("one never answers"),
+        () = others_answered => {}
+        () = tokio::time::sleep(Duration::from_secs(20)) => panic!("they wait for one another"),
+    }
+}
+
+#[tokio::test]
+async fn a_feed_that_never_answers_does_not_hold_up_the_others() {
+    let (server, folder) = (Server::start().await, Scratch::new());
+    cut_a_look_short(&server, &folder, 40).await;
+}
+
 #[tokio::test]
 async fn an_enormous_feed_is_read_as_far_as_the_limit() {
     let (server, folder) = (Server::start().await, Scratch::new());

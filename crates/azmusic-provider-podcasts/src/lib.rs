@@ -40,7 +40,7 @@ mod text;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::io;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 use std::time::{Duration, Instant, SystemTime};
 
 use async_trait::async_trait;
@@ -160,9 +160,10 @@ struct Inner {
     /// Feeds that links led to, by the show's id. They are asked when the
     /// show is opened.
     linked: Mutex<VecDeque<(String, Vec<Url>)>>,
-    /// Whoever asks a feed holds one of these, picked by the show's id: two
-    /// that want the same show then make one request.
-    turns: [tokio::sync::Mutex<()>; 16],
+    /// Whoever asks a feed holds the one of its show, by the show's id: two
+    /// that want the same show then make one request. Those nobody holds
+    /// any more go as another is made.
+    turns: Mutex<HashMap<String, Weak<tokio::sync::Mutex<()>>>>,
     /// Holds [`PodcastsProvider::refresh`] to a few requests at a time.
     at_once: Semaphore,
     /// Whoever writes to the folder holds this.
@@ -468,7 +469,7 @@ impl Inner {
             return Ok(id);
         }
         let first = addresses.first().ok_or_else(no_podcast)?;
-        let _turn = self.turn(&address::show_id(first)).lock().await;
+        let _turn = self.turn(&address::show_id(first)).lock_owned().await;
         if let Some(id) = known(addresses) {
             return Ok(id);
         }
@@ -498,9 +499,15 @@ impl Inner {
         Ok(id)
     }
 
-    fn turn(&self, id: &str) -> &tokio::sync::Mutex<()> {
-        let first = id.bytes().next().unwrap_or_default();
-        &self.turns[usize::from(first) % self.turns.len()]
+    fn turn(&self, id: &str) -> Arc<tokio::sync::Mutex<()>> {
+        let mut turns = lock(&self.turns);
+        if let Some(turn) = turns.get(id).and_then(Weak::upgrade) {
+            return turn;
+        }
+        turns.retain(|_, turn| turn.strong_count() > 0);
+        let turn = Arc::default();
+        turns.insert(id.to_owned(), Arc::downgrade(&turn));
+        turn
     }
 
     /// Asks a show's feed for what is new, unless that was done a short
@@ -509,7 +516,7 @@ impl Inner {
     /// whoever asks many does that once, at the end.
     async fn renew(self: Arc<Self>, id: String, standing: bool) -> Result<News> {
         let kept = self.kept().await;
-        let turn = self.turn(&id).lock().await;
+        let turn = self.turn(&id).lock_owned().await;
         let (address, marks) = {
             let state = lock(&kept.state);
             let one = state.find(&id).ok_or_else(|| not_found(&id))?;
@@ -825,7 +832,7 @@ impl PodcastsProvider {
                 http: OnceLock::new(),
                 kept: OnceCell::new(),
                 linked: Mutex::default(),
-                turns: Default::default(),
+                turns: Mutex::default(),
                 at_once: Semaphore::new(AT_ONCE),
                 writing: Arc::default(),
             }),
