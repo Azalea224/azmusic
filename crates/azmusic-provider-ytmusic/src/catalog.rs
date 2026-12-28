@@ -1220,7 +1220,11 @@ pub(crate) fn read_byline(
         .enumerate()
     {
         let whole: String = part.iter().filter_map(run_text).collect();
-        if let Some(length) = parse_clock(&whole) {
+        // A length leads nowhere. What does is a name, 4:44 included.
+        let leads_on = part
+            .iter()
+            .any(|run| run.get("navigationEndpoint").is_some());
+        if !leads_on && let Some(length) = parse_clock(&whole) {
             duration = Some(length);
             continue;
         }
@@ -1660,6 +1664,57 @@ mod tests {
         assert_eq!(names, ["Nadia Rowe", "Someone Without A Page", "Koji Arai"]);
         assert!(tracks[0].artists[1].id.is_none());
         assert_eq!(tracks[0].duration, Some(Duration::from_secs(3723)));
+    }
+
+    /// There is an album called 4:44, and an artist called 3:33.
+    #[test]
+    fn a_name_that_reads_as_a_clock_is_still_a_name() {
+        let link = |text: &str, id: &str, kind: &str| {
+            json!({ "text": text, "navigationEndpoint": { "browseEndpoint": {
+                "browseId": id,
+                "browseEndpointContextSupportedConfigs": { "browseEndpointContextMusicConfig": {
+                    "pageType": kind } } } } })
+        };
+        let album = link("4:44", "MPREb_madeup", "MUSIC_PAGE_TYPE_ALBUM");
+        let byline = json!([
+            link("3:33", "UCaaaaaaaaaaaaaaaaaaaaaa", "MUSIC_PAGE_TYPE_ARTIST"),
+            { "text": " \u{2022} " },
+            album,
+            { "text": " \u{2022} " },
+            { "text": "4:55" }
+        ]);
+        let reply = reply_with(json!([row("Low Tide", "abcdefghijk", byline)]));
+        let track = parse_song_search(&provider(), &reply).unwrap().remove(0);
+        assert_eq!(track.artist_line(), "3:33");
+        assert_eq!(
+            track.album.map(|album| album.title).as_deref(),
+            Some("4:44")
+        );
+        assert_eq!(track.duration, Some(Duration::from_secs(295)));
+
+        // A queue says no length in that line, and a playlist has the
+        // album in a column of its own.
+        let mut queued = queue_row("Low Tide", "abcdefghijk");
+        queued["longBylineText"]["runs"][2] = album.clone();
+        let reply = queue_with(json!([{ "playlistPanelVideoRenderer": queued }]));
+        let track = parse_watch_queue(&provider(), &reply).unwrap().remove(0);
+        assert_eq!(
+            track.album.map(|album| album.title).as_deref(),
+            Some("4:44")
+        );
+        let mut listed = row("Low Tide", "abcdefghijk", json!([{ "text": "Someone" }]));
+        listed["musicResponsiveListItemRenderer"]["flexColumns"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({ "musicResponsiveListItemFlexColumnRenderer": {
+                "text": { "runs": [album] } } }));
+        let track =
+            track_from_item(&provider(), &listed["musicResponsiveListItemRenderer"]).unwrap();
+        assert_eq!(
+            track.album.map(|album| album.title).as_deref(),
+            Some("4:44")
+        );
+        assert_eq!(track.duration, None);
     }
 
     #[test]
