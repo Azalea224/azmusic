@@ -982,8 +982,8 @@ struct State {
     ask_again: HashMap<ProviderId, u8>,
     /// What is said about each source: [`Command::SetSourceNote`].
     source_notes: HashMap<ProviderId, String>,
-    /// Counts replacements of the whole queue, so tracks fetched for one
-    /// queue are not added to another.
+    /// Counts how often the whole queue was replaced or emptied, so tracks
+    /// fetched for one queue are not added to another.
     queue_epoch: u64,
     /// Counts attempts to load a track. Finding a stream takes seconds; an
     /// answer that arrives after something else was asked for is dropped.
@@ -4074,6 +4074,11 @@ impl App {
             let was_current = state.queue.current_index() == Some(index);
             if state.queue.remove(index).is_none() {
                 return Ok(());
+            }
+            if state.queue.is_empty() {
+                // As when it is cleared: what is being found to follow the
+                // track is not wanted any more.
+                state.queue_epoch += 1;
             }
             if !was_current || state.status == PlayerStatus::Stopped {
                 After::Nothing

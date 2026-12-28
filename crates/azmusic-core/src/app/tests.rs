@@ -1009,6 +1009,17 @@ async fn a_song_added_while_nothing_more_is_found_is_played() {
 }
 
 #[tokio::test]
+async fn a_queue_emptied_while_more_is_found_stays_empty() {
+    let mut fx = Fixture::new();
+    fx.send(Command::SetAutoplay(true)).await;
+    let tracks = fx.tracks[..1].to_vec();
+    fx.send(Command::PlayTracks { tracks, start: 0 }).await;
+    fx.send(Command::RemoveFromQueue(0)).await;
+    fx.settle().await;
+    assert_eq!(fx.queue_ids(), Vec::<String>::new());
+}
+
+#[tokio::test]
 async fn songs_added_to_an_empty_queue_can_be_played() {
     for start in [Command::TogglePlayPause, Command::Next] {
         let mut fx = Fixture::new();
