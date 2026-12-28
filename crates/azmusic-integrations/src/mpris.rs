@@ -124,6 +124,7 @@ pub async fn run(app: App, options: MprisOptions) -> Result<(), MprisError> {
         // A new track starts its own timeline, which desktops only pick up
         // from this signal.
         if jumped || new_track {
+            clock.told(snapshot.position);
             seeked(&server, snapshot.position).await;
         }
     }
@@ -343,14 +344,25 @@ fn seek_target(position: Duration, length: Option<Duration>, offset_micros: i64)
     }
 }
 
-/// Works out where steady playback should have got to, so that a position
-/// somewhere else can be recognised as a seek.
+/// Works out where the desktop takes playback to have got to, so that a
+/// position somewhere else can be recognised and told.
+///
+/// A desktop counts on by itself from what it was last told, for as long
+/// as it is told that music plays. That is so while a track is being
+/// fetched as well, when the position stands still: MPRIS has no word for
+/// it but `Playing`.
 #[derive(Debug)]
 struct PositionClock {
     position: Duration,
     at: Instant,
+    /// Whether the desktop was told that music plays.
     playing: bool,
     rate: f64,
+}
+
+/// Whether MPRIS says of this state that music plays.
+fn is_playing(status: PlayerStatus) -> bool {
+    matches!(status, PlayerStatus::Playing | PlayerStatus::Loading)
 }
 
 impl PositionClock {
@@ -358,13 +370,13 @@ impl PositionClock {
         Self {
             position: snapshot.position,
             at: now,
-            playing: snapshot.status == PlayerStatus::Playing,
+            playing: is_playing(snapshot.status),
             rate: f64::from(snapshot.speed),
         }
     }
 
-    /// Records a reported position. True when it is not where playback
-    /// since the last report would have put it.
+    /// Takes in a reported position. True when it is not where the desktop
+    /// takes it to be, which the desktop is then to be told.
     fn observe(&mut self, position: Duration, now: Instant) -> bool {
         let expected = if self.playing {
             let elapsed = now.saturating_duration_since(self.at);
@@ -372,14 +384,22 @@ impl PositionClock {
         } else {
             self.position
         };
-        self.position = position;
+        let jumped = position.abs_diff(expected) > JUMP_TOLERANCE;
+        // A desktop that is told nothing goes on from where it was, and
+        // small differences add up there.
+        self.position = if jumped { position } else { expected };
         self.at = now;
-        position.abs_diff(expected) > JUMP_TOLERANCE
+        jumped
+    }
+
+    /// The desktop is told this position, whether or not it had jumped.
+    fn told(&mut self, position: Duration) {
+        self.position = position;
     }
 
     /// Takes on the snapshot's transport state. Call after [`Self::observe`].
     fn follow(&mut self, snapshot: &PlayerSnapshot, now: Instant) {
-        self.playing = snapshot.status == PlayerStatus::Playing;
+        self.playing = is_playing(snapshot.status);
         self.rate = f64::from(snapshot.speed);
         self.at = now;
     }
@@ -966,6 +986,52 @@ mod tests {
         // Seeking while paused is still a seek.
         clock.follow(&paused, after(603));
         assert!(clock.observe(Duration::from_secs(100), after(604)));
+    }
+
+    /// Says that a snapshot was seen, as [`run`] does, and gives whether
+    /// the desktop is to be told where playback is.
+    fn seen(clock: &mut PositionClock, snapshot: &PlayerSnapshot, now: Instant) -> bool {
+        let jumped = clock.observe(snapshot.position, now);
+        clock.follow(snapshot, now);
+        jumped
+    }
+
+    #[test]
+    fn a_wait_for_the_music_is_told_once_it_plays() {
+        let start = Instant::now();
+        let after = |millis| start + Duration::from_millis(millis);
+        // The desktop hears "Playing" from the moment a song is to be
+        // fetched, and counts on from there.
+        let mut loading = playing();
+        loading.status = PlayerStatus::Loading;
+        loading.position = Duration::ZERO;
+        let mut clock = PositionClock::new(&loading, start);
+        let mut started = loading.clone();
+        started.status = PlayerStatus::Playing;
+        assert!(
+            seen(&mut clock, &started, after(4_000)),
+            "it is four seconds behind what the desktop shows"
+        );
+        assert!(!clock.observe(Duration::from_millis(500), after(4_500)));
+
+        // The same where the wait comes to the desktop in small pieces,
+        // each too short to be told by itself.
+        let mut clock = PositionClock::new(&loading, start);
+        let told = [1_000, 2_000, 3_000, 4_000]
+            .map(|millis| seen(&mut clock, &loading, after(millis)))
+            .into_iter()
+            .filter(|told| *told)
+            .count();
+        assert_eq!(told, 2);
+
+        // And where a song that plays runs dry for a while.
+        let mut clock = PositionClock::new(&playing(), start);
+        let mut dry = playing();
+        dry.status = PlayerStatus::Loading;
+        dry.position = Duration::from_secs(11);
+        assert!(!seen(&mut clock, &dry, after(1_000)));
+        dry.status = PlayerStatus::Playing;
+        assert!(seen(&mut clock, &dry, after(9_000)));
     }
 
     #[test]
