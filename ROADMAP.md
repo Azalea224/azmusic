@@ -200,8 +200,8 @@ not reported on.
   repository as the guide's own line says, and the plugin that gave was
   seen to start in a headless run (23 December 2026). It was followed by
   the one who wrote it, not yet by somebody who had never seen it.
-- **Playback speed**: a button in the player bar with presets from 0.5×
-  to 2×; pitch is kept.
+- **Playback speed**: presets from 0.5× to 2× in the player bar's **…**
+  menu; pitch is kept.
 - **Fine volume**: the volume as a percentage that can be typed; a wheel
   notch over it is 2% (1% with Shift) and the arrow keys 1%. The wheel
   was tried under X11 only, where there is no touchpad.
@@ -374,8 +374,8 @@ headless windows, in the demo.
   own messages among them, with *Copy everything* for bug reports. It
   says nothing of the account but signed in or not.
 - **The offer of the shipped plugins.** Until the Lyrics Overlay plugin
-  runs, the player bar has a *Lyrics* switch that opens the empty lyrics
-  layer, which lists what the plugin asks to be allowed and has the one
+  runs, the *Lyrics* button in the player bar opens the empty Lyrics
+  page, which lists what the plugin asks to be allowed and has the one
   button that switches it on; the lyrics then show without a second
   click. It can be turned down for good. The settings list the plugins
   that come with azmusic first. Not yet tried with a song a lyrics

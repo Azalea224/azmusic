@@ -18,6 +18,8 @@ From the first tagged release this file is generated from commit messages by
   and leads to the settings with *Manage sources…*.
 - Every button that is only an icon says what it does when it is pointed
   at or reached with Tab.
+- The loudspeaker in the player bar mutes, and gives the volume back.
+- The mini player can seek, and says when a song cannot be played.
 - For sources: `Provider::kind`, by which the window picks an icon.
   Everything an add-on source is asked stays as it was.
 
@@ -45,6 +47,16 @@ From the first tagged release this file is generated from commit messages by
   replaces.
 - In the settings, a switch stands at the end of its row, and a choice
   between a few is one control in place of a row of buttons.
+- The player bar has the song on the left, the controls in the middle
+  and lyrics, queue, volume and a **…** menu on the right, at every width
+  of the window. Speed, comments, the mini player, the sleep timer and
+  *Dislike* are in the menu; a speed that is not the normal one and a
+  running sleep timer still show in the bar.
+- *Lyrics* is one button in the player bar, or `Ctrl+L`: it opens and
+  closes the page of the lyrics. The line being sung floats over the
+  other pages if you choose that on the page. **Lyrics are looked up only
+  while the page is open or that is chosen**; whoever had the line on
+  keeps it.
 - Building needs Qt Quick Shapes, which Debian and Ubuntu package apart
   (`qml6-module-qtquick-shapes`).
 

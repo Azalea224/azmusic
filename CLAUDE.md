@@ -767,13 +767,10 @@ choice was made. The shape to keep in mind:
   `extras.rs`) answers only for a first-party plugin that is not running
   and whose role the user has not declined
   (`settings.plugins.declined_offers`, `Command::SetOfferDeclined`).
-  `PlayerBar.qml` puts a "Lyrics" switch where the plugin's own will be,
-  and `PluginOffer.qml` is the layer, which shows the permissions
-  through `PluginAsks.qml`, the same sentence the settings use.
-  `Plugins.acceptOffer` then flips the first switch the plugin draws in
-  the player bar, so keep that plugin's "Lyrics" switch first. Opening
-  the offer clears `overlayAway`, which is how every navigation closes
-  it. An older `target/plugins` without the key shows no offer: run
+  The offer is what the Lyrics page is until the plugin runs:
+  `PluginOffer.qml`, which shows the permissions through
+  `PluginAsks.qml`, the same sentence the settings use. Declined for
+  good, the bar's Lyrics button goes until the plugin runs. An older `target/plugins` without the key shows no offer: run
   `just plugins` again.
 - **Lyrics are asked for only when someone is looking.** `App::lyrics`
   passes through to `Provider::lyrics`; nothing in the core calls it. The
@@ -800,21 +797,34 @@ choice was made. The shape to keep in mind:
   that renders every second. A control built afresh takes the keyboard
   back only if it had it with a focus ring (`visualFocus`): after a
   mouse click it must not, or Space presses it instead of pausing.
-- **What is in the `overlay` slot is a page, and its lines float as
-  captions.** `PluginOverlay.qml` is the page, called "Lyrics" when its
-  plugin's `provides` says so (carried in the slot's JSON) and by the
-  plugin's name otherwise. It opens only when the user asks, from the
-  sidebar or by a press on the captions, and any navigation puts it away
-  (`overlayAway` in `Main.qml`, which starts true): a plugin showing
-  something never takes the page from the user. Meanwhile
+- **azmusic works the lyrics plugin's two switches and draws neither**
+  (`work_the_lyrics` in `extensions.rs`; only for the plugin that ships
+  with azmusic). `visible` is the user's stored choice, the line being
+  sung over the other pages. `look` is whether to ask for lyrics now: it
+  is off at every start, is never stored, and while it is off the plugin
+  asks nobody anything. The Lyrics page being open and seen
+  (`lyricsRead` in `Main.qml`; a window hidden for the mini player or in
+  the tray does not count) and that choice (`line_over_pages`) are the
+  only two reasons to look. **Add no third, and store nothing that would
+  have it look after a restart.** Keep the two names, and change both
+  sides together. A lyrics plugin the user installed is not worked: its
+  switches are drawn, for the user to press.
+- **Lyrics are one button and one page.** `Plugins.lyrics` is `running`,
+  `offered` or empty; the page and its offer are the same page to the
+  user (`lyricsOpen` in `Main.qml`). What another plugin puts in the
+  `overlay` slot is a second `PluginOverlay` with an entry in the
+  sidebar. Either opens only when the user asks and any navigation puts
+  it away (`overlayAway`, which starts true): a plugin showing something
+  never takes the page from the user. `floating` in `Main.qml` says
+  whose line floats, in the captions and in the mini player alike.
   `PluginCaptions.qml` floats the picked-out line over the foot of the
   page, or the first text the plugin shows there when no line is picked
   out, which then fades after six seconds. It takes no keyboard and is
   disabled while it shows nothing, so a press goes to the page under it.
   How it shows is `appearance.floating_lyrics` (`off`, `line`,
   `scroll`), read as `Theme.floatingLyrics`. The mini player shows the
-  same lines beside the title (`MiniLyrics.qml`, handed them by
-  `Main.qml`), rolling only where three rows fit. A `lines` widget may
+  same lines beside the title (`MiniLyrics.qml`), rolling only where
+  three rows fit. A `lines` widget may
   carry `starts-ms`, one for each line or none (the host drops any other
   count); on the page a press on such a line seeks through `Player`, so
   the plugin needs no `player_control` for it. That field changed the
@@ -822,6 +832,17 @@ choice was made. The shape to keep in mind:
   not load until `just plugins` is run again. Lyrics Overlay puts "These
   lyrics are not timed" before the source for that reason: keep a
   plugin's most useful words first.
+- **A role gives what a plugin draws its place** (`provides` in the
+  manifest, `Place` in `extensions.rs`): `lyrics` makes its overlay the
+  Lyrics page, `sleep-timer` puts its sidebar panel behind *Sleep timer…*
+  in the player bar's menu. Both hold for any plugin; only the offer is
+  for shipped ones alone. With a `target/plugins` from before 2026-12-29
+  the lyrics switch is drawn in the bar and the timer stays in the
+  sidebar: run `just plugins`.
+- **The player bar's widths are worked out in one place**, at the top of
+  `PlayerBar.qml`, in multiples of `Theme.baseSize`. A new control needs
+  a share there, and an entry in `PlayerMenu.qml` for when it has no
+  room. The song's name keeps its room before anything else.
 - **A plugin's call is limited twice**: by a ration of work (fuel), which
   ends one that loops, and by a minute on the clock, after which the
   host switches off one that waits. The second cannot end the thread,
