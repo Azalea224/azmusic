@@ -418,15 +418,40 @@ fn read_playlist(path: &Path, tracks: &HashSet<&Path>) -> io::Result<PlaylistFil
     for line in text.split(|b| *b == b'\n') {
         let line = line.trim_ascii();
         if let Some(title) = line.strip_prefix(b"#PLAYLIST:") {
-            playlist.title = clean(&String::from_utf8_lossy(title));
+            playlist.title = match std::str::from_utf8(title) {
+                Ok(title) => clean(title),
+                Err(_) => clean(&from_windows(title)),
+            };
         } else if !line.is_empty()
             && !line.starts_with(b"#")
-            && let Some(track) = entry_in(folder, line, tracks)
+            && let Some(track) = entry_in(folder, line, tracks).or_else(|| {
+                // A name on the disk need not be UTF-8 either, so this is
+                // only tried after the bytes as they are.
+                std::str::from_utf8(line).is_err().then_some(())?;
+                entry_in(folder, from_windows(line).as_bytes(), tracks)
+            })
         {
             playlist.tracks.push(track);
         }
     }
     Ok(playlist)
+}
+
+/// What a line says in Windows-1252, the encoding an `.m3u` that is not
+/// UTF-8 is in as a rule.
+fn from_windows(line: &[u8]) -> String {
+    // The rest is where Unicode has it. Five of these mean nothing.
+    const FROM_80_TO_9F: [char; 32] = [
+        '€', '\u{81}', '‚', 'ƒ', '„', '…', '†', '‡', 'ˆ', '‰', 'Š', '‹', 'Œ', '\u{8d}', 'Ž',
+        '\u{8f}', '\u{90}', '‘', '’', '“', '”', '•', '–', '—', '˜', '™', 'š', '›', 'œ', '\u{9d}',
+        'ž', 'Ÿ',
+    ];
+    line.iter()
+        .map(|byte| match byte {
+            0x80..=0x9f => FROM_80_TO_9F[usize::from(byte - 0x80)],
+            _ => char::from(*byte),
+        })
+        .collect()
 }
 
 /// The track a line of a playlist names, if it is one of the scanned ones.

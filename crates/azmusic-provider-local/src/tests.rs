@@ -723,6 +723,24 @@ async fn a_cover_beside_the_tracks_is_theirs() {
     assert_eq!(picture_of(&track_named(&local, "Low Tide").await), None);
 }
 
+/// As the programs on Windows wrote an `.m3u` for twenty years.
+#[tokio::test]
+async fn a_playlist_that_is_not_in_utf_8_keeps_its_songs_and_its_name() {
+    let music = Scratch::new();
+    music.file("Été/Don’t Wait.wav", &wav(1));
+    music.file("Plain.wav", &wav(1));
+    let list = b"#PLAYLIST:D\xe9part \x96 Nuit\r\n\xc9t\xe9\\Don\x92t Wait.wav\r\nPlain.wav\r\n";
+    music.file("list.m3u", list);
+    let local = scanned(music.path()).await;
+    let lists = section(&local, LibrarySection::Playlists).await;
+    assert_eq!(names(&lists), ["Départ – Nuit"]);
+    let Item::Playlist(list) = &lists[0] else {
+        panic!("not a playlist")
+    };
+    let (_, on_it) = local.playlist(&list.id).await.unwrap();
+    assert_eq!(titles(&on_it), ["Don’t Wait", "Plain"]);
+}
+
 /// What is given out before the folders were looked through is not always
 /// all there is: a song may be behind a link, and lists are not kept.
 #[tokio::test]
