@@ -4,19 +4,24 @@
 #
 # What a build of azmusic costs while a song plays: memory, threads,
 # processor time and wake-ups, read from /proc. The build is started with
-# its made-up catalogue (--demo) on a display nobody sees, on a session
-# bus and in folders of its own, so it meets neither the network nor an
-# azmusic that is already open, and changes nothing of the user's.
+# its made-up catalogue (--demo) in a compositor nobody sees (a headless
+# sway of its own), on a session bus, in folders and in a network of its
+# own, so it meets neither the desktop, the internet nor an azmusic that
+# is already open, and changes nothing of the user's.
 #
 #   scripts/measure.sh [options] <azmusic binary>
 #
 #   --label <text>   A name for this run, printed with the figures
 #   --settle <secs>  How long the song plays before the reading (20)
 #   --over <secs>    How long processor time and wake-ups are counted (10)
+#   --card           Draw with the graphics card. Without it Qt Quick's
+#                    software renderer draws, whose figures are the same on
+#                    every computer
 #   --tour           Open every page once before the reading
-#   --floating <how> The floating lyrics: off, line (as shipped) or scroll
+#   --floating <how> How the floating lyrics look, if the plugin shows
+#                    them: off, line (as shipped) or scroll
 #   --no-plugin      Lyrics Overlay switched off
-#   --lyrics         Press the plugin's "Lyrics" switch, so the lines show
+#   --lyrics         Open the Lyrics page, so the lines are read and shown
 #   --no-play        Nothing is played: the window as it opens
 #   --song <secs>    How long every song is (1800: none ends during a
 #                    run). A short one makes the queue move on
@@ -30,24 +35,17 @@
 #                    service's radio is not asked
 #   --set KEY=VALUE  An environment variable for azmusic (may be repeated)
 #   --shot <file>    A picture of the window as the reading is taken
-#   --here           Use the display this is run on instead of Xvfb: for a
-#                    headless Wayland compositor, which is the only place
-#                    the render loop behaves as it does on a desktop.
-#                    MEASURE_CLICK must then name a command that clicks at
-#                    the x and y it is given, counted from the window's
-#                    corner; MEASURE_PLACE, if set, is run with azmusic's
-#                    process id once its window is up, to put the window
-#                    where those clicks land. No --tour, no --shot.
 #   --keep           Leave the scratch folder (the log is in it)
 #
-# Needs xvfb-run, xdotool, dbus-run-session, gdbus and ffmpeg; --shot
-# needs ImageMagick's import and --songs needs python3. The plugins in
+# Needs sway, wtype, systemd-run, unshare, dbus-run-session, gdbus and
+# ffmpeg; --shot needs grim and --songs needs python3. The plugins in
 # target/plugins are loaded when they are there (`just plugins`), Lyrics
-# Overlay switched on.
+# Overlay switched on. The window is worked with azmusic's own keys, never
+# by where something is drawn.
 
 set -euo pipefail
 
-label="" settle=20 over=10 tour=0 here=0 keep=0 shot="" sets=() floating=line plugin=1 play=1 lyrics=0 song=1800 grow=0 songs=0
+label="" settle=20 over=10 tour=0 card=0 keep=0 shot="" sets=() floating=line plugin=1 play=1 lyrics=0 song=1800 grow=0 songs=0
 while [ $# -gt 0 ]; do
     case "$1" in
         --label) label=$2; shift 2 ;;
@@ -63,9 +61,9 @@ while [ $# -gt 0 ]; do
         --songs) songs=$2; shift 2 ;;
         --set) sets+=("$2"); shift 2 ;;
         --shot) shot=$(realpath -m "$2"); shift 2 ;;
-        --here) here=1; shift ;;
+        --card) card=1; shift ;;
         --keep) keep=1; shift ;;
-        -h | --help) sed -n '5,46p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h | --help)  awk 'NR > 4 && !/^#/ {exit} NR > 4' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         --) shift; break ;;
         -*) echo "measure.sh: unknown option $1" >&2; exit 2 ;;
         *) break ;;
@@ -78,9 +76,10 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 
 # A short path: a Unix socket's may be 107 bytes.
 scratch=$(mktemp -d /tmp/azm.XXXXXX)
-served=""
+unit="azmusic-measure-$$"
+runtime=${XDG_RUNTIME_DIR:?measure.sh needs a user session}
 finish() {
-    [ -z "$served" ] || kill "$served" 2> /dev/null || true
+    XDG_RUNTIME_DIR=$runtime systemctl --user stop "$unit" 2> /dev/null || true
     if [ "$keep" = 1 ]; then echo "scratch: $scratch"; else rm -rf "$scratch"; fi
 }
 trap finish EXIT
@@ -114,11 +113,40 @@ if [ "$songs" -gt 0 ]; then
     mkdir "$scratch/www"
     ffmpeg -v error -y -f lavfi -i "anoisesrc=d=220:c=pink:a=0.3:r=48000" \
         -ac 2 -c:a libopus -b:a 160k -vbr off "$scratch/www/song.opus"
-    port=$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
-    python3 -m http.server "$port" --bind 127.0.0.1 --directory "$scratch/www" > /dev/null 2>&1 &
-    served=$!
-    audio="http://127.0.0.1:$port/song.opus"
+    # The run has a network of its own, so any port is free.
+    audio="http://127.0.0.1:8000/song.opus"
 fi
+
+# The compositor. Started from a shell it is killed as it starts, so
+# systemd starts it, with nothing of the desktop's display in its
+# environment. "xwayland disable" keeps it from taking an X display.
+cat > "$scratch/sway" << EOF
+xwayland disable
+output HEADLESS-1 resolution 1280x800 position 0 0
+default_border none
+EOF
+renderer=pixman
+[ "$card" = 0 ] || renderer=gles2
+systemd-run --user --quiet --collect --unit "$unit" \
+    -E WLR_BACKENDS=headless -E "WLR_RENDERER=$renderer" -E WLR_LIBINPUT_NO_DEVICES=1 \
+    -p UnsetEnvironment="WAYLAND_DISPLAY DISPLAY SWAYSOCK HYPRLAND_INSTANCE_SIGNATURE" \
+    sway -c "$scratch/sway"
+for _ in $(seq 50); do
+    main=$(systemctl --user show -p MainPID --value "$unit")
+    socket="$runtime/sway-ipc.$(id -u).$main.sock"
+    if [ -S "$socket" ]; then
+        SWAYSOCK=$socket swaymsg -q exec "sh -c 'echo \$WAYLAND_DISPLAY > $scratch/display'" 2> /dev/null || true
+    fi
+    sleep 0.2
+    [ ! -s "$scratch/display" ] || break
+done
+display=$(cat "$scratch/display" 2> /dev/null || true)
+if [ -z "$display" ] || [ "$display" = "${WAYLAND_DISPLAY:-}" ]; then
+    echo "measure.sh: the headless sway did not start" >&2
+    exit 1
+fi
+# By its full path: azmusic gets a runtime folder of its own.
+export WAYLAND_DISPLAY="$runtime/$display"
 
 export HOME="$scratch/home" XDG_CONFIG_HOME="$scratch/config" \
     XDG_DATA_HOME="$scratch/data" XDG_CACHE_HOME="$scratch/cache" \
@@ -128,15 +156,24 @@ export AZMUSIC_SECRETS=memory AZMUSIC_AUDIO_OUTPUT=null \
     AZMUSIC_DEMO_AUDIO="$audio" AZMUSIC_NO_UPDATE=1 \
     HTTPS_PROXY=http://127.0.0.1:9 QT_FORCE_STDERR_LOGGING=1
 [ -d "$root/target/plugins" ] && export AZMUSIC_PLUGINS="$root/target/plugins"
-unset QT_QPA_PLATFORMTHEME
+unset QT_QPA_PLATFORMTHEME DISPLAY SWAYSOCK HYPRLAND_INSTANCE_SIGNATURE
+export XDG_RUNTIME_DIR="$scratch/run" QT_QPA_PLATFORM=wayland
+[ "$card" = 1 ] || export QT_QUICK_BACKEND=software
 for pair in "${sets[@]}"; do export "${pair?}"; done
 
 export M_SCRATCH="$scratch" M_BINARY="$binary" M_LABEL="$label" \
-    M_SETTLE="$settle" M_OVER="$over" M_TOUR="$tour" M_HERE="$here" M_SHOT="$shot" M_PLAY="$play" M_LYRICS="$lyrics" M_GROW="$grow" M_SONGS="$songs"
+    M_SETTLE="$settle" M_OVER="$over" M_TOUR="$tour" M_SHOT="$shot" M_PLAY="$play" M_LYRICS="$lyrics" M_GROW="$grow" M_SONGS="$songs"
 
-# Everything from here runs on the private bus and display.
+# Everything from here runs in namespaces of its own: no network but this
+# computer's, and what the private bus started on demand ends with it.
 inside='
 set -euo pipefail
+# What the bus and the services on it say goes to a file beside the log.
+exec 2>&3 3>&-
+ip link set lo up
+if [ "$M_SONGS" -gt 0 ]; then
+    python3 -m http.server 8000 --bind 127.0.0.1 --directory "$M_SCRATCH/www" > /dev/null 2>&1 &
+fi
 "$M_BINARY" --demo > "$M_SCRATCH/log" 2>&1 &
 pid=$!
 ended() { kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; }
@@ -155,31 +192,14 @@ for _ in $(seq 150); do
 done
 sleep 3
 
-# The second of the quick picks: the made-up service has timed lyrics
-# for it, so the captions follow the song.
-press() {
-    if [ "$M_HERE" = 1 ]; then
-        $MEASURE_CLICK "$1" "$2"
-    else
-        xdotool mousemove "$1" "$2" click 1
-    fi
-}
-click() {
-    if [ "$M_HERE" = 1 ]; then
-        $MEASURE_CLICK "$1" "$2"; sleep 0.08; $MEASURE_CLICK "$1" "$2"
-    else
-        xdotool mousemove "$1" "$2" click --repeat 2 --delay 80 1
-    fi
-}
-if [ "$M_HERE" = 1 ]; then
-    if [ -n "${MEASURE_PLACE:-}" ]; then $MEASURE_PLACE "$pid"; fi
-else
-    window=$(xdotool search --onlyvisible --pid "$pid" | head -1)
-    xdotool windowmove "$window" 0 0 windowfocus "$window"
-    sleep 0.5
-fi
+# Keys, sent in one call: each call is a keyboard of its own, and the
+# window loses the keyboard as it ends.
+keys() { wtype -s 400 "$@" -s 400; }
+
 if [ "$M_PLAY" = 1 ]; then
-    click 350 212
+    # The second of the quick picks on Home: the made-up service has timed
+    # lyrics for it.
+    keys -M ctrl -k 1 -m ctrl -s 800 -k Down -s 100 -k Return
     for _ in $(seq 50); do
         case "$(mpris)" in *Playing*) break ;; esac
         sleep 0.2
@@ -188,20 +208,13 @@ if [ "$M_PLAY" = 1 ]; then
         *Playing*) ;;
         *) echo "the song did not start: $(mpris)" >&2; tail -20 "$M_SCRATCH/log" >&2; exit 1 ;;
     esac
-    if [ "$M_LYRICS" = 1 ]; then
-        sleep 1
-        press 735 767
-    fi
 fi
 
-if [ "$M_TOUR" = 1 ] && [ "$M_HERE" != 1 ]; then
-    for keys in ctrl+2 ctrl+3 ctrl+4 ctrl+5 ctrl+comma ctrl+shift+d ctrl+m ctrl+m ctrl+1; do
-        xdotool key "$keys"
-        sleep 1.5
-    done
+if [ "$M_TOUR" = 1 ]; then
+    keys -M ctrl -k 2 -s 1500 -k 3 -s 1500 -k 4 -s 1500 -k 5 -s 1500 -k comma -s 1500 \
+        -M shift -k d -m shift -s 1500 -k 1 -s 1500 -m ctrl
 fi
-# The pointer off the window, so nothing is hovered.
-[ "$M_HERE" = 1 ] || xdotool mousemove 1900 1150
+if [ "$M_LYRICS" = 1 ]; then keys -M ctrl -k l -m ctrl; fi
 
 sleep "$M_SETTLE"
 
@@ -218,18 +231,19 @@ threads() {
 threads | sort > "$M_SCRATCH/before"
 sleep "$M_OVER"
 threads | sort > "$M_SCRATCH/after"
-if [ -n "$M_SHOT" ] && [ "$M_HERE" != 1 ]; then import -window root "$M_SHOT"; fi
+if [ -n "$M_SHOT" ]; then grim "$M_SHOT"; fi
 
 echo "== ${M_LABEL:-$M_BINARY}"
 awk "
     /^Rss:/ {rss = \$2} /^Pss:/ {pss = \$2} /^Pss_Anon:/ {anon = \$2}
-    /^AnonHugePages:/ {huge = \$2} /^Private_Dirty:/ {dirty = \$2}
+    /^AnonHugePages:/ {huge = \$2} /^SwapPss:/ {swapped = \$2} /^Private_Dirty:/ {dirty = \$2}
     END {
         printf \"resident         %7.1f MB\n\", rss / 1024
         printf \"proportional     %7.1f MB\n\", pss / 1024
         printf \"anonymous        %7.1f MB\n\", anon / 1024
         printf \"private dirty    %7.1f MB\n\", dirty / 1024
         printf \"in huge pages    %7.1f MB\n\", huge / 1024
+        if (swapped > 0) printf \"swapped out      %7.1f MB: the computer is short of memory, and the figures above are too small\n\", swapped / 1024
     }" /proc/"$pid"/smaps_rollup
 awk "/^VmHWM:/ {printf \"peak resident    %7.1f MB\n\", \$2 / 1024}
      /^Threads:/ {printf \"threads          %5d\n\", \$2}" /proc/"$pid"/status
@@ -249,6 +263,10 @@ join -t "|" "$M_SCRATCH/before" "$M_SCRATCH/after" | awk -F "|" -v over="$M_OVER
             printf \"%7d  %6.1f  %10.1f  %s\n\", count[name], cpu[name] / over, woke[name] / over, name
     }" | { sed -u 3q; sort -k1,1nr -k4; }
 
+# Anonymous memory in kilobytes, what is swapped out included: what grows
+# would otherwise look as if it shrank on a busy computer.
+held() { awk "/^(Pss_Anon|SwapPss):/ {sum += \$2} END {print sum}" /proc/"$pid"/smaps_rollup; }
+
 if [ "$M_GROW" -gt 0 ]; then
     # Resident kilobytes by mapping, named by what it is and where it
     # starts; an anonymous one that is moved as it grows changes its name.
@@ -259,10 +277,10 @@ if [ "$M_GROW" -gt 0 ]; then
             END { for (name in rss) print name \"|\" rss[name] }" /proc/"$pid"/smaps | sort
     }
     mapped > "$M_SCRATCH/maps-before"
-    anon_before=$(awk "/^Pss_Anon:/ {print \$2}" /proc/"$pid"/smaps_rollup)
+    anon_before=$(held)
     sleep "$M_GROW"
     mapped > "$M_SCRATCH/maps-after"
-    anon_after=$(awk "/^Pss_Anon:/ {print \$2}" /proc/"$pid"/smaps_rollup)
+    anon_after=$(held)
     echo ""
     awk -v a="$anon_before" -v b="$anon_after" -v secs="$M_GROW" "BEGIN {
         printf \"anonymous %.1f MB, and %d s later %.1f MB (%+.1f MB)\n\", a / 1024, secs, b / 1024, (b - a) / 1024 }"
@@ -277,7 +295,7 @@ if [ "$M_SONGS" -gt 0 ]; then
         gdbus call --session --dest org.mpris.MediaPlayer2.azmusic \
             --object-path /org/mpris/MediaPlayer2 --method "$@" > /dev/null
     }
-    anonymous() { awk "/^Pss_Anon:/ {printf \"%.1f\", \$2 / 1024}" /proc/"$pid"/smaps_rollup; }
+    anonymous() { held | awk "{printf \"%.1f\", \$1 / 1024}"; }
     # Round and round the few songs queued: at the end of a queue that
     # does not repeat, autoplay would ask the made-up service for radio.
     player org.freedesktop.DBus.Properties.Set org.mpris.MediaPlayer2.Player LoopStatus "<\"Playlist\">"
@@ -292,19 +310,5 @@ if [ "$M_SONGS" -gt 0 ]; then
 fi
 '
 
-if [ "$here" = 1 ]; then
-    : "${MEASURE_CLICK:?--here needs MEASURE_CLICK, a command that clicks at x y}"
-    export XDG_RUNTIME_DIR_REAL="${XDG_RUNTIME_DIR:-}"
-    # The compositor's socket is in the real runtime folder; azmusic gets
-    # a folder of its own and the display by its full path.
-    case "${WAYLAND_DISPLAY:?--here needs a display}" in
-        /*) ;;
-        *) export WAYLAND_DISPLAY="$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ;;
-    esac
-    export XDG_RUNTIME_DIR="$scratch/run" QT_QPA_PLATFORM=wayland
-    dbus-run-session -- bash -c "$inside"
-else
-    export XDG_RUNTIME_DIR="$scratch/run" QT_QPA_PLATFORM=xcb
-    env -u WAYLAND_DISPLAY xvfb-run -a -s "-screen 0 1920x1200x24" \
-        dbus-run-session -- bash -c "$inside"
-fi
+unshare --map-current-user --keep-caps -n -p -f --mount-proc --kill-child \
+    dbus-run-session -- bash -c "$inside" 3>&2 2> "$scratch/bus"

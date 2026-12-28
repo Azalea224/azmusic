@@ -65,11 +65,10 @@ Environment notes:
   every core at once (`cc1plus` is killed); `CARGO_BUILD_JOBS=10` gets
   through.
 - **`just measure` says what a build costs while a song plays**
-  (`scripts/measure.sh`, with `--here` in a headless sway, since without it
-  the script starts Xvfb: memory, threads, processor and wake-ups from
-  `/proc`, headless and in scratch folders). Its OpenGL is Mesa's
-  software renderer, whose own heaps grow at every song: to ask whether
-  azmusic grows, add `--set QT_QUICK_BACKEND=software`. `--songs 12`
+  (`scripts/measure.sh`: memory, threads, processor and wake-ups from
+  `/proc`, in a headless sway, a network and scratch folders of its own;
+  the software renderer unless `--card` is given). It works azmusic with
+  its keys, never by where something is drawn: keep that. `--songs 12`
   plays streamed songs of an ordinary size one after another; a song
   from a file shows nothing, since mpv reads only a stream ahead in
   full. The made-up service's radio is ten thousand songs, so the first

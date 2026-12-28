@@ -1,13 +1,15 @@
 # Measuring what azmusic costs
 
 `just measure` builds a release binary and runs `scripts/measure.sh` on
-it. The script starts azmusic with its made-up catalogue (`--demo`) on a
-display nobody sees, on a session bus and in folders of its own, plays a
-song, waits for it to settle and prints what `/proc` says: resident
-memory, how much of it is anonymous (the heap, more or less), threads,
-malloc arenas, and processor time and wake-ups per thread. It needs
-`xvfb-run`, `xdotool`, `dbus-run-session`, `gdbus` and `ffmpeg`, and
-changes nothing of yours. `just measure --help` lists the options.
+it. The script starts azmusic with its made-up catalogue (`--demo`) in a
+compositor nobody sees (a headless sway of its own), on a session bus, in
+folders and in a network of its own, plays a song, waits for it to settle
+and prints what `/proc` says: resident memory, how much of it is
+anonymous (the heap, more or less), threads, malloc arenas, and processor
+time and wake-ups per thread. It needs `sway`, `wtype`, `systemd-run`,
+`unshare`, `dbus-run-session`, `gdbus` and `ffmpeg`, and changes nothing
+of yours. `just measure --help` lists the options. Several may run at
+once.
 
 Run it before and after a change that is meant to make azmusic lighter,
 and put both figures in the commit message. A change that measures no
@@ -15,15 +17,15 @@ gain is not worth its risk.
 
 ## What the figures can and cannot say
 
-- The display is Xvfb, where OpenGL is drawn by Mesa's software renderer.
-  That adds some sixty threads and their heaps which no desktop has, and
-  with nothing to wait for between frames it draws a faulty scene as
-  fast as it can: a window that is redrawn for no reason shows as more
-  than a whole core. `--set QT_QUICK_BACKEND=software` takes OpenGL out
-  and is the better mode for memory and threads.
-- The software renderer's own heaps grow by a few megabytes at every
-  song. To ask whether azmusic grows (`--song 4 --grow 60`), use
-  `--set QT_QUICK_BACKEND=software`.
+- Qt Quick's software renderer draws, whose figures are the same on every
+  computer. `--card` draws with the graphics card, whose driver costs
+  more than azmusic does: see below.
+- "Swapped out" in the output means that the computer was short of memory
+  while it ran. Those megabytes are missing from the other figures.
+- azmusic is worked with its own keys, so a change of the design does not
+  break the script. A figure from before 29 December 2026 was taken with
+  an earlier script, in Xvfb and by clicks: compare builds with one
+  script, never a new figure with an old one.
 - The made-up catalogue has no covers and a dozen songs. What a large
   library or a real service's pages cost is not in these figures.
 - The made-up service's radio is its whole catalogue, ten thousand
@@ -36,9 +38,8 @@ gain is not worth its risk.
   from a file says nothing about what a streamed one leaves behind.
   `--songs 12` fetches songs of an ordinary size over HTTP from this
   computer and prints the memory after each.
-- Frame pacing is the desktop's. What the render loop does under Wayland
-  can only be seen there: `--here` runs on the display the script is
-  started on, such as a headless compositor's.
+- Frame pacing is the desktop's. The headless compositor's is Wayland's,
+  which is nearer to it than Xvfb was, and still no screen.
 - On a real graphics driver a first run costs more than every later
   one. The script's folders are new each time, so the shaders are
   compiled from their source and what the compiler leaves behind stays:
