@@ -18,9 +18,11 @@
 //! as the service has it: Opus in WebM or AAC in M4A, with nothing converted
 //! and so no need for ffmpeg. The user's yt-dlp configuration stays in force,
 //! as it does for streams, since that is where a sign-in or a proxy may be
-//! set. What in it would keep a song from being saved, or put something else
-//! beside it, is overruled; a conversion it asks for is made, and what comes
-//! out of that is the file that is kept. Saving has only been tried with
+//! set. What in it would keep a stream from being found is overruled
+//! ([`OVERRULED_FOR_A_STREAM`]). What would keep a song from being saved, or
+//! put something else beside it, is too; a conversion it asks for is made,
+//! and what comes out of that is the file that is kept. Saving has only been
+//! tried with
 //! stand-ins for yt-dlp and with a real yt-dlp fetching a file from this
 //! computer: never against YouTube (2026-12-25).
 
@@ -101,6 +103,32 @@ const OVERRULED: [&str; 19] = [
     "--no-playlist",
 ];
 
+/// What of a yt-dlp configuration is overruled when a stream is looked
+/// for: what is meant for the songs yt-dlp fetches, and would keep one from
+/// being found, or have others than YouTube asked about it.
+///
+/// Tried against yt-dlp 2026.12.12 itself, with no network (2026-12-29).
+const OVERRULED_FOR_A_STREAM: [&str; 9] = [
+    // The song would be fetched, into the folder azmusic was started in.
+    "--simulate",
+    // yt-dlp ends well and says nothing of a song it once downloaded.
+    "--no-download-archive",
+    // These end it as if it had failed: a limit of one, which one song
+    // reaches, and a filter meant for a list.
+    "--max-downloads",
+    "2",
+    "--no-break-match-filters",
+    // A list of other addresses is looked up as well, for every song.
+    "--no-batch-file",
+    // Another service is asked for every song, for a cut that is never
+    // made, and the song is lost when that one does not answer.
+    "--no-sponsorblock",
+    // This one asks YouTube for every comment, page by page.
+    "--no-write-comments",
+    // Said for every call: the address may name a playlist too.
+    "--no-playlist",
+];
+
 /// Finds audio streams by running the `yt-dlp` program.
 #[derive(Debug, Clone)]
 pub struct YtDlpResolver {
@@ -155,17 +183,22 @@ impl YtDlpResolver {
     /// The arguments for one resolve call. Separate from running the program
     /// so it can be tested.
     fn args(&self, track: &TrackId, options: &ResolveOptions) -> Vec<String> {
-        let format = format_for(options.quality);
-        let args: Vec<String> = [
-            "--dump-single-json",
-            "--no-playlist",
-            "--no-warnings",
-            "--no-progress",
-            "--format",
-            format,
-        ]
-        .map(String::from)
-        .into();
+        let mut args: Vec<String> = OVERRULED_FOR_A_STREAM.map(String::from).into();
+        if self.cookies_for(options).is_some() {
+            // As in `OVERRULED`. Without a file of azmusic's the browser a
+            // configuration names is the sign-in, and is left to it.
+            args.push("--no-cookies-from-browser".into());
+        }
+        args.extend(
+            [
+                "--dump-single-json",
+                "--no-warnings",
+                "--no-progress",
+                "--format",
+                format_for(options.quality),
+            ]
+            .map(String::from),
+        );
         self.finish_args(args, track, options)
     }
 
@@ -199,6 +232,12 @@ impl YtDlpResolver {
         self.finish_args(args, track, options)
     }
 
+    /// The cookies file for a call. The one a provider wrote for it comes
+    /// before one given for every call.
+    fn cookies_for<'a>(&'a self, options: &'a ResolveOptions) -> Option<&'a PathBuf> {
+        options.cookies_file.as_ref().or(self.cookies_file.as_ref())
+    }
+
     /// Adds what ends every command line: the cookies, if any, and the
     /// track's address.
     fn finish_args(
@@ -207,9 +246,7 @@ impl YtDlpResolver {
         track: &TrackId,
         options: &ResolveOptions,
     ) -> Vec<String> {
-        // The file a provider wrote for this call comes before one given
-        // for every call.
-        if let Some(cookies) = options.cookies_file.as_ref().or(self.cookies_file.as_ref()) {
+        if let Some(cookies) = self.cookies_for(options) {
             // Whole, since yt-dlp is not always started where azmusic is.
             let cookies = std::path::absolute(cookies).unwrap_or_else(|_| cookies.clone());
             args.push("--cookies".into());
@@ -614,8 +651,17 @@ mod tests {
         assert_eq!(
             args,
             [
-                "--dump-single-json",
+                "--simulate",
+                "--no-download-archive",
+                "--max-downloads",
+                "2",
+                "--no-break-match-filters",
+                "--no-batch-file",
+                "--no-sponsorblock",
+                "--no-write-comments",
                 "--no-playlist",
+                "--no-cookies-from-browser",
+                "--dump-single-json",
                 "--no-warnings",
                 "--no-progress",
                 "--format",
@@ -702,6 +748,32 @@ mod tests {
         // Asked for as nobody, nothing is passed.
         let plain = YtDlpResolver::new().args(&track(), &ResolveOptions::default());
         assert!(!plain.contains(&"--cookies".to_owned()));
+        // yt-dlp writes what it read from a browser into the file it was
+        // handed, every site's cookies. With no file a browser named in its
+        // configuration is how somebody signed it in, and is left alone.
+        let no_browser = "--no-cookies-from-browser".to_owned();
+        let given = YtDlpResolver::new().args(&track(), &options);
+        assert!(given.contains(&no_browser));
+        assert!(!plain.contains(&no_browser));
+    }
+
+    /// Each was seen to keep a song from being found: a list of what was
+    /// downloaded before makes yt-dlp print `null` and end well, and a
+    /// limit of one download makes it end with 101.
+    #[test]
+    fn a_configuration_for_downloads_does_not_keep_a_song_from_playing() {
+        let args = YtDlpResolver::new().args(&track(), &ResolveOptions::default());
+        for overruled in [
+            "--simulate",
+            "--no-download-archive",
+            "--no-break-match-filters",
+            "--no-batch-file",
+            "--no-sponsorblock",
+            "--no-write-comments",
+        ] {
+            assert!(args.iter().any(|arg| arg == overruled), "{overruled}");
+        }
+        assert!(args.windows(2).any(|two| two == ["--max-downloads", "2"]));
     }
 
     #[test]
