@@ -255,12 +255,19 @@ fn one_spaced(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// `text` as a search compares it: without case, accents or the
-/// difference between one space and several.
+/// `text` as a search compares it: without case, accents, the difference
+/// between one space and several, or that between the quotes and dashes of
+/// print and those of a keyboard.
 pub(crate) fn fold(text: &str) -> String {
     let plain: String = DecomposingNormalizerBorrowed::new_nfkd()
         .normalize_iter(text.chars().flat_map(char::to_lowercase))
         .filter(|c| !('\u{300}'..='\u{36f}').contains(c))
+        .map(|c| match c {
+            '‘' | '’' => '\'',
+            '“' | '”' => '"',
+            '\u{2010}' | '–' | '—' => '-',
+            _ => c,
+        })
         .collect();
     one_spaced(&plain)
 }
@@ -353,6 +360,8 @@ mod tests {
     #[test]
     fn a_search_ignores_case_accents_and_spacing() {
         assert_eq!(fold("  Éclat   D'Été "), "eclat d'ete");
+        // As websites print them, and as a keyboard has them.
+        assert_eq!(fold("Don’t “Go” – Part‐2"), "don't \"go\" - part-2");
     }
 
     #[test]
