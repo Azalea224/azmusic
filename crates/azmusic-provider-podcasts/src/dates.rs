@@ -64,7 +64,9 @@ fn iso_day(text: &str) -> Option<(i64, i64, i64, String)> {
     ))
 }
 
-/// `Tue, 15 Dec 2026` or `December 15, 2026`, and what comes after it.
+/// `Tue, 15 Dec 2026` or `December 15, 2026`, and what comes after it. Or
+/// `Tue Dec 15 21:00:00 GMT 2026`, as `date` prints it, and what comes
+/// before the year.
 fn written_day(text: &str) -> Option<(i64, i64, i64, String)> {
     let spaced = text.replace(',', " ");
     let words: Vec<&str> = spaced.split_whitespace().collect();
@@ -72,16 +74,21 @@ fn written_day(text: &str) -> Option<(i64, i64, i64, String)> {
     let month = month(words[month_at])?;
     let number = |at: Option<usize>| words.get(at?)?.parse::<i64>().ok();
     let before = number(month_at.checked_sub(1));
-    let (day, year_at) = match before {
-        Some(day) => (day, month_at + 1),
-        None => (number(Some(month_at + 1))?, month_at + 2),
+    let (day, rest) = match before {
+        Some(day) => (day, words.get(month_at + 1..)?),
+        None => (number(Some(month_at + 1))?, words.get(month_at + 2..)?),
     };
-    let year = match number(Some(year_at))? {
-        year @ 0..=69 if words[year_at].len() == 2 => year + 2000,
+    let (written, rest) = match rest {
+        [clock, .., year] if clock.contains(':') => (year, &rest[..rest.len() - 1]),
+        [year, rest @ ..] => (year, rest),
+        [] => return None,
+    };
+    let year = match written.parse().ok()? {
+        year @ 0..=69 if written.len() == 2 => year + 2000,
         year @ 70..=99 => year + 1900,
         year => year,
     };
-    Some((year, month, day, words[year_at + 1..].join(" ")))
+    Some((year, month, day, rest.join(" ")))
 }
 
 /// The number of a month by its name, in full or cut short.
@@ -124,14 +131,17 @@ fn zone(word: &str) -> i32 {
     hours * 60
 }
 
-/// `+0100` or `-05:30`, in minutes.
+/// `+0100`, `-05:30` or `+01`, in minutes.
 fn numbered_zone(word: &str) -> Option<i32> {
     let sign = match word.as_bytes().first()? {
         b'+' => 1,
         b'-' => -1,
         _ => return None,
     };
-    let digits = word[1..].replace(':', "");
+    let mut digits = word[1..].replace(':', "");
+    if digits.len() == 2 {
+        digits.push_str("00");
+    }
     if digits.len() != 4 {
         return None;
     }
@@ -219,6 +229,9 @@ mod tests {
             "2026-12-15T22:00:00.000+01:00",
             "2026-12-15T16:00:00-05:00",
             "2026-12-15 21:00:00",
+            "2026-12-15T22:00:00+01",
+            "Tue Dec 15 21:00:00 2026",
+            "Tue Dec 15 16:00:00 EST 2026",
         ] {
             assert_eq!(read(text).map(|moment| moment.at), Some(THEN), "{text}");
         }
