@@ -95,8 +95,13 @@ struct Roles {
 /// the desktop does not do it, the hairline is made from the background
 /// and the text, and text is only taken as given when it can be read.
 fn theme_from_roles(roles: &Roles) -> Theme {
+    let readable = |text: Color, on: Color| text.contrast(on) >= 3.0;
     let background = roles.background;
-    let text = roles.text;
+    let text = if readable(roles.text, background) {
+        roles.text
+    } else {
+        background.readable_on()
+    };
     let scheme = if background.luminance() < text.luminance() {
         Scheme::Dark
     } else {
@@ -108,16 +113,21 @@ fn theme_from_roles(roles: &Roles) -> Theme {
     let apart = |color: Color, from: Color| color.contrast(from) >= 1.06;
     let surface = roles
         .surface
-        .filter(|surface| apart(*surface, background))
+        .filter(|surface| apart(*surface, background) && readable(text, *surface))
         .unwrap_or_else(|| background.mix(text, 0.05));
     let raised = roles
         .raised
         .filter(|raised| apart(*raised, background) && apart(*raised, surface))
+        .filter(|raised| readable(text, *raised))
         .unwrap_or_else(|| surface.mix(text, 0.10));
+    // As faint as it may be: text that is pale itself has little to give.
+    let muted = [0.35, 0.25, 0.15, 0.1, 0.05].map(|faint| text.mix(background, faint));
     let muted = roles
         .muted
-        .filter(|muted| muted.contrast(surface) >= 3.0 && muted.contrast(background) >= 3.0)
-        .unwrap_or_else(|| text.mix(background, 0.35));
+        .into_iter()
+        .chain(muted)
+        .find(|muted| readable(*muted, surface) && readable(*muted, background))
+        .unwrap_or(text);
     let accent = roles.accent.unwrap_or(theme.palette.accent);
     let on_accent = roles
         .on_accent
@@ -389,6 +399,56 @@ BackgroundNormal=#1e1e2e
         let theme = theme_from_colors(light).expect("a scheme");
         assert_eq!(theme.scheme, Scheme::Light);
         assert_usable(&theme);
+    }
+
+    /// What is written on the page and on the panels, for schemes whose
+    /// text is not made for both.
+    #[test]
+    fn text_can_be_read_wherever_it_is_written() {
+        // Dark windows around light lists.
+        let two_minds = "\
+[Colors:Button]
+BackgroundNormal=60,64,68
+[Colors:View]
+BackgroundNormal=255,255,255
+ForegroundNormal=20,20,20
+ForegroundInactive=120,120,120
+[Colors:Window]
+BackgroundNormal=42,46,50
+ForegroundNormal=250,250,250
+";
+        // As Solarized Light has them: pale text on a pale page.
+        let pale = "\
+[Colors:Button]
+BackgroundNormal=238,232,213
+[Colors:View]
+BackgroundNormal=253,246,227
+ForegroundNormal=101,123,131
+ForegroundInactive=147,161,161
+[Colors:Window]
+BackgroundNormal=238,232,213
+";
+        // One colour for the text and what is under it.
+        let blank = "[Colors:View]\nBackgroundNormal=#1e1e2e\nForegroundNormal=#1e1e2e\n";
+        for (name, scheme) in [("two minds", two_minds), ("pale", pale), ("blank", blank)] {
+            let p = theme_from_colors(scheme).expect("a scheme").palette;
+            for (on, under) in [
+                ("page", p.background),
+                ("panels", p.surface),
+                ("raised", p.surface_raised),
+            ] {
+                let contrast = p.text.contrast(under);
+                assert!(contrast >= 3.0, "{name}, text on the {on}: {contrast}");
+            }
+            for (on, under) in [("page", p.background), ("panels", p.surface)] {
+                let contrast = p.text_muted.contrast(under);
+                assert!(contrast >= 3.0, "{name}, muted on the {on}: {contrast}");
+            }
+        }
+        // What can be read is taken as it is.
+        let kept = theme_from_colors(pale).expect("a scheme").palette;
+        assert_eq!(kept.text, Color::rgb(101, 123, 131));
+        assert_eq!(kept.surface, Color::rgb(238, 232, 213));
     }
 
     #[test]
