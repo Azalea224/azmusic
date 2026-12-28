@@ -345,11 +345,11 @@ impl SubsonicProvider {
                 ("size", &size.to_string()),
                 ("offset", &rows.len().to_string()),
             ];
-            let answer = self
+            let mut answer = self
                 .ask(session, "getAlbumList2", &query, "the albums")
                 .await?;
             let got = answer
-                .get("albumList2")
+                .get_mut("albumList2")
                 .map(|found| Row::listed(Kind::Album, found, "album"))
                 .unwrap_or_default();
             let last = got.len() < size;
@@ -377,9 +377,9 @@ impl SubsonicProvider {
                 ("songOffset", &rows.len().to_string()),
             ];
             let (got, knows) = match self.send(session, "search3", &query).await? {
-                Answer::Done(answer) => (
+                Answer::Done(mut answer) => (
                     answer
-                        .get("searchResult3")
+                        .get_mut("searchResult3")
                         .map(|found| Row::listed(Kind::Song, found, "song"))
                         .unwrap_or_default(),
                     items::flag(&answer, "openSubsonic") == Some(true),
@@ -411,11 +411,11 @@ impl SubsonicProvider {
     }
 
     async fn playlists(&self, session: &Arc<Session>) -> Result<Vec<Row>> {
-        let answer = self
+        let mut answer = self
             .ask(session, "getPlaylists", &[], "the playlists")
             .await?;
         Ok(answer
-            .get("playlists")
+            .get_mut("playlists")
             .map(|found| Row::listed(Kind::Playlist, found, "playlist"))
             .unwrap_or_default())
     }
@@ -934,10 +934,10 @@ impl Provider for SubsonicProvider {
             rows.truncate(playlists);
             Ok(rows)
         };
-        let (found, lists) = tokio::try_join!(found, lists)?;
+        let (mut found, lists) = tokio::try_join!(found, lists)?;
         // The limits again, for a server that takes none for "as usual".
-        let rows = |kind, name, most| {
-            let mut rows = Row::listed(kind, &found, name);
+        let mut rows = |kind, name, most| {
+            let mut rows = Row::listed(kind, &mut found, name);
             rows.truncate(most);
             rows
         };
@@ -967,10 +967,10 @@ impl Provider for SubsonicProvider {
         let raw = self.raw(id.provider(), id.raw())?;
         let session = self.session().await?;
         let what = id.to_string();
-        let row = self
+        let mut row = self
             .one(&session, "getAlbum", raw, Kind::Album, "album", &what)
             .await?;
-        let songs = Row::listed(Kind::Song, &row.value, "song");
+        let songs = Row::listed(Kind::Song, &mut row.value, "song");
         // The album's own first, which its songs then share.
         let pictures = self
             .pictures(&session, std::iter::once(&row).chain(&songs))
@@ -986,12 +986,12 @@ impl Provider for SubsonicProvider {
         let raw = self.raw(id.provider(), id.raw())?;
         let session = self.session().await?;
         let what = id.to_string();
-        let row = self
+        let mut row = self
             .one(&session, "getArtist", raw, Kind::Artist, "artist", &what)
             .await?;
         let name = items::text(&row.value, "name").unwrap_or_default();
         let count = SHELF.to_string();
-        let top = self
+        let mut top = self
             .ask_if_there(
                 &session,
                 "getTopSongs",
@@ -999,12 +999,12 @@ impl Provider for SubsonicProvider {
             )
             .await?;
         let mut songs = top
-            .as_ref()
-            .and_then(|answer| answer.get("topSongs"))
+            .as_mut()
+            .and_then(|answer| answer.get_mut("topSongs"))
             .map(|found| Row::listed(Kind::Song, found, "song"))
             .unwrap_or_default();
         songs.truncate(SHELF);
-        let albums = Row::listed(Kind::Album, &row.value, "album");
+        let albums = Row::listed(Kind::Album, &mut row.value, "album");
         let pictures = self
             .pictures(&session, std::iter::once(&row).chain(&songs).chain(&albums))
             .await;
@@ -1032,7 +1032,7 @@ impl Provider for SubsonicProvider {
         let raw = self.raw(id.provider(), id.raw())?;
         let session = self.session().await?;
         let what = id.to_string();
-        let row = self
+        let mut row = self
             .one(
                 &session,
                 "getPlaylist",
@@ -1042,7 +1042,7 @@ impl Provider for SubsonicProvider {
                 &what,
             )
             .await?;
-        let songs = Row::listed(Kind::Song, &row.value, "entry");
+        let songs = Row::listed(Kind::Song, &mut row.value, "entry");
         let pictures = self
             .pictures(&session, std::iter::once(&row).chain(&songs))
             .await;
@@ -1060,24 +1060,24 @@ impl Provider for SubsonicProvider {
             LibrarySection::Tracks => self.songs(&session).await?,
             LibrarySection::Albums => self.albums(&session, "newest", MOST_OF_LIBRARY).await?,
             LibrarySection::Artists => {
-                let answer = match self.send(&session, "getArtists", &[]).await? {
+                let mut answer = match self.send(&session, "getArtists", &[]).await? {
                     Answer::Done(answer) => answer,
                     // How Navidrome says that there are none.
                     Answer::Failed(NOT_FOUND) => Value::Null,
                     other => return Err(failure(&other, "the artists")),
                 };
                 answer
-                    .get("artists")
-                    .map(|found| items::list(found, "index"))
+                    .get_mut("artists")
+                    .map(|found| items::taken(found, "index"))
                     .unwrap_or_default()
-                    .iter()
+                    .iter_mut()
                     .flat_map(|letter| Row::listed(Kind::Artist, letter, "artist"))
                     .collect()
             }
             LibrarySection::Liked => self
                 .ask(&session, "getStarred2", &[], "the starred songs")
                 .await?
-                .get("starred2")
+                .get_mut("starred2")
                 .map(|found| Row::listed(Kind::Song, found, "song"))
                 .unwrap_or_default(),
             LibrarySection::History => {
@@ -1328,12 +1328,12 @@ impl Provider for SubsonicProvider {
         let raw = self.raw(seed.provider(), seed.raw())?;
         let session = self.session().await?;
         let similar = async |endpoint: &str, name: &str, id: &str| {
-            let answer = self
+            let mut answer = self
                 .ask_if_there(&session, endpoint, &[("id", id), ("count", RADIO)])
                 .await?;
             let mut rows = answer
-                .as_ref()
-                .and_then(|answer| answer.get(name))
+                .as_mut()
+                .and_then(|answer| answer.get_mut(name))
                 .map(|found| Row::listed(Kind::Song, found, "song"))
                 .unwrap_or_default();
             rows.retain(|row| row.id().as_deref() != Some(raw));

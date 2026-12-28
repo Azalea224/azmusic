@@ -74,9 +74,24 @@ pub(crate) fn flag(value: &Value, name: &str) -> Option<bool> {
 pub(crate) fn list<'a>(value: &'a Value, name: &str) -> &'a [Value] {
     match value.get(name) {
         Some(Value::Array(items)) => items,
-        Some(one @ Value::Object(fields)) if !fields.is_empty() => std::slice::from_ref(one),
+        Some(one) if is_one(one) => std::slice::from_ref(one),
         _ => &[],
     }
+}
+
+/// The same, taken out of the answer: a copy of a long playlist takes up
+/// as much memory again.
+pub(crate) fn taken(value: &mut Value, name: &str) -> Vec<Value> {
+    match value.get_mut(name).map(Value::take) {
+        Some(Value::Array(items)) => items,
+        Some(one) if is_one(&one) => vec![one],
+        _ => Vec::new(),
+    }
+}
+
+/// Whether a list of one came without its brackets.
+fn is_one(value: &Value) -> bool {
+    value.as_object().is_some_and(|fields| !fields.is_empty())
 }
 
 fn id(value: &Value, name: &str) -> Option<String> {
@@ -107,11 +122,11 @@ impl Row {
         Self { kind, value }
     }
 
-    /// The rows listed under a name.
-    pub(crate) fn listed(kind: Kind, value: &Value, name: &str) -> Vec<Self> {
-        list(value, name)
-            .iter()
-            .map(|value| Self::new(kind, value.clone()))
+    /// The rows listed under a name, [`taken`] out of there.
+    pub(crate) fn listed(kind: Kind, value: &mut Value, name: &str) -> Vec<Self> {
+        taken(value, name)
+            .into_iter()
+            .map(|value| Self::new(kind, value))
             .collect()
     }
 
@@ -425,11 +440,16 @@ mod tests {
 
     #[test]
     fn a_list_may_be_one_thing_or_nothing() {
-        let value = json!({ "one": { "id": 1 }, "many": [{}, {}], "none": "", "empty": {} });
-        assert_eq!(list(&value, "one").len(), 1);
-        assert_eq!(list(&value, "many").len(), 2);
-        for name in ["none", "empty", "absent"] {
-            assert!(list(&value, name).is_empty(), "{name}");
+        let mut value = json!({ "one": { "id": 1 }, "many": [{}, {}], "none": "", "empty": {} });
+        for (name, many) in [
+            ("one", 1),
+            ("many", 2),
+            ("none", 0),
+            ("empty", 0),
+            ("absent", 0),
+        ] {
+            assert_eq!(list(&value, name).len(), many, "{name}");
+            assert_eq!(taken(&mut value, name).len(), many, "{name}");
         }
     }
 
@@ -437,7 +457,7 @@ mod tests {
     fn what_has_no_id_or_name_or_is_not_music_is_passed_over() {
         let rows = Row::listed(
             Kind::Song,
-            &json!({ "song": [
+            &mut json!({ "song": [
                 { "id": "1", "title": "Kelp" },
                 { "id": 2, "title": "Tide" },
                 { "title": "No id" },
@@ -505,14 +525,14 @@ mod tests {
     #[test]
     fn an_ampache_says_the_wrong_way_round_who_may_edit_a_playlist() {
         // From Ampache 8.5.0, asked by the user named here.
-        let reply = json!({ "playlist": [
+        let mut reply = json!({ "playlist": [
             { "id": "pl-2", "name": "One", "owner": "robin", "public": true, "songCount": 2,
               "duration": 17, "created": "2026-12-26T19:39:48+00:00", "readonly": true },
             { "id": "sp-13", "name": "Song 3* (System)", "owner": "System", "public": true,
               "songCount": 0, "duration": 0, "created": "1970-01-01T00:00:00+00:00",
               "readonly": false },
         ] });
-        let rows = Row::listed(Kind::Playlist, &reply, "playlist");
+        let rows = Row::listed(Kind::Playlist, &mut reply, "playlist");
         let editable: Vec<bool> = with_reader(&Pictures::default(), |mut reader| {
             reader.is_ampache = true;
             let lists = rows.iter().filter_map(|row| reader.playlist(row));
