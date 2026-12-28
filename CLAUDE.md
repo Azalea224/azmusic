@@ -276,7 +276,8 @@ choice was made. The shape to keep in mind:
   for one or follows an event calls `turn` first. The settings close the
   open page, so a source left from there has no place. A search that
   failed, or whose source has another account or was looked at again
-  since (`outdated_by`), is made again when it is gone back to. An
+  since (`outdated_by`), is made again when it is gone back to. How far
+  down a page or a search the user was is kept with it (`Place`). An
   answer goes into the cache of the source it was asked of, and **what
   the user changes is applied to all the caches** (`caches`): keep that
   when adding an event. Nothing is asked of a source that is not on show.
@@ -1079,10 +1080,33 @@ choice was made. The shape to keep in mind:
   else. In the interface `PageModel` (`pages.rs`) holds the open
   page and the ones before it, and `items.rs` holds what it shares with
   `SearchModel`: rows that are a track, an album, an artist or a playlist,
-  with one set of roles. Playing a row queues the tracks under the same
+  with one set of roles. On a page all but songs and episodes are drawn
+  as cards; in the search results everything is a row. Playing a row queues the tracks under the same
   heading. Home, explore and the parts of the library are pages of
   `PageModel` too (`home`, `explore`, `library`), read through
   `App::home`, `App::explore` and `App::library`.
+- **A page's list goes by lines, and everything else by `place`.**
+  `cards.rs` lays a page out as lines: a song has one to itself, cards
+  share one, as many as `CardGrid.qml` says there is room for. `index` in
+  a delegate of `BrowsePage.qml` is the line; `place` is the number of
+  the row in the model, which is what `play`, `enqueue`, `saveRow` and
+  the song menu take. Hand them `index` and they act on another song. A
+  `Layout` holds stretches and not an entry for each song: keep that, or
+  a playlist of ten thousand costs memory.
+- **The rows of `PageModel` change only through `stepped`, `take_out`,
+  `put_in` and `changed`**, which work out which lines come, go or are
+  drawn anew. A `begin_remove_rows` with a row's number is wrong on a
+  page with cards.
+- **Where the user was is asked of the list as they leave a page**
+  (`placeAsked`, `notePlace`, `placeFound`; `ListPlace.qml`) and kept as
+  a line and what is on it, never as pixels: with lines of several
+  heights a `ListView` only estimates how long it is. Whatever is new
+  that leaves a page goes through `leaving`. Set `rows.currentIndex`
+  before opening a page or a menu from a row, or Back returns to another
+  one.
+- **The head of a page is in its list**, and a `ListView` hands the
+  keyboard to its current row whenever that changes, taking it from the
+  head. `BrowsePage.qml` hands it back (`head`, `headBy`).
 - **The moods and genres are two more pages of `PageModel`** (`moods`,
   `category`), read through `App::moods` and `App::category`, which ask
   only a provider that advertises `Capability::Moods`. A mood or genre is
@@ -1398,6 +1422,12 @@ Things that cost time once and are not obvious from the code:
   `property var` was fine. It also does for any file that starts with
   `pragma ComponentBehavior: Bound`. When that happens, lint the files one at a
   time to find which, then take parts out of a copy.
+- **A child's `visible` is false while its parent is hidden**: a parent's
+  `visible` bound to a child's never comes on. And a role of a delegate
+  hides an id of the same name.
+- **`DelegateChooser` comes from `Qt.labs.qmlmodels`**, a package of its
+  own on Debian and Ubuntu: `QtQml.Models` has it only from Qt 6.9, and
+  CI builds with 6.8.
 - An attribute such as `#[allow(...)]` is not accepted on an item inside
   the bridge; put the allowance at the top of the file.
 - A `#[qproperty]` declared with explicit `READ, NOTIFY` flags gets no Rust
@@ -1429,7 +1459,10 @@ Things that cost time once and are not obvious from the code:
 - **Icons, sizes and controls have one home each.** `Icons.qml` holds
   the outlines, all from Tabler Icons (MIT, so `LICENSE-ICONS.md` is
   shipped with every package) under azmusic's own names; `Icon.qml` draws
-  one, with `QtQuick.Shapes`, which works with the software renderer too.
+  one, with `QtQuick.Shapes`, which works with the software renderer too,
+  given a layer there: without one that renderer draws the icons of rows
+  just scrolled out over what is beside the list. An icon of another size
+  is given a `side`, never a `scale`, which would enlarge that picture.
   An unknown name is a warning in the log and draws nothing. `Sizes.qml`
   has the heights of controls and the sizes of text and icons. An
   `IconButton` must have `says`. A setting is a `SettingSwitch`

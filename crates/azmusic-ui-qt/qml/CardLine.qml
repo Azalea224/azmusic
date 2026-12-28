@@ -87,7 +87,6 @@ FocusScope {
 
                 grid: line.grid
                 item: line.items[card.index] ?? null
-                clipped: line.grid.clips(line.y)
                 reachable: line.current && card.index === line.stop
                 onOpened: {
                     // Clicked, it is where the user comes back to.

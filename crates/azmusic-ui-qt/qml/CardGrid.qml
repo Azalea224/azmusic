@@ -43,19 +43,6 @@ Item {
     // is about as wide as a cover gets.
     readonly property int read: Math.ceil(grid.narrowest * 1.35 * Math.max(1, Screen.devicePixelRatio))
 
-    // Whether an icon on a cover on a line at `y` may be drawn. The
-    // software renderer clips one to the list only while a part of it is
-    // in sight, and draws it over whatever is beside the list when none
-    // is, as on the last line of a page that is half in view (Qt 6.12).
-    readonly property bool software: GraphicsInfo.api === GraphicsInfo.Software
-
-    function clips(y) {
-        if (!grid.software)
-            return true;
-        const middle = y + grid.pad + grid.cover / 2 - grid.view.contentY;
-        return middle > -Sizes.icon && middle < grid.view.height + Sizes.icon;
-    }
-
     // Says all of a name that a card has no room for, once the pointer or
     // the keyboard has been on it for a moment.
     function explain(card, words) {

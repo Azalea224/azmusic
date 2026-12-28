@@ -54,11 +54,16 @@ Rectangle {
         active: cover.glyph.length > 0 && (cover.source.length === 0 || picture.status === Image.Error)
 
         sourceComponent: Icon {
-            glyph: cover.glyph
-            ink: Theme.textMuted
+            id: mark
+
             // As large as suits a cover, from the size of one in a row
             // to that at the top of a page.
-            scale: Math.max(1, Math.round(cover.width / 5 / Sizes.icon))
+            readonly property real times: Math.max(1, cover.width / 5 / Sizes.icon)
+
+            glyph: cover.glyph
+            ink: Theme.textMuted
+            side: Math.round(Sizes.icon * mark.times)
+            weight: 1.75 * Math.sqrt(mark.times)
         }
     }
 

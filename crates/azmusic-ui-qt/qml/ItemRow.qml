@@ -42,6 +42,7 @@ TrackRow {
     savedWhy: row.saved === "failed" ? Offline.failureOf(row.trackId) : ""
 
     artSource: row.art
+    artGlyph: Icons.ofItem(row.kind)
     // Only a track has things to do besides opening it.
     hasMenu: row.kind === "track"
     // A track is liked at its own source, whichever one is on show.

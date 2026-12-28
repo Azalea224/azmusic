@@ -18,8 +18,6 @@ Control {
     // for a place on the line with nothing in it.
     property var item: null
     required property CardGrid grid
-    // Whether an icon is kept inside the list: see `CardGrid.clips`.
-    property bool clipped: true
     // Whether this is the one card of the list Tab comes to.
     property bool reachable: false
 
@@ -81,7 +79,7 @@ Control {
             ground: card.ground
             read: card.grid.read
             source: card.item?.art ?? ""
-            glyph: card.clipped ? Icons.ofItem(card.item?.kind ?? "") : ""
+            glyph: Icons.ofItem(card.item?.kind ?? "")
         }
 
         Label {

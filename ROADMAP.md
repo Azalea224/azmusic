@@ -528,6 +528,14 @@ Electron app's File and View menus, is put off until after 1.0: the
 system's title bar is used. The settings are a page of the main window,
 not a second window; since 29 December 2026 that page has six tabs.
 
+The interface was redesigned after 0.6.0 (28 and 29 December 2026): one
+set of icons, a sidebar with a source picker, the settings in tabs, a
+player bar in three parts with a **…** menu, lyrics as one button, one
+song menu and one *Add to playlist…* window, one head for every page,
+cover cards, and going back to the place on the page that was left. It
+was tried in a headless window with made-up music and with Local files:
+not yet by hand, with an account, on a graphics card, or with Qt 6.8.
+
 azmusic draws its own controls from design tokens
 ([decision record 6](docs/src/adr/0006-themes.md)), so a desktop's Qt theme
 does not reach it by itself. Milestone 4 makes the desktop one of the places

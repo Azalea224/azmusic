@@ -12,8 +12,14 @@ From the first tagged release this file is generated from commit messages by
 ### Added
 
 - Each music source is found where you left it: the page that was open,
-  the pages to go back to, and the search with what it found. One left
-  from the settings opens at its first page.
+  how far down it you were, the pages to go back to, and the search with
+  what it found. One left from the settings opens at its first page.
+- Albums, artists, playlists and podcasts are shown by their covers, as
+  many side by side as fit. On Home, Explore and an artist's page *Show
+  all* beside a heading shows the rest.
+- Going back returns to the place on the page where you were.
+- A page with nothing on it says what to do next, and has the button for
+  it.
 - The list of sources says which of them you have to sign in to again,
   and leads to the settings with *Manage sources…*.
 - Every button that is only an icon says what it does when it is pointed
@@ -57,6 +63,10 @@ From the first tagged release this file is generated from commit messages by
   other pages if you choose that on the page. **Lyrics are looked up only
   while the page is open or that is chosen**; whoever had the line on
   keeps it.
+- Every page begins alike: its name, then *Play*, *Shuffle*, *Save for
+  offline* and a **…** button for the rest, *Rename…* and *Delete…* of
+  your own playlists among them.
+- The parts of the library and the kinds of search are tabs.
 - A song's menu has icons and is in four parts. A song in the queue has
   the same menu, so it can be liked, or lead to a radio, its artist or
   its album, from there.
@@ -67,13 +77,15 @@ From the first tagged release this file is generated from commit messages by
   computer; a cookies file is one press away.
 - What stands in a song's row is on one line, and the lengths are in a
   column.
-- Building needs Qt Quick Shapes, which Debian and Ubuntu package apart
-  (`qml6-module-qtquick-shapes`).
+- Building needs Qt Quick Shapes and Qt's labs models, which Debian and
+  Ubuntu package apart (`qml6-module-qtquick-shapes`,
+  `qml6-module-qt-labs-qmlmodels`).
 
 ### Fixed
 
 - Leaving the window and coming back while a dialog is open no longer
   hands the keyboard to the page behind it.
+- The name of a page was cut off at the top when its songs came late.
 
 ## [0.6.0] - 2026-12-27
 

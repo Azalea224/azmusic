@@ -24,6 +24,8 @@ ItemDelegate {
     // list, and the picture's address.
     property bool showArt: false
     property string artSource: ""
+    // The icon in place of a picture there is none of.
+    property string artGlyph: "music"
 
     // Whether there is a menu of things to do with the row.
     property bool hasMenu: true
@@ -178,6 +180,8 @@ ItemDelegate {
             Layout.preferredWidth: Math.round(Theme.baseSize * 2.9)
             Layout.preferredHeight: Math.round(Theme.baseSize * 2.9)
             source: row.showArt ? row.artSource : ""
+            // Under the play mark there would be two icons.
+            glyph: row.showArt && !row.current ? row.artGlyph : ""
 
             // The play mark goes over the picture of the track that is
             // playing.

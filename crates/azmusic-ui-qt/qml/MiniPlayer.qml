@@ -99,6 +99,7 @@ ApplicationWindow {
             visible: !mini.failed || block.width >= Theme.baseSize * 34
             radius: block.loose ? Theme.radius : 0
             source: Player.art
+            glyph: "music"
         }
 
         ColumnLayout {

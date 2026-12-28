@@ -3,7 +3,8 @@
 
 // One icon, drawn from its outline so that it needs no icon font or image
 // file and takes any colour of the theme. It comes in the two sizes of
-// `Sizes`, and sits in the middle of whatever room it is given.
+// `Sizes`, or as large as it is told (`side`, never `scale`), and sits in
+// the middle of whatever room it is given.
 import QtQuick
 import QtQuick.Shapes
 import io.github.azalea224.azmusic
@@ -17,7 +18,9 @@ Item {
     // Whether it is the smaller of the two.
     property bool small: false
 
-    readonly property int side: icon.small ? Sizes.iconSmall : Sizes.icon
+    property int side: icon.small ? Sizes.iconSmall : Sizes.icon
+    // How wide its lines are, in pixels of the window.
+    property real weight: icon.small ? 1.5 : 1.75
     readonly property bool solid: Icons.solids[icon.glyph] !== undefined
     readonly property string path: (icon.solid ? Icons.solids[icon.glyph] : Icons.outlines[icon.glyph]) ?? ""
 
@@ -53,8 +56,7 @@ Item {
 
             ShapePath {
                 strokeColor: icon.solid ? "transparent" : icon.ink
-                // In pixels of the window, whatever the size.
-                strokeWidth: icon.solid ? -1 : (icon.small ? 1.5 : 1.75) * 24 / icon.side
+                strokeWidth: icon.solid ? -1 : icon.weight * 24 / icon.side
                 fillColor: icon.solid ? icon.ink : "transparent"
                 capStyle: ShapePath.RoundCap
                 joinStyle: ShapePath.RoundJoin
