@@ -79,12 +79,12 @@ nothing or less than is there. Please report what you see.
 
 ## Comments
 
-The speech bubble at the right of the player bar opens what listeners
-wrote under the song that is playing: how many comments there are, then
-each with its author, its age, and how many liked and answered it.
-**More** at the end fetches the next twenty and puts the first of them at
-the top; F5 fetches the comments afresh from the first. *Close*, Escape
-or the bubble again goes back to the page underneath.
+*Comments* in the **…** menu at the right of the player bar opens what
+listeners wrote under the song that is playing: how many comments there
+are, then each with its author, its age, and how many liked and answered
+it. **More** at the end fetches the next twenty and puts the first of
+them at the top; F5 fetches the comments afresh from the first. *Close*,
+Escape or the same entry again goes back to the page underneath.
 
 The comments stay those of the song you opened them for. When another
 song starts, a line at the top offers **Show its comments**: azmusic asks
@@ -132,18 +132,31 @@ to stop at the end.
 
 ## Speed, volume and the mini player
 
-The button marked **1×** in the player bar sets the playback speed, from
-half to double; the pitch stays as it was.
+The **…** button at the end of the player bar has what is wanted now and
+then: the speed, the comments, the mini player, the sleep timer, and
+*Dislike*. What does not stand as it usually does is shown in the bar
+too, where there is room: a speed other than normal, and a sleep timer
+that is running. Where there is no room, a dot under the **…** button
+says so.
 
-The volume is shown as a percentage. Turn the mouse wheel over it for
-steps of 2% (1% with Shift held), use the arrow keys on the slider for 1%,
-or click the number and type one.
+*Speed* goes from half to double; the pitch stays as it was. A live
+station, or a service that plays through a player of its own, has only
+the normal speed.
 
-The button beside the volume, or **Ctrl+M**, swaps the window for a mini
-player: a small window with the cover, the title, previous, play and next,
-which asks your desktop to keep it above other windows. While lyrics are
-on, the line being sung is shown beside the title; make the window larger
-and the words grow with it. Its own button,
+The loudspeaker silences azmusic, and pressed again brings back the
+volume there was. The volume beside it is shown as a percentage. Turn the
+mouse wheel over any of it for steps of 2% (1% with Shift held), use the
+arrow keys on the slider for 1%, or click the number and type one. In a
+narrow window the slider and the number are under *Volume…* in the **…**
+menu.
+
+*Mini player* in that menu, or **Ctrl+M**, swaps the window for a small
+one with the cover, the title, previous, play and next, which asks your
+desktop to keep it above other windows. The line along its foot is a
+slider: press or drag it to go somewhere else in the song. When a song
+cannot be played it says why, with a cross to dismiss that. If you chose
+to have lyrics over the other pages, the line being sung is beside the
+title; make the window larger and the words grow with it. Its own button,
 Ctrl+M again, or closing it brings the full window back. On Wayland it is
 the compositor that decides whether a window may stay on top; if yours
 does not, add a rule for the window in its configuration.
@@ -176,10 +189,11 @@ there is a space.
 | Ctrl+Up, Ctrl+Down | Volume up or down, 5% a press |
 | Ctrl+F or / | Search: opens the page with the field ready to type in |
 | Ctrl+1 to Ctrl+5 | Home, Explore, Search, Library, Queue |
+| Ctrl+L | The lyrics, and back |
 | Ctrl+, or Ctrl+Shift+S | Settings |
 | Alt+Left | Back |
 | F5 | Fetch the page again |
-| Escape | Close a menu or a dialog; put the lyrics or the queue away |
+| Escape | Close a menu or a dialog; put the lyrics, the queue or the comments away |
 | Ctrl+M | The mini player, and back |
 | Ctrl+Q | Quit, even where closing the window only hides it |
 | Ctrl+Shift+D | The log and diagnostics page |
@@ -212,19 +226,20 @@ Keyboard shortcuts*.
 Plugins add to azmusic. Two come with it, both off until you switch them
 on in *Settings → Plugins*, where they are listed first:
 
-- **Lyrics Overlay** shows a song's lyrics. Switch them on and off with
-  *Lyrics* in the player bar. While they are on, the line being sung
-  floats over the foot of whatever page you are on, like captions, and
-  the sidebar has a **Lyrics** page with all of them, the line being
-  sung picked out and kept in the middle. A press on the floating line
-  opens that page too, and Escape or any other page leaves it. On that
-  page, a press on any line of lyrics that come with times takes the
-  song to that line.
-  *Settings → Appearance → Floating lyrics* chooses between one line, a scrolling
-  display that shows the line between the one before and the one after,
-  and nothing floating at all. The mini player follows the same choice:
-  it shows the line beside the title, and the scrolling display once its
-  window has been made tall and wide enough for three rows.
+- **Lyrics Overlay** shows a song's lyrics. The **Lyrics** button in the
+  player bar, or **Ctrl+L**, opens a page of them over the page you are
+  on, with the line being sung picked out and kept in the middle; a press
+  on any line of lyrics that come with times takes the song to that line.
+  The button again, the cross, Escape or any other page puts them away.
+
+  **Show the line over other pages**, on that page, has the line being
+  sung float over the foot of whatever page you are on, like captions. A
+  press on it opens the Lyrics page. *Settings → Appearance → Floating
+  lyrics* is the same choice, and says how: one line, a scrolling display
+  that shows the line between the one before and the one after, or none.
+  The mini player follows it: it shows the line beside the title, and the
+  scrolling display once its window has been made tall and wide enough
+  for three rows.
 
   It looks in three places and stops at the first that has the song:
   [NetEase Cloud Music](https://music.163.com) and
@@ -242,16 +257,20 @@ on in *Settings → Plugins*, where they are listed first:
   in Latin letters and NetEase has it in the artist's own writing, the
   names cannot be told to be the same, and the song is taken when its
   title in that writing, or its album, matches as well and the length
-  agrees to within two seconds. Nothing is sent to anyone while the lyrics
-  are switched off, and each song is asked about once.
+  agrees to within two seconds. Nothing is sent to anyone unless the
+  Lyrics page is open or you chose to have the line over other pages,
+  which looks up every song you play. A page left open in a window that
+  is hidden, in the tray or behind the mini player, does not count. Each
+  song is asked about once.
 - **Sleep Timer** pauses the music after 15, 30, 45 or 60 minutes, or at
-  the end of the song, from a panel in the sidebar.
+  the end of the song. It is *Sleep timer…* in the **…** menu of the
+  player bar, which also says how long it has left.
 
-Until Lyrics Overlay is on, the *Lyrics* switch in the player bar opens
-an offer of it instead: what the plugin is, what it asks to be allowed,
-and **Switch on**, which agrees to that list, gives you back the page
-you were on and shows the lyrics from then on. **Don't show this again** takes the switch out of the player bar
-for good; the plugin stays in the settings.
+Until Lyrics Overlay is on, the **Lyrics** button opens an offer of it
+instead: where the lyrics come from, what the plugin asks to be allowed,
+and **Switch on**, which agrees to that list and shows the lyrics.
+**Don't show this again** takes the button out of the player bar until
+the plugin is switched on in the settings.
 
 Under each plugin the settings list what it asks to be allowed, and
 switching it on agrees to that list. A plugin cannot read your files or
@@ -317,10 +336,11 @@ Press the line for the rest:
 - **Accent colour**: the theme's own, one you pick, or your desktop's
   where it has one.
 - **Text size**: small, medium or large.
-- **Floating lyrics**: how lyrics are shown over the page you are on,
-  and in the mini player, while they are switched on. *One line* is the
-  line being sung, *Scrolling* is that line between its neighbours, and
-  *Off* leaves lyrics to their own page in the sidebar.
+- **Floating lyrics**: whether and how the line being sung is shown over
+  the page you are on and in the mini player. *One line* is that line,
+  *Scrolling* is that line between its neighbours, and *Off* leaves the
+  lyrics to their own page. It needs the lyrics plugin, and while it is
+  on every song you play is looked up.
 
 **Desktop**
 

@@ -2,20 +2,32 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! The lyrics overlay: looks for the playing track's lyrics and shows them
-//! over the page, with the line being sung picked out when the lyrics say
-//! when each line is sung.
+//! on the Lyrics page, with the line being sung picked out when the lyrics
+//! say when each line is sung.
 //!
 //! Three places are asked, in this order, until one has lyrics: NetEase
 //! Cloud Music, which has the most songs with timed lines; LRCLIB; and the
 //! music service the track is played from, whose lyrics mostly come
 //! without times.
 //!
-//! A switch in the player bar shows and hides the overlay. While it is
-//! hidden nothing is asked of anybody, so the sources only hear about the
-//! tracks whose lyrics were wanted. A track is asked about once, when it
-//! has started (not while it is being fetched, so skipping through a
-//! queue asks nothing), and the answer is kept until azmusic closes,
-//! "nothing found" included.
+//! **Nothing is asked of anybody until azmusic says that somebody is
+//! looking.** Two switches in the player bar's slot say it. azmusic works
+//! them and draws neither (`extensions.rs` in its interface has the other
+//! side, and the two are to be changed together):
+//!
+//! - `visible` is what the user chose: to have the line being sung over
+//!   the other pages. It is kept from one run to the next, under the name
+//!   it had when it was a switch in the player bar that did all of this,
+//!   and by itself it does nothing.
+//! - `look` is whether lyrics are wanted now, because the Lyrics page is
+//!   open or because of that choice. It is off at every start and kept
+//!   nowhere, so a page that was open as azmusic quit, or was ended, asks
+//!   nothing in the next run.
+//!
+//! So the sources only hear about the tracks whose lyrics were wanted. A
+//! track is asked about once, when it has started (not while it is being
+//! fetched, so skipping through a queue asks nothing), and the answer is
+//! kept until azmusic closes, "nothing found" included.
 
 mod lrc;
 mod lrclib;
@@ -41,6 +53,11 @@ const LRCLIB: &str = "LRCLIB";
 const SERVICE: &str = "the music service";
 /// What is said of lyrics that come without times.
 const UNTIMED: &str = "These lyrics are not timed";
+/// The switch for the line over other pages. Its name is also what the
+/// choice is stored under.
+const OVER_PAGES: &str = "visible";
+/// The switch for whether lyrics are wanted now.
+const LOOK: &str = "look";
 /// How many tracks' answers are kept.
 const KEPT: usize = 64;
 /// How far ahead of the last position heard a line counts as being sung.
@@ -107,8 +124,11 @@ enum Drawn {
 
 #[derive(Default)]
 struct LyricsOverlay {
-    /// Whether the user wants the overlay. Kept in storage.
-    visible: bool,
+    /// Whether the user chose the line over other pages. Kept in storage
+    /// for azmusic, which says what follows from it.
+    over_pages: bool,
+    /// Whether azmusic wants lyrics now. Never stored: see the top.
+    look: bool,
     /// The current track's id and what to ask about it.
     track: Option<(String, Wanted)>,
     /// Whether the current track has started: playing or paused, and not
@@ -122,8 +142,8 @@ struct LyricsOverlay {
 
 impl Plugin for LyricsOverlay {
     fn start(&mut self) {
-        self.visible = storage::get_flag("visible", false);
-        self.render_switch();
+        self.over_pages = storage::get_flag(OVER_PAGES, false);
+        self.render_switches();
         self.player_changed(&player::state());
     }
 
@@ -152,10 +172,14 @@ impl Plugin for LyricsOverlay {
 
     fn action(&mut self, id: &str, value: Option<&str>) {
         match id {
-            "visible" => {
-                self.visible = value == Some("true");
-                storage::set_flag("visible", self.visible);
-                self.render_switch();
+            OVER_PAGES => {
+                self.over_pages = value == Some("true");
+                storage::set_flag(OVER_PAGES, self.over_pages);
+                self.render_switches();
+            }
+            LOOK => {
+                self.look = value == Some("true");
+                self.render_switches();
                 self.show();
             }
             "retry" => {
@@ -170,15 +194,21 @@ impl Plugin for LyricsOverlay {
 }
 
 impl LyricsOverlay {
-    fn render_switch(&self) {
-        let switch = ui::toggle("visible", "Lyrics", self.visible);
-        ui::render(ui::Slot::PlayerBar, vec![switch]);
+    /// Says how the two switches stand. The words are for an azmusic that
+    /// would draw them.
+    fn render_switches(&self) {
+        let switches = vec![
+            ui::toggle(OVER_PAGES, "Lyrics over other pages", self.over_pages),
+            ui::toggle(LOOK, "Look for lyrics", self.look),
+        ];
+        ui::render(ui::Slot::PlayerBar, switches);
     }
 
     /// Brings the overlay up to date, looking for the current track's
-    /// lyrics if it has started and has not been asked about.
+    /// lyrics if they are wanted, it has started and it has not been asked
+    /// about.
     fn show(&mut self) {
-        let Some((id, wanted)) = self.track.clone().filter(|_| self.visible) else {
+        let Some((id, wanted)) = self.track.clone().filter(|_| self.look) else {
             self.draw(Drawn::Nothing, Vec::new());
             return;
         };
@@ -304,6 +334,8 @@ struct Unreached;
 /// which is better left alone when somebody else has the words, and
 /// because they mostly come without times.
 fn ask(id: &str, wanted: &Wanted) -> Option<Answer> {
+    // The log can then show that nothing was asked when nobody was looking.
+    debug!("looking for a song's lyrics");
     let began = Instant::now();
     let mut unreached = Vec::new();
 

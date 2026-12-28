@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Azalea224 and azmusic contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// The volume: a slider, and the same as a percentage that can be typed.
+// The volume: a button that silences the player and brings it back, a
+// slider, and the same as a percentage that can be typed.
 //
 // The percentage is the finer of the two. A wheel notch anywhere over the
 // control is two of them, or one with Shift held; the arrow keys move the
@@ -14,11 +15,13 @@ import io.github.azalea224.azmusic
 RowLayout {
     id: control
 
-    // Whether there is room for the slider, and for the loudspeaker. With
-    // neither, the percentage is still there to turn the wheel over and
-    // to type into.
+    // Whether there is room for the slider, and for the percentage.
     property bool showSlider: true
-    property bool showIcon: true
+    property bool showLevel: true
+
+    // How wide the slider is, and how much room the percentage takes.
+    property real sliderWidth: Theme.baseSize * 6
+    readonly property real levelWidth: Math.ceil(widest.advanceWidth + Theme.spacing)
 
     // Gives the keyboard to the slider, or to nothing when it is hidden.
     function leaveField() {
@@ -79,18 +82,19 @@ RowLayout {
         }
     }
 
-    Icon {
-        Layout.preferredWidth: Theme.baseSize * 2
-        Layout.preferredHeight: Theme.baseSize * 2
-        visible: control.showIcon
-        glyph: "volume"
-        ink: Theme.textMuted
+    IconButton {
+        readonly property bool silent: Player.volumePercent === 0
+
+        glyph: silent ? "volume-off" : "volume"
+        subtle: !silent
+        says: silent ? qsTr("Unmute") : qsTr("Mute")
+        onClicked: Player.toggleMute()
     }
 
     ThemedSlider {
         id: slider
 
-        Layout.preferredWidth: Theme.baseSize * 6
+        Layout.preferredWidth: control.sliderWidth
         visible: control.showSlider
         from: 0
         to: 1
@@ -130,10 +134,11 @@ RowLayout {
             field.dropped = false;
         }
 
-        Layout.preferredWidth: widest.advanceWidth + Theme.spacing
+        Layout.preferredWidth: control.levelWidth
+        visible: control.showLevel
         horizontalAlignment: Text.AlignRight
         color: field.activeFocus ? Theme.text : Theme.textMuted
-        font.pixelSize: Theme.baseSize * 0.85
+        font.pixelSize: Sizes.small
         selectByMouse: true
         selectionColor: Theme.accent
         selectedTextColor: Theme.accentText

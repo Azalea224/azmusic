@@ -13,16 +13,14 @@ import io.github.azalea224.azmusic
 Rectangle {
     id: sidebar
 
-    // The page on show: "home", "explore", "search", "library", "queue"
-    // or "settings". The queue has no entry of its own here.
+    // The page on show: "home", "explore", "search", "library",
+    // "settings", "queue" or "lyrics". The last two have no entry of
+    // their own here.
     property string page: "home"
 
-    // What the page a plugin fills is called ("Lyrics", or the plugin's
-    // name), or nothing when no plugin shows one. `page` is "overlay"
-    // while it is on show.
+    // The name of the plugin that fills a page of its own, or nothing
+    // when none does. `page` is "overlay" while that is on show.
     property string overlayName: ""
-    // Whether that page is of lyrics, which have an icon of their own.
-    property bool overlayHasLyrics: false
 
     // Sent when the user picks a page.
     signal pageRequested(string name)
@@ -259,21 +257,22 @@ Rectangle {
             visible: Sources.hasLibrary
         }
 
-        // The queue has no entry here: its button is in the player bar,
-        // beside what plays.
+        // The queue and the lyrics have no entry here: their buttons are
+        // in the player bar, beside what plays.
 
-        // The page of what a plugin shows over the others, lyrics for
-        // one, while it shows anything: the way to it from any page.
+        // The page of what any other plugin shows over the others, while
+        // it shows anything: the way to it from any page.
         PageEntry {
             name: "overlay"
-            glyph: sidebar.overlayHasLyrics ? "lyrics" : "puzzle"
+            glyph: "puzzle"
             text: sidebar.overlayName
             visible: sidebar.overlayName.length > 0
         }
 
         // What plugins show here, each under its name, in the room left
         // between the pages and the account. It scrolls when plugins ask
-        // for more than that, so the entries under it stay in reach.
+        // for more than that, so the entries under it stay in reach. A
+        // sleep timer is not among them: it is in the player bar's menu.
         Flickable {
             id: pluginPanel
 

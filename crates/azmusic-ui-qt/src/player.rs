@@ -97,6 +97,13 @@ pub mod qobject {
         #[cxx_name = "changeVolumePercent"]
         fn change_volume_percent(self: Pin<&mut Player>, percent: f64);
 
+        /// Silences the player, or puts the volume back to what it was
+        /// before. There is no silence apart from a volume of 0, which is
+        /// what every other client of the player sees and what is kept.
+        #[qinvokable]
+        #[cxx_name = "toggleMute"]
+        fn toggle_mute(self: Pin<&mut Player>);
+
         /// Sets the playback speed, where 1 is normal. A speed outside
         /// what the player can do is ignored.
         #[qinvokable]
@@ -141,6 +148,8 @@ pub struct PlayerRust {
     duration_text: QString,
     volume: f64,
     volume_percent: f64,
+    /// What the volume goes back to after a silence.
+    loudness: Loudness,
     speed: f64,
     own_player: bool,
     live: bool,
@@ -172,6 +181,7 @@ impl Default for PlayerRust {
             duration_text: QString::default(),
             volume: 1.0,
             volume_percent: 100.0,
+            loudness: Loudness::default(),
             speed: 1.0,
             own_player: false,
             live: false,
@@ -205,6 +215,44 @@ fn volume_of(percent: f64) -> Option<f32> {
     #[allow(clippy::cast_possible_truncation)]
     let whole = percent.round().clamp(0.0, 100.0) as f32;
     Some(whole / 100.0)
+}
+
+/// The volume the loudspeaker button gives back when nobody knows what it
+/// was: azmusic was started with a volume of 0.
+const UNKNOWN_BEFORE: f64 = 50.0;
+/// The least it gives back when the volume was not silenced with the
+/// button: a slider drawn to 0 passes 2 and 1 on its way, and going back
+/// to those would look like nothing had happened.
+const LEAST_BEFORE: f64 = 10.0;
+
+/// What the volume was before it was 0, in percent.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+struct Loudness {
+    /// What it was when the button was pressed, while that silence lasts.
+    pressed: Option<f64>,
+    /// The last one heard that was not silence.
+    last: Option<f64>,
+}
+
+impl Loudness {
+    /// The volume is now `percent`, whoever set it.
+    fn heard(&mut self, percent: f64) {
+        if percent > 0.0 {
+            self.pressed = None;
+            self.last = Some(percent);
+        }
+    }
+
+    /// What to set the volume to when the button is pressed at `percent`.
+    fn press(&mut self, percent: f64) -> f64 {
+        if percent > 0.0 {
+            self.pressed = Some(percent);
+            return 0.0;
+        }
+        self.pressed
+            .or(self.last.map(|last| last.max(LEAST_BEFORE)))
+            .unwrap_or(UNKNOWN_BEFORE)
+    }
 }
 
 /// The speed to ask the player for, or `None` for one it cannot do.
@@ -344,6 +392,10 @@ impl qobject::Player {
         self.as_mut().set_volume(f64::from(snapshot.volume));
         self.as_mut()
             .set_volume_percent(percent_of(snapshot.volume));
+        self.as_mut()
+            .rust_mut()
+            .loudness
+            .heard(percent_of(snapshot.volume));
         // Through hundredths, so that 1.1 kept as a 32-bit number is not
         // shown as 1.10000002.
         let speed = (f64::from(snapshot.speed) * 100.0).round() / 100.0;
@@ -416,8 +468,16 @@ impl qobject::Player {
             // notches in a row each start from the one before.
             self.as_mut().set_volume(f64::from(volume));
             self.as_mut().set_volume_percent(percent_of(volume));
+            self.as_mut().rust_mut().loudness.heard(percent_of(volume));
             self.send(Command::SetVolume(volume));
         }
+    }
+
+    /// Silences the player, or puts the volume back.
+    pub fn toggle_mute(mut self: Pin<&mut Self>) {
+        let now = self.volume_percent;
+        let next = self.as_mut().rust_mut().loudness.press(now);
+        self.change_volume_percent(next);
     }
 
     /// Sets the playback speed, where 1 is normal.
@@ -471,6 +531,48 @@ mod tests {
             let volume = volume_of(f64::from(percent)).expect("a number");
             assert_eq!(percent_of(volume), f64::from(percent));
         }
+    }
+
+    #[test]
+    fn the_loudspeaker_gives_back_the_volume_it_took() {
+        let mut loudness = Loudness::default();
+        loudness.heard(37.0);
+        assert_eq!(loudness.press(37.0), 0.0);
+        // The player says that it is silent now, more than once.
+        loudness.heard(0.0);
+        loudness.heard(0.0);
+        assert_eq!(loudness.press(0.0), 37.0);
+
+        // However quiet it was.
+        loudness.heard(3.0);
+        assert_eq!(loudness.press(3.0), 0.0);
+        assert_eq!(loudness.press(0.0), 3.0);
+
+        // A volume set in between is the one that counts.
+        loudness.heard(3.0);
+        assert_eq!(loudness.press(3.0), 0.0);
+        loudness.heard(60.0);
+        assert_eq!(loudness.press(60.0), 0.0);
+        assert_eq!(loudness.press(0.0), 60.0);
+    }
+
+    #[test]
+    fn a_silence_the_loudspeaker_did_not_make_can_be_ended_with_it() {
+        // Started with a volume of 0: nothing is known.
+        let mut loudness = Loudness::default();
+        loudness.heard(0.0);
+        assert_eq!(loudness.press(0.0), UNKNOWN_BEFORE);
+
+        // Slid down to nothing, by way of everything in between.
+        for percent in [60.0, 31.0, 4.0, 1.0, 0.0] {
+            loudness.heard(percent);
+        }
+        assert_eq!(loudness.press(0.0), LEAST_BEFORE);
+
+        // Set to nothing in one go.
+        loudness.heard(45.0);
+        loudness.heard(0.0);
+        assert_eq!(loudness.press(0.0), 45.0);
     }
 
     #[test]

@@ -55,9 +55,9 @@ The places a plugin can show widgets:
 
 | Slot | What it is for |
 |---|---|
-| `player-bar` | Small controls beside the transport buttons |
-| `sidebar` | A panel in the sidebar |
-| `overlay` | A page of the plugin's own in the sidebar, such as lyrics; a list of lines put there also floats its picked-out line over the other pages as a caption |
+| `player-bar` | Small controls at the right of the player bar; in a window too narrow for them they are under *From plugins…* in the bar's **…** menu |
+| `sidebar` | A panel in the sidebar. That of a [sleep timer](manifest.md#provides) opens from the player bar's **…** menu instead |
+| `overlay` | A page of the plugin's own in the sidebar; a list of lines put there also floats its picked-out line over the other pages as a caption. That of a plugin that [provides lyrics](manifest.md#provides) is the Lyrics page, which has a button in the player bar |
 | `settings` | The plugin's own part of *Settings → Plugins* |
 
 The widgets are a line of text, a button, a toggle, a slider, and a list of
@@ -74,8 +74,8 @@ that variable is set), then switch it on in *Settings → Plugins*. azmusic show
 the plugin asks to be allowed before it runs for the first time. Plugins
 that ship with azmusic are listed there first and are off until switched
 on. The lyrics plugin is also offered where the lyrics would be: until it
-runs, *Lyrics* in the player bar opens a layer that lists what it asks to
-be allowed and has the button to switch it on.
+runs, the *Lyrics* button in the player bar opens a page that lists what
+it asks to be allowed and has the button to switch it on.
 
 Only install plugins you trust as far as their permissions go: the sandbox
 keeps a plugin away from your files, but a plugin allowed to control the

@@ -11,6 +11,7 @@ fn main() {
     let module = QmlModule::new("io.github.azalea224.azmusic")
         .qml_files(singletons.map(|file| QmlFile::from(file).singleton(true)))
         .qml_files([
+            "qml/BarPanel.qml",
             "qml/BrowsePage.qml",
             "qml/CategoryGrid.qml",
             "qml/CommentsPage.qml",
@@ -27,6 +28,7 @@ fn main() {
             "qml/PageButton.qml",
             "qml/Notice.qml",
             "qml/PlayerBar.qml",
+            "qml/PlayerMenu.qml",
             "qml/PlaylistDialog.qml",
             "qml/PluginAsks.qml",
             "qml/PluginCaptions.qml",

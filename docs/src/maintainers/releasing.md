@@ -191,29 +191,37 @@ and an address YouTube turns away.
   each; back returns through the pages opened; **Go to artist** and
   **Go to album** in a song's menu open the right page. A playlist of
   more than a hundred songs lists them all.
-- Speed: a preset from the player bar changes the pace and not the
-  pitch. Volume: the wheel over it, the arrow keys and a typed
-  percentage all set it. **Ctrl+M** swaps the window for the mini
-  player and back, and the mini player's controls work.
+- The player bar: made as narrow as the window goes, and with *Large*
+  text, nothing in it is cut off or laid over anything else. *Speed* in
+  the **…** menu changes the pace and not the pitch, and stands in the
+  bar while it is not normal. The loudspeaker mutes and brings the volume
+  back; the wheel over it, the arrow keys and a typed percentage all set
+  it, in a narrow window under *Volume…* in the menu. **Ctrl+M** swaps
+  the window for the mini player and back, its controls work, and its
+  slider goes to another place in the song.
 - Audio quality: with *Low* chosen the next song is fetched at the lower
   rate, and the song playing is not interrupted. Started with
   `AZMUSIC_LOG=debug`, the log's line "yt-dlp found the stream" names
   the codec and the rate of each.
 - Podcasts: a show's page lists its episodes, one plays and can be
   queued, and a long show lists more when scrolled to its end.
-- Comments: the speech bubble in the player bar shows the playing
+- Comments: *Comments* in the player bar's **…** menu shows the playing
   song's comments; **More** fetches the next twenty; another song
   starting offers **Show its comments** and fetches nothing by itself.
-- Lyrics: the **Lyrics** switch in the player bar offers the Lyrics
-  Overlay plugin with what it asks for; **Switch on** gives the page
-  back and floats the line being sung over its foot. A well-known song's
-  line moves with the singing, a press on it or **Lyrics** in the
-  sidebar opens all of them, and *Settings → Appearance →
-  Floating lyrics → Scrolling* shows the line between its neighbours; a press on another
-  line of the Lyrics page takes the song there; the mini player (Ctrl+M)
-  shows the line beside the title; a song no source has says so. With the plugin's network access failing (unplug,
-  or a song only the service has) the service's own lyrics are shown
-  with their source line.
+- Lyrics: the **Lyrics** button in the player bar offers the Lyrics
+  Overlay plugin with what it asks for; **Switch on** goes straight to
+  the song's lyrics. A well-known song's lines move with the singing, and
+  a press on another line takes the song there; a song no source has says
+  so. **Show the line over other pages** floats the line over the foot of
+  the other pages, a press on it opens the Lyrics page, and *Settings →
+  Appearance → Floating lyrics → Scrolling* shows it between its
+  neighbours; the mini player (Ctrl+M) shows it beside the title. With
+  the plugin's network access failing (unplug, or a song only the service
+  has) the service's own lyrics are shown with their source line.
+- Nothing asks for lyrics nobody wants: with the Lyrics page closed and
+  the line over other pages off, a few songs played with
+  `AZMUSIC_LOG=debug` leave no "looking for a song's lyrics" in the log.
+  The same after quitting with the page open and starting again.
 
 ### Signed in
 
@@ -326,7 +334,8 @@ they get.
 - A plugin folder copied into `~/.local/share/azmusic/plugins` is
   listed after a restart. The example plugin, built as the plugin guide
   says, is one to use.
-- Sleep Timer: fifteen minutes, left to run out, pauses the music; *the
+- Sleep Timer, from the player bar's **…** menu: it stands in the bar
+  while it runs. Fifteen minutes, left to run out, pauses the music; *the
   end of the song* pauses as the next one would start.
 - The lyrics plugin shows synced lyrics (see above).
 

@@ -41,8 +41,8 @@ pub use azmusic_provider::{
 };
 pub use diagnostics::{LOG_LINES, LogBuffer, LogLevel, LogLine};
 pub use extras::{
-    DiscordState, LYRICS_ROLE, PluginInfo, PluginSlot, PluginWidget, Source, SourceApplication,
-    SourceNotice, UpdateState,
+    DiscordState, LYRICS_ROLE, PluginInfo, PluginSlot, PluginWidget, SLEEP_TIMER_ROLE, Source,
+    SourceApplication, SourceNotice, UpdateState,
 };
 pub use offline::{FailedSave, OFFLINE_SOURCE, OfflineUsage, SaveNotice, SaveState, Saves};
 pub use persist::keep_settings_saved;

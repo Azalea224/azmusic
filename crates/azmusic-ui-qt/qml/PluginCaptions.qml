@@ -6,7 +6,7 @@
 // the page. The lyrics' own page has all of them.
 //
 // It takes no keyboard and holds no control: a press on it opens the
-// lyrics' page, which the sidebar reaches too.
+// lyrics' page, which the button in the player bar does too.
 
 import QtQuick
 import QtQuick.Controls.Basic
@@ -141,12 +141,22 @@ Item {
             clip: true
             interactive: false
             model: pill.rolling ? captions.words : []
-            currentIndex: captions.highlighted
             highlightRangeMode: ListView.StrictlyEnforceRange
             preferredHighlightBegin: captions.rowHeight
             preferredHighlightEnd: captions.rowHeight * 2
             highlightMoveDuration: 350
             Accessible.ignored: true
+
+            // Given its words afresh, a list goes to the first of them, and
+            // says that this is the current one once it has laid them out.
+            function follow() {
+                roll.currentIndex = captions.highlighted;
+            }
+
+            Binding {
+                roll.currentIndex: captions.highlighted
+            }
+            onModelChanged: Qt.callLater(roll.follow)
 
             delegate: Label {
                 id: row

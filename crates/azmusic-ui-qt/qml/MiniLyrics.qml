@@ -84,7 +84,7 @@ Item {
         visible: !lyrics.rolling
         text: lyrics.singing ? lyrics.line : lyrics.note
         color: lyrics.singing ? Theme.text : Theme.textMuted
-        font.pixelSize: lyrics.singing ? lyrics.lineSize : Theme.baseSize * 0.9
+        font.pixelSize: lyrics.singing ? lyrics.lineSize : Sizes.small
         font.weight: lyrics.singing ? Font.DemiBold : Font.Normal
         horizontalAlignment: Text.AlignRight
         verticalAlignment: Text.AlignVCenter
@@ -106,13 +106,24 @@ Item {
         clip: true
         interactive: false
         model: lyrics.rolling ? lyrics.words : []
-        currentIndex: lyrics.highlighted
         highlightRangeMode: ListView.StrictlyEnforceRange
         // The line being sung is the middle row.
         preferredHighlightBegin: lyrics.rowHeight
         preferredHighlightEnd: roll.preferredHighlightBegin + lyrics.rowHeight
         highlightMoveDuration: 350
         Accessible.ignored: true
+
+        // Given its words afresh, as when the window has been made large
+        // enough for three rows, a list goes to the first of them, and says
+        // that this is the current one once it has laid them out.
+        function follow() {
+            roll.currentIndex = lyrics.highlighted;
+        }
+
+        Binding {
+            roll.currentIndex: lyrics.highlighted
+        }
+        onModelChanged: Qt.callLater(roll.follow)
 
         delegate: Label {
             id: row

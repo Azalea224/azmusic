@@ -30,11 +30,15 @@ Item {
     property bool canReload: false
     property bool canGoBack: false
     property bool canClose: false
+    // Whether there is a Lyrics page.
+    property bool hasLyrics: false
 
     // Sent for a page of the sidebar, by the name it has there.
     signal pageRequested(string name)
     // Sent to search: the search page, with the keyboard in its field.
     signal searchRequested
+    // Sent to open the Lyrics page, or to put it away.
+    signal lyricsRequested
     signal reloadRequested
     signal backRequested
     // Sent to put away what is open over the page.
@@ -156,6 +160,14 @@ Item {
                 }
             }
         }
+    }
+
+    // The lyrics have no number: they cover any of those pages.
+    Shortcut {
+        sequence: "Ctrl+L"
+        autoRepeat: false
+        enabled: keys.pages && keys.hasLyrics
+        onActivated: keys.lyricsRequested()
     }
 
     // Ctrl+Shift+S is what the Electron app opened its settings with.

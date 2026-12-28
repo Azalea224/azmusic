@@ -74,9 +74,11 @@ pub struct Manifest {
     /// The component file, relative to the manifest.
     #[serde(default = "default_component")]
     pub component: String,
-    /// What the plugin stands in for, such as `lyrics` for the one the
-    /// lyrics come from. A plugin that ships with azmusic and is off is
-    /// offered to the user by it; for any other it changes nothing.
+    /// What the plugin stands in for: `lyrics` for the one the lyrics
+    /// come from, `sleep-timer` for one that pauses the music after a
+    /// while. While it runs, what it shows is where the user looks for
+    /// that; and one that ships with azmusic and is off is offered there,
+    /// where azmusic has an offer for the role.
     #[serde(default)]
     pub provides: Vec<String>,
     /// What the plugin may use.
@@ -196,7 +198,8 @@ player = true
         };
         // The offer where the lyrics would be finds its plugin by this.
         assert_eq!(shipped("lyrics-overlay").provides, ["lyrics"]);
-        assert!(shipped("sleep-timer").provides.is_empty());
+        // And the player bar's menu the panel it opens by this.
+        assert_eq!(shipped("sleep-timer").provides, ["sleep-timer"]);
         assert!(shipped("example").provides.is_empty());
     }
 

@@ -14,15 +14,17 @@
 #![allow(missing_debug_implementations)]
 
 use std::pin::Pin;
-use std::time::Duration;
 
+use azmusic_core::settings::FloatingLyrics;
 use azmusic_core::{
-    App, Command, Event, LYRICS_ROLE, PluginInfo, PluginSlot, PluginWidget, UpdateState,
+    App, Command, Event, LYRICS_ROLE, PluginInfo, PluginSlot, PluginWidget, SLEEP_TIMER_ROLE,
+    UpdateState,
 };
-use cxx_qt::Threading;
+use cxx_qt::{CxxQtType, Threading};
 use cxx_qt_lib::QString;
 use serde_json::{Value, json};
 use tokio::sync::broadcast::error::RecvError;
+use tokio::sync::watch;
 
 use crate::context::{self, Context};
 
@@ -38,19 +40,25 @@ pub mod qobject {
         /// The plugins and what they show. QML reaches it as the singleton
         /// `Plugins`.
         ///
-        /// Every property is JSON text. `list` is an array of plugins, each
-        /// with `id`, `name`, `version`, `description`, `asks` (what it
-        /// wants to be allowed, in words), `firstParty`, `enabled`,
+        /// Most properties are JSON text. `list` is an array of plugins,
+        /// each with `id`, `name`, `version`, `description`, `asks` (what
+        /// it wants to be allowed, in words), `firstParty`, `enabled`,
         /// `running`, `needsApproval` and `error`. `playerBar`, `sidebar`,
         /// `overlay` and `settings` are arrays, one entry for each plugin
-        /// showing something in that place, with `plugin`, `name` and
-        /// `widgets`.
+        /// showing something in that place, with `plugin`, `name`,
+        /// `provides` and `widgets`. Two sorts of plugin have a place of
+        /// their own instead, written the same way: `lyricsPage` is what a
+        /// plugin the lyrics come from would show in the overlay, and
+        /// `sleepTimer` what a sleep timer would show in the sidebar.
         ///
-        /// `lyricsOffer` is the plugin to offer where the lyrics would
-        /// be, as one entry of `list` with a `role` to decline it by, or
-        /// empty text when there is nothing to offer: the lyrics plugin
-        /// that ships with azmusic while it is not running, unless the
-        /// user turned the offer down for good.
+        /// `lyrics` says what the Lyrics page has: `running` when a plugin
+        /// the lyrics come from runs, `offered` when there is one to
+        /// offer, and nothing otherwise. `lyricsOffer` is that offer, as
+        /// one entry of `list` with a `role` to decline it by, or empty
+        /// text when there is nothing to offer: the lyrics plugin that
+        /// ships with azmusic while it is not running, unless the user
+        /// turned the offer down for good. `lyricsOver` is whether the
+        /// line being sung is to be shown over the other pages.
         #[qobject]
         #[qml_element = "Plugins"]
         #[qml_singleton]
@@ -59,7 +67,11 @@ pub mod qobject {
         #[qproperty(QString, sidebar)]
         #[qproperty(QString, overlay)]
         #[qproperty(QString, settings)]
+        #[qproperty(QString, sleep_timer, cxx_name = "sleepTimer")]
+        #[qproperty(QString, lyrics)]
+        #[qproperty(QString, lyrics_page, cxx_name = "lyricsPage")]
         #[qproperty(QString, lyrics_offer, cxx_name = "lyricsOffer")]
+        #[qproperty(bool, lyrics_over, cxx_name = "lyricsOver")]
         type Plugins = super::PluginsRust;
 
         /// Switches a plugin on or off. Switching it on agrees to what it
@@ -72,13 +84,18 @@ pub mod qobject {
         #[qinvokable]
         fn act(self: Pin<&mut Plugins>, plugin: &QString, widget: &QString, value: &QString);
 
-        /// Switches on a plugin that was offered where what it shows
-        /// would be, which agrees to what it asks for as `setEnabled`
-        /// does, and has it show that once it runs: the user asked for it
-        /// there, and the plugin's own switch starts off.
+        /// Says whether the Lyrics page is open and can be seen. The
+        /// plugin that ships with azmusic looks for lyrics only then, or
+        /// for the line over the other pages.
         #[qinvokable]
-        #[cxx_name = "acceptOffer"]
-        fn accept_offer(self: Pin<&mut Plugins>, id: &QString);
+        #[cxx_name = "readLyrics"]
+        fn read_lyrics(self: Pin<&mut Plugins>, open: bool);
+
+        /// Whether to show the line being sung over the other pages, in
+        /// the way `Theme.floatingLyrics` says.
+        #[qinvokable]
+        #[cxx_name = "floatLyrics"]
+        fn float_lyrics(self: Pin<&mut Plugins>, on: bool);
 
         /// Keeps the offer for `role` away for good. The plugin stays in
         /// the settings.
@@ -151,7 +168,14 @@ pub struct PluginsRust {
     sidebar: QString,
     overlay: QString,
     settings: QString,
+    sleep_timer: QString,
+    lyrics: QString,
+    lyrics_page: QString,
     lyrics_offer: QString,
+    lyrics_over: bool,
+    /// Whether the Lyrics page is open, for the task that works the
+    /// plugin's switches.
+    reading: watch::Sender<bool>,
 }
 
 impl Default for PluginsRust {
@@ -163,7 +187,12 @@ impl Default for PluginsRust {
             sidebar: empty(),
             overlay: empty(),
             settings: empty(),
+            sleep_timer: empty(),
+            lyrics: QString::default(),
+            lyrics_page: empty(),
             lyrics_offer: QString::default(),
+            lyrics_over: false,
+            reading: watch::Sender::new(false),
         }
     }
 }
@@ -211,65 +240,145 @@ fn offer_json(offer: Option<&PluginInfo>, role: &str) -> String {
     })
 }
 
-/// How long a plugin switched on from an offer is waited for to draw its
-/// switch. Starting one takes a second or two; after this long the user
-/// has moved on, and a layer of lyrics would come out of nowhere.
-const SWITCH_WAIT: Duration = Duration::from_secs(30);
+/// The two switches the lyrics plugin that ships with azmusic draws in the
+/// player bar, by the names it gives them (its `lib.rs` has the other
+/// side). They are azmusic's to work and are drawn nowhere.
+///
+/// The first is what the user chose, which the plugin keeps from one run to
+/// the next: the line being sung, over the other pages.
+const OVER_PAGES: &str = "visible";
+/// The second is whether to look for lyrics now. It is off whenever the
+/// plugin starts, and while it is off the plugin asks nobody anything.
+const LOOK: &str = "look";
 
-/// The first switch among `widgets`: its id, and whether it is on. For the
-/// lyrics plugin that is the "Lyrics" switch in the player bar, which
-/// decides whether its layer shows.
-fn first_switch(widgets: &[PluginWidget]) -> Option<(&str, bool)> {
+/// Those two switches, and how they stand.
+#[derive(Debug, PartialEq, Eq)]
+struct LyricsSwitches {
+    plugin: String,
+    over_pages: bool,
+    look: bool,
+}
+
+/// Whether a plugin says it is for `role`.
+fn provides(plugin: &PluginInfo, role: &str) -> bool {
+    plugin.provides.iter().any(|other| other == role)
+}
+
+/// How the switch called `name` stands, if it is among `widgets`.
+fn switch(widgets: &[PluginWidget], name: &str) -> Option<bool> {
     widgets.iter().find_map(|widget| match widget {
-        PluginWidget::Toggle { id, on, .. } => Some((id.as_str(), *on)),
+        PluginWidget::Toggle { id, on, .. } if id == name => Some(*on),
         _ => None,
     })
 }
 
-/// Switches `id` on, then waits for it to draw a switch in the player bar
-/// and flips that on if it is off. Gives up when the plugin is switched
-/// off again, or draws no switch in time.
-async fn switch_on_and_show(app: &App, id: String, wait: Duration) {
-    // Listening starts before anything can change.
+/// The switches azmusic works, once the plugin runs and has drawn them.
+/// Only of the plugin that ships with azmusic: one the user installed has
+/// switches of its own, for the user to press.
+fn lyrics_switches(app: &App) -> Option<LyricsSwitches> {
+    let plugins = app.plugins();
+    let drawn = app.plugin_widgets(PluginSlot::PlayerBar);
+    drawn.into_iter().find_map(|(id, widgets)| {
+        let plugin = plugins.iter().find(|plugin| plugin.id == id)?;
+        if !(plugin.first_party && plugin.running && provides(plugin, LYRICS_ROLE)) {
+            return None;
+        }
+        Some(LyricsSwitches {
+            over_pages: switch(&widgets, OVER_PAGES)?,
+            look: switch(&widgets, LOOK)?,
+            plugin: id,
+        })
+    })
+}
+
+/// Whether the user wants the line being sung over the other pages: the
+/// choice they made, and a setting that says how. For lyrics from a plugin
+/// azmusic does not work, the setting is all there is.
+fn line_over_pages(switches: Option<&LyricsSwitches>, how: FloatingLyrics) -> bool {
+    how != FloatingLyrics::Off && switches.is_none_or(|switches| switches.over_pages)
+}
+
+/// Has the lyrics plugin look for lyrics while the Lyrics page is open
+/// (`reading`) or the user wants the line over the other pages, and at no
+/// other time. This is the one place that decides it.
+///
+/// It goes by what the plugin draws and not by what it was told, so a
+/// plugin that was started again, or missed something, is put right.
+async fn work_the_lyrics(app: &App, mut reading: watch::Receiver<bool>) {
     let mut events = app.subscribe();
-    let command = Command::SetPluginEnabled {
-        id: id.clone(),
-        enabled: true,
+    // What the plugin was told last: it may be busy with that, and has
+    // then not drawn it yet.
+    let mut told: Option<bool> = None;
+    // Whether it may have drawn something, or been started, since.
+    let mut drew = true;
+    loop {
+        let open = *reading.borrow_and_update();
+        if let Some(switches) = lyrics_switches(app) {
+            let how = app.settings().appearance.floating_lyrics;
+            let wanted = open || line_over_pages(Some(&switches), how);
+            if told.unwrap_or(switches.look) != wanted || (drew && switches.look != wanted) {
+                told = Some(wanted);
+                press(app, &switches.plugin, LOOK, wanted).await;
+            }
+        } else {
+            told = None;
+        }
+        drew = false;
+        let mut stirred = false;
+        while !stirred {
+            let mut heard = tokio::select! {
+                changed = reading.changed() => match changed {
+                    Ok(()) => break,
+                    Err(_) => return,
+                },
+                heard = events.recv() => heard,
+            };
+            // Whatever else has happened is taken in with it: how things
+            // stand is looked at once, after the last of them.
+            loop {
+                match heard {
+                    Ok(
+                        Event::PluginWidgetsChanged(PluginSlot::PlayerBar) | Event::PluginsChanged,
+                    )
+                    | Err(RecvError::Lagged(_)) => {
+                        drew = true;
+                        stirred = true;
+                    }
+                    Ok(Event::SettingsChanged) => stirred = true,
+                    Ok(_) => {}
+                    Err(RecvError::Closed) => return,
+                }
+                if events.is_empty() {
+                    break;
+                }
+                heard = events.recv().await;
+            }
+        }
+    }
+}
+
+/// Sets one of those switches.
+async fn press(app: &App, plugin: &str, switch: &str, on: bool) {
+    let command = Command::PluginAction {
+        plugin: plugin.to_owned(),
+        widget: switch.to_owned(),
+        value: Some(on.to_string()),
     };
     if let Err(error) = app.dispatch(command).await {
         tracing::warn!(%error, "the request could not be passed on");
-        return;
     }
-    let switch = tokio::time::timeout(wait, async {
-        loop {
-            if !app.settings().plugins.enabled.contains(&id) {
-                return None;
-            }
-            let drawn = app.plugin_widgets(PluginSlot::PlayerBar);
-            let widgets = drawn.iter().find(|(plugin, _)| *plugin == id);
-            if let Some((switch, on)) = widgets.and_then(|(_, widgets)| first_switch(widgets)) {
-                return (!on).then(|| switch.to_owned());
-            }
-            loop {
-                match events.recv().await {
-                    Ok(
-                        Event::PluginWidgetsChanged(PluginSlot::PlayerBar) | Event::SettingsChanged,
-                    )
-                    | Err(RecvError::Lagged(_)) => break,
-                    Ok(_) => {}
-                    Err(RecvError::Closed) => return None,
-                }
-            }
-        }
-    })
-    .await;
-    if let Ok(Some(widget)) = switch {
-        let command = Command::PluginAction {
-            plugin: id,
-            widget,
-            value: Some("true".to_owned()),
-        };
-        if let Err(error) = app.dispatch(command).await {
+}
+
+/// Keeps the user's choice about the line over the other pages: with the
+/// plugin, or in the setting where the plugin is none azmusic works. How
+/// the line is shown is left alone.
+async fn choose_line_over_pages(app: &App, on: bool) {
+    if let Some(switches) = lyrics_switches(app) {
+        press(app, &switches.plugin, OVER_PAGES, on).await;
+    } else if !on {
+        let mut appearance = app.settings().appearance;
+        appearance.floating_lyrics = FloatingLyrics::Off;
+        if let Err(error) = app.dispatch(Command::SetAppearance(appearance)).await {
             tracing::warn!(%error, "the request could not be passed on");
         }
     }
@@ -307,51 +416,149 @@ fn widget_json(widget: &PluginWidget) -> Value {
     }
 }
 
-fn slot_json(app: &App, slot: PluginSlot) -> String {
+/// A part of the window that shows what plugins draw. Most are a slot, and
+/// two take what one sort of plugin draws in a slot out of it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Place {
+    PlayerBar,
+    Sidebar,
+    /// Opened from the player bar's menu, not in the sidebar.
+    SleepTimer,
+    Overlay,
+    /// The Lyrics page, opened from the player bar.
+    Lyrics,
+    Settings,
+}
+
+impl Place {
+    /// The places that show what is drawn in `slot`.
+    fn of(slot: PluginSlot) -> &'static [Self] {
+        match slot {
+            PluginSlot::PlayerBar => &[Self::PlayerBar],
+            PluginSlot::Sidebar => &[Self::Sidebar, Self::SleepTimer],
+            PluginSlot::Overlay => &[Self::Overlay, Self::Lyrics],
+            PluginSlot::Settings => &[Self::Settings],
+        }
+    }
+
+    fn slot(self) -> PluginSlot {
+        match self {
+            Self::PlayerBar => PluginSlot::PlayerBar,
+            Self::Sidebar | Self::SleepTimer => PluginSlot::Sidebar,
+            Self::Overlay | Self::Lyrics => PluginSlot::Overlay,
+            Self::Settings => PluginSlot::Settings,
+        }
+    }
+
+    /// Whether what `plugin` draws in the slot is shown here.
+    fn takes(self, plugin: Option<&PluginInfo>) -> bool {
+        let is_for = |role| plugin.is_some_and(|plugin| provides(plugin, role));
+        match self {
+            Self::PlayerBar | Self::Settings => true,
+            Self::Sidebar => !is_for(SLEEP_TIMER_ROLE),
+            Self::SleepTimer => is_for(SLEEP_TIMER_ROLE),
+            Self::Overlay => !is_for(LYRICS_ROLE),
+            Self::Lyrics => is_for(LYRICS_ROLE),
+        }
+    }
+}
+
+fn place_json(app: &App, place: Place) -> String {
     let plugins = app.plugins();
+    // The switches azmusic works itself are shown to nobody.
+    let worked = (place == Place::PlayerBar)
+        .then(|| lyrics_switches(app))
+        .flatten();
     let entries: Vec<Value> = app
-        .plugin_widgets(slot)
+        .plugin_widgets(place.slot())
         .into_iter()
-        .map(|(id, widgets)| {
+        .filter_map(|(id, mut widgets)| {
             let plugin = plugins.iter().find(|plugin| plugin.id == id);
+            if !place.takes(plugin) {
+                return None;
+            }
+            if worked.as_ref().is_some_and(|worked| worked.plugin == id) {
+                widgets.retain(|widget| {
+                    !matches!(widget, PluginWidget::Toggle { id, .. } if id == OVER_PAGES || id == LOOK)
+                });
+            }
+            if widgets.is_empty() {
+                return None;
+            }
             let name = plugin.map_or_else(|| id.clone(), |plugin| plugin.name.clone());
-            // What the plugin says it is for ("lyrics"), so that what it
-            // shows can be called by that and not by the plugin's name.
+            // What the plugin says it is for, so that what it shows can
+            // be called by that and not by the plugin's name.
             let provides = plugin.map(|plugin| plugin.provides.clone());
-            json!({
+            Some(json!({
                 "plugin": id,
                 "name": name,
                 "provides": provides.unwrap_or_default(),
                 "widgets": widgets.iter().map(widget_json).collect::<Vec<_>>(),
-            })
+            }))
         })
         .collect();
     Value::Array(entries).to_string()
 }
 
+/// Everything that shows what is drawn in `slot`, with what it shows now.
+fn drawn_in(app: &App, slot: PluginSlot) -> Vec<(Place, String)> {
+    let places = Place::of(slot).iter();
+    places
+        .map(|place| (*place, place_json(app, *place)))
+        .collect()
+}
+
+/// What the Lyrics page has to show: see `lyrics` in the bridge.
+fn lyrics_stand(app: &App) -> &'static str {
+    let running = |plugin: &PluginInfo| plugin.running && provides(plugin, LYRICS_ROLE);
+    if app.plugins().iter().any(running) {
+        "running"
+    } else if app.plugin_offer(LYRICS_ROLE).is_some() {
+        "offered"
+    } else {
+        ""
+    }
+}
+
 impl qobject::Plugins {
-    fn show_slot(self: Pin<&mut Self>, slot: PluginSlot, json: String) {
-        let json = QString::from(json);
-        match slot {
-            PluginSlot::PlayerBar => self.set_player_bar(json),
-            PluginSlot::Sidebar => self.set_sidebar(json),
-            PluginSlot::Overlay => self.set_overlay(json),
-            PluginSlot::Settings => self.set_settings(json),
+    fn show_drawn(mut self: Pin<&mut Self>, drawn: Vec<(Place, String)>) {
+        for (place, json) in drawn {
+            let json = QString::from(json);
+            let plugins = self.as_mut();
+            match place {
+                Place::PlayerBar => plugins.set_player_bar(json),
+                Place::Sidebar => plugins.set_sidebar(json),
+                Place::SleepTimer => plugins.set_sleep_timer(json),
+                Place::Overlay => plugins.set_overlay(json),
+                Place::Lyrics => plugins.set_lyrics_page(json),
+                Place::Settings => plugins.set_settings(json),
+            }
         }
     }
 
-    fn show_offer(self: Pin<&mut Self>, app: &App) {
+    /// The user's choice is with the plugin, how it is shown a setting.
+    fn show_line(self: Pin<&mut Self>, app: &App) {
+        let how = app.settings().appearance.floating_lyrics;
+        let switches = lyrics_switches(app);
+        self.set_lyrics_over(line_over_pages(switches.as_ref(), how));
+    }
+
+    fn show_offer(mut self: Pin<&mut Self>, app: &App) {
         let offer = app.plugin_offer(LYRICS_ROLE);
-        self.set_lyrics_offer(QString::from(offer_json(offer.as_ref(), LYRICS_ROLE)));
+        self.as_mut()
+            .set_lyrics_offer(QString::from(offer_json(offer.as_ref(), LYRICS_ROLE)));
+        // After the offer it may speak of.
+        self.set_lyrics(QString::from(lyrics_stand(app)));
     }
 
     fn show_everything(mut self: Pin<&mut Self>, app: &App) {
         self.as_mut()
             .set_list(QString::from(plugins_json(&app.plugins())));
-        self.as_mut().show_offer(app);
         for slot in PluginSlot::ALL {
-            self.as_mut().show_slot(slot, slot_json(app, slot));
+            self.as_mut().show_drawn(drawn_in(app, slot));
         }
+        self.as_mut().show_line(app);
+        self.show_offer(app);
     }
 
     /// See the bridge declaration.
@@ -366,12 +573,16 @@ impl qobject::Plugins {
     }
 
     /// See the bridge declaration.
-    pub fn accept_offer(self: Pin<&mut Self>, id: &QString) {
+    pub fn read_lyrics(self: Pin<&mut Self>, open: bool) {
+        self.reading.send_replace(open);
+    }
+
+    /// See the bridge declaration.
+    pub fn float_lyrics(self: Pin<&mut Self>, on: bool) {
         if let Some(context) = context::get() {
-            let id = id.to_string();
             context
                 .runtime
-                .spawn(switch_on_and_show(&context.app, id, SWITCH_WAIT));
+                .spawn(choose_line_over_pages(&context.app, on));
         }
     }
 
@@ -410,22 +621,34 @@ impl cxx_qt::Initialize for qobject::Plugins {
         let qt_thread = self.qt_thread();
         let mut events = context.app.subscribe();
         self.as_mut().show_everything(&context.app);
+        let reading = self.rust().reading.subscribe();
+        context
+            .runtime
+            .spawn(work_the_lyrics(&context.app, reading));
         context.runtime.spawn(async move {
             loop {
                 let queued = match events.recv().await {
                     Ok(Event::PluginWidgetsChanged(slot)) => {
-                        let json = slot_json(&context.app, slot);
-                        qt_thread.queue(move |plugins| plugins.show_slot(slot, json))
+                        let drawn = drawn_in(&context.app, slot);
+                        qt_thread.queue(move |mut plugins| {
+                            plugins.as_mut().show_drawn(drawn);
+                            // One of the switches there says it.
+                            if slot == PluginSlot::PlayerBar {
+                                plugins.show_line(&context.app);
+                            }
+                        })
                     }
                     // The settings hold which plugins are switched on; the
                     // host's own word on it follows a moment later.
                     Ok(Event::PluginsChanged) | Err(RecvError::Lagged(_)) => {
                         qt_thread.queue(|plugins| plugins.show_everything(&context.app))
                     }
-                    // An offer turned down is kept in the settings.
-                    Ok(Event::SettingsChanged) => {
-                        qt_thread.queue(|plugins| plugins.show_offer(&context.app))
-                    }
+                    // An offer turned down is kept in the settings, and
+                    // so is how the line over the pages is shown.
+                    Ok(Event::SettingsChanged) => qt_thread.queue(|mut plugins| {
+                        plugins.as_mut().show_offer(&context.app);
+                        plugins.show_line(&context.app);
+                    }),
                     Ok(_) => Ok(()),
                     Err(RecvError::Closed) => break,
                 };
@@ -618,153 +841,347 @@ mod tests {
         assert_eq!(offer["id"], json!("lyrics-overlay"));
     }
 
-    #[test]
-    fn the_first_switch_is_the_one_an_accepted_offer_flips() {
-        let text = PluginWidget::Text("Lyrics".into());
-        let switch = |id: &str, on| PluginWidget::Toggle {
-            id: id.into(),
-            label: "Lyrics".into(),
-            on,
-        };
-        assert_eq!(first_switch(std::slice::from_ref(&text)), None);
-        assert_eq!(
-            first_switch(&[text, switch("visible", false), switch("other", true)]),
-            Some(("visible", false))
-        );
-        assert_eq!(
-            first_switch(&[switch("visible", true)]),
-            Some(("visible", true))
-        );
-    }
-
-    /// An application with one plugin the host has said is running, and
-    /// what it would hear from the interface.
-    async fn app_with_a_running_plugin() -> (App, tokio::sync::broadcast::Receiver<Event>) {
+    fn app() -> App {
         use azmusic_provider::Provider;
         let provider = azmusic_provider::testkit::FakeProvider::new();
-        let app = App::new(
+        App::new(
             [std::sync::Arc::new(provider) as std::sync::Arc<dyn Provider>],
             std::sync::Arc::new(azmusic_audio::NullEngine::new()),
-        );
-        let running = PluginInfo {
-            id: "lyrics-overlay".into(),
-            enabled: true,
-            running: true,
-            ..PluginInfo::default()
-        };
-        app.dispatch(Command::SetPlugins(vec![running]))
-            .await
-            .expect("the list is taken");
-        let events = app.subscribe();
-        (app, events)
+        )
     }
 
-    #[tokio::test]
-    async fn a_page_is_told_what_its_plugin_is_for() {
-        let (app, _events) = app_with_a_running_plugin().await;
-        let lyrics = PluginInfo {
-            id: "lyrics-overlay".into(),
-            name: "Lyrics Overlay".into(),
-            provides: vec!["lyrics".into()],
-            enabled: true,
-            running: true,
-            ..PluginInfo::default()
-        };
-        app.dispatch(Command::SetPlugins(vec![lyrics]))
-            .await
-            .expect("the list is taken");
-        app.dispatch(Command::SetPluginWidgets {
-            plugin: "lyrics-overlay".into(),
-            slot: PluginSlot::Overlay,
-            widgets: vec![PluginWidget::Text("Looking for lyrics…".into())],
-        })
-        .await
-        .expect("drawn");
-
-        let shown: Value =
-            serde_json::from_str(&slot_json(&app, PluginSlot::Overlay)).expect("it is JSON");
-        // The window calls the page "Lyrics" by this, not by the name.
-        assert_eq!(shown[0]["provides"], json!(["lyrics"]));
-        assert_eq!(shown[0]["name"], json!("Lyrics Overlay"));
-        assert_eq!(shown[0]["widgets"][0]["text"], json!("Looking for lyrics…"));
+    async fn send(app: &App, command: Command) {
+        app.dispatch(command).await.expect("it is taken");
     }
 
-    fn draws_switch(on: bool) -> Command {
-        Command::SetPluginWidgets {
-            plugin: "lyrics-overlay".into(),
-            slot: PluginSlot::PlayerBar,
-            widgets: vec![PluginWidget::Toggle {
-                id: "visible".into(),
-                label: "Lyrics".into(),
-                on,
-            }],
+    /// A plugin that runs, as the host tells the core of it.
+    fn running(id: &str, role: &str, first_party: bool) -> PluginInfo {
+        PluginInfo {
+            id: id.into(),
+            name: id.to_uppercase(),
+            provides: vec![role.into()],
+            enabled: true,
+            running: true,
+            first_party,
+            ..PluginInfo::default()
         }
     }
 
-    /// What the plugin was told the user did, of all that was sent.
-    fn actions(events: &mut tokio::sync::broadcast::Receiver<Event>) -> Vec<Event> {
-        let mut heard = Vec::new();
-        while let Ok(event) = events.try_recv() {
-            if matches!(event, Event::PluginAction { .. }) {
-                heard.push(event);
+    async fn draws(app: &App, plugin: &str, slot: PluginSlot, widgets: Vec<PluginWidget>) {
+        let command = Command::SetPluginWidgets {
+            plugin: plugin.into(),
+            slot,
+            widgets,
+        };
+        send(app, command).await;
+    }
+
+    fn toggle(id: &str, on: bool) -> PluginWidget {
+        PluginWidget::Toggle {
+            id: id.into(),
+            label: id.into(),
+            on,
+        }
+    }
+
+    /// What is shown in a place, as QML reads it.
+    fn shown(app: &App, place: Place) -> Value {
+        serde_json::from_str(&place_json(app, place)).expect("it is JSON")
+    }
+
+    #[tokio::test]
+    async fn lyrics_and_a_sleep_timer_have_places_of_their_own() {
+        let app = app();
+        let text = |words: &str| vec![PluginWidget::Text(words.into())];
+        let plugins = [
+            running("words", LYRICS_ROLE, false),
+            running("sleepy", SLEEP_TIMER_ROLE, false),
+            running("other", "something", false),
+        ];
+        send(&app, Command::SetPlugins(plugins.to_vec())).await;
+        for plugin in ["words", "sleepy", "other"] {
+            for slot in PluginSlot::ALL {
+                draws(&app, plugin, slot, text(plugin)).await;
             }
         }
-        heard
+
+        let who = |place| {
+            let entries = shown(&app, place);
+            let entries = entries.as_array().expect("a list").iter();
+            entries
+                .map(|entry| entry["plugin"].as_str().expect("an id").to_owned())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(who(Place::Lyrics), ["words"]);
+        assert_eq!(who(Place::Overlay), ["other", "sleepy"]);
+        assert_eq!(who(Place::SleepTimer), ["sleepy"]);
+        assert_eq!(who(Place::Sidebar), ["other", "words"]);
+        assert_eq!(who(Place::PlayerBar), ["other", "sleepy", "words"]);
+        assert_eq!(who(Place::Settings), ["other", "sleepy", "words"]);
+        assert_eq!(shown(&app, Place::Lyrics)[0]["provides"], json!(["lyrics"]));
+        assert_eq!(shown(&app, Place::Lyrics)[0]["name"], json!("WORDS"));
+        // Every place is of the slot that lists it, and all are listed.
+        for slot in PluginSlot::ALL {
+            assert!(Place::of(slot).iter().all(|place| place.slot() == slot));
+        }
     }
 
     #[tokio::test]
-    async fn an_accepted_offer_switches_the_plugin_on_and_then_its_switch() {
-        let (app, mut events) = app_with_a_running_plugin().await;
-        let accepted = switch_on_and_show(&app, "lyrics-overlay".into(), Duration::from_secs(20));
-        // The plugin draws its switch a moment after it was switched on.
-        let plugin = async {
-            tokio::time::sleep(Duration::from_millis(30)).await;
-            app.dispatch(draws_switch(false)).await.expect("drawn");
-        };
-        tokio::join!(accepted, plugin);
+    async fn the_switches_azmusic_works_are_not_drawn() {
+        let app = app();
+        let theirs = running("theirs", LYRICS_ROLE, false);
+        let shipped = running("shipped", LYRICS_ROLE, true);
+        send(&app, Command::SetPlugins(vec![theirs, shipped])).await;
+        let bar = PluginSlot::PlayerBar;
+        let switches = || vec![toggle(OVER_PAGES, true), toggle(LOOK, false)];
+        draws(&app, "theirs", bar, switches()).await;
+        // One the user installed has switches of its own to press.
+        assert_eq!(lyrics_switches(&app), None);
+        assert_eq!(shown(&app, Place::PlayerBar)[0]["plugin"], json!("theirs"));
 
-        assert_eq!(app.settings().plugins.enabled, ["lyrics-overlay"]);
+        draws(&app, "shipped", bar, switches()).await;
+        let found = lyrics_switches(&app).expect("they are drawn");
+        assert_eq!(found.plugin, "shipped");
+        assert!(found.over_pages && !found.look);
+        let left = shown(&app, Place::PlayerBar);
+        assert_eq!(left.as_array().map(Vec::len), Some(1), "{left}");
+
+        // Anything else that plugin draws there stays.
+        let mut more = switches();
+        more.push(toggle("other", true));
+        draws(&app, "shipped", bar, more).await;
+        let left = shown(&app, Place::PlayerBar);
+        let of_it = left
+            .as_array()
+            .and_then(|entries| entries.iter().find(|entry| entry["plugin"] == "shipped"))
+            .expect("it has something left");
+        assert_eq!(of_it["widgets"].as_array().map(Vec::len), Some(1));
+        assert_eq!(of_it["widgets"][0]["id"], json!("other"));
+    }
+
+    #[tokio::test]
+    async fn the_lyrics_page_has_a_plugin_an_offer_or_nothing() {
+        let app = app();
+        assert_eq!(lyrics_stand(&app), "");
+        let mut shipped = running("shipped", LYRICS_ROLE, true);
+        shipped.running = false;
+        shipped.enabled = false;
+        send(&app, Command::SetPlugins(vec![shipped.clone()])).await;
+        assert_eq!(lyrics_stand(&app), "offered");
+        // One of the user's own that runs is what the page is for.
+        let theirs = running("theirs", LYRICS_ROLE, false);
+        send(&app, Command::SetPlugins(vec![shipped.clone(), theirs])).await;
+        assert_eq!(lyrics_stand(&app), "running");
+        send(&app, Command::SetPlugins(vec![shipped])).await;
+        let declined = Command::SetOfferDeclined {
+            role: LYRICS_ROLE.into(),
+            declined: true,
+        };
+        send(&app, declined).await;
+        assert_eq!(lyrics_stand(&app), "");
+    }
+
+    /// The lyrics plugin that ships with azmusic, as far as its switches
+    /// go: it does what it is told and draws how they stand. Every time it
+    /// is told to look, or not to, is noted in `looks`.
+    async fn stand_in(app: &App, over_pages: bool, looks: &std::sync::Mutex<Vec<bool>>) {
+        let mut events = app.subscribe();
+        let (mut over_pages, mut look) = (over_pages, false);
+        loop {
+            let switches = vec![toggle(OVER_PAGES, over_pages), toggle(LOOK, look)];
+            draws(app, "lyrics-overlay", PluginSlot::PlayerBar, switches).await;
+            loop {
+                if let Ok(Event::PluginAction { widget, value, .. }) = events.recv().await {
+                    let on = value.as_deref() == Some("true");
+                    if widget == LOOK {
+                        look = on;
+                        looks.lock().expect("not poisoned").push(on);
+                    } else {
+                        assert_eq!(widget, OVER_PAGES);
+                        over_pages = on;
+                    }
+                    break;
+                }
+            }
+        }
+    }
+
+    async fn set_how(app: &App, how: FloatingLyrics) {
+        let mut appearance = app.settings().appearance;
+        appearance.floating_lyrics = how;
+        send(app, Command::SetAppearance(appearance)).await;
+    }
+
+    /// Runs `check` beside the plugin and the task that works it, both of
+    /// which go on for as long as the application does.
+    async fn beside_the_plugin<F>(
+        app: &App,
+        over_pages: bool,
+        reading: &watch::Sender<bool>,
+        check: F,
+    ) where
+        F: AsyncFnOnce(&std::sync::Mutex<Vec<bool>>),
+    {
+        let plugin = running("lyrics-overlay", LYRICS_ROLE, true);
+        send(app, Command::SetPlugins(vec![plugin])).await;
+        let looks = std::sync::Mutex::new(Vec::new());
+        tokio::select! {
+            () = work_the_lyrics(app, reading.subscribe()) => panic!("nobody works the plugin"),
+            () = stand_in(app, over_pages, &looks) => {}
+            () = check(&looks) => {}
+        }
+    }
+
+    /// Lets everything that is under way come to rest.
+    async fn settle() {
+        for _ in 0..50 {
+            tokio::task::yield_now().await;
+        }
+    }
+
+    #[tokio::test]
+    async fn with_the_line_off_lyrics_are_looked_for_while_the_page_is_open() {
+        let app = app();
+        // As it is for everybody who never asked for the line: the
+        // setting says how it would look, and has always been there.
         assert_eq!(
-            actions(&mut events),
-            [Event::PluginAction {
-                plugin: "lyrics-overlay".into(),
-                widget: "visible".into(),
-                value: Some("true".into()),
-            }]
+            app.settings().appearance.floating_lyrics,
+            FloatingLyrics::Line
         );
+        let reading = watch::Sender::new(false);
+        beside_the_plugin(&app, false, &reading, async |looks| {
+            settle().await;
+            let told = || looks.lock().expect("not poisoned").clone();
+            assert!(told().is_empty(), "nobody is looking");
+            // Nothing about the setting is a wish for lyrics.
+            set_how(&app, FloatingLyrics::Scroll).await;
+            settle().await;
+            assert!(told().is_empty());
+
+            reading.send_replace(true);
+            settle().await;
+            assert_eq!(told(), [true]);
+            assert!(lyrics_switches(&app).expect("drawn").look);
+            reading.send_replace(false);
+            settle().await;
+            assert_eq!(told(), [true, false]);
+        })
+        .await;
     }
 
     #[tokio::test]
-    async fn an_accepted_offer_leaves_alone_a_switch_that_is_on_or_never_drawn() {
-        let (app, mut events) = app_with_a_running_plugin().await;
-        app.dispatch(draws_switch(true)).await.expect("drawn");
-        switch_on_and_show(&app, "lyrics-overlay".into(), Duration::from_secs(20)).await;
-        assert!(actions(&mut events).is_empty(), "it was on already");
-
-        // No switch at all: the wait ends by itself and nothing is sent.
-        app.dispatch(Command::SetPluginWidgets {
-            plugin: "lyrics-overlay".into(),
-            slot: PluginSlot::PlayerBar,
-            widgets: Vec::new(),
-        })
-        .await
-        .expect("taken away");
-        switch_on_and_show(&app, "lyrics-overlay".into(), Duration::from_millis(40)).await;
-        assert!(actions(&mut events).is_empty());
-
-        // Switched off again while it was waited for: the wait is over.
-        let accepted = switch_on_and_show(&app, "lyrics-overlay".into(), Duration::from_secs(20));
-        let user = async {
-            tokio::time::sleep(Duration::from_millis(30)).await;
-            let off = Command::SetPluginEnabled {
-                id: "lyrics-overlay".into(),
-                enabled: false,
+    async fn who_had_the_line_over_the_pages_keeps_it() {
+        let app = app();
+        let reading = watch::Sender::new(false);
+        beside_the_plugin(&app, true, &reading, async |looks| {
+            settle().await;
+            let told = || looks.lock().expect("not poisoned").clone();
+            assert_eq!(told(), [true]);
+            let line = || {
+                let how = app.settings().appearance.floating_lyrics;
+                line_over_pages(lyrics_switches(&app).as_ref(), how)
             };
-            app.dispatch(off).await.expect("switched off");
+            assert!(line());
+
+            // Opening and closing the page changes nothing about it.
+            reading.send_replace(true);
+            settle().await;
+            reading.send_replace(false);
+            settle().await;
+            assert_eq!(told(), [true]);
+
+            // Giving the line up ends it, with the page closed.
+            choose_line_over_pages(&app, false).await;
+            settle().await;
+            assert!(!line());
+            assert_eq!(told(), [true, false]);
+            choose_line_over_pages(&app, true).await;
+            settle().await;
+            assert!(line());
+            assert_eq!(told(), [true, false, true]);
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    async fn a_line_switched_off_in_the_settings_is_no_reason_to_look() {
+        let app = app();
+        // The plugin's switch on and the setting off: an earlier azmusic
+        // looked for every song then, and showed it on the page only.
+        set_how(&app, FloatingLyrics::Off).await;
+        let reading = watch::Sender::new(false);
+        beside_the_plugin(&app, true, &reading, async |looks| {
+            settle().await;
+            let told = || looks.lock().expect("not poisoned").clone();
+            assert!(told().is_empty());
+            set_how(&app, FloatingLyrics::Line).await;
+            settle().await;
+            assert_eq!(told(), [true]);
+            set_how(&app, FloatingLyrics::Off).await;
+            settle().await;
+            assert_eq!(told(), [true, false]);
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    async fn a_page_closed_before_the_plugin_answers_is_not_forgotten() {
+        let app = app();
+        let plugin = running("lyrics-overlay", LYRICS_ROLE, true);
+        send(&app, Command::SetPlugins(vec![plugin])).await;
+        let drawn = |look| vec![toggle(OVER_PAGES, false), toggle(LOOK, look)];
+        let bar = PluginSlot::PlayerBar;
+        draws(&app, "lyrics-overlay", bar, drawn(false)).await;
+        let mut events = app.subscribe();
+        let reading = watch::Sender::new(false);
+        let check = async {
+            let mut told = async || {
+                settle().await;
+                let mut heard = Vec::new();
+                while let Ok(event) = events.try_recv() {
+                    if let Event::PluginAction { value, .. } = event {
+                        heard.push(value.expect("a switch has a value"));
+                    }
+                }
+                heard
+            };
+            reading.send_replace(true);
+            assert_eq!(told().await, ["true"]);
+            // The plugin is busy and still draws what it was before.
+            reading.send_replace(false);
+            assert_eq!(told().await, ["false"]);
+            // It comes round to the first of the two.
+            draws(&app, "lyrics-overlay", bar, drawn(true)).await;
+            assert_eq!(told().await, ["false"]);
+            draws(&app, "lyrics-overlay", bar, drawn(false)).await;
+            assert_eq!(told().await, Vec::<String>::new());
+
+            // One that was started again is told afresh.
+            reading.send_replace(true);
+            draws(&app, "lyrics-overlay", bar, drawn(true)).await;
+            let _ = told().await;
+            send(&app, Command::SetPlugins(Vec::new())).await;
+            let again = running("lyrics-overlay", LYRICS_ROLE, true);
+            send(&app, Command::SetPlugins(vec![again])).await;
+            draws(&app, "lyrics-overlay", bar, drawn(false)).await;
+            assert_eq!(told().await, ["true"]);
         };
-        tokio::join!(accepted, user);
-        app.dispatch(draws_switch(false)).await.expect("drawn");
-        assert!(actions(&mut events).is_empty());
+        tokio::select! {
+            () = work_the_lyrics(&app, reading.subscribe()) => panic!("nobody works the plugin"),
+            () = check => {}
+        }
+    }
+
+    #[tokio::test]
+    async fn without_a_plugin_azmusic_works_the_setting_is_the_choice() {
+        let app = app();
+        let how = || app.settings().appearance.floating_lyrics;
+        assert!(line_over_pages(None, how()));
+        choose_line_over_pages(&app, true).await;
+        assert_eq!(how(), FloatingLyrics::Line);
+        choose_line_over_pages(&app, false).await;
+        assert_eq!(how(), FloatingLyrics::Off);
+        assert!(!line_over_pages(None, how()));
     }
 
     #[test]

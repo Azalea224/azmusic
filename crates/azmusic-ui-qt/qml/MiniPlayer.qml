@@ -2,9 +2,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // The mini player: a small window that asks to stay above the others,
-// with what is playing, the three buttons that matter and how far the
-// track has got, and beside the title the line being sung while lyrics
-// are on. The main window is hidden while this one is open.
+// with what is playing, the three buttons that matter and a slider for
+// where in the track it is, and beside the title the line being sung,
+// where the user wants that over the other pages too. What goes wrong is
+// said here as well, since the main window is hidden while this one is
+// open.
 //
 // Staying on top is asked of the desktop. X11 window managers do it;
 // under Wayland it is the compositor's to decide, and most do not.
@@ -28,6 +30,8 @@ ApplicationWindow {
     property string note: ""
     property bool lyricsOn: false
 
+    readonly property bool failed: Player.error.length > 0
+
     // Sent when the user wants the main window back: from the button, the
     // shortcut, or by closing this window.
     signal restoreRequested
@@ -35,10 +39,12 @@ ApplicationWindow {
     signal quitRequested
 
     width: Theme.baseSize * 27
-    height: Theme.baseSize * 7.5
+    height: Theme.baseSize * 8.5
     minimumWidth: Theme.baseSize * 20
-    minimumHeight: Theme.baseSize * 7.5
-    maximumHeight: Theme.baseSize * 12
+    minimumHeight: Theme.baseSize * 8.5
+    // A desktop that tiles its windows makes it as large as it likes: see
+    // `block`.
+    maximumHeight: Theme.baseSize * 14
     visible: false
     flags: Qt.Window | Qt.WindowStaysOnTopHint
     // Not a dialog of the main window, which is hidden meanwhile.
@@ -71,15 +77,27 @@ ApplicationWindow {
         onQuitRequested: mini.quitRequested()
     }
 
+    // Everything but the slider, which is right under it. Together they
+    // fill a window of the size it is made for, and stay in the middle of
+    // one that is far larger.
     RowLayout {
-        anchors.fill: parent
-        anchors.bottomMargin: progress.height
+        id: block
+
+        readonly property real roomHigh: mini.height - seek.height
+        readonly property bool loose: block.roomHigh > Theme.baseSize * 14 || mini.width > Theme.baseSize * 56
+
+        x: Math.round((mini.width - block.width) / 2)
+        y: Math.round((block.roomHigh - block.height) / 2)
+        width: Math.min(mini.width, Theme.baseSize * 56)
+        height: Math.min(block.roomHigh, Theme.baseSize * 14)
         spacing: 0
 
         CoverArt {
             Layout.fillHeight: true
             Layout.preferredWidth: height
-            radius: 0
+            // In a narrow window it gives way to words that matter more.
+            visible: !mini.failed || block.width >= Theme.baseSize * 34
+            radius: block.loose ? Theme.radius : 0
             source: Player.art
         }
 
@@ -93,13 +111,14 @@ ApplicationWindow {
             spacing: Theme.spacing / 4
 
             // What is playing, and beside it the lyrics where the window
-            // is wide enough for both.
+            // is wide enough for both. What went wrong takes the place of
+            // the lyrics, and of the names too where there is no more room.
             RowLayout {
                 id: above
 
                 // Whether the lyrics have their place: they are on, and
                 // the title keeps a readable width beside them.
-                readonly property bool shared: mini.lyricsOn && Player.hasTrack && above.width >= Theme.baseSize * 16
+                readonly property bool shared: (mini.lyricsOn || mini.failed) && Player.hasTrack && above.width >= Theme.baseSize * (mini.failed ? 30 : 16)
 
                 Layout.fillWidth: true
                 Layout.fillHeight: true
@@ -108,6 +127,7 @@ ApplicationWindow {
                 ColumnLayout {
                     id: names
 
+                    visible: !mini.failed || above.shared
                     Layout.fillWidth: !above.shared
                     Layout.fillHeight: true
                     // Beside lyrics the names take what they need, and
@@ -134,7 +154,7 @@ ApplicationWindow {
                         text: !Player.hasTrack ? "" : Player.status === "loading" ? qsTr("Loading...") : Player.artists
                         color: Theme.textMuted
                         elide: Text.ElideRight
-                        font.pixelSize: Theme.baseSize * 0.9
+                        font.pixelSize: Sizes.small
                     }
 
                     Item {
@@ -145,15 +165,64 @@ ApplicationWindow {
                 MiniLyrics {
                     Layout.fillWidth: true
                     Layout.fillHeight: true
-                    visible: above.shared
+                    visible: above.shared && !mini.failed
                     words: mini.words
                     highlighted: mini.highlighted
                     note: mini.note
                     scrolling: Theme.floatingLyrics === "scroll"
                 }
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    visible: mini.failed
+                    spacing: Theme.spacing / 2
+
+                    Label {
+                        id: trouble
+
+                        textFormat: Text.PlainText
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        text: Player.error
+                        color: Theme.danger
+                        font.pixelSize: Sizes.small
+                        verticalAlignment: Text.AlignVCenter
+                        wrapMode: Text.WordWrap
+                        elide: Text.ElideRight
+                        Accessible.role: Accessible.AlertMessage
+                        Accessible.name: Player.error
+
+                        // The whole of it, where it is cut short.
+                        ToolTip.visible: trouble.truncated && whole.hovered
+                        ToolTip.delay: 600
+                        ToolTip.text: Player.error
+
+                        HoverHandler {
+                            id: whole
+                        }
+                    }
+
+                    IconButton {
+                        id: dismiss
+
+                        glyph: "remove"
+                        subtle: true
+                        // The button goes with what it dismisses, and the
+                        // keyboard would be left with it out of sight.
+                        onClicked: {
+                            if (dismiss.activeFocus)
+                                back.forceActiveFocus(dismiss.focusReason);
+                            Player.dismissError();
+                        }
+                        says: qsTr("Dismiss")
+                    }
+                }
             }
 
             RowLayout {
+                id: controls
+
                 Layout.fillWidth: true
                 spacing: Theme.spacing / 2
 
@@ -180,23 +249,29 @@ ApplicationWindow {
                 }
 
                 Label {
+                    id: time
+
+                    // Beside the four buttons, where there is room for it.
+                    readonly property bool there: Player.hasTrack && (Player.duration > 0 || Player.live) && controls.width >= time.implicitWidth + Sizes.control * 3 + Theme.baseSize * 3 + controls.spacing * 4
+
                     textFormat: Text.PlainText
                     Layout.fillWidth: true
                     horizontalAlignment: Text.AlignRight
-                    visible: Player.hasTrack && (Player.duration > 0 || Player.live)
+                    visible: time.there
                     // A broadcast has no length to set beside the time.
                     text: Player.live ? qsTr("Live") : qsTr("%1 / %2").arg(Player.positionText).arg(Player.durationText)
                     color: Theme.textMuted
-                    elide: Text.ElideLeft
                     font.pixelSize: Theme.baseSize * 0.85
                 }
 
                 Item {
                     Layout.fillWidth: true
-                    visible: !(Player.hasTrack && (Player.duration > 0 || Player.live))
+                    visible: !time.there
                 }
 
                 IconButton {
+                    id: back
+
                     glyph: "window"
                     subtle: true
                     onClicked: mini.restoreRequested()
@@ -207,20 +282,36 @@ ApplicationWindow {
         }
     }
 
-    // How far the track has got, along the bottom edge.
-    Rectangle {
-        id: progress
+    // Where in the track it is, along the foot: a thin line, and all the
+    // height of this to press.
+    ThemedSlider {
+        id: seek
 
-        anchors.left: parent.left
-        anchors.right: parent.right
-        anchors.bottom: parent.bottom
-        height: Math.max(3, Theme.spacing / 2)
-        color: Theme.border
+        x: block.x
+        y: block.y + block.height
+        width: block.width
+        height: Math.round(Theme.baseSize * 1.4)
+        leftPadding: Theme.spacing
+        rightPadding: Theme.spacing
+        topPadding: 0
+        bottomPadding: 0
+        enabled: Player.hasTrack && Player.duration > 0
+        from: 0
+        to: Math.max(Player.duration, 1)
+        // What Left and Right move it by, in seconds, as in the player bar.
+        stepSize: 5
+        Accessible.name: qsTr("Position")
 
-        Rectangle {
-            width: Player.duration > 0 ? parent.width * Math.min(1, Player.position / Player.duration) : 0
-            height: parent.height
-            color: Theme.accent
+        // Follows playback, except while it is held.
+        Binding {
+            seek.value: Player.live ? 0 : Player.position
+            when: !seek.pressed
+            restoreMode: Binding.RestoreNone
+        }
+
+        onPressedChanged: {
+            if (!seek.pressed)
+                Player.seek(seek.value);
         }
     }
 }

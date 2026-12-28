@@ -18,6 +18,15 @@ ThemedMenu {
         return qsTr("%L1\u00d7").arg(speed);
     }
 
+    // Opens it, on the speed in use when it was asked for with the
+    // keyboard.
+    function openFor(byKey) {
+        menu.byKey = byKey;
+        menu.open();
+        if (byKey)
+            menu.currentIndex = Math.max(0, menu.presets.findIndex(preset => Math.abs(Player.speed - preset) < 0.001));
+    }
+
     width: Theme.baseSize * 10
 
     Repeater {

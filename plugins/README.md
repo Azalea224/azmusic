@@ -12,12 +12,24 @@ They are ordinary plugins: each uses only the public plugin API, through
 `azmusic-plugin-sdk`, so they double as worked examples and as tests of
 the API.
 
-`lyrics-overlay` says `provides = ["lyrics"]` in its manifest. That is
-how azmusic knows which plugin to offer where the lyrics would be while it
-is off (the plugins that ship are off until switched on), and it counts
-only for a plugin that ships with azmusic. When the offer is accepted
-azmusic also flips the first switch the plugin puts in the player bar, so
-the lyrics show without a second click: keep the *Lyrics* switch first.
+`lyrics-overlay` says `provides = ["lyrics"]` in its manifest and
+`sleep-timer` says `provides = ["sleep-timer"]`. That is how azmusic knows
+whose page is the *Lyrics* page and whose panel opens from the player
+bar's menu, and which plugin to offer where the lyrics would be while it
+is off (the plugins that ship are off until switched on). The offer is
+made only of a plugin that ships with azmusic.
+
+azmusic also works `lyrics-overlay`'s two switches in the player bar, and
+so draws neither. It knows them by their ids, so keep those:
+
+- `visible` is the user's choice to have the line being sung over the
+  other pages. The plugin keeps it from one run to the next and does
+  nothing else about it.
+- `look` is whether to look for lyrics now. azmusic switches it on while
+  the Lyrics page is open or that choice is made, and off again after.
+  The plugin starts with it off every time and never stores it, and
+  **asks nobody anything while it is off**: that is what keeps a song's
+  name from being sent to a lyrics service when nobody reads the lyrics.
 
 `lyrics-overlay` asks NetEase first and LRCLIB second, as the Electron
 plugin did, and then the host for what the music service itself has

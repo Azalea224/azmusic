@@ -19,7 +19,7 @@ plugin that ships with azmusic:
 | `kind` | yes | `background`. `provider`, for a plugin that adds a music service, is reserved: such a plugin is not run yet |
 | `api` | yes | The plugin API version it was built for, as `major.minor` |
 | `component` | no | The WebAssembly file. Defaults to `plugin.wasm` |
-| `provides` | no | What the plugin stands in for. See [below](#provides): in a plugin of your own it changes nothing, so leave it out |
+| `provides` | no | What the plugin is for, where azmusic has a place for that: `["lyrics"]` or `["sleep-timer"]`. See [below](#provides) |
 
 ## `[permissions]`
 
@@ -56,21 +56,33 @@ permissions has to be approved again.
 
 ## `provides`
 
-A list of roles. The only one azmusic knows is `lyrics`, and it is heeded
-only in a plugin that ships with azmusic: while such a plugin is not
-running, the player bar has a *Lyrics* switch that opens the empty lyrics
-page, where the plugin is named, what it asks to be allowed is listed,
-and one button switches it on. That is how the Lyrics Overlay plugin,
-which like every plugin is off until the user switches it on, is found by
-someone looking for lyrics.
+A list of roles. azmusic knows two, and what a role does is give what the
+plugin shows a place in the window that people look for it in.
 
-In a plugin the user installed the key is read and nothing is done with
-it: a plugin does not get to put itself in the window before it has been
-switched on. Nothing in API 0.1 asks a plugin for anything through a role
-either, so a lyrics plugin of your own shows its lines with the `overlay`
-slot and needs no `provides`. The one thing the key does for it: the
-page of a running plugin that provides `lyrics` is called *Lyrics* in the
-sidebar, and otherwise by the plugin's name.
+**`lyrics`**: while the plugin runs, what it shows in the `overlay` slot is
+the *Lyrics* page, which a button in the player bar opens, and not a page
+of its own in the sidebar. The line picked out there floats over the other
+pages as the *Floating lyrics* setting says.
+
+**`sleep-timer`**: while the plugin runs, what it shows in the `sidebar`
+slot opens from *Sleep timer…* in the player bar's **…** menu, and not in
+the sidebar. The second line of text in the panel is shown beside that
+entry, so begin with what it is ("Sleep timer") and go on with how it
+stands ("Pauses in 14 min"), or leave that line out while nothing runs.
+What the plugin shows in the `player-bar` slot while a timer runs has a
+place in the bar before other plugins' controls.
+
+Both are heeded in a plugin of your own too. Any other name is read and
+nothing is done with it, and a plugin that provides nothing keeps its page
+and its panel in the sidebar.
+
+For one thing `lyrics` counts only in a plugin that ships with azmusic:
+while that plugin is not running, the *Lyrics* button opens an offer of
+it, which lists what it asks to be allowed and has the button that
+switches it on. That is how the Lyrics Overlay plugin, which like every
+plugin is off until the user switches it on, is found by someone looking
+for lyrics. A plugin the user installed does not get to put itself in the
+window before it has been switched on.
 
 ## Licence
 

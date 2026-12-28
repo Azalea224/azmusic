@@ -265,11 +265,23 @@ SettingsTab {
         }
     }
 
+    // Whether the line is shown at all is what the switch on the Lyrics
+    // page says too (`Plugins.lyricsOver`); how it is shown is the
+    // setting's alone. With nothing to float there is nothing to choose.
     SettingRow {
+        id: floating
+
+        readonly property bool there: Plugins.lyrics === "running" || Plugins.overlay !== "[]"
+        // With lyrics it takes the user's own word; what another plugin
+        // floats goes by the setting.
+        readonly property bool on: Plugins.lyrics === "running" ? Plugins.lyricsOver : floating.there && Theme.floatingLyrics !== "off"
+
         text: qsTr("Floating lyrics")
-        hint: qsTr("The line being sung, over the page you are on and in the mini player.")
+        hint: floating.there ? qsTr("Over every page and in the mini player. Looks up every song you play.") : qsTr("Needs the lyrics plugin, which is not running.")
 
         SegmentedChoice {
+            enabled: floating.there
+            opacity: enabled ? 1 : 0.5
             label: qsTr("Floating lyrics")
             options: [
                 {
@@ -285,8 +297,18 @@ SettingsTab {
                     "text": qsTr("Off")
                 }
             ]
-            chosen: Theme.floatingLyrics
-            onPicked: name => Theme.chooseFloatingLyrics(name)
+            chosen: floating.on ? Theme.floatingLyrics : "off"
+            onPicked: name => {
+                Theme.chooseFloatingLyrics(name);
+                Plugins.floatLyrics(name !== "off");
+            }
         }
+    }
+
+    // The line it switches on floats over the foot of this page, where this
+    // row is: room to scroll the row clear of it.
+    Item {
+        implicitHeight: Theme.baseSize * 9
+        visible: floating.on
     }
 }

@@ -17,7 +17,8 @@ ApplicationWindow {
 
     width: 1200
     height: 800
-    minimumWidth: 640
+    // What the player bar needs, whatever the size of a theme's text.
+    minimumWidth: Math.max(640, Theme.baseSize * 40)
     minimumHeight: 420
     // With "start minimised" the window stays away until it is asked for,
     // from the tray, a media player control or a second launch.
@@ -41,31 +42,55 @@ ApplicationWindow {
     // both.
     property string pageBeforeQueue: "search"
 
-    // Whether the page of what a plugin shows over the others (lyrics,
-    // say) is put away, which it is until the user opens it from the
-    // sidebar or from the captions. Going to any page puts it away
-    // again; meanwhile the captions float the line being sung.
+    // Whether what covers the pages is put away, which it is until the
+    // user opens it: the Lyrics page, or what another plugin shows over
+    // the others. Going to any page puts it away again.
     property bool overlayAway: true
 
-    // Whether the lyrics layer is open with the offer of the lyrics plugin
-    // that ships with azmusic, which is off until switched on. Going to
-    // any page puts it away, as it does a plugin's own layer.
-    property bool offerOpen: false
+    // Whether it is the Lyrics page that covers them, with the lyrics or
+    // with the offer of the plugin they come from.
+    property bool lyricsOpen: false
+
+    // Whether either is on show.
+    readonly property bool covered: lyricsPage.visible || pluginOffer.visible || pluginPage.visible
 
     onOverlayAwayChanged: {
         if (window.overlayAway)
-            window.offerOpen = false;
+            window.lyricsOpen = false;
     }
 
-    // Opens that offer over the page, or puts it away.
-    function toggleOffer() {
-        if (window.offerOpen) {
+    // Opens the Lyrics page over the page on show, or puts it away.
+    function toggleLyrics() {
+        if (window.lyricsOpen) {
             window.overlayAway = true;
-        } else {
+        } else if (Plugins.lyrics.length > 0) {
             window.overlayAway = false;
-            window.offerOpen = true;
+            window.lyricsOpen = true;
         }
     }
+
+    // The offer was turned down for good, or there is no such plugin any
+    // more: nothing is left to show.
+    Connections {
+        target: Plugins
+
+        function onLyricsChanged() {
+            if (window.lyricsOpen && Plugins.lyrics.length === 0)
+                window.overlayAway = true;
+        }
+    }
+
+    // Whether somebody can be reading the lyrics. The plugin asks nobody
+    // for any but then, or for the line over the other pages, so a window
+    // that is hidden, for the mini player or in the tray, does not count.
+    readonly property bool lyricsRead: window.lyricsOpen && window.visible && window.visibility !== Window.Minimized
+
+    onLyricsReadChanged: Plugins.readLyrics(window.lyricsRead)
+
+    // Whose line floats over the pages and in the mini player: the song's
+    // where the user wants that, and otherwise that of another plugin,
+    // unless nothing is to float at all.
+    readonly property PluginOverlay floating: lyricsPage.showing && Plugins.lyricsOver ? lyricsPage : pluginPage.showing && Theme.floatingLyrics !== "off" ? pluginPage : null
 
     // Shows an album, an artist or a playlist.
     function browse(kind, id) {
@@ -79,7 +104,11 @@ ApplicationWindow {
 
     // Shows the queue over whatever is open, or puts that back.
     function toggleQueue() {
+        // Under the lyrics it is not on show: they give way to it.
+        const covered = window.covered;
         window.overlayAway = true;
+        if (covered && window.page === "queue")
+            return;
         if (window.page !== "queue") {
             if (window.page !== "comments")
                 window.pageBeforeQueue = window.page;
@@ -95,7 +124,10 @@ ApplicationWindow {
     // whatever is open, or puts that back. This press is what asks the
     // service: nothing is fetched for a track nobody opened them for.
     function toggleComments() {
+        const covered = window.covered;
         window.overlayAway = true;
+        if (covered && window.page === "comments")
+            return;
         if (window.page !== "comments") {
             if (window.page !== "queue")
                 window.pageBeforeQueue = window.page;
@@ -202,6 +234,7 @@ ApplicationWindow {
         // Back to what a plugin shows over the pages.
         if (name === "overlay") {
             window.overlayAway = false;
+            window.lyricsOpen = false;
             return;
         }
         window.overlayAway = true;
@@ -261,7 +294,12 @@ ApplicationWindow {
     Shortcuts {
         canReload: window.page === "browse" || window.page === "comments"
         canGoBack: window.page === "browse" && window.canGoBack
-        canClose: pluginOverlay.visible || pluginOffer.visible || window.page === "queue" || window.page === "comments"
+        canClose: window.covered || window.page === "queue" || window.page === "comments"
+        hasLyrics: Plugins.lyrics.length > 0
+        onLyricsRequested: {
+            window.toggleLyrics();
+            window.focusPage();
+        }
         onPageRequested: name => {
             window.showMainPage(name);
             window.focusPage();
@@ -280,7 +318,7 @@ ApplicationWindow {
         }
         onBackRequested: window.goBack()
         onCloseRequested: {
-            if (pluginOverlay.visible || pluginOffer.visible)
+            if (window.covered)
                 window.overlayAway = true;
             else if (window.page === "comments")
                 window.toggleComments();
@@ -313,9 +351,13 @@ ApplicationWindow {
 
     // Gives the keyboard to the page on show.
     function focusPage() {
-        if (pluginOverlay.visible || pluginOffer.visible)
-            return;
-        if (window.page === "search")
+        if (pluginOffer.visible)
+            pluginOffer.takeFocus();
+        else if (lyricsPage.visible)
+            lyricsPage.takeFocus();
+        else if (pluginPage.visible)
+            pluginPage.takeFocus();
+        else if (window.page === "search")
             searchPage.resume();
         else if (window.page === "queue")
             queuePage.takeFocus();
@@ -438,11 +480,11 @@ ApplicationWindow {
         id: mini
 
         quitting: window.quitting
-        // The lyrics, where the setting lets them float at all.
-        words: pluginOverlay.words
-        highlighted: pluginOverlay.highlighted
-        note: pluginOverlay.note
-        lyricsOn: pluginOverlay.showing && Theme.floatingLyrics !== "off"
+        // What floats over the pages of this window.
+        words: window.floating?.words ?? []
+        highlighted: window.floating?.highlighted ?? -1
+        note: window.floating?.note ?? ""
+        lyricsOn: window.floating !== null
         onRestoreRequested: window.leaveMini()
         onQuitRequested: window.quit()
     }
@@ -646,9 +688,8 @@ ApplicationWindow {
             Sidebar {
                 Layout.fillHeight: true
                 Layout.preferredWidth: 220
-                page: pluginOverlay.visible || pluginOffer.visible ? "overlay" : window.page === "queue" ? "queue" : window.root
-                overlayName: pluginOffer.visible ? qsTr("Lyrics") : pluginOverlay.showing ? pluginOverlay.title : ""
-                overlayHasLyrics: pluginOffer.visible || pluginOverlay.hasLyrics
+                page: pluginPage.visible ? "overlay" : window.covered ? "lyrics" : window.page === "queue" ? "queue" : window.root
+                overlayName: pluginPage.showing ? pluginPage.name : ""
                 onPageRequested: name => window.showMainPage(name)
                 onSignInRequested: window.signInDialog().openFor("")
                 onSettingsRequested: tab => window.showSettings(tab)
@@ -668,7 +709,7 @@ ApplicationWindow {
                 anchors.fill: parent
                 // Under what a plugin shows over the page, the page is
                 // out of reach of the keyboard as well as of the eye.
-                visible: !pluginOverlay.visible && !pluginOffer.visible
+                visible: !window.covered
                 currentIndex: window.page === "queue" ? 1 : window.page === "browse" ? 2 : window.page === "settings" ? 3 : window.page === "diagnostics" ? 4 : window.page === "comments" ? 5 : 0
 
                 SearchPage {
@@ -728,34 +769,54 @@ ApplicationWindow {
                 }
             }
 
-                // The page of what a plugin shows over the others, such
-                // as lyrics. It is opened by the user and never by the
-                // plugin. The settings stay in reach, to switch such a
-                // plugin off.
+                // The lyrics of the song that is playing. The page is
+                // there from the moment it is asked for, whatever there
+                // is to show yet.
                 PluginOverlay {
-                    id: pluginOverlay
+                    id: lyricsPage
 
                     anchors.fill: parent
-                    visible: pluginOverlay.showing && !window.overlayAway
+                    lyrics: true
+                    json: Plugins.lyricsPage
+                    visible: window.lyricsOpen && Plugins.lyrics === "running"
+                    onCloseRequested: window.overlayAway = true
                     // Put away, it gives the page back to the keyboard.
                     onVisibleChanged: Qt.callLater(window.settleKeyboard)
                 }
 
-                // The same lyrics as captions over the foot of the page,
-                // while their own page is put away.
+                // What any other plugin shows over the pages. It is
+                // opened by the user and never by the plugin. The settings
+                // stay in reach, to switch such a plugin off.
+                PluginOverlay {
+                    id: pluginPage
+
+                    anchors.fill: parent
+                    json: Plugins.overlay
+                    visible: pluginPage.showing && !window.overlayAway && !window.lyricsOpen
+                    onCloseRequested: window.overlayAway = true
+                    onVisibleChanged: Qt.callLater(window.settleKeyboard)
+                }
+
+                // The line being sung, as captions over the foot of the
+                // page, while neither of those covers it.
                 PluginCaptions {
                     id: pluginCaptions
 
                     anchors.horizontalCenter: parent.horizontalCenter
                     anchors.bottom: parent.bottom
                     anchors.bottomMargin: Theme.spacing * 2
-                    visible: pluginOverlay.showing && !pluginOverlay.visible && !pluginOffer.visible && Theme.floatingLyrics !== "off"
-                    words: pluginOverlay.words
-                    highlighted: pluginOverlay.highlighted
-                    note: pluginOverlay.note
+                    visible: window.floating !== null && !window.covered
+                    words: window.floating?.words ?? []
+                    highlighted: window.floating?.highlighted ?? -1
+                    note: window.floating?.note ?? ""
                     scrolling: Theme.floatingLyrics === "scroll"
                     room: Math.min(parent.width - Theme.spacing * 6, Theme.baseSize * 44)
-                    onOpened: window.showMainPage("overlay")
+                    onOpened: {
+                        if (window.floating === lyricsPage)
+                            window.toggleLyrics();
+                        else
+                            window.showMainPage("overlay");
+                    }
                 }
 
                 // What is said in passing, above the captions when both
@@ -769,29 +830,21 @@ ApplicationWindow {
                     room: Math.min(parent.width - Theme.spacing * 6, Theme.baseSize * 44)
                 }
 
-                // The lyrics layer with no lyrics: the offer to switch on
+                // The Lyrics page with no lyrics: the offer to switch on
                 // the plugin they come from. Once that runs the offer is
-                // gone, and the plugin's own layer and switch take over.
+                // gone, and the lyrics are what the page shows.
                 PluginOffer {
                     id: pluginOffer
 
                     anchors.fill: parent
-                    visible: window.offerOpen && pluginOffer.offered
+                    visible: window.lyricsOpen && Plugins.lyrics === "offered"
                     onVisibleChanged: {
                         if (pluginOffer.visible && window.keyboardLed)
                             Qt.callLater(pluginOffer.takeFocus);
+                        else
+                            Qt.callLater(window.settleKeyboard);
                     }
-                    onOfferedChanged: {
-                        if (pluginOffer.offered)
-                            return;
-                        // Taken up, the offer gives the page back, and
-                        // the lyrics come as captions over it; with the
-                        // captions off, their own page is where they are.
-                        if (window.offerOpen && Theme.floatingLyrics !== "off")
-                            window.overlayAway = true;
-                        window.offerOpen = false;
-                    }
-                    onCloseRequested: window.toggleOffer()
+                    onCloseRequested: window.overlayAway = true
                     onSettingsRequested: window.showSettings("plugins")
                 }
             }
@@ -805,12 +858,12 @@ ApplicationWindow {
 
         PlayerBar {
             Layout.fillWidth: true
-            queueOpen: window.page === "queue"
+            lyricsOpen: window.covered && window.lyricsOpen
+            onLyricsToggled: window.toggleLyrics()
+            queueOpen: window.page === "queue" && !window.covered
             onQueueToggled: window.toggleQueue()
-            commentsOpen: window.page === "comments"
+            commentsOpen: window.page === "comments" && !window.covered
             onCommentsToggled: window.toggleComments()
-            offerOpen: pluginOffer.visible
-            onOfferToggled: window.toggleOffer()
             onMiniRequested: window.enterMini()
             onPageRequested: (kind, id) => window.browse(kind, id)
         }

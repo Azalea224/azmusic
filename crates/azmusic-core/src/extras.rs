@@ -103,8 +103,10 @@ pub struct PluginInfo {
     pub permissions: Vec<String>,
     /// Whether it ships with azmusic.
     pub first_party: bool,
-    /// What its manifest says it stands in for, such as `lyrics`. The one
-    /// use made of it is [`App::plugin_offer`](crate::App::plugin_offer).
+    /// What its manifest says it stands in for: [`LYRICS_ROLE`] or
+    /// [`SLEEP_TIMER_ROLE`]. It decides where the interface shows what
+    /// the plugin draws, and what
+    /// [`App::plugin_offer`](crate::App::plugin_offer) offers.
     pub provides: Vec<String>,
     /// Whether the user switched it on.
     pub enabled: bool,
@@ -196,6 +198,11 @@ pub struct SourceApplication {
 
 /// The role of the plugin the lyrics come from, in a manifest's `provides`.
 pub const LYRICS_ROLE: &str = "lyrics";
+
+/// The role of a plugin that pauses the music after a while, in a
+/// manifest's `provides`: what it shows in [`PluginSlot::Sidebar`] is
+/// opened from the player bar's menu, and is not in the sidebar.
+pub const SLEEP_TIMER_ROLE: &str = "sleep-timer";
 
 /// The plugin to offer the user for `role`, where what it would show is
 /// missing: the first one that ships with azmusic, says it provides the
