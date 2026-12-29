@@ -171,7 +171,9 @@ ItemDelegate {
 
     // From left to right: the picture or the number, the words, and then
     // the heart, the length and the menu, which are as wide on every row
-    // and so stand one under the other down the list.
+    // and so stand one under the other down the list. What few rows have
+    // is made for those alone (`Loader`): an icon out of sight takes its
+    // memory all the same, and there are dozens of rows.
     contentItem: RowLayout {
         spacing: 0
 
@@ -185,47 +187,58 @@ ItemDelegate {
 
             // The play mark goes over the picture of the track that is
             // playing.
-            Rectangle {
+            Loader {
                 anchors.fill: parent
-                visible: row.current
-                color: Theme.background
-                opacity: 0.6
-            }
+                active: row.current && row.showArt
 
-            Icon {
-                anchors.centerIn: parent
-                visible: row.current
-                glyph: "play"
-                ink: Theme.accent
+                sourceComponent: Item {
+                    Rectangle {
+                        anchors.fill: parent
+                        color: Theme.background
+                        opacity: 0.6
+                    }
+
+                    Icon {
+                        anchors.centerIn: parent
+                        glyph: "play"
+                        ink: Theme.accent
+                    }
+                }
             }
         }
 
         // The position in the list, or a play mark on the track that is
         // playing. It takes the picture's room, so that titles start at
         // the same place on every page.
-        Item {
-            visible: !row.showArt
+        Loader {
+            visible: active
+            active: !row.showArt
             Layout.preferredWidth: Math.round(Theme.baseSize * 2.9)
             Layout.fillHeight: true
 
-            Label {
-                textFormat: Text.PlainText
-                anchors.fill: parent
-                visible: !row.current
-                text: row.index + 1
-                color: Theme.textMuted
-                horizontalAlignment: Text.AlignRight
-                verticalAlignment: Text.AlignVCenter
-                font.pixelSize: Sizes.small
-            }
+            sourceComponent: Item {
+                Label {
+                    textFormat: Text.PlainText
+                    anchors.fill: parent
+                    visible: !row.current
+                    text: row.index + 1
+                    color: Theme.textMuted
+                    horizontalAlignment: Text.AlignRight
+                    verticalAlignment: Text.AlignVCenter
+                    font.pixelSize: Sizes.small
+                }
 
-            Icon {
-                anchors.right: parent.right
-                anchors.verticalCenter: parent.verticalCenter
-                visible: row.current
-                small: true
-                glyph: "play"
-                ink: Theme.accent
+                Loader {
+                    anchors.right: parent.right
+                    anchors.verticalCenter: parent.verticalCenter
+                    active: row.current
+
+                    sourceComponent: Icon {
+                        small: true
+                        glyph: "play"
+                        ink: Theme.accent
+                    }
+                }
             }
         }
 
@@ -255,23 +268,25 @@ ItemDelegate {
                 // said in words to whoever points at it or cannot see it.
                 // It stands before the artists, where it moves nothing
                 // but them.
-                Icon {
-                    id: savedIcon
+                Loader {
+                    visible: active
+                    active: row.savedWords.length > 0
 
-                    visible: row.savedWords.length > 0
-                    small: true
-                    glyph: row.savedMark === "saved" ? "saved" : row.savedMark === "failed" ? "save-failed" : "saving"
-                    ink: Theme.textMuted
-                    Accessible.role: Accessible.StaticText
-                    Accessible.name: row.savedWords
+                    sourceComponent: Icon {
+                        small: true
+                        glyph: row.savedMark === "saved" ? "saved" : row.savedMark === "failed" ? "save-failed" : "saving"
+                        ink: Theme.textMuted
+                        Accessible.role: Accessible.StaticText
+                        Accessible.name: row.savedWords
 
-                    HoverHandler {
-                        id: overSaved
+                        HoverHandler {
+                            id: overSaved
+                        }
+
+                        ToolTip.visible: overSaved.hovered
+                        ToolTip.delay: 600
+                        ToolTip.text: row.savedWhy.length > 0 ? qsTr("Could not be saved: %1").arg(row.savedWhy) : row.savedWords
                     }
-
-                    ToolTip.visible: savedIcon.visible && overSaved.hovered
-                    ToolTip.delay: 600
-                    ToolTip.text: row.savedWhy.length > 0 ? qsTr("Could not be saved: %1").arg(row.savedWhy) : row.savedWords
                 }
 
                 Label {
