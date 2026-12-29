@@ -18,6 +18,7 @@
 
 use std::collections::HashMap;
 use std::pin::Pin;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use azmusic_core::{
@@ -409,8 +410,9 @@ pub struct PageModelRust {
     has_subscriptions: bool,
     folded: QStringList,
     unfolded: QStringList,
-    /// What the page holds, one after another.
-    rows: Vec<Row>,
+    /// What the page holds, one after another: the kept page's own list
+    /// until a row of it changes, since a library may be 20,000 songs.
+    rows: Arc<Vec<Row>>,
     /// How that is laid out as lines, and how many cards the window has
     /// room for on one.
     layout: Layout,
@@ -578,7 +580,7 @@ struct Shown {
     title: String,
     subtitle: String,
     art: String,
-    rows: Vec<Row>,
+    rows: Arc<Vec<Row>>,
     /// Whether it is a playlist the user may edit.
     editable: bool,
     /// What a podcast says about itself.
@@ -703,10 +705,10 @@ impl PageCache {
         for kept in &mut self.pages {
             if kept.page == liked {
                 for at in items::rows_showing(&kept.shown.rows, track) {
-                    kept.shown.rows.remove(at);
+                    Arc::make_mut(&mut kept.shown.rows).remove(at);
                 }
             } else {
-                items::mark_rated(&mut kept.shown.rows, track, status);
+                mark_rated(&mut kept.shown.rows, track, status);
             }
         }
     }
@@ -737,7 +739,7 @@ impl PageCache {
             if kept.page == own {
                 title.clone_into(&mut kept.shown.title);
             }
-            items::rename_playlist(&mut kept.shown.rows, playlist, title);
+            rename_playlist(&mut kept.shown.rows, playlist, title);
         }
     }
 
@@ -748,7 +750,7 @@ impl PageCache {
         self.forget(&PLAYLISTS);
         for kept in &mut self.pages {
             for at in items::rows_showing_playlist(&kept.shown.rows, playlist) {
-                kept.shown.rows.remove(at);
+                Arc::make_mut(&mut kept.shown.rows).remove(at);
             }
         }
     }
@@ -978,6 +980,25 @@ fn to_save(
         .collect()
 }
 
+/// [`items::mark_rated`] for rows that may be shared, which are copied
+/// only if one of them shows the track.
+fn mark_rated(rows: &mut Arc<Vec<Row>>, track: &TrackId, status: LikeStatus) -> Vec<usize> {
+    if items::rows_showing(rows, track).is_empty() {
+        return Vec::new();
+    }
+    let rows: &mut Vec<Row> = Arc::make_mut(rows);
+    items::mark_rated(rows, track, status)
+}
+
+/// The same for [`items::rename_playlist`].
+fn rename_playlist(rows: &mut Arc<Vec<Row>>, playlist: &PlaylistId, title: &str) -> Vec<usize> {
+    if items::rows_showing_playlist(rows, playlist).is_empty() {
+        return Vec::new();
+    }
+    let rows: &mut Vec<Row> = Arc::make_mut(rows);
+    items::rename_playlist(rows, playlist, title)
+}
+
 /// A plain list of tracks as rows under no heading.
 fn track_rows(tracks: Vec<Track>) -> Vec<Row> {
     tracks
@@ -1038,7 +1059,8 @@ fn podcast_page(podcast: azmusic_model::Podcast, episodes: Vec<azmusic_model::Ep
                 item: Item::Episode(episode),
                 section: String::new(),
             })
-            .collect(),
+            .collect::<Vec<_>>()
+            .into(),
         editable: false,
     }
 }
@@ -1056,7 +1078,8 @@ async fn load(context: &Context, page: &Open, on_show: &ProviderId) -> Result<Sh
                 rows: items::rows_of(page.shelves)
                     .into_iter()
                     .filter(|row| matches!(row.item, Item::Category(_)))
-                    .collect(),
+                    .collect::<Vec<_>>()
+                    .into(),
                 ..Shown::default()
             });
         }
@@ -1064,7 +1087,7 @@ async fn load(context: &Context, page: &Open, on_show: &ProviderId) -> Result<Sh
             let page = context.app.category(id).await?;
             return Ok(Shown {
                 title: page.title,
-                rows: items::rows_of(page.shelves),
+                rows: items::rows_of(page.shelves).into(),
                 ..Shown::default()
             });
         }
@@ -1072,7 +1095,7 @@ async fn load(context: &Context, page: &Open, on_show: &ProviderId) -> Result<Sh
             let page = context.app.home(on_show).await?;
             return Ok(Shown {
                 title: "Home".to_owned(),
-                rows: items::rows_of(page.shelves),
+                rows: items::rows_of(page.shelves).into(),
                 ..Shown::default()
             });
         }
@@ -1080,7 +1103,7 @@ async fn load(context: &Context, page: &Open, on_show: &ProviderId) -> Result<Sh
             let page = context.app.explore(on_show).await?;
             return Ok(Shown {
                 title: "Explore".to_owned(),
-                rows: items::rows_of(page.shelves),
+                rows: items::rows_of(page.shelves).into(),
                 ..Shown::default()
             });
         }
@@ -1094,7 +1117,8 @@ async fn load(context: &Context, page: &Open, on_show: &ProviderId) -> Result<Sh
                         item,
                         section: String::new(),
                     })
-                    .collect(),
+                    .collect::<Vec<_>>()
+                    .into(),
                 ..Shown::default()
             });
         }
@@ -1112,7 +1136,7 @@ async fn load(context: &Context, page: &Open, on_show: &ProviderId) -> Result<Sh
                     Some(items::song_count(tracks.len())),
                 ]),
                 art: items::art_url(&album.artwork, HEADER_ART_PX),
-                rows: track_rows(tracks),
+                rows: track_rows(tracks).into(),
                 editable: false,
                 description: String::new(),
                 subscribed: false,
@@ -1124,7 +1148,7 @@ async fn load(context: &Context, page: &Open, on_show: &ProviderId) -> Result<Sh
                 title: artist.name,
                 subtitle: "Artist".to_owned(),
                 art: items::art_url(&artist.artwork, HEADER_ART_PX),
-                rows: items::rows_of(page.shelves),
+                rows: items::rows_of(page.shelves).into(),
                 editable: false,
                 description: String::new(),
                 subscribed: false,
@@ -1145,7 +1169,7 @@ async fn load(context: &Context, page: &Open, on_show: &ProviderId) -> Result<Sh
                     Some(items::song_count(count)),
                 ]),
                 art: items::art_url(&playlist.artwork, HEADER_ART_PX),
-                rows: track_rows(tracks),
+                rows: track_rows(tracks).into(),
                 editable: playlist.editable,
                 description: String::new(),
                 subscribed: false,
@@ -1436,14 +1460,14 @@ impl qobject::PageModel {
             return;
         }
         // How the page is laid out without it, before views hear of it.
-        let row = self.as_mut().rust_mut().rows.remove(at);
+        let row = Arc::make_mut(&mut self.as_mut().rust_mut().rows).remove(at);
         let to = self.laid();
-        self.as_mut().rust_mut().rows.insert(at, row);
+        Arc::make_mut(&mut self.as_mut().rust_mut().rows).insert(at, row);
         let (step, redrawn) = self.layout.without(at, &to);
         let place = (step == Step::Anew).then(|| self.as_mut().leaving());
         self.as_mut().stepped(step, |model| {
             let mut state = model.rust_mut();
-            state.rows.remove(at);
+            Arc::make_mut(&mut state.rows).remove(at);
             state.layout.clone_from(&to);
         });
         self.as_mut().settled(to);
@@ -1455,14 +1479,14 @@ impl qobject::PageModel {
     /// Puts a row in the page, before the one that is at `at`.
     fn put_in(mut self: Pin<&mut Self>, at: usize, row: Row) {
         // As above, the other way about.
-        self.as_mut().rust_mut().rows.insert(at, row);
+        Arc::make_mut(&mut self.as_mut().rust_mut().rows).insert(at, row);
         let to = self.laid();
-        let row = self.as_mut().rust_mut().rows.remove(at);
+        let row = Arc::make_mut(&mut self.as_mut().rust_mut().rows).remove(at);
         let (step, redrawn) = self.layout.with(at, &to);
         let place = (step == Step::Anew).then(|| self.as_mut().leaving());
         self.as_mut().stepped(step, |model| {
             let mut state = model.rust_mut();
-            state.rows.insert(at, row);
+            Arc::make_mut(&mut state.rows).insert(at, row);
             state.layout.clone_from(&to);
         });
         self.as_mut().settled(to);
@@ -1590,7 +1614,7 @@ impl qobject::PageModel {
         let qt_thread = self.qt_thread();
         context.runtime.spawn(async move {
             let result = load(context, &page, &on_show).await.map(|shown| Shown {
-                rows: cards::gathered(shown.rows),
+                rows: cards::gathered(Arc::unwrap_or_clone(shown.rows)).into(),
                 ..shown
             });
             // The closure runs on the Qt thread. Queuing fails only if the
@@ -1867,8 +1891,9 @@ impl qobject::PageModel {
                 if model.generation != generation {
                     return;
                 }
-                let changed =
-                    items::refresh_playlists(&mut model.as_mut().rust_mut().rows, &playlists);
+                let mut state = model.as_mut().rust_mut();
+                let rows: &mut Vec<Row> = Arc::make_mut(&mut state.rows);
+                let changed = items::refresh_playlists(rows, &playlists);
                 model.changed(changed, &[items::SUBTITLE_ROLE, items::ART_ROLE]);
             });
         });
@@ -1918,7 +1943,7 @@ impl qobject::PageModel {
         if self.current == Some(Open::Catalogue(PageRef::Playlist(playlist.clone()))) {
             self.as_mut().set_title(QString::from(title));
         }
-        let changed = items::rename_playlist(&mut self.as_mut().rust_mut().rows, playlist, title);
+        let changed = rename_playlist(&mut self.as_mut().rust_mut().rows, playlist, title);
         self.changed(changed, &[items::TITLE_ROLE]);
     }
 
@@ -1951,7 +1976,7 @@ impl qobject::PageModel {
 
     /// Shows a track's new rating on its rows without rebuilding the list.
     fn rated(mut self: Pin<&mut Self>, track: &TrackId, status: LikeStatus) {
-        let changed = items::mark_rated(&mut self.as_mut().rust_mut().rows, track, status);
+        let changed = mark_rated(&mut self.as_mut().rust_mut().rows, track, status);
         self.changed(changed, &[items::LIKED_ROLE, items::DISLIKED_ROLE]);
     }
 
@@ -2180,7 +2205,7 @@ mod tests {
     fn page(title: &str, rows: Vec<Row>) -> Shown {
         Shown {
             title: title.to_owned(),
-            rows,
+            rows: rows.into(),
             ..Shown::default()
         }
     }
@@ -2225,6 +2250,38 @@ mod tests {
         );
     }
 
+    /// A library of 20,000 songs is 21 MB: the page on show and the one
+    /// kept for going back to are one list, until a row of it changes.
+    #[test]
+    fn a_page_on_show_is_not_held_twice() {
+        let start = Instant::now();
+        let mut cache = PageCache::default();
+        let songs = ["a", "b"].map(|raw| song(raw, LikeStatus::Indifferent));
+        cache.keep(SONGS, page("Songs", songs.to_vec()), start);
+        let mut on_show = cache.get(&SONGS, start).expect("just kept");
+        let again = cache.get(&SONGS, start).expect("just kept");
+        assert!(Arc::ptr_eq(&on_show.rows, &again.rows));
+        drop(again);
+
+        // A song of another page being rated is no reason to copy it.
+        let track = |raw: &str| TrackId::new(ProviderId::new("fake").expect("valid"), raw);
+        let (elsewhere, here) = (track("z").expect("valid"), track("a").expect("valid"));
+        cache.rated(&elsewhere, LikeStatus::Disliked, true);
+        assert!(mark_rated(&mut on_show.rows, &elsewhere, LikeStatus::Disliked).is_empty());
+        let kept = cache.get(&SONGS, start).expect("still kept");
+        assert!(Arc::ptr_eq(&on_show.rows, &kept.rows));
+        drop(kept);
+
+        // One of its own is marked on the kept page, and the page on
+        // show still finds which rows it has to tell its view of.
+        cache.rated(&here, LikeStatus::Disliked, true);
+        let changed = mark_rated(&mut on_show.rows, &here, LikeStatus::Disliked);
+        assert_eq!(changed, [0]);
+        let kept = cache.get(&SONGS, start).expect("still kept");
+        assert_eq!(likes(&kept), likes(&on_show));
+        assert_eq!(likes(&kept)[0], ("a".to_owned(), LikeStatus::Disliked));
+    }
+
     /// A page that was left at its top.
     fn visited(page: Open) -> Visited {
         Visited {
@@ -2246,7 +2303,8 @@ mod tests {
         pages.current = Some(LIKED);
         pages.rows = (0..20)
             .map(|n| song(&format!("s{n}"), LikeStatus::Liked))
-            .collect();
+            .collect::<Vec<_>>()
+            .into();
         pages.layout = pages.laid();
         let view = Spot {
             line: 11,
