@@ -10,6 +10,7 @@
 // scrolls with it.
 import QtQuick
 import QtQuick.Controls.Basic
+import Qt.labs.qmlmodels
 import io.github.azalea224.azmusic
 
 Column {
@@ -267,15 +268,30 @@ Column {
                 spacing: grid.gap
 
                 // Every row is offered to every group, and each group
-                // shows its own: a flow passes over what is not visible.
+                // makes buttons of its own: of the countries under the
+                // genres it would be a few hundred nobody sees. A flow
+                // passes over what is not visible.
                 Repeater {
                     id: cells
 
                     model: PageModel
 
-                    CategoryButton {
-                        width: grid.cell
-                        visible: section === group.modelData
+                    delegate: DelegateChooser {
+                        role: "section"
+
+                        DelegateChoice {
+                            roleValue: group.modelData
+
+                            CategoryButton {
+                                width: grid.cell
+                            }
+                        }
+
+                        DelegateChoice {
+                            Item {
+                                visible: false
+                            }
+                        }
                     }
                 }
             }
