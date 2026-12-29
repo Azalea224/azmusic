@@ -98,6 +98,8 @@ impl Has {
 }
 
 const NEVER: Duration = Duration::from_secs(3600);
+/// How long a look at many feeds may go without hearing from one more.
+const PATIENCE_WITH_ONE: Duration = Duration::from_secs(20);
 
 #[derive(Default)]
 struct World {
@@ -1043,21 +1045,31 @@ async fn cut_a_look_short(server: &Server, folder: &Scratch, shows: usize) {
     provider.import_opml(list.into()).await.expect("a list");
     let others_answered = async {
         let kept = provider.inner.kept().await;
-        let waiting = || {
+        // How many others have not answered, and how many are not written.
+        let left = || {
             let list = std::fs::read_to_string(folder.file("subscriptions.json"));
             let unwritten = list.map_or(shows, |list| list.matches("\"asked\":0,").count());
             let state = lock(&kept.state);
-            let mut others = state.followed[1..].iter();
-            others.any(|one| one.entry.asked == 0) || unwritten > BETWEEN_NOTES
+            let others = state.followed[1..].iter();
+            let silent = others.filter(|one| one.entry.asked == 0).count();
+            (silent, unwritten)
         };
-        while waiting() {
+        // Each is a write, and a disk may take a second over one: they are
+        // taken to wait for one another once nothing more comes in.
+        let (mut last, mut since) = (left(), std::time::Instant::now());
+        while last.0 > 0 || last.1 > BETWEEN_NOTES {
             tokio::time::sleep(Duration::from_millis(5)).await;
+            let now = left();
+            if now != last {
+                (last, since) = (now, std::time::Instant::now());
+            }
+            let quiet = since.elapsed();
+            assert!(quiet < PATIENCE_WITH_ONE, "they wait for one another");
         }
     };
     tokio::select! {
         _ = provider.refresh() => panic!("one never answers"),
         () = others_answered => {}
-        () = tokio::time::sleep(Duration::from_secs(20)) => panic!("they wait for one another"),
     }
     // A write that was begun goes on, and would make the folder anew after
     // the test has removed it.

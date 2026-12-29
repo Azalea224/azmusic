@@ -278,6 +278,19 @@ impl Fixture {
         .await;
     }
 
+    /// Tells the plugin to do something that takes a while, and waits until
+    /// it is in the middle of it. What it was only told may still be behind
+    /// its `start`, which writes to a disk that can take a second; and a
+    /// plugin that is switched off is not told what is still to come.
+    async fn begin(&self, id: &str, widget: &str, value: &str) {
+        self.act(id, widget, value).await;
+        let begun = format!("{widget}:begun");
+        eventually("the plugin to begin", || {
+            (self.text(id, PluginSlot::Overlay)? == begun).then_some(())
+        })
+        .await;
+    }
+
     /// Tells the plugin to do something and waits for the answer it shows
     /// in the overlay, which starts with the name of what it did.
     async fn ask(&self, id: &str, widget: &str, value: &str) -> String {
@@ -721,13 +734,15 @@ async fn a_plugin_that_waits_for_ever_is_switched_off_and_only_it() {
     let mut fx = Fixture::new();
     fx.install(wasm, "sleeper", Asks::default());
     fx.install(wasm, "bystander", Asks::default());
-    fx.start_impatient(Duration::from_millis(300));
+    // Longer than a slow disk takes over what a plugin's `start` keeps.
+    fx.start_impatient(Duration::from_secs(2));
     fx.enable("sleeper").await;
     fx.enable("bystander").await;
+    assert_eq!(fx.ask("bystander", "get", "anything").await, "<none>");
 
-    // Three seconds is for ever next to the limit, and short enough for
+    // Six seconds is for ever next to the limit, and short enough for
     // the thread to be gone soon after the test.
-    fx.act("sleeper", "wait", "3").await;
+    fx.act("sleeper", "wait", "6").await;
     let stopped = fx
         .wait_info("sleeper", "the wait to be noticed", |info| {
             info.error.is_some()
@@ -738,10 +753,10 @@ async fn a_plugin_that_waits_for_ever_is_switched_off_and_only_it() {
     assert!(why.contains("stopped answering"), "{why}");
     assert!(fx.widgets("sleeper", PluginSlot::Sidebar).is_empty());
 
-    // Nothing else noticed, and a quick call is not mistaken for a wait.
-    assert_eq!(fx.ask("bystander", "get", "anything").await, "<none>");
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    // Nothing else noticed, and the quick calls before, by now longer ago
+    // than the limit, were not mistaken for a wait.
     assert!(fx.info("bystander").is_some_and(|info| info.running));
+    assert_eq!(fx.ask("bystander", "get", "anything").await, "<none>");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -758,8 +773,7 @@ async fn a_plugin_switched_off_in_the_middle_of_a_call_sees_and_sends_nothing_mo
     fx.start();
     fx.enable("lingerer").await;
     let asked = format!("https://nobody.invalid/ {}", fx.tracks[0].id);
-    fx.act("lingerer", "late", &asked).await;
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    fx.begin("lingerer", "late", &asked).await;
     fx.disable("lingerer").await;
 
     // A song that begins after the user switched the plugin off.
@@ -790,8 +804,7 @@ async fn what_a_plugin_keeps_is_not_undone_by_its_run_before() {
     fx.install(wasm, "twice", Asks::default());
     fx.start();
     fx.enable("twice").await;
-    fx.act("twice", "wait", "2").await;
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    fx.begin("twice", "wait", "2").await;
     fx.disable("twice").await;
     fx.enable("twice").await;
     fx.ask("twice", "set", "colour=blue").await;
@@ -940,6 +953,10 @@ async fn shutdown_lets_plugins_stop_and_removal_stops_them() {
     fx.start();
     fx.enable("first").await;
     fx.enable("second").await;
+    // Both are through with their `start`, which writes to the disk, or the
+    // two seconds they have at the end would be for that as well.
+    fx.ask("first", "get", "starts").await;
+    fx.ask("second", "get", "starts").await;
 
     // Uninstalled while running.
     std::fs::remove_dir_all(fx.dirs.user.join("second")).expect("removed");

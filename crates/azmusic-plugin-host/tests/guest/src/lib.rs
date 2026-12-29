@@ -179,8 +179,10 @@ impl exports::azmusic::plugin::events::Guest for Guest {
                     n = std::hint::black_box(n.wrapping_add(1));
                 }
             }
-            // Waiting costs none of the ration of work a loop uses up.
+            // Waiting costs none of the ration of work a loop uses up. What
+            // waits says first that it has begun.
             "wait" => {
+                answer("wait:begun".into());
                 let seconds = value.parse().unwrap_or(1);
                 std::thread::sleep(std::time::Duration::from_secs(seconds));
             }
@@ -188,6 +190,7 @@ impl exports::azmusic::plugin::events::Guest for Guest {
             // request gets as far as the network and one for a track's
             // lyrics as far as the service, and what is kept.
             "late" => {
+                answer("late:begun".into());
                 let (url, track) = value.split_once(' ').unwrap_or((&value, ""));
                 std::thread::sleep(std::time::Duration::from_secs(2));
                 let reply = http::fetch(&http::Request {
