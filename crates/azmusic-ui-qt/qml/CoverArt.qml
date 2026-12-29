@@ -17,9 +17,12 @@ Rectangle {
     // What the picture would be of: a name from `Icons`.
     property string glyph: ""
 
-    // How many pixels across to read the picture. Left at nothing it is
-    // twice the size it is drawn at, and is read again when that changes.
+    // How many pixels across to read the picture. Left at nothing it is as
+    // many as it is drawn with, and it is read again when that changes.
     property int read: 0
+
+    // How many pixels of the screen there are to one of the window.
+    readonly property real dense: Math.max(1, Screen.devicePixelRatio)
 
     // The colour behind the cover. Given one, the corners of the picture
     // are rounded by `radius`: with nothing but plain rectangles, which
@@ -37,16 +40,22 @@ Rectangle {
     Image {
         id: picture
 
+        // Whether `sourceSize` is set. Kept apart from it, since a picture
+        // that is at hand says it anew as its source is set.
+        property bool sized: false
+
         anchors.fill: parent
         visible: status === Image.Ready
-        source: cover.source
+        // Not before it has a size: a picture is asked for again whenever
+        // the size it is read at changes.
+        source: picture.sized ? cover.source : ""
         asynchronous: true
         cache: true
         fillMode: Image.PreserveAspectCrop
         // Decode at the size shown: the service's pictures can be far
         // larger than a row.
-        sourceSize.width: cover.read > 0 ? cover.read : Math.max(1, Math.ceil(cover.width * 2))
-        sourceSize.height: cover.read > 0 ? cover.read : Math.max(1, Math.ceil(cover.height * 2))
+        sourceSize: cover.read > 0 ? Qt.size(cover.read, cover.read) : Qt.size(Math.ceil(cover.width * cover.dense), Math.ceil(cover.height * cover.dense))
+        onSourceSizeChanged: picture.sized = picture.sourceSize.width > 0 && picture.sourceSize.height > 0
     }
 
     Loader {

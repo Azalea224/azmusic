@@ -98,7 +98,12 @@ ApplicationWindow {
             // In a narrow window it gives way to words that matter more.
             visible: !mini.failed || block.width >= Theme.baseSize * 34
             radius: block.loose ? Theme.radius : 0
-            source: Player.art
+            // Read at another size than the player bar's, it is a request
+            // of its own: only while there is somebody to see it.
+            source: mini.visible ? Player.art : ""
+            // As large as the block lets it get, or it would be asked for
+            // again for every pixel the window is drawn wider.
+            read: Math.ceil(Theme.baseSize * 14 * Math.max(1, Screen.devicePixelRatio))
             glyph: "music"
         }
 
