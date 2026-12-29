@@ -13,16 +13,22 @@ Button {
     // accent colour.
     property bool primary: false
 
+    // What it says. Words of a service or a plugin are given here and not
+    // as `text`, where Qt takes the letter after an "&" for a shortcut:
+    // Alt and B would press "R&B".
+    property string words: button.text
+
     leftPadding: Theme.spacing * 2
     rightPadding: Theme.spacing * 2
     implicitHeight: Sizes.control
     opacity: button.enabled ? 1 : 0.5
+    Accessible.name: button.words
     Keys.onReturnPressed: button.click()
     Keys.onEnterPressed: button.click()
 
     contentItem: Label {
         textFormat: Text.PlainText
-        text: button.text
+        text: button.words
         color: button.primary ? Theme.accentText : Theme.text
         horizontalAlignment: Text.AlignHCenter
         verticalAlignment: Text.AlignVCenter

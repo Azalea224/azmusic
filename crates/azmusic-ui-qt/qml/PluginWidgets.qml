@@ -178,7 +178,7 @@ GridLayout {
                         PageButton {
                             id: pushed
 
-                            text: slot.modelData.label ?? ""
+                            words: slot.modelData.label ?? ""
                             onClicked: Plugins.act(entry.plugin, slot.modelData.id ?? "", "")
                             onPressedChanged: root.held += pressed ? 1 : -1
                             onActiveFocusChanged: root.noteFocus(slot.key, visualFocus)

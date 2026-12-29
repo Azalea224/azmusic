@@ -509,7 +509,7 @@ Item {
                         // Called what the source's categories are.
                         PageButton {
                             visible: bar.leads
-                            text: page.categoriesName
+                            words: page.categoriesName
                             onClicked: {
                                 // Reached with the keyboard, the page it
                                 // opens takes the keyboard's place over.

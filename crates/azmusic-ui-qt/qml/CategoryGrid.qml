@@ -153,7 +153,6 @@ Column {
         implicitHeight: Theme.baseSize * 3.4
         leftPadding: button.mark + Theme.spacing * 2
         rightPadding: Theme.spacing * 2
-        text: button.title
         Accessible.role: Accessible.Button
         Accessible.name: button.title
         Accessible.description: button.section
@@ -183,7 +182,8 @@ Column {
             textFormat: Text.PlainText
             id: label
 
-            text: button.text
+            // Not by way of the button's `text`: see `PageButton`.
+            text: button.title
             color: Theme.text
             elide: Text.ElideRight
             verticalAlignment: Text.AlignVCenter
