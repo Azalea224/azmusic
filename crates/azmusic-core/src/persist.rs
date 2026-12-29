@@ -95,6 +95,36 @@ mod tests {
     use super::*;
     use crate::Command;
 
+    /// How long a disk may take. A write is on the disk before the file is
+    /// replaced, and a busy machine has been seen to need a tenth of a
+    /// second for one.
+    const PATIENCE: Duration = Duration::from_secs(20);
+
+    /// Waits until the file says this.
+    async fn says(file: &SettingsFile, line: &str) {
+        let read = async {
+            // Not with `load`, which would take the file up.
+            while !std::fs::read_to_string(file.path()).is_ok_and(|text| text.contains(line)) {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        };
+        let waited = tokio::time::timeout(PATIENCE, read).await;
+        assert!(waited.is_ok(), "the file never says {line}");
+    }
+
+    /// Waits for the next failure the user is told of.
+    async fn told_of(events: &mut tokio::sync::broadcast::Receiver<Event>) -> String {
+        let told = async {
+            loop {
+                if let Event::Error(message) = events.recv().await.expect("the app is there") {
+                    return message;
+                }
+            }
+        };
+        let told = tokio::time::timeout(PATIENCE, told).await;
+        told.expect("the user is told")
+    }
+
     #[tokio::test]
     async fn changes_are_written_after_a_pause() {
         let directory =
@@ -129,7 +159,7 @@ mod tests {
         app.dispatch(Command::SetAutoplay(false))
             .await
             .expect("works");
-        tokio::time::sleep(Duration::from_millis(200)).await;
+        says(&file, "volume = 0.5").await;
         let on_disk = file.load();
         assert_eq!(on_disk.playback.volume, 0.5);
         assert!(!on_disk.playback.autoplay);
@@ -159,38 +189,29 @@ mod tests {
             Duration::from_millis(5),
         ));
         tokio::task::yield_now().await;
-        let errors = |events: &mut tokio::sync::broadcast::Receiver<Event>| {
-            std::iter::from_fn(|| events.try_recv().ok())
-                .filter_map(|event| match event {
-                    Event::Error(message) => Some(message),
-                    _ => None,
-                })
-                .collect::<Vec<_>>()
-        };
-        let mut told = Vec::new();
-        for volume in [0.9, 0.7, 0.5] {
+        app.dispatch(Command::SetVolume(0.9)).await.expect("works");
+        let told = told_of(&mut events).await;
+        assert!(told.contains("left as it is"), "{told}");
+        for volume in [0.7, 0.5] {
             app.dispatch(Command::SetVolume(volume))
                 .await
                 .expect("works");
             tokio::time::sleep(Duration::from_millis(100)).await;
-            told.extend(errors(&mut events));
         }
-        assert_eq!(told.len(), 1, "{told:?}");
-        assert!(told[0].contains("left as it is"), "{}", told[0]);
         assert!(file.path().join("inside").is_dir());
 
         // Out of the way, the next change is written, and a failure after
         // that is told of again.
         std::fs::remove_dir_all(file.path()).expect("removes");
         app.dispatch(Command::SetVolume(0.3)).await.expect("works");
-        tokio::time::sleep(Duration::from_millis(100)).await;
-        assert_eq!(file.load().playback.volume, 0.3);
-        assert!(errors(&mut events).is_empty());
+        says(&file, "volume = 0.3").await;
+        while let Ok(event) = events.try_recv() {
+            assert!(!matches!(event, Event::Error(_)), "told again: {event:?}");
+        }
         std::fs::remove_file(file.path()).expect("removes");
         std::fs::create_dir_all(file.path().join("inside")).expect("creates");
         app.dispatch(Command::SetVolume(0.2)).await.expect("works");
-        tokio::time::sleep(Duration::from_millis(100)).await;
-        assert_eq!(errors(&mut events).len(), 1);
+        told_of(&mut events).await;
 
         saver.abort();
         let _ = std::fs::remove_dir_all(&directory);
