@@ -153,6 +153,20 @@ once more and in the same three steps. Before tagging, hold the changelog
 against `git log` since the last tag: 76 commits before `v0.7.0` had
 written nothing into it.
 
+What `v0.7.0` showed:
+
+- CI failed twice on the commit that was to be tagged, each time in a
+  test that gave a disk less time than GitHub's machine took. The tag
+  waited until it passed.
+- **The AppImage has never opened a Wayland window.** `build.sh` puts
+  Qt's Wayland platform plugins in and not the ones they load in turn
+  (`plugins/wayland-shell-integration`), so Qt goes on to X11: through
+  XWayland where there is one, and where there is none azmusic does not
+  start. `v0.6.0` is the same. It went unseen since it only shows in the
+  log, or in the first of the checks below.
+- An AppImage of `v0.6.0` offers the update some thirty seconds after it
+  was started.
+
 ## Manual checks before publishing
 
 Done by hand on the release candidate, as its AppImage or as a package
