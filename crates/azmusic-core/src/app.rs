@@ -169,7 +169,8 @@ pub enum Command {
     /// Jump to a queue position.
     JumpTo(usize),
     /// Take the track at a queue position out of the queue. Removing the
-    /// one that is playing moves on to the next, or stops at the end.
+    /// one that is playing moves on to the next, or stops at the end; a
+    /// queue that repeats as a whole goes on with its first.
     RemoveFromQueue(usize),
     /// Move the track at one queue position to another.
     MoveInQueue {

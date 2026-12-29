@@ -181,9 +181,11 @@ impl View {
     fn of(snapshot: &PlayerSnapshot, more_follows: bool) -> Self {
         let has_track = snapshot.track.is_some();
         let has_queue = snapshot.queue_len > 0;
+        // A queue that was only added to has no current track yet, and Next
+        // starts it.
         let at_end = snapshot
             .queue_index
-            .is_none_or(|index| index + 1 >= snapshot.queue_len);
+            .is_some_and(|index| index + 1 >= snapshot.queue_len);
         Self {
             playback_status: match snapshot.status {
                 // MPRIS has no word for "about to play".
@@ -743,6 +745,17 @@ mod tests {
         assert_eq!(view.metadata, Metadata::new());
         assert!(!view.can_play && !view.can_pause && !view.can_seek);
         assert!(!view.can_go_next && !view.can_go_previous);
+    }
+
+    #[test]
+    fn a_queue_that_was_only_added_to_can_be_started() {
+        let snapshot = PlayerSnapshot {
+            queue_len: 1,
+            ..PlayerSnapshot::default()
+        };
+        let view = View::of(&snapshot, false);
+        assert!(view.can_play && view.can_go_next);
+        assert!(!view.can_pause);
     }
 
     #[test]

@@ -87,6 +87,17 @@ From the first tagged release this file is generated from commit messages by
 
 ### Fixed
 
+- Playback goes on by itself when the queue is changed while autoplay is
+  finding more songs, and a queue you emptied stays empty.
+- *Play*, Space and the media keys start a queue that songs were only
+  added to.
+- Going to the very end of a paused song no longer plays the next one
+  aloud.
+- A song chosen just as another one failed can be paused and seeked in.
+- With *Repeat all*, removing the last song of the queue while it plays
+  goes on to the first.
+- The System theme keeps text readable on a desktop whose windows and
+  lists are light and dark in turn.
 - YouTube Music: a yt-dlp configuration meant for downloads (an archive
   of what was downloaded, a limit on downloads, SponsorBlock) no longer
   keeps songs from playing.
