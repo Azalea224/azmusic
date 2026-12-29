@@ -35,16 +35,14 @@ Item {
 
     // Centred on a whole pixel, and drawn from its top left corner out: a
     // line that starts between two pixels is blurred.
-    Item {
+    Loader {
         x: Math.round((icon.width - icon.side) / 2)
         y: Math.round((icon.height - icon.side) / 2)
-        width: icon.side
-        height: icon.side
-        // The software renderer clips a shape to a list only while a part
-        // of it is in sight, and draws the icons of a row that has just
-        // scrolled out over whatever is beside the list (Qt 6.12). It
-        // draws a picture of one right.
-        layer.enabled: GraphicsInfo.api === GraphicsInfo.Software
+        sourceComponent: GraphicsInfo.api === GraphicsInfo.Software ? painted : outline
+    }
+
+    Component {
+        id: outline
 
         Shape {
             // From its top left corner out: see above.
@@ -63,6 +61,42 @@ Item {
 
                 PathSvg {
                     path: icon.path
+                }
+            }
+        }
+    }
+
+    // The software renderer clips a shape to a list only while a part of it
+    // is in sight, and draws the icons of a row that has just scrolled out
+    // over whatever is beside the list. In a layer it is clipped, and on a
+    // screen of another scale than 1 drawn too high or not at all (Qt 6.12).
+    // So that renderer is given a picture.
+    Component {
+        id: painted
+
+        Canvas {
+            id: canvas
+
+            width: icon.side
+            height: icon.side
+
+            readonly property var look: [icon.path, icon.ink, icon.weight, icon.side]
+
+            onLookChanged: canvas.requestPaint()
+            onPaint: {
+                const context = canvas.getContext("2d");
+                context.reset();
+                context.scale(icon.side / 24, icon.side / 24);
+                context.path = icon.path;
+                if (icon.solid) {
+                    context.fillStyle = icon.ink;
+                    context.fill();
+                } else {
+                    context.strokeStyle = icon.ink;
+                    context.lineWidth = icon.weight * 24 / icon.side;
+                    context.lineCap = "round";
+                    context.lineJoin = "round";
+                    context.stroke();
                 }
             }
         }
