@@ -93,7 +93,11 @@ ApplicationWindow {
         spacing: 0
 
         CoverArt {
+            // As high as the block, and no wider than leaves the buttons
+            // their room: a window can be narrow and high.
             Layout.fillHeight: true
+            Layout.maximumHeight: block.width - controls.least - Theme.spacing * 1.75
+            Layout.alignment: Qt.AlignTop
             Layout.preferredWidth: height
             // In a narrow window it gives way to words that matter more.
             visible: !mini.failed || block.width >= Theme.baseSize * 34
@@ -229,6 +233,9 @@ ApplicationWindow {
             RowLayout {
                 id: controls
 
+                // What the four buttons need.
+                readonly property real least: Sizes.control * 3 + Theme.baseSize * 3 + controls.spacing * 4
+
                 Layout.fillWidth: true
                 spacing: Theme.spacing / 2
 
@@ -258,7 +265,7 @@ ApplicationWindow {
                     id: time
 
                     // Beside the four buttons, where there is room for it.
-                    readonly property bool there: Player.hasTrack && (Player.duration > 0 || Player.live) && controls.width >= time.implicitWidth + Sizes.control * 3 + Theme.baseSize * 3 + controls.spacing * 4
+                    readonly property bool there: Player.hasTrack && (Player.duration > 0 || Player.live) && controls.width >= time.implicitWidth + controls.least
 
                     textFormat: Text.PlainText
                     Layout.fillWidth: true
