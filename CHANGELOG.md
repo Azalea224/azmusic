@@ -9,8 +9,22 @@ From the first tagged release this file is generated from commit messages by
 
 ## [Unreleased]
 
+## [0.7.1] - 2026-12-29
+
+Five faults of 0.7.0 put right, the AppImage's window under Wayland first
+among them.
+
+### Changed
+
+- The Arch packages build azmusic once and no longer run its tests, which
+  took a second build.
+
 ### Fixed
 
+- The AppImage opens a real Wayland window. A part of Qt was missing from
+  it, so it ran through XWayland, and did not start where there is none.
+- Under Wayland azmusic is drawn in full colour. It had 16 bits a pixel,
+  and covers had bands in them.
 - A long list in the YouTube Music library goes on to its end. It stopped
   after some five hundred rows, the liked songs after some three thousand,
   and did not say so. The rest now comes as you scroll, and where it

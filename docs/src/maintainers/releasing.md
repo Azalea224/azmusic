@@ -86,7 +86,9 @@ are in `SHA256SUMS`.
 
 `v0.5.0` is the first release with them. `makepkg` was run on the one of
 `v0.7.0` (29 December 2026): the checksum held, the tests passed and the
-package was made, in about five minutes. It was not installed.
+package was made, in about five minutes. It was not installed. From
+`v0.7.1` on neither file runs the tests, which took a second build of
+nearly everything: CI has run them on the commit that is tagged.
 
 ## The first release
 
@@ -159,12 +161,13 @@ What `v0.7.0` showed:
 - CI failed twice on the commit that was to be tagged, each time in a
   test that gave a disk less time than GitHub's machine took. The tag
   waited until it passed.
-- **The AppImage has never opened a Wayland window.** `build.sh` puts
+- **No AppImage up to `v0.7.0` opens a Wayland window.** `build.sh` put
   Qt's Wayland platform plugins in and not the ones they load in turn
-  (`plugins/wayland-shell-integration`), so Qt goes on to X11: through
-  XWayland where there is one, and where there is none azmusic does not
-  start. `v0.6.0` is the same. It went unseen since it only shows in the
-  log, or in the first of the checks below.
+  (`plugins/wayland-shell-integration`), so Qt went on to X11: through
+  XWayland where there is one, and where there is none azmusic did not
+  start. It went unseen since it only shows in the log, or in the first of
+  the checks below. `v0.7.1`, made the same day, has them, and the build
+  now starts the AppImage in a Wayland compositor with no X11 beside it.
 - An AppImage of `v0.6.0` offers the update some thirty seconds after it
   was started.
 

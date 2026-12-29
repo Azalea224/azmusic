@@ -85,7 +85,7 @@ Download one from the
 [releases page](https://github.com/Azalea224/azmusic/releases), then:
 
 ```bash
-tar xf azmusic-0.7.0-archlinux.tar.gz
+tar xf azmusic-0.7.1-archlinux.tar.gz
 cd azmusic
 makepkg -si
 ```
