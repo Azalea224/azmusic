@@ -84,8 +84,9 @@ beside the workspace's version: the script refuses a `PKGBUILD` that
 names another version, and the release workflow fails there. Both files
 are in `SHA256SUMS`.
 
-Not tried: `makepkg` on a file a release carried. `v0.5.0` is the first
-release with them.
+`v0.5.0` is the first release with them. `makepkg` was run on the one of
+`v0.7.0` (29 December 2026): the checksum held, the tests passed and the
+package was made, in about five minutes. It was not installed.
 
 ## The first release
 
