@@ -119,7 +119,6 @@ Rectangle {
 
             Layout.fillWidth: true
             Layout.topMargin: Theme.spacing
-            Layout.bottomMargin: Theme.spacing
             implicitHeight: Sizes.control
             leftPadding: Theme.spacing * 1.5
             rightPadding: Theme.spacing * 1.5
@@ -228,77 +227,87 @@ Rectangle {
             }
         }
 
-        // A page the source on show does not have is left out.
-        PageEntry {
-            name: "home"
-            glyph: "home"
-            text: qsTr("Home")
-            visible: Sources.hasHome
-        }
-
-        PageEntry {
-            name: "explore"
-            glyph: "explore"
-            text: qsTr("Explore")
-            visible: Sources.hasExplore
-        }
-
-        PageEntry {
-            name: "search"
-            glyph: "search"
-            text: qsTr("Search")
-            visible: Sources.hasSearch
-        }
-
-        PageEntry {
-            name: "library"
-            glyph: "library"
-            text: qsTr("Library")
-            visible: Sources.hasLibrary
-        }
-
-        // The queue and the lyrics have no entry here: their buttons are
-        // in the player bar, beside what plays.
-
-        // The page of what any other plugin shows over the others, while
-        // it shows anything: the way to it from any page.
-        PageEntry {
-            name: "overlay"
-            glyph: "puzzle"
-            text: sidebar.overlayName
-            visible: sidebar.overlayName.length > 0
-        }
-
-        // What plugins show here, each under its name, in the room left
-        // between the pages and the account. It scrolls when plugins ask
-        // for more than that, so the entries under it stay in reach. A
-        // sleep timer is not among them: it is in the player bar's menu.
+        // The pages, and under them what plugins show here, each under its
+        // name, in the room left above the account. It scrolls where there
+        // is more than that, in a low window or with large text, so the
+        // entries under it stay in reach. A sleep timer is not among what
+        // plugins show: it is in the player bar's menu.
         Flickable {
-            id: pluginPanel
+            id: pagePanel
 
             Layout.fillWidth: true
             Layout.fillHeight: true
-            Layout.topMargin: Theme.spacing
             contentWidth: width
-            contentHeight: pluginWidgets.implicitHeight
+            contentHeight: pages.y + pages.implicitHeight
             clip: true
             boundsBehavior: Flickable.StopAtBounds
             interactive: contentHeight > height
 
             ScrollBar.vertical: ScrollBar {
-                policy: ScrollBar.AsNeeded
+                // In sight for as long as something is not: nothing else
+                // says that there is another page.
+                policy: pagePanel.interactive ? ScrollBar.AlwaysOn : ScrollBar.AsNeeded
             }
 
             WheelScroll {
-                view: pluginPanel
+                view: pagePanel
             }
 
-            PluginWidgets {
-                id: pluginWidgets
+            ColumnLayout {
+                id: pages
 
-                width: pluginPanel.width
-                json: Plugins.sidebar
-                named: true
+                y: Theme.spacing
+                width: pagePanel.width
+                spacing: Theme.spacing
+
+                // A page the source on show does not have is left out.
+                PageEntry {
+                    name: "home"
+                    glyph: "home"
+                    text: qsTr("Home")
+                    visible: Sources.hasHome
+                }
+
+                PageEntry {
+                    name: "explore"
+                    glyph: "explore"
+                    text: qsTr("Explore")
+                    visible: Sources.hasExplore
+                }
+
+                PageEntry {
+                    name: "search"
+                    glyph: "search"
+                    text: qsTr("Search")
+                    visible: Sources.hasSearch
+                }
+
+                PageEntry {
+                    name: "library"
+                    glyph: "library"
+                    text: qsTr("Library")
+                    visible: Sources.hasLibrary
+                }
+
+                // The queue and the lyrics have no entry here: their
+                // buttons are in the player bar, beside what plays.
+
+                // The page of what any other plugin shows over the
+                // others, while it shows anything: the way to it from
+                // any page.
+                PageEntry {
+                    name: "overlay"
+                    glyph: "puzzle"
+                    text: sidebar.overlayName
+                    visible: sidebar.overlayName.length > 0
+                }
+
+                PluginWidgets {
+                    Layout.fillWidth: true
+                    Layout.topMargin: implicitHeight > 0 ? Theme.spacing : 0
+                    json: Plugins.sidebar
+                    named: true
+                }
             }
         }
 
