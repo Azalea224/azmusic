@@ -9,6 +9,21 @@ From the first tagged release this file is generated from commit messages by
 
 ## [Unreleased]
 
+### Fixed
+
+- A long list in the YouTube Music library goes on to its end. It stopped
+  after some five hundred rows, the liked songs after some three thousand,
+  and did not say so. The rest now comes as you scroll, and where it
+  cannot be had the end of the list says why and offers to try again. A
+  playlist is read up to some ten thousand songs, where it stopped after
+  three thousand.
+- A queued song from *Local files* plays when its turn comes after that
+  source was switched off, and so does one in an offline playlist.
+- Lyrics, and whatever else a plugin fetches, work behind a VPN program
+  that answers lookups with stand-in addresses (198.18.0.0/15), as Clash,
+  Mihomo and sing-box can. They were taken for addresses that are not on
+  the internet.
+
 ## [0.7.0] - 2026-12-29
 
 A new interface with much less to read, a safer way to play from your own

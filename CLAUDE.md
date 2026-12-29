@@ -182,6 +182,13 @@ Environment notes:
   tests then fail fourteen at a time with "waited a minute for the plugin
   to run". Give a copied build folder its own `CACHEDIR.TAG`, or remove
   `target/plugin-test-guest/wasm32-wasip2` and run again.
+- **A write to the disk can take a second on GitHub's machines.** Three
+  tests that gave one 100 or 500 ms failed there on the day of 0.7.0 and
+  never here (2026-12-29), and the Arch package runs the same tests. A
+  test waits for what it wants to see, never for a time in which it ought
+  to have happened. To try one on such a disk, give the test program an
+  `LD_PRELOAD` library of a few lines whose `fsync` and `fdatasync` sleep
+  for a second and a half first.
 - **A Unix socket's path is at most 107 bytes.** The Discord tests put
   their sockets under `/tmp` when `TMPDIR` is too long for that
   (`Scratch` in `discord/ipc.rs`); a new test that binds a socket should
@@ -443,7 +450,10 @@ choice was made. The shape to keep in mind:
   looked up among the scanned files, never a path, and a cover comes
   from inside a scanned folder or the provider's own cache
   (`$XDG_CACHE_HOME/azmusic/local`). Keep both: an id or a cover address
-  from outside must not make it open a file.
+  from outside must not make it open a file. **Switched off it scans and
+  lists nothing** (`switch_off`), and answers for a song, its album and its
+  artist from what it read before (`recall`), of the folders the settings
+  still name: a queued song outlives the switch.
 - **Jellyfin's key goes in the `Authorization` header and nowhere else**,
   audio included (`StreamDescriptor` headers; its `Debug` hides header
   values). A redirect is never followed with a password or a key, and
@@ -843,6 +853,12 @@ choice was made. The shape to keep in mind:
   `PlayerBar.qml`, in multiples of `Theme.baseSize`. A new control needs
   a share there, and an entry in `PlayerMenu.qml` for when it has no
   room. The song's name keeps its room before anything else.
+- **What a plugin may fetch from is judged by the address too**
+  (`is_public` in `http.rs`): nothing at home, on this computer or kept
+  for something else. 198.18.0.0/15 is let through on purpose: Clash,
+  Mihomo and sing-box answer a lookup with an address out of it and take
+  the request to the host that was asked for, whose certificate is still
+  checked.
 - **A plugin's call is limited twice**: by a ration of work (fuel), which
   ends one that loops, and by a minute on the clock, after which the
   host switches off one that waits. The second cannot end the thread,
@@ -1158,6 +1174,14 @@ choice was made. The shape to keep in mind:
   the page puts the first new comment at the top itself (`moreFrom` in
   `CommentsPage.qml`). A `ListView` hears of new rows a moment after the
   model has them, so nothing there may be reset on the model's signal.
+- **A long part of the library comes in parts** (`Provider::library_part`,
+  `App::library_part`, `PageModel.more`). `BrowsePage.qml` asks for the
+  next with two screens left (`rows.ending`), one at a time, and never
+  again by itself after one failed: the foot (`ListFoot.qml`) then has *Try
+  again*. What is kept grows with the page (`read_on`), and the two stay
+  one list: a copy for each part is 21 MB at 20,000 songs. The default of
+  `library_part` gives `library` whole, which is also how an add-on is
+  asked. In `--demo` *Songs* is ten thousand long.
 - **A page fetched in the last five minutes is shown again without
   asking** (`PageCache` in `pages.rs`): going back and switching library
   tabs would otherwise repeat requests the service answered seconds ago,
@@ -1266,7 +1290,11 @@ without notice, and none of it can be exercised from CI.
   artist and playlist pages.
 - A playlist page is asked for as `VL` + its id; the rest of a long one
   is fetched with the token at the end of its track list, a hundred
-  tracks a time. An album asked for as a playlist (an
+  tracks a time, all of it at once, since *Play* needs it. A part of the
+  library is read some five hundred rows far as it is opened, the liked
+  songs three thousand, and then a hundred a time (`read_on` and
+  `read_tracks_on` in `catalog.rs`): one that cannot be had or
+  read is still there to be asked for, never the end of the list. An album asked for as a playlist (an
   `OLAK5uy_` id, which is what the service's share link gives) comes back
   with tracks and no header; the page is then named after the album the
   tracks are on.
