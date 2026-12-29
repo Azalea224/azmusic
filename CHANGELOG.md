@@ -86,6 +86,9 @@ From the first tagged release this file is generated from commit messages by
 - Plugins are loaded with some 30% less work for the processor.
 - A long page is held in memory once in place of twice: 21 MB less with a
   library of 20,000 songs open.
+- Local files starts with about half the work when nothing has changed,
+  holds less in memory (20 MB less with 20,000 songs), and keeps what a
+  long first look has read when azmusic is closed before its end.
 
 ### Fixed
 
@@ -118,6 +121,19 @@ From the first tagged release this file is generated from commit messages by
 - Subsonic: a few slow covers no longer keep a page's others from
   showing.
 - Lyrion: a like made while a page loads is no longer shown as undone.
+- Local files: a drive that is not plugged in, or switching the source off
+  and on, no longer has every song read again.
+- Local files: an album whose discs are in folders of their own plays them
+  one after the other, `.m3u` playlists that are not in UTF-8 keep their
+  songs, and an M4A file with a very large cover keeps its title. Such a
+  file that was read before is read again once it changes.
+- Local files and Podcasts: a search finds a title with a printed
+  apostrophe, quote or dash by the ones on the keyboard.
+- Podcasts: a show whose server does not answer no longer holds up others,
+  and two more ways of writing a date are read.
+- Internet radio: the next server of the directory is asked when one
+  answers with a web page, and two azmusic windows no longer lose each
+  other's stations.
 - Lyrics: the words of another song with a similar title are no longer
   shown, duets keep their lines, the times of single words are not shown
   as words, and a song that was skipped is not asked about any further.
