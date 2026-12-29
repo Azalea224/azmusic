@@ -84,6 +84,7 @@ pub fn run(context: Context) -> i32 {
     let by_the_processor = context.app.settings().general.software_rendering;
     context::set(context);
 
+    graphics::ask_for_full_colour();
     let mut app = QGuiApplication::new();
     if let Some(mut app) = app.as_mut() {
         app.as_mut().set_application_name(&QString::from("azmusic"));

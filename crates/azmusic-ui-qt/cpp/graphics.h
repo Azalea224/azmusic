@@ -12,4 +12,8 @@ namespace azmusic {
 // Call it after the application is made and before any window is.
 void drawWithoutGraphicsCard();
 
+// Has the windows drawn with eight bits a colour. Call it before the
+// application is made.
+void askForFullColour();
+
 } // namespace azmusic

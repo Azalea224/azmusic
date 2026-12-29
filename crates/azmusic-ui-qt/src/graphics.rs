@@ -28,7 +28,18 @@ mod ffi {
         /// Has the windows drawn by the processor.
         #[cxx_name = "drawWithoutGraphicsCard"]
         fn draw_without_graphics_card();
+
+        /// Has the windows drawn with eight bits a colour.
+        #[cxx_name = "askForFullColour"]
+        fn ask_for_full_colour();
     }
+}
+
+/// Asks the graphics driver for eight bits a colour, where Qt leaves it to
+/// the driver and under Wayland got five or six (seen with NVIDIA's driver and
+/// Mesa's, Qt 6.8 and 6.12, 2026-12-29). Call it before the application is made.
+pub(crate) fn ask_for_full_colour() {
+    ffi::ask_for_full_colour();
 }
 
 /// Has the windows drawn by the processor, with no graphics driver. Call

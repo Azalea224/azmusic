@@ -1591,6 +1591,10 @@ Things that cost time once and are not obvious from the code:
   start, because a window a `Loader` makes is tied to the window that
   made it, and `MiniPlayer.qml` says `transientParent: null` on
   purpose.
+- **The windows ask for eight bits a colour** (`ask_for_full_colour` in
+  `graphics.rs`, before the application is made). Asked for nothing, Qt
+  takes the smallest there is under Wayland, 16 bits a pixel, and covers
+  have bands in them. `QSG_INFO=1` prints what a window got.
 - **The window may be drawn without the graphics card**
   (`general.software_rendering`, read once in `run`, `graphics.rs`):
   Qt Quick's software renderer, 92 MB less on NVIDIA. It draws no
