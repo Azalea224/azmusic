@@ -584,6 +584,8 @@ impl cxx_qt::Initialize for qobject::Offline {
             // Nothing can be saved in this run, and nothing is offered.
             return;
         };
+        // Before anything is read, or a change between the two is missed.
+        let mut events = context.app.subscribe();
         self.as_mut().set_available(true);
         self.as_mut().set_source_id(QString::from(source.as_str()));
         self.as_mut()
@@ -593,7 +595,6 @@ impl cxx_qt::Initialize for qobject::Offline {
             .set_quality(QString::from(quality_name(quality)));
 
         let qt_thread = self.qt_thread();
-        let mut events = context.app.subscribe();
         context.runtime.spawn(async move {
             let app = &context.app;
             let mut shown = Followed {

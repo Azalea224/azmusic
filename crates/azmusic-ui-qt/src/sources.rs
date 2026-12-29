@@ -727,6 +727,8 @@ impl cxx_qt::Initialize for qobject::Sources {
         let Some(context) = context::get() else {
             return;
         };
+        // Before anything is read, or a change between the two is missed.
+        let mut events = context.app.subscribe();
         // Which sources there are is settled as azmusic starts.
         self.as_mut()
             .set_add_ons(QString::from(add_ons_json(&context.app.add_ons())));
@@ -734,7 +736,6 @@ impl cxx_qt::Initialize for qobject::Sources {
         self.as_mut().put(shown.clone());
 
         let qt_thread = self.qt_thread();
-        let mut events = context.app.subscribe();
         context.runtime.spawn(async move {
             loop {
                 match events.recv().await {

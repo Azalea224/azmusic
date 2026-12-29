@@ -2145,11 +2145,12 @@ impl cxx_qt::Initialize for qobject::PageModel {
         let Some(context) = context::get() else {
             return;
         };
+        // Before anything is read, or a change between the two is missed.
+        let mut events = context.app.listen();
         // What a provider can do does not change while azmusic runs,
         // but which provider is on show does: see `heard`.
         self.as_mut().able(context);
         let qt_thread = self.qt_thread();
-        let mut events = context.app.listen();
         context.runtime.spawn(async move {
             loop {
                 let queued = match events.recv().await {

@@ -84,6 +84,8 @@ From the first tagged release this file is generated from commit messages by
 - Opening a long playlist from a Subsonic server takes about half the
   memory it did.
 - Plugins are loaded with some 30% less work for the processor.
+- A long page is held in memory once in place of twice: 21 MB less with a
+  library of 20,000 songs open.
 
 ### Fixed
 
@@ -94,6 +96,8 @@ From the first tagged release this file is generated from commit messages by
 - Going to the very end of a paused song no longer plays the next one
   aloud.
 - A song chosen just as another one failed can be paused and seeked in.
+- The queue stays where it is when it is shuffled or a song is put in to
+  play next.
 - With *Repeat all*, removing the last song of the queue while it plays
   goes on to the first.
 - The System theme keeps text readable on a desktop whose windows and

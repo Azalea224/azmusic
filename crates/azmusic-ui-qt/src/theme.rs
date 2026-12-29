@@ -416,6 +416,8 @@ impl cxx_qt::Initialize for qobject::ThemeTokens {
         let Some(context) = context::get() else {
             return;
         };
+        // Before anything is read, or a change between the two is missed.
+        let mut events = context.app.subscribe();
         let places = Places::find();
         let mut seen = Seen::default();
         if let Some(places) = &places {
@@ -444,7 +446,6 @@ impl cxx_qt::Initialize for qobject::ThemeTokens {
 
         // The settings.
         let qt_thread = self.qt_thread();
-        let mut events = context.app.subscribe();
         context.runtime.spawn(async move {
             loop {
                 match events.recv().await {

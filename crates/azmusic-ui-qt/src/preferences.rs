@@ -218,6 +218,8 @@ impl cxx_qt::Initialize for qobject::Preferences {
         let Some(context) = context::get() else {
             return;
         };
+        // Before anything is read, or a change between the two is missed.
+        let mut events = context.app.subscribe();
         if let Some(file) = SettingsFile::in_user_config() {
             let path = file.path().to_string_lossy().into_owned();
             self.as_mut().set_settings_file(QString::from(path));
@@ -237,7 +239,6 @@ impl cxx_qt::Initialize for qobject::Preferences {
         self.as_mut().show_discord(&context.app.discord());
 
         let qt_thread = self.qt_thread();
-        let mut events = context.app.subscribe();
         context.runtime.spawn(async move {
             loop {
                 match events.recv().await {

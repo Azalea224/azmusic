@@ -399,10 +399,11 @@ impl cxx_qt::Initialize for qobject::CommentsModel {
         let Some(context) = context::get() else {
             return;
         };
+        // Before anything is read, or a change between the two is missed.
+        let mut events = context.app.subscribe();
         let mut available = offered(context);
         self.as_mut().set_available(available);
         let qt_thread = self.qt_thread();
-        let mut events = context.app.subscribe();
         context.runtime.spawn(async move {
             loop {
                 match events.recv().await {

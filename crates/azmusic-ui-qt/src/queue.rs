@@ -501,13 +501,14 @@ impl cxx_qt::Initialize for qobject::QueueModel {
         let Some(context) = context::get() else {
             return;
         };
+        // Before anything is read, or a change between the two is missed.
+        let mut events = context.app.subscribe();
         self.as_mut()
             .show(context.app.queue(), context.app.snapshot().queue_index);
         self.as_mut()
             .set_autoplay(context.app.settings().playback.autoplay);
 
         let qt_thread = self.qt_thread();
-        let mut events = context.app.subscribe();
         context.runtime.spawn(async move {
             loop {
                 let queued = match events.recv().await {

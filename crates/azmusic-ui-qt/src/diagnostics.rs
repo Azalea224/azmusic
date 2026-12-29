@@ -793,11 +793,12 @@ impl cxx_qt::Initialize for qobject::Diagnostics {
         let Some(context) = context::get() else {
             return;
         };
+        // Before anything is read, or a change between the two is missed.
+        let mut events = context.app.subscribe();
         self.as_mut().show_requirements(context.app.requirements());
         self.as_mut().refresh();
 
         let qt_thread = self.qt_thread();
-        let mut events = context.app.subscribe();
         context.runtime.spawn(async move {
             loop {
                 let queued = match events.recv().await {
