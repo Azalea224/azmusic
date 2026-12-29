@@ -111,7 +111,7 @@ Item {
                 if (list.height > 0)
                     list.placed = true;
             }
-            onPlacedChanged: Qt.callLater(list.showCurrent)
+            onPlacedChanged: Qt.callLater(list.begin)
             model: list.placed ? QueueModel : null
             reuseItems: true
             boundsBehavior: Flickable.StopAtBounds
@@ -165,6 +165,15 @@ Item {
                     list.gap = y <= list.originY ? 0 : list.count;
                 else
                     list.gap = y > item.y + item.height / 2 ? row + 1 : row;
+            }
+
+            // The first rows are here. The page may have been given the
+            // keyboard before they were, for the song that is playing,
+            // and a list with no row to be on is put on its first one.
+            function begin() {
+                if (QueueModel.currentRow >= 0)
+                    list.currentIndex = QueueModel.currentRow;
+                list.showCurrent();
             }
 
             // Brings the track that is playing into view. Not under a

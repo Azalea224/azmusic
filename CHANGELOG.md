@@ -112,6 +112,7 @@ From the first tagged release this file is generated from commit messages by
   window.
 - A page opened over the settings, as by the artist's name in the player
   bar, has a way back.
+- The queue opens on the song that plays when it is opened with the keyboard.
 - A short list opens at its top, and an "&" in a name is no longer taken
   for a keyboard shortcut.
 - The System theme keeps text readable on a desktop whose windows and
