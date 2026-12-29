@@ -14,6 +14,11 @@ updates:
     ignore:
       # CXX-Qt is updated by hand. See docs/src/adr/0002-ui-toolkit.md.
       - dependency-name: "cxx-qt*"
+      # wasmtime stays on its long-term support line, whose fixes are patch
+      # releases and still come. The next line is moved to by hand, both
+      # crates at once. See docs/src/adr/0005-plugins.md.
+      - dependency-name: "wasmtime*"
+        update-types: ["version-update:semver-major"]
 
   - package-ecosystem: github-actions
     directory: /

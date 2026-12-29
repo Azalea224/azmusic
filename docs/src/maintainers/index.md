@@ -33,6 +33,9 @@ generated from those titles, so the title is the changelog entry.
   that are not on the allow-list in `deny.toml`.
 - **CXX-Qt is pinned to an exact version.** Update it deliberately, read its
   changelog first, and run the interface by hand afterwards.
+- **wasmtime stays on its long-term support line** (every twelfth major: 48
+  now, 60 next). Dependabot offers its patch releases only; move `wasmtime`
+  and `wasmtime-wasi` to the next line by hand, in one commit.
 - **Rust is the current stable**, not a pinned version. A new Rust release
   can add lints that fail CI on a commit that changed nothing related: fix
   them in a commit of their own.
