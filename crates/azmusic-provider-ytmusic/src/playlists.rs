@@ -132,8 +132,9 @@ impl RecentPlaylists {
     /// Puts the remembered changes over the library's playlists as the
     /// service listed them: a deleted one is left out, a renamed one has
     /// its new title, and one made here that the service does not list
-    /// yet is put first, the newest at the top.
-    pub(crate) fn settle_library(&mut self, items: &mut Vec<Item>, now: Instant) {
+    /// yet is put first, the newest at the top. A list may come in parts,
+    /// and only the one it `begins` with is the place for those.
+    pub(crate) fn settle_library(&mut self, items: &mut Vec<Item>, begins: bool, now: Instant) {
         self.forget_old(now);
         if self.changed.is_empty() {
             return;
@@ -157,6 +158,9 @@ impl RecentPlaylists {
                 None => true,
             }
         });
+        if !begins {
+            return;
+        }
         let mut missing: Vec<(&Playlist, Instant)> = self
             .changed
             .values()
@@ -263,7 +267,7 @@ mod tests {
 
         // The service has not caught up: neither is on its list.
         let mut listed = vec![Item::Playlist(playlist("PLold", "Old"))];
-        recent.settle_library(&mut listed, start + Duration::from_secs(2));
+        recent.settle_library(&mut listed, true, start + Duration::from_secs(2));
         assert_eq!(titles(&listed), ["Second", "First", "Old"]);
 
         // Once it lists one, that one is not listed twice.
@@ -271,7 +275,7 @@ mod tests {
             Item::Playlist(playlist("PLfirst", "First")),
             Item::Playlist(playlist("PLold", "Old")),
         ];
-        recent.settle_library(&mut listed, start + Duration::from_secs(2));
+        recent.settle_library(&mut listed, true, start + Duration::from_secs(2));
         assert_eq!(titles(&listed), ["Second", "First", "Old"]);
     }
 
@@ -286,7 +290,7 @@ mod tests {
             Item::Playlist(playlist("PLb", "Morning")),
             Item::Playlist(playlist("PLc", "Noon")),
         ];
-        recent.settle_library(&mut listed, start);
+        recent.settle_library(&mut listed, true, start);
         assert_eq!(titles(&listed), ["Late evening", "Noon"]);
 
         // The playlist's own page has its new title too.
@@ -305,20 +309,37 @@ mod tests {
         recent.made(&playlist("PLnew", "Evening"), start);
         recent.renamed("PLnew", "Late evening", start);
         let mut listed = Vec::new();
-        recent.settle_library(&mut listed, start);
+        recent.settle_library(&mut listed, true, start);
         assert_eq!(titles(&listed), ["Late evening"]);
         // Listed by the service under the title it was made with.
         let mut listed = vec![Item::Playlist(playlist("PLnew", "Evening"))];
-        recent.settle_library(&mut listed, start);
+        recent.settle_library(&mut listed, true, start);
         assert_eq!(titles(&listed), ["Late evening"]);
 
         recent.deleted("PLnew", start);
         let mut listed = vec![Item::Playlist(playlist("PLnew", "Evening"))];
-        recent.settle_library(&mut listed, start);
+        recent.settle_library(&mut listed, true, start);
         assert!(listed.is_empty());
         let mut listed = Vec::new();
-        recent.settle_library(&mut listed, start);
+        recent.settle_library(&mut listed, true, start);
         assert!(listed.is_empty(), "a deleted one is not put back");
+    }
+
+    #[test]
+    fn a_new_playlist_stands_once_in_a_list_that_comes_in_parts() {
+        let now = Instant::now();
+        let mut recent = RecentPlaylists::default();
+        recent.made(&playlist("PLnew", "Evening"), now);
+        recent.deleted("PLgone", now);
+        let mut first = vec![Item::Playlist(playlist("PLa", "Morning"))];
+        recent.settle_library(&mut first, true, now);
+        assert_eq!(titles(&first), ["Evening", "Morning"]);
+        let mut later = vec![
+            Item::Playlist(playlist("PLgone", "Noon")),
+            Item::Playlist(playlist("PLb", "Night")),
+        ];
+        recent.settle_library(&mut later, false, now);
+        assert_eq!(titles(&later), ["Night"]);
     }
 
     #[test]
@@ -329,13 +350,13 @@ mod tests {
         recent.deleted("PLgone", start);
         let later = start + TRUSTED_FOR + Duration::from_secs(1);
         let mut listed = vec![Item::Playlist(playlist("PLgone", "Morning"))];
-        recent.settle_library(&mut listed, later);
+        recent.settle_library(&mut listed, true, later);
         assert_eq!(titles(&listed), ["Morning"]);
 
         recent.deleted("PLgone", later);
         recent.clear();
         let mut listed = vec![Item::Playlist(playlist("PLgone", "Morning"))];
-        recent.settle_library(&mut listed, later);
+        recent.settle_library(&mut listed, true, later);
         assert_eq!(titles(&listed), ["Morning"]);
     }
 }

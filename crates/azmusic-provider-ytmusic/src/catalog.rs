@@ -21,9 +21,11 @@ use async_trait::async_trait;
 use azmusic_model::{
     Album, AlbumId, AlbumRef, Artist, ArtistId, ArtistRef, Artwork, Comments, Episode, Item,
     LikeStatus, Lyrics, Page, Playlist, PlaylistId, Podcast, PodcastId, ProviderId, SearchFilter,
-    SearchResults, SearchSuggestion, Shelf, Thumbnail, Track, TrackId,
+    SearchResults, SearchSuggestion, Thumbnail, Track, TrackId,
 };
-use azmusic_provider::{Account, LibrarySection, PlaylistPrivacy, ProviderError, Result};
+use azmusic_provider::{
+    Account, LibraryPart, LibrarySection, PlaylistPrivacy, ProviderError, Result,
+};
 use reqwest::header::{COOKIE, HeaderMap, HeaderValue};
 use serde_json::Value;
 use tokio::sync::OnceCell;
@@ -71,13 +73,23 @@ impl Landing {
 /// more shelves; the page goes on for longer than anyone scrolls.
 const HOME_PARTS: usize = 2;
 
-/// How many further parts of a part of the library are asked for, at about
-/// twenty-five items each.
+/// How many further parts of a part of the library are asked for as it is
+/// opened, at about twenty-five items each.
 const LIBRARY_PARTS: usize = 20;
 
+/// How many are asked for each time the end of what was read comes near.
+/// The web app asks for one, which the user of a fast wheel waits for.
+const LIBRARY_MORE_PARTS: usize = 4;
+
 /// How many further parts of a playlist are asked for, at about a hundred
-/// tracks each.
-const PLAYLIST_PARTS: usize = 30;
+/// tracks each. Listeners report that one holds 5,000 at the most, so this
+/// is there for a reply that would go on for ever.
+const PLAYLIST_PARTS: usize = 100;
+
+/// The same for the liked songs, which are said to hold twice as many: as
+/// they are opened. The rest comes a part at a time, as with the other
+/// parts of the library, and nobody waits for a hundred requests.
+const LIKED_PARTS: usize = 30;
 
 /// How many further parts of a podcast's list of episodes are asked for,
 /// at about twenty-five episodes each. The web app fetches the next part
@@ -141,8 +153,14 @@ pub(crate) trait CatalogSource: Send + Sync + std::fmt::Debug {
     /// The home page or the explore page.
     async fn landing(&self, provider: &ProviderId, which: Landing) -> Result<Page>;
 
-    /// One part of the signed-in user's library.
-    async fn library(&self, provider: &ProviderId, section: LibrarySection) -> Result<Vec<Item>>;
+    /// One part of the signed-in user's library: how it begins, or with
+    /// `more` what follows an earlier answer that gave that.
+    async fn library(
+        &self,
+        provider: &ProviderId,
+        section: LibrarySection,
+        more: Option<&str>,
+    ) -> Result<LibraryPart>;
 
     /// The moods and genres, in the groups the service shows them in.
     async fn moods(&self, provider: &ProviderId) -> Result<Page>;
@@ -425,6 +443,29 @@ impl Catalog {
         }
     }
 
+    /// The liked songs, which are a playlist with an id of its own: how it
+    /// begins, or what follows `after`.
+    async fn liked(&self, provider: &ProviderId, after: Option<More>) -> Result<LibraryPart> {
+        let raw = "LM";
+        let page = format!("VL{raw}");
+        let ask = |next: More| self.send(more_of(&page, &next));
+        let (tracks, more) = match after {
+            None => {
+                let id = PlaylistId::new(provider.clone(), raw)
+                    .map_err(|_| ProviderError::Other("the liked songs have no id".into()))?;
+                let reply = self.playlist_page(raw).await?;
+                let (_, mut tracks, more) = browse::parse_playlist(provider, &id, &reply)?;
+                let more = read_tracks_on(provider, &mut tracks, more, LIKED_PARTS, ask).await;
+                (tracks, more)
+            }
+            Some(after) => tracks_after(&after, provider, &ask(after.clone()).await?)?,
+        };
+        Ok(LibraryPart {
+            items: liked_tracks(tracks),
+            more: more.as_ref().map(written),
+        })
+    }
+
     /// A page of lists and up to `parts` further parts of it, as shelves.
     /// A shelf that comes round again in a later part is kept once.
     async fn listing(
@@ -433,50 +474,15 @@ impl Catalog {
         page: &str,
         what: &str,
         parts: usize,
-    ) -> Result<Vec<Shelf>> {
+    ) -> Result<Listing> {
         let session = self.session();
         let first = self.send_as(session.as_ref(), Post::browse(page)).await?;
-        let Listing {
-            mut shelves,
-            mut more,
-        } = self.settle(
+        let first = self.settle(
             session.as_ref(),
             listing::parse_listing(provider, &first, what),
         )?;
-        for _ in 0..parts {
-            let Some(next) = more.take() else { break };
-            let reply = match self.send(more_of(page, &next)).await {
-                Ok(reply) => reply,
-                // What was read so far is worth more than an error.
-                Err(error) => {
-                    tracing::debug!(%error, "could not fetch more of the {what}");
-                    break;
-                }
-            };
-            let Ok(part) = listing::parse_listing(provider, &reply, what) else {
-                break;
-            };
-            if part.shelves.is_empty() {
-                break;
-            }
-            for shelf in part.shelves {
-                let known = shelves
-                    .iter_mut()
-                    .find(|kept| !shelf.title.is_empty() && kept.title == shelf.title);
-                match known {
-                    Some(kept) => {
-                        for item in shelf.items {
-                            if !kept.items.contains(&item) {
-                                kept.items.push(item);
-                            }
-                        }
-                    }
-                    None => shelves.push(shelf),
-                }
-            }
-            more = part.more;
-        }
-        Ok(shelves)
+        let ask = |next: More| self.send(more_of(page, &next));
+        Ok(read_on(provider, what, first, parts, ask).await)
     }
 
     /// The reply to the request the web app makes when a song starts: what
@@ -498,6 +504,119 @@ impl Catalog {
     async fn playlist_page(&self, raw_id: &str) -> Result<String> {
         // A playlist's page is asked for by the list's id with a prefix.
         self.send(Post::browse(&format!("VL{raw_id}"))).await
+    }
+}
+
+/// Reads on where `listing` ends: up to so many parts more, which `ask`
+/// fetches. What was read is worth more than an error, so a part that
+/// cannot be had or read ends it, and is then still there to be asked for.
+async fn read_on<Asking>(
+    provider: &ProviderId,
+    what: &str,
+    mut listing: Listing,
+    parts: usize,
+    ask: impl Fn(More) -> Asking,
+) -> Listing
+where
+    Asking: Future<Output = Result<String>>,
+{
+    for _ in 0..parts {
+        let Some(next) = &listing.more else { break };
+        let reply = ask(next.clone()).await;
+        let part = match reply.and_then(|reply| part_after(next, provider, &reply, what)) {
+            Ok(part) => part,
+            Err(error) => {
+                tracing::debug!(%error, "could not fetch more of the {what}");
+                break;
+            }
+        };
+        listing.more = part.more;
+        for shelf in part.shelves {
+            let known = listing
+                .shelves
+                .iter_mut()
+                .find(|kept| !shelf.title.is_empty() && kept.title == shelf.title);
+            match known {
+                Some(kept) => {
+                    for item in shelf.items {
+                        if !kept.items.contains(&item) {
+                            kept.items.push(item);
+                        }
+                    }
+                }
+                None => listing.shelves.push(shelf),
+            }
+        }
+    }
+    listing
+}
+
+/// Reads the part of a list that was asked for with `asked`. One with
+/// nothing in it, or that leads back to itself, is where the list ends,
+/// whatever it says of going on.
+fn part_after(asked: &More, provider: &ProviderId, reply: &str, what: &str) -> Result<Listing> {
+    let mut part = listing::parse_listing(provider, reply, what)?;
+    if part.shelves.is_empty() || part.more.as_ref() == Some(asked) {
+        part.more = None;
+    }
+    Ok(part)
+}
+
+/// The same for the tracks of a playlist, which are added to `tracks`. Says
+/// how it goes on after them.
+async fn read_tracks_on<Asking>(
+    provider: &ProviderId,
+    tracks: &mut Vec<Track>,
+    mut more: Option<More>,
+    parts: usize,
+    ask: impl Fn(More) -> Asking,
+) -> Option<More>
+where
+    Asking: Future<Output = Result<String>>,
+{
+    for _ in 0..parts {
+        let Some(next) = &more else { break };
+        let reply = ask(next.clone()).await;
+        match reply.and_then(|reply| tracks_after(next, provider, &reply)) {
+            Ok((found, after)) => {
+                tracks.extend(found);
+                more = after;
+            }
+            Err(error) => {
+                tracing::debug!(%error, "could not fetch more of the playlist");
+                break;
+            }
+        }
+    }
+    more
+}
+
+/// Reads the part of a playlist that was asked for with `asked`. It ends as
+/// a list does in [`part_after`].
+fn tracks_after(
+    asked: &More,
+    provider: &ProviderId,
+    reply: &str,
+) -> Result<(Vec<Track>, Option<More>)> {
+    let (found, after) = listing::parse_more_tracks(provider, reply)?;
+    let after = after.filter(|after| !found.is_empty() && after != asked);
+    Ok((found, after))
+}
+
+/// How to go on in a list, as the interface keeps it, and back. It comes
+/// from the service and goes back there, and nowhere else.
+fn written(more: &More) -> String {
+    match more {
+        More::SamePage(token) => format!("page {token}"),
+        More::Token(token) => format!("token {token}"),
+    }
+}
+
+fn read_more(written: &str) -> Option<More> {
+    match written.split_once(' ')? {
+        ("page", token) => Some(More::SamePage(token.to_owned())),
+        ("token", token) => Some(More::Token(token.to_owned())),
+        _ => None,
     }
 }
 
@@ -594,27 +713,15 @@ impl CatalogSource for Catalog {
 
     async fn playlist(&self, id: &PlaylistId) -> Result<(Playlist, Vec<Track>)> {
         let reply = self.playlist_page(id.raw()).await?;
-        let (playlist, mut tracks, mut more) = browse::parse_playlist(id.provider(), id, &reply)?;
-        for _ in 0..PLAYLIST_PARTS {
-            let Some(next) = more.take() else { break };
-            let page = format!("VL{}", id.raw());
-            // A long playlist cut short is still a playlist.
-            let Ok(reply) = self.send(more_of(&page, &next)).await else {
-                break;
-            };
-            let Ok((found, after)) = listing::parse_more_tracks(id.provider(), &reply) else {
-                break;
-            };
-            if found.is_empty() {
-                break;
-            }
-            tracks.extend(found);
-            more = after;
-        }
+        let (playlist, mut tracks, more) = browse::parse_playlist(id.provider(), id, &reply)?;
+        let page = format!("VL{}", id.raw());
+        let ask = |next: More| self.send(more_of(&page, &next));
+        // A long playlist cut short is still a playlist.
+        let more = read_tracks_on(id.provider(), &mut tracks, more, PLAYLIST_PARTS, ask).await;
         if more.is_some() {
             tracing::info!(
                 tracks = tracks.len(),
-                "the playlist is longer than azmusic reads"
+                "the playlist is longer than what was read of it"
             );
         }
         Ok((playlist, tracks))
@@ -671,7 +778,8 @@ impl CatalogSource for Catalog {
         };
         let shelves = self
             .listing(provider, which.page(), which.name(), parts)
-            .await?;
+            .await?
+            .shelves;
         Ok(Page {
             title: match which {
                 Landing::Home => "Home".into(),
@@ -681,7 +789,12 @@ impl CatalogSource for Catalog {
         })
     }
 
-    async fn library(&self, provider: &ProviderId, section: LibrarySection) -> Result<Vec<Item>> {
+    async fn library(
+        &self,
+        provider: &ProviderId,
+        section: LibrarySection,
+        more: Option<&str>,
+    ) -> Result<LibraryPart> {
         if self.session().is_none() {
             return Err(if self.expired() {
                 ProviderError::AuthExpired
@@ -689,17 +802,34 @@ impl CatalogSource for Catalog {
                 ProviderError::AuthRequired
             });
         }
-        let Some(page) = library_page(section) else {
-            // The liked songs are a playlist with an id of its own.
-            let id = PlaylistId::new(provider.clone(), "LM")
-                .map_err(|_| ProviderError::Other("the liked songs have no id".into()))?;
-            let (_, tracks) = self.playlist(&id).await?;
-            return Ok(liked_tracks(tracks));
+        let gone = || ProviderError::NotFound("the rest of that part of the library".into());
+        let after = match more {
+            None => None,
+            Some(written) => Some(read_more(written).ok_or_else(gone)?),
         };
-        let shelves = self
-            .listing(provider, page, "library", LIBRARY_PARTS)
-            .await?;
-        Ok(shelves.into_iter().flat_map(|shelf| shelf.items).collect())
+        let Some(page) = library_page(section) else {
+            return self.liked(provider, after).await;
+        };
+        let what = "library";
+        let listing = match after {
+            None => self.listing(provider, page, what, LIBRARY_PARTS).await?,
+            Some(after) => {
+                // The first of them is what was asked for: where it cannot
+                // be had there is nothing to show for the rest.
+                let reply = self.send(more_of(page, &after)).await?;
+                let part = part_after(&after, provider, &reply, what)?;
+                let ask = |next: More| self.send(more_of(page, &next));
+                read_on(provider, what, part, LIBRARY_MORE_PARTS - 1, ask).await
+            }
+        };
+        Ok(LibraryPart {
+            more: listing.more.as_ref().map(written),
+            items: listing
+                .shelves
+                .into_iter()
+                .flat_map(|shelf| shelf.items)
+                .collect(),
+        })
     }
 
     async fn moods(&self, provider: &ProviderId) -> Result<Page> {
@@ -1461,6 +1591,135 @@ mod tests {
         assert_eq!(asked, Err(ProviderError::RateLimited));
     }
 
+    /// A part of a library: a page of tiles, one an album, and how it says
+    /// that it goes on.
+    fn library_part_of(albums: &[usize], more: Option<&str>) -> String {
+        let tile = |n: &usize| {
+            json!({ "musicTwoRowItemRenderer": {
+                "title": { "runs": [{ "text": format!("Album {n}") }] },
+                "navigationEndpoint": { "browseEndpoint": {
+                    "browseId": format!("MPREb_{n:011}"),
+                    "browseEndpointContextSupportedConfigs": {
+                        "browseEndpointContextMusicConfig": {
+                            "pageType": "MUSIC_PAGE_TYPE_ALBUM" } } } } } })
+        };
+        let mut grid = json!({ "items": albums.iter().map(tile).collect::<Vec<_>>() });
+        if let Some(more) = more {
+            grid["continuations"] = json!([{ "nextContinuationData": { "continuation": more } }]);
+        }
+        json!({ "continuationContents": { "gridContinuation": grid } }).to_string()
+    }
+
+    #[tokio::test]
+    async fn a_long_list_is_read_on_until_it_ends_and_never_ends_unsaid() {
+        let provider = ProviderId::new("ytmusic").unwrap();
+        // Five parts of two albums, asked for by their numbers.
+        let part = |number: usize| {
+            let more = (number < 5).then(|| (number + 1).to_string());
+            library_part_of(&[number * 2, number * 2 + 1], more.as_deref())
+        };
+        let asks = std::cell::Cell::new(0);
+        let read = async |parts: usize, answer: &dyn Fn(usize) -> Result<String>| {
+            asks.set(0);
+            let first = listing::parse_listing(&provider, &part(1), "library").unwrap();
+            let listing = read_on(&provider, "library", first, parts, |more| {
+                asks.set(asks.get() + 1);
+                let More::SamePage(token) = more else {
+                    panic!("a token of the old style")
+                };
+                std::future::ready(answer(token.parse().unwrap()))
+            })
+            .await;
+            let items: usize = listing.shelves.iter().map(|shelf| shelf.items.len()).sum();
+            (items, listing.more, asks.get())
+        };
+        let goes_on = |number: usize| Some(More::SamePage(number.to_string()));
+
+        // To the end, and no further than was said.
+        assert_eq!(read(20, &|n| Ok(part(n))).await, (10, None, 4));
+        assert_eq!(read(2, &|n| Ok(part(n))).await, (6, goes_on(4), 2));
+        // A part that cannot be had or read is still to come.
+        let lost = |n| match n {
+            3 => Err(ProviderError::Network("gone".into())),
+            n => Ok(part(n)),
+        };
+        assert_eq!(read(20, &lost).await, (4, goes_on(3), 2));
+        let garbled = |n| Ok(if n == 3 { "<html>".into() } else { part(n) });
+        assert_eq!(read(20, &garbled).await, (4, goes_on(3), 2));
+        // One with nothing in it is the end, and so is one that leads
+        // back to itself.
+        let empty = |n| {
+            Ok(if n == 3 {
+                library_part_of(&[], Some("4"))
+            } else {
+                part(n)
+            })
+        };
+        assert_eq!(read(20, &empty).await, (4, None, 2));
+        let round = |n: usize| Ok(library_part_of(&[n], Some(&n.to_string())));
+        assert_eq!(read(20, &round).await, (3, None, 1));
+    }
+
+    #[tokio::test]
+    async fn the_songs_of_a_playlist_are_read_on_in_the_same_way() {
+        let provider = ProviderId::new("ytmusic").unwrap();
+        let part = |songs: &[usize], more: Option<usize>| {
+            let row = |n: &usize| {
+                json!({ "musicResponsiveListItemRenderer": {
+                    "playlistItemData": { "videoId": format!("song{n:07}") },
+                    "flexColumns": [{ "musicResponsiveListItemFlexColumnRenderer": {
+                        "text": { "runs": [{ "text": format!("Song {n}") }] } } }] } })
+            };
+            let mut rows: Vec<Value> = songs.iter().map(row).collect();
+            if let Some(more) = more {
+                rows.push(
+                    json!({ "continuationItemRenderer": { "continuationEndpoint": {
+                    "continuationCommand": { "token": more.to_string() } } } }),
+                );
+            }
+            json!({ "onResponseReceivedActions": [
+                { "appendContinuationItemsAction": { "continuationItems": rows } }] })
+            .to_string()
+        };
+        let goes_on = |number: usize| Some(More::Token(number.to_string()));
+        let read = async |parts: usize, answer: &dyn Fn(usize) -> Result<String>| {
+            let mut tracks = Vec::new();
+            let more = read_tracks_on(&provider, &mut tracks, goes_on(2), parts, |more| {
+                let More::Token(token) = more else {
+                    panic!("a token of the new style")
+                };
+                std::future::ready(answer(token.parse().unwrap()))
+            })
+            .await;
+            (tracks.len(), more)
+        };
+        let to_five = |n: usize| part(&[n * 2, n * 2 + 1], (n < 5).then_some(n + 1));
+        assert_eq!(read(20, &|n| Ok(to_five(n))).await, (8, None));
+        assert_eq!(read(3, &|n| Ok(to_five(n))).await, (6, goes_on(5)));
+        let lost = |n| match n {
+            4 => Err(ProviderError::Network("gone".into())),
+            n => Ok(to_five(n)),
+        };
+        assert_eq!(read(20, &lost).await, (4, goes_on(4)));
+        let garbled = |n| Ok(if n == 4 { "<html>".into() } else { to_five(n) });
+        assert_eq!(read(20, &garbled).await, (4, goes_on(4)));
+        assert_eq!(read(20, &|n| Ok(part(&[n], Some(n)))).await, (1, None));
+        assert_eq!(read(20, &|_| Ok(part(&[], Some(9)))).await, (0, None));
+    }
+
+    #[test]
+    fn how_to_go_on_comes_back_as_it_was_given() {
+        for more in [
+            More::SamePage("4qmF gs%3D".into()),
+            More::Token("4qmF gs%3D".into()),
+        ] {
+            assert_eq!(read_more(&written(&more)), Some(more));
+        }
+        for never_given in ["", "page", "4qmFgsw", "Page 4qmFgsw"] {
+            assert_eq!(read_more(never_given), None, "{never_given:?}");
+        }
+    }
+
     /// The first page and every later part each say in their own way how
     /// to go on.
     #[tokio::test]
@@ -1486,7 +1745,7 @@ mod tests {
         for (last, found, asked) in [
             (6, vec!["wanted-4", "wanted-6"], 5),
             // No further than a playlist is shown.
-            (99, vec!["wanted-4"], PLAYLIST_PARTS),
+            (PLAYLIST_PARTS + 50, vec!["wanted-4"], PLAYLIST_PARTS),
         ] {
             let first = json!({ "contents": { "twoColumnBrowseResultsRenderer": {
                 "secondaryContents": { "sectionListRenderer": { "contents": [

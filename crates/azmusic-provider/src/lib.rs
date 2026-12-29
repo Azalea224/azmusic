@@ -36,9 +36,9 @@ pub use playback::{
     StreamPiece, StreamPieces, is_plain_header,
 };
 pub use provider::{
-    Account, Application, AuthState, Browser, Credentials, LibrarySection, LinkSignIn, LinkTarget,
-    Needed, NewPlaylist, PlaylistPrivacy, Provider, ServerSignIn, SignInChoice, SignInMethod,
-    SourceKind,
+    Account, Application, AuthState, Browser, Credentials, LibraryPart, LibrarySection, LinkSignIn,
+    LinkTarget, Needed, NewPlaylist, PlaylistPrivacy, Provider, ServerSignIn, SignInChoice,
+    SignInMethod, SourceKind,
 };
 pub use requirement::{Requirement, RequirementState, find_program};
 pub use resolver::{AudioQuality, ResolveOptions, StreamResolver};

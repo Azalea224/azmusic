@@ -115,7 +115,7 @@ tab.
   five minutes is shown again without asking the service (F5 asks). A
   song's menu has Go to artist
   and Go to album, and so do the title and artist in the player bar. A
-  long playlist is read to its end, up to about three thousand songs
+  long playlist is read to its end, up to about ten thousand songs
   (checked against a live playlist of 182).
 - **Home and explore.** The sidebar opens the service's suggestions and its
   new releases, shown as lists under the service's own headings; azmusic

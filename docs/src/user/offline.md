@@ -8,7 +8,8 @@ every source.
 
 Open a song's menu (right-click, or the three dots) and pick **Save for
 offline**. An album, a playlist and the songs of your library have **Save
-for offline** at the top, which saves every song on the page.
+for offline** at the top, which saves every song on the page. A long
+library comes in parts: scroll on first for the songs further down.
 
 A song that is saved carries a small mark before its artist in every list.
 It is still the same song: it can be liked, starts a radio and leads to its artist and

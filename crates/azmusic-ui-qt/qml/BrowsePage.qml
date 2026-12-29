@@ -250,8 +250,8 @@ Item {
     }
 
     // Up or Down from a line to the next, which is the list's own to do,
-    // but for what stands between two lines: gives the keyboard to the
-    // button there and says so. From what is over the list Down leads to
+    // but for what stands between two lines or under the last: gives the
+    // keyboard to the button there and says so. From what is over the list Down leads to
     // the row the keyboard was last on.
     function passes(by) {
         if (page.head) {
@@ -260,6 +260,11 @@ Item {
             return by > 0;
         }
         const line = by < 0 ? rows.currentIndex : rows.currentIndex + 1;
+        const foot = rows.footerItem as ListFoot;
+        if (line === rows.count && foot?.offers) {
+            foot.takeKeyboard();
+            return true;
+        }
         const heading = page.headingOver(line);
         if (!heading)
             return false;
@@ -333,6 +338,40 @@ Item {
         Keys.onDownPressed: event => event.accepted = page.passes(1)
         Keys.onPressed: event => page.jumps(event)
 
+        // Whether a long part of the library is to be read on: with two
+        // screens left, so that who scrolls on finds the rest there.
+        readonly property bool ending: rows.visible && PageModel.hasMore && !PageModel.busy && !PageModel.loadingMore && PageModel.moreError.length === 0 && rows.originY + rows.contentHeight - rows.contentY < rows.height * 3
+        onEndingChanged: Qt.callLater(rows.readOn)
+
+        // The list hears of new rows a moment after the model has them,
+        // and is as short as before until then.
+        function readOn() {
+            rows.forceLayout();
+            if (rows.ending)
+                PageModel.more();
+        }
+
+        // How many lines there were when the rest was asked for with the
+        // button under them, or -1, and whether that was with a key.
+        property int askedAt: -1
+        property bool askedByKey: false
+
+        // The button is far below or gone once the rest is there. With
+        // the keyboard it is the first new row that is gone on from.
+        function goOn() {
+            const first = rows.askedAt;
+            rows.askedAt = -1;
+            if (!page.isIn(page.Window.activeFocusItem, rows.footerItem))
+                return;
+            if (!rows.askedByKey || rows.count === 0) {
+                rest.forceActiveFocus();
+                return;
+            }
+            rows.forceLayout();
+            rows.currentIndex = Math.min(first, rows.count - 1);
+            scroller.takeKeyboard();
+        }
+
         // Another page starts at its first row: `WheelScroll` puts the
         // list on it once there is one. A page that is gone back to
         // starts where it was left, which `ListPlace` sees to.
@@ -349,6 +388,11 @@ Item {
 
             function onRowsRemoved() {
                 page.rowMenuMade?.close();
+            }
+
+            function onLoadingMoreChanged() {
+                if (!PageModel.loadingMore && rows.askedAt >= 0 && PageModel.moreError.length === 0)
+                    Qt.callLater(rows.goOn);
             }
 
             // The server gives its playlists, so the ones a song can be
@@ -664,6 +708,21 @@ Item {
                 visible: page.grid
                 view: rows
                 onOpened: id => PageModel.open("category", id)
+            }
+        }
+
+        // What follows a long part of the library, while it is not there.
+        footer: ListFoot {
+            width: rows.width
+            hasMore: PageModel.hasMore
+            error: PageModel.moreError
+            onLeftUp: scroller.takeKeyboard()
+            onAskedAgain: byKey => {
+                if (PageModel.loadingMore)
+                    return;
+                rows.askedAt = rows.count;
+                rows.askedByKey = byKey;
+                PageModel.more();
             }
         }
 

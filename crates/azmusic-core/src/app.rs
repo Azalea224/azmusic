@@ -19,10 +19,10 @@ use azmusic_model::{
     SearchSuggestion, Track, TrackId,
 };
 use azmusic_provider::{
-    Account, AudioQuality, AuthState, Browser, Capability, Credentials, Imported, LibrarySection,
-    LinkSignIn, LinkTarget, NewPlaylist, Playback, PlayerSession, PlaylistPrivacy, Provider,
-    ProviderError, Requirement, ResolveOptions, SessionCommand, SessionEvent, SignInChoice,
-    SignInMethod, StreamDescriptor,
+    Account, AudioQuality, AuthState, Browser, Capability, Credentials, Imported, LibraryPart,
+    LibrarySection, LinkSignIn, LinkTarget, NewPlaylist, Playback, PlayerSession, PlaylistPrivacy,
+    Provider, ProviderError, Requirement, ResolveOptions, SessionCommand, SessionEvent,
+    SignInChoice, SignInMethod, StreamDescriptor,
 };
 use tokio::sync::{broadcast, watch};
 use tokio::task::JoinSet;
@@ -2123,6 +2123,20 @@ impl App {
         section: LibrarySection,
     ) -> Result<Vec<Item>, CoreError> {
         let answer = self.provider(provider)?.library(section).await;
+        self.heard(provider, answer)
+    }
+
+    /// The same in parts: how a section begins, or with `more` what
+    /// follows an earlier answer that gave that. A long list is read as
+    /// the user comes to its end, since all of it may be hundreds of
+    /// requests.
+    pub async fn library_part(
+        &self,
+        provider: &ProviderId,
+        section: LibrarySection,
+        more: Option<&str>,
+    ) -> Result<LibraryPart, CoreError> {
+        let answer = self.provider(provider)?.library_part(section, more).await;
         self.heard(provider, answer)
     }
 

@@ -395,6 +395,19 @@ impl Layout {
         )
     }
 
+    /// The same for a page that goes on: `to` is it with more after the last
+    /// of its items. Nothing before those moves, but for a last line of
+    /// cards, which may have had room for some of them.
+    pub(crate) fn longer(&self, to: &Self) -> (Step, Option<(usize, usize)>) {
+        let (had, has) = (self.len(), to.len());
+        let last = self.stretches.last().map_or(had, |last| last.line);
+        let first = (last..had).find(|line| self.line(*line) != to.line(*line));
+        (
+            Step::between(0, had, has),
+            first.map(|first| (first, had - 1)),
+        )
+    }
+
     /// Whether the stretches of cards on either side of the one at `at` are
     /// a single one in `less`, which is without it. Songs that meet so
     /// keep a line each, and only that stretch's lines go.
@@ -826,6 +839,46 @@ mod tests {
         let songs = section("", song, 50);
         let layout = Layout::of(&songs, 3, CUT);
         assert!(layout.exchanges(&Layout::of(&songs, 7, CUT)).is_empty());
+    }
+
+    #[test]
+    fn a_view_follows_a_page_that_goes_on() {
+        let more = [
+            section("", song, 7),
+            section("", album, 7),
+            section("Albums", artist, 7),
+            Vec::new(),
+        ];
+        let begins = [
+            Vec::new(),
+            section("", song, 5),
+            section("", album, 5),
+            section("Albums", album, 5),
+            home(),
+        ];
+        for (begins, more) in begins
+            .iter()
+            .flat_map(|begins| more.iter().map(move |more| (begins, more)))
+        {
+            let rows = [begins.clone(), more.clone()].concat();
+            for columns in 1..=8 {
+                for shows in [Shows::Everything, CUT] {
+                    let had = Layout::of(begins, columns, shows);
+                    let has = Layout::of(&rows, columns, shows);
+                    let mut view = shown(begins, &had);
+                    let (step, redrawn) = had.longer(&has);
+                    follow(&mut view, step, redrawn, &rows, &has);
+                    assert_eq!(view, shown(&rows, &has), "{columns} side by side");
+                }
+            }
+        }
+        // Songs that are there already are not drawn again.
+        let songs = section("", song, 50);
+        let (had, has) = (
+            Layout::of(&songs[..30], 3, Shows::Everything),
+            Layout::of(&songs, 3, Shows::Everything),
+        );
+        assert_eq!(had.longer(&has), (Step::More(30, 49), None));
     }
 
     #[test]

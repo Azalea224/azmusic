@@ -284,6 +284,17 @@ pub enum SourceKind {
     AddOn,
 }
 
+/// Some of a section of the user's library: how it begins, or a later part.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LibraryPart {
+    /// What is in it, in the order of the service.
+    pub items: Vec<Item>,
+    /// What to hand back to the provider for what follows. `None` when
+    /// this is the end. It means nothing to anyone else and stops working
+    /// when the program ends.
+    pub more: Option<String>,
+}
+
 /// A part of the user's library.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -589,9 +600,35 @@ pub trait Provider: Send + Sync {
         Err(ProviderError::Unsupported(Capability::Catalog))
     }
 
-    /// One section of the signed-in user's library.
+    /// One section of the signed-in user's library. One that goes on for
+    /// very long may end early here, and then goes on in
+    /// [`library_part`](Self::library_part).
     async fn library(&self, _section: LibrarySection) -> Result<Vec<Item>> {
         Err(ProviderError::Unsupported(Capability::Library))
+    }
+
+    /// The same in parts, for a list that takes too many requests to be
+    /// read at once: how the section begins when `more` is `None`, and
+    /// otherwise what follows an earlier answer, whose
+    /// [`LibraryPart::more`] is handed back here.
+    ///
+    /// A provider that gives the whole of a section in `library` has
+    /// nothing to do here. That is also how an add-on is asked: it hears
+    /// of `library` alone.
+    async fn library_part(
+        &self,
+        section: LibrarySection,
+        more: Option<&str>,
+    ) -> Result<LibraryPart> {
+        match more {
+            None => Ok(LibraryPart {
+                items: self.library(section).await?,
+                more: None,
+            }),
+            Some(_) => Err(ProviderError::NotFound(
+                "the rest of that part of the library".into(),
+            )),
+        }
     }
 
     /// Likes, dislikes, or clears the rating of a track.

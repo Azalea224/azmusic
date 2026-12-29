@@ -23,10 +23,10 @@ use azmusic_model::{LyricLine, Lyrics, LyricsBody};
 
 use crate::{
     Account, AudioQuality, AuthState, Browser, Capabilities, Capability, Credentials, Imported,
-    LibrarySection, LinkTarget, Listened, Needed, NewPlaylist, Playback, PlayerSession,
-    PlaylistPrivacy, Provider, ProviderError, Requirement, RequirementState, ResolveOptions,
-    Result, SaveTarget, SavedFile, SessionCommand, SessionEvent, SignInMethod, StreamDescriptor,
-    StreamResolver,
+    LibraryPart, LibrarySection, LinkTarget, Listened, Needed, NewPlaylist, Playback,
+    PlayerSession, PlaylistPrivacy, Provider, ProviderError, Requirement, RequirementState,
+    ResolveOptions, Result, SaveTarget, SavedFile, SessionCommand, SessionEvent, SignInMethod,
+    StreamDescriptor, StreamResolver,
 };
 
 /// What the fake service knows about its one listener.
@@ -878,8 +878,22 @@ impl FakeProvider {
         self
     }
 
+    /// How many songs of the library come at a time.
+    const LIBRARY_PART: usize = 100;
+
+    /// The songs in the listener's library: a few of the catalogue proper,
+    /// and all that were generated.
+    fn own_tracks(&self) -> impl Iterator<Item = &Track> {
+        let generated = |track: &&Track| track.title.starts_with("Generated Track ");
+        self.tracks
+            .iter()
+            .take(3)
+            .chain(self.tracks.iter().filter(generated))
+    }
+
     /// Adds `count` generated tracks to the catalogue, all matching the
-    /// search "track". For trying the interface with a long list.
+    /// search "track", and to the songs in the listener's library, which
+    /// then come in parts. For trying the interface with a long list.
     #[must_use]
     pub fn with_generated(mut self, count: usize) -> Self {
         const ARTISTS: [&str; 4] = [
@@ -1230,6 +1244,34 @@ impl Provider for FakeProvider {
         })
     }
 
+    async fn library_part(
+        &self,
+        section: LibrarySection,
+        more: Option<&str>,
+    ) -> Result<LibraryPart> {
+        let gone = || ProviderError::NotFound("the rest of that part of the library".into());
+        let from = match more {
+            None => 0,
+            Some(more) => more.parse().map_err(|_| gone())?,
+        };
+        let items = match more {
+            None => self.library(section).await?,
+            Some(_) if section == LibrarySection::Tracks => {
+                drop(self.account()?);
+                let own = self.own_tracks().skip(from).take(Self::LIBRARY_PART);
+                let tracks = self.rated(own.cloned());
+                tracks.into_iter().map(Item::Track).collect()
+            }
+            Some(_) => return Err(gone()),
+        };
+        let to = from + items.len();
+        let goes_on = section == LibrarySection::Tracks && to < self.own_tracks().count();
+        Ok(LibraryPart {
+            items,
+            more: goes_on.then(|| to.to_string()),
+        })
+    }
+
     async fn library(&self, section: LibrarySection) -> Result<Vec<Item>> {
         drop(self.account()?);
         let tracks = |tracks: Vec<Track>| self.rated(tracks).into_iter().map(Item::Track).collect();
@@ -1238,7 +1280,10 @@ impl Provider for FakeProvider {
                 .own_playlists()
                 .chain([Item::Playlist(self.playlist.clone())])
                 .collect(),
-            LibrarySection::Tracks => tracks(self.tracks.iter().take(3).cloned().collect()),
+            LibrarySection::Tracks => {
+                let own = self.own_tracks();
+                tracks(own.take(Self::LIBRARY_PART).cloned().collect())
+            }
             LibrarySection::Albums => self
                 .albums
                 .iter()
@@ -2151,6 +2196,32 @@ async fn check_browsing(provider: &dyn Provider, known_track: &TrackId) {
     check_moods(provider).await;
 }
 
+/// Checks that a section of the library read in parts begins with what
+/// `library` gives, that what goes on after a part is something else, and
+/// that what no part gave is refused.
+async fn check_library_parts(provider: &dyn Provider, section: LibrarySection, begins: Vec<Item>) {
+    let mut part = provider
+        .library_part(section, None)
+        .await
+        .expect("a section opens in parts too");
+    assert_eq!(part.items, begins, "{section:?} begins as it does whole");
+    for _ in 0..3 {
+        let Some(more) = part.more.take() else {
+            break;
+        };
+        let next = provider
+            .library_part(section, Some(&more))
+            .await
+            .expect("what a part gave leads on");
+        assert_own(provider.id(), &next.items, "the rest of the library");
+        assert_ne!(next.more.as_ref(), Some(&more), "a part leads on, not back");
+        assert_ne!(next.items, part.items, "the rest is not the same again");
+        part = next;
+    }
+    let refused = provider.library_part(section, Some("no such part")).await;
+    assert!(refused.is_err(), "{section:?} has no part nobody named");
+}
+
 /// The part of [`check_conformance`] about what needs an account, while
 /// nobody is signed in.
 async fn check_signed_out(provider: &dyn Provider, known_track: &TrackId) {
@@ -2635,6 +2706,7 @@ pub async fn check_account(
             .await
             .unwrap_or_else(|error| panic!("{section:?} of the library opens: {error}"));
         assert_own(&id, &items, "the library");
+        check_library_parts(provider, section, items).await;
     }
 
     let liked = |items: Vec<Item>| {
@@ -3830,6 +3902,40 @@ mod tests {
 
         assert_eq!(provider.search_suggestions("zzz").await.unwrap(), []);
         assert_eq!(provider.search_suggestions("   ").await.unwrap(), []);
+    }
+
+    #[tokio::test]
+    async fn a_long_library_comes_in_parts_to_its_end() {
+        let provider = FakeProvider::new().with_generated(250);
+        let songs = LibrarySection::Tracks;
+        let refused = provider.library_part(songs, Some("100")).await;
+        assert_eq!(refused, Err(ProviderError::AuthRequired));
+        let known = provider.tracks()[0].id.clone();
+        check_account(&provider, FakeProvider::credentials(), &known).await;
+        provider
+            .sign_in(FakeProvider::credentials())
+            .await
+            .expect("signs in");
+
+        let mut listed = Vec::new();
+        let mut parts = Vec::new();
+        let mut more = None;
+        loop {
+            let part = provider.library_part(songs, more.as_deref()).await.unwrap();
+            parts.push(part.items.len());
+            listed.extend(part.items);
+            more = part.more;
+            if more.is_none() {
+                break;
+            }
+        }
+        assert_eq!(parts, [100, 100, 53]);
+        let ids: HashSet<_> = listed
+            .iter()
+            .filter_map(Item::track)
+            .map(|t| &t.id)
+            .collect();
+        assert_eq!(ids.len(), 253, "each song once");
     }
 
     #[tokio::test]

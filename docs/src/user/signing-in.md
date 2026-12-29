@@ -174,7 +174,9 @@ until azmusic closes.
 ## What signing in adds
 
 - **Library** in the sidebar: your playlists, songs, albums, artists, liked
-  songs and history.
+  songs and history. A long list comes in parts, the next as you get near
+  its end. **Play**, **Shuffle** and **Save for offline** at the top take
+  what is on the page so far.
 - A heart on every song and in the player bar, to like a song or take the
   like back. On a row there is a thumb pointing down beside it to dislike
   the song, which shows when you point at the row and stays while the song

@@ -27,6 +27,7 @@ fn main() {
             "qml/ItemRow.qml",
             "qml/LinkButton.qml",
             "qml/LinkClipboard.qml",
+            "qml/ListFoot.qml",
             "qml/ListPlace.qml",
             "qml/Main.qml",
             "qml/MiniLyrics.qml",

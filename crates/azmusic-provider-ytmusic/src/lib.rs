@@ -55,9 +55,10 @@ use azmusic_model::{
     SearchSuggestion, Shelf, Track, TrackId,
 };
 use azmusic_provider::{
-    Account, AuthState, Browser, Capabilities, Capability, Credentials, LibrarySection, LinkTarget,
-    MemorySecrets, NewPlaylist, Playback, Provider, ProviderError, Requirement, ResolveOptions,
-    Result, SaveTarget, SavedFile, SecretStore, SignInMethod, StreamResolver,
+    Account, AuthState, Browser, Capabilities, Capability, Credentials, LibraryPart,
+    LibrarySection, LinkTarget, MemorySecrets, NewPlaylist, Playback, Provider, ProviderError,
+    Requirement, ResolveOptions, Result, SaveTarget, SavedFile, SecretStore, SignInMethod,
+    StreamResolver,
 };
 
 use catalog::Landing;
@@ -625,7 +626,16 @@ impl Provider for YtMusicProvider {
     }
 
     async fn library(&self, section: LibrarySection) -> Result<Vec<Item>> {
-        let mut items = self.catalog.library(&self.id, section).await?;
+        Ok(self.library_part(section, None).await?.items)
+    }
+
+    async fn library_part(
+        &self,
+        section: LibrarySection,
+        more: Option<&str>,
+    ) -> Result<LibraryPart> {
+        let part = self.catalog.library(&self.id, section, more).await?;
+        let mut items = part.items;
         let listed = items.len();
         let left_out = self
             .recent()
@@ -637,11 +647,23 @@ impl Provider for YtMusicProvider {
             );
         }
         if section == LibrarySection::Playlists {
-            self.recent_playlists()
-                .settle_library(&mut items, std::time::Instant::now());
+            self.recent_playlists().settle_library(
+                &mut items,
+                more.is_none(),
+                std::time::Instant::now(),
+            );
         }
-        tracing::debug!(?section, listed, shown = items.len(), "read the library");
-        Ok(items)
+        tracing::debug!(
+            ?section,
+            listed,
+            shown = items.len(),
+            goes_on = part.more.is_some(),
+            "read the library"
+        );
+        Ok(LibraryPart {
+            items,
+            more: part.more,
+        })
     }
 
     async fn rate(&self, track: &TrackId, status: LikeStatus) -> Result<()> {
@@ -1266,12 +1288,16 @@ mod tests {
             &self,
             provider: &ProviderId,
             section: LibrarySection,
-        ) -> Result<Vec<Item>> {
+            more: Option<&str>,
+        ) -> Result<LibraryPart> {
             let state = self.state();
             if !state.signed_in {
                 return Err(ProviderError::AuthRequired);
             }
-            Ok(match section {
+            if more.is_some() {
+                return Err(ProviderError::NotFound("the rest of it".into()));
+            }
+            let items = match section {
                 LibrarySection::Playlists => vec![Item::Playlist(Playlist {
                     id: PlaylistId::new(provider.clone(), OWN_PLAYLIST).unwrap(),
                     title: "Mine".into(),
@@ -1291,7 +1317,8 @@ mod tests {
                     vec![Item::Track(stub_track(provider, "abcdefghijk", "Low Tide"))]
                 }
                 LibrarySection::Podcasts => vec![Item::Podcast(stub_show(provider))],
-            })
+            };
+            Ok(LibraryPart { items, more: None })
         }
 
         async fn moods(&self, provider: &ProviderId) -> Result<Page> {

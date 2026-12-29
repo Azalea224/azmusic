@@ -124,6 +124,11 @@ pub mod qobject {
         /// are the headings with more cards under them than are shown,
         /// and `unfolded` those the user had shown in full with
         /// `showAll`.
+        ///
+        /// A long part of the library comes in parts. `hasMore` says
+        /// whether something follows what is there, which `more` asks
+        /// for, `loadingMore` whether it is on its way, and `moreError`
+        /// why it could not be had.
         #[qobject]
         #[base = QAbstractListModel]
         #[qml_element = "PageModel"]
@@ -148,6 +153,9 @@ pub mod qobject {
         #[qproperty(bool, has_subscriptions, cxx_name = "hasSubscriptions")]
         #[qproperty(QStringList, folded)]
         #[qproperty(QStringList, unfolded)]
+        #[qproperty(bool, has_more, cxx_name = "hasMore")]
+        #[qproperty(bool, loading_more, cxx_name = "loadingMore")]
+        #[qproperty(QString, more_error, cxx_name = "moreError")]
         type PageModel = super::PageModelRust;
 
         /// Opens a page. For `album`, `artist`, `playlist` and `podcast`,
@@ -213,6 +221,12 @@ pub mod qobject {
         #[qsignal]
         #[cxx_name = "placeFound"]
         fn place_found(self: Pin<&mut PageModel>, line: i32, past: f64, keyboard: i32, column: i32);
+
+        /// Asks for what follows the last row, which comes after it with
+        /// the rows before left as they are. Does nothing while that is
+        /// on its way, or where nothing follows.
+        #[qinvokable]
+        fn more(self: Pin<&mut PageModel>);
 
         /// Asks for the open page again, after a failure.
         #[qinvokable]
@@ -410,6 +424,12 @@ pub struct PageModelRust {
     has_subscriptions: bool,
     folded: QStringList,
     unfolded: QStringList,
+    has_more: bool,
+    loading_more: bool,
+    more_error: QString,
+    /// What the source takes to go on after the last row, if anything
+    /// follows it.
+    goes_on: Option<String>,
     /// What the page holds, one after another: the kept page's own list
     /// until a row of it changes, since a library may be 20,000 songs.
     rows: Arc<Vec<Row>>,
@@ -587,6 +607,17 @@ struct Shown {
     description: String,
     /// Whether it is a podcast the user follows.
     subscribed: bool,
+    /// What the source takes to go on after the last row, if anything
+    /// follows it.
+    goes_on: Option<String>,
+}
+
+/// What follows the last row of a page.
+#[derive(Debug, Clone, Default, PartialEq)]
+struct More {
+    rows: Vec<Row>,
+    /// As [`Shown::goes_on`], after these.
+    goes_on: Option<String>,
 }
 
 /// How long a page is shown again without the service being asked.
@@ -645,6 +676,15 @@ impl PageCache {
         if self.pages.len() > KEPT_PAGES {
             self.pages.remove(0);
         }
+    }
+
+    /// Hands out a page that ends where `after` goes on, to be kept again
+    /// with what follows it.
+    fn ending(&mut self, page: &Open, after: &str) -> Option<Shown> {
+        let ends_there =
+            |kept: &KeptPage| &kept.page == page && kept.shown.goes_on.as_deref() == Some(after);
+        let at = self.pages.iter().position(ends_there)?;
+        Some(self.pages.remove(at).shown)
     }
 
     /// Drops the pages that were fetched too long ago to show again.
@@ -1062,7 +1102,17 @@ fn podcast_page(podcast: azmusic_model::Podcast, episodes: Vec<azmusic_model::Ep
             .collect::<Vec<_>>()
             .into(),
         editable: false,
+        goes_on: None,
     }
+}
+
+/// Items as rows under no heading, as a part of the library has them.
+fn unnamed(items: Vec<Item>) -> Vec<Row> {
+    let row = |item| Row {
+        item,
+        section: String::new(),
+    };
+    items.into_iter().map(row).collect()
 }
 
 /// Fetches a page through the App and lays it out. `on_show` is the source
@@ -1108,17 +1158,11 @@ async fn load(context: &Context, page: &Open, on_show: &ProviderId) -> Result<Sh
             });
         }
         Open::Library(section) => {
-            let items = context.app.library(on_show, *section).await?;
+            let part = context.app.library_part(on_show, *section, None).await?;
             return Ok(Shown {
                 title: "Library".to_owned(),
-                rows: items
-                    .into_iter()
-                    .map(|item| Row {
-                        item,
-                        section: String::new(),
-                    })
-                    .collect::<Vec<_>>()
-                    .into(),
+                rows: unnamed(part.items).into(),
+                goes_on: part.more,
                 ..Shown::default()
             });
         }
@@ -1139,7 +1183,7 @@ async fn load(context: &Context, page: &Open, on_show: &ProviderId) -> Result<Sh
                 rows: track_rows(tracks).into(),
                 editable: false,
                 description: String::new(),
-                subscribed: false,
+                ..Shown::default()
             }
         }
         PageRef::Artist(id) => {
@@ -1151,7 +1195,7 @@ async fn load(context: &Context, page: &Open, on_show: &ProviderId) -> Result<Sh
                 rows: items::rows_of(page.shelves).into(),
                 editable: false,
                 description: String::new(),
-                subscribed: false,
+                ..Shown::default()
             }
         }
         PageRef::Playlist(id) => {
@@ -1172,7 +1216,7 @@ async fn load(context: &Context, page: &Open, on_show: &ProviderId) -> Result<Sh
                 rows: track_rows(tracks).into(),
                 editable: playlist.editable,
                 description: String::new(),
-                subscribed: false,
+                ..Shown::default()
             }
         }
         PageRef::Podcast(id) => {
@@ -1515,6 +1559,135 @@ impl qobject::PageModel {
         }
     }
 
+    /// Asks for what follows the last row. See the bridge declaration.
+    pub fn more(mut self: Pin<&mut Self>) {
+        self.as_mut().turn();
+        let (Some(context), Some(on_show)) = (context::get(), self.source.clone()) else {
+            return;
+        };
+        let (Some(page @ Open::Library(section)), Some(after)) =
+            (self.current.clone(), self.goes_on.clone())
+        else {
+            return;
+        };
+        if self.loading_more || self.busy {
+            return;
+        }
+        self.as_mut().set_more_error(QString::default());
+        self.as_mut().set_loading_more(true);
+        tracing::debug!(?page, "asking the service for more of the page");
+        let generation = self.generation;
+        let epoch = self.cache.epoch_of(&on_show);
+        let qt_thread = self.qt_thread();
+        context.runtime.spawn(async move {
+            let part = context
+                .app
+                .library_part(&on_show, section, Some(&after))
+                .await
+                .map(|part| More {
+                    rows: cards::gathered(unnamed(part.items)),
+                    goes_on: part.more,
+                });
+            // The closure runs on the Qt thread, as in `show`.
+            let _ = qt_thread.queue(move |mut model| {
+                let still_open = model.generation == generation;
+                if let Ok(more) = &part {
+                    model
+                        .as_mut()
+                        .read_on(&page, &on_show, &after, more, (still_open, epoch));
+                }
+                if !still_open {
+                    return;
+                }
+                if let Err(error) = &part {
+                    tracing::warn!(%error, "could not read on in the page");
+                    model
+                        .as_mut()
+                        .set_more_error(QString::from(error.to_string()));
+                }
+                // Last: it is what the view asks for the next part by.
+                model.set_loading_more(false);
+            });
+        });
+    }
+
+    /// Adds what follows a page to it: to the page on show, if it is
+    /// `still_open`, and to the one that is kept, unless something was
+    /// dropped since `epoch`, since the answer is from before that.
+    ///
+    /// The two are one list as a rule, and one of 20,000 songs is not to be
+    /// copied for each hundred that come.
+    fn read_on(
+        mut self: Pin<&mut Self>,
+        page: &Open,
+        on_show: &ProviderId,
+        after: &str,
+        more: &More,
+        (still_open, epoch): (bool, u64),
+    ) {
+        let kept = self
+            .as_mut()
+            .rust_mut()
+            .cache_of(on_show)
+            .filter(|cache| cache.epoch_of(on_show) == epoch)
+            .and_then(|cache| cache.ending(page, after));
+        let one_list = still_open
+            && kept
+                .as_ref()
+                .is_some_and(|kept| Arc::ptr_eq(&kept.rows, &self.rows));
+        let mut kept = kept.map(|mut kept| {
+            if one_list {
+                kept.rows = Arc::default();
+            }
+            kept
+        });
+        if still_open {
+            self.as_mut().lengthened(more);
+        }
+        if let Some(kept) = &mut kept {
+            if one_list {
+                kept.rows = self.rows.clone();
+            } else {
+                Arc::make_mut(&mut kept.rows).extend_from_slice(&more.rows);
+            }
+            kept.goes_on.clone_from(&more.goes_on);
+        }
+        if let Some(kept) = kept
+            && let Some(cache) = self.as_mut().rust_mut().cache_of(on_show)
+        {
+            // For as long again: it may take the user longer than that to
+            // get to the end, and it is where they come back to.
+            cache.keep(page.clone(), kept, Instant::now());
+        }
+    }
+
+    /// Puts what follows the last row after it.
+    fn lengthened(mut self: Pin<&mut Self>, more: &More) {
+        // How the page is laid out with it, before views hear of it.
+        let before = self.rows.len();
+        Arc::make_mut(&mut self.as_mut().rust_mut().rows).extend_from_slice(&more.rows);
+        let to = self.laid();
+        let mut rows = Arc::make_mut(&mut self.as_mut().rust_mut().rows).split_off(before);
+        let (step, redrawn) = self.layout.longer(&to);
+        self.as_mut().stepped(step, |model| {
+            let mut state = model.rust_mut();
+            Arc::make_mut(&mut state.rows).append(&mut rows);
+            state.layout.clone_from(&to);
+        });
+        self.as_mut().settled(to);
+        self.as_mut().redrawn(redrawn);
+        let playable = *self.playable() || more.rows.iter().any(|row| row.item.track().is_some());
+        self.as_mut().set_playable(playable);
+        self.go_on(more.goes_on.clone());
+    }
+
+    /// Notes what follows the last row.
+    fn go_on(mut self: Pin<&mut Self>, goes_on: Option<String>) {
+        let has_more = goes_on.is_some();
+        self.as_mut().rust_mut().goes_on = goes_on;
+        self.set_has_more(has_more);
+    }
+
     /// Asks for the page again. See the bridge declaration.
     pub fn reload(mut self: Pin<&mut Self>) {
         self.as_mut().turn();
@@ -1669,6 +1842,10 @@ impl qobject::PageModel {
         let playable = shown.rows.iter().any(|row| row.item.track().is_some());
         self.as_mut().set_playable(playable);
         self.as_mut().set_editable(shown.editable);
+        // An answer on its way for the page before is dropped.
+        self.as_mut().set_loading_more(false);
+        self.as_mut().set_more_error(QString::default());
+        self.as_mut().go_on(None);
         // The grid of moods and genres is laid out by these; a page drawn
         // as a list has no use for them.
         let groups = if self.current == Some(Open::Moods) {
@@ -1688,6 +1865,8 @@ impl qobject::PageModel {
         unsafe { self.as_mut().end_reset_model() };
         self.as_mut().settled(layout);
         self.as_mut().set_groups(string_list(&groups));
+        // Last, since the view asks for more by it.
+        self.go_on(shown.goes_on);
     }
 
     /// Follows what the core says changed. A rating is shown on the rows
@@ -2281,6 +2460,22 @@ mod tests {
         let kept = cache.get(&SONGS, start).expect("still kept");
         assert_eq!(likes(&kept), likes(&on_show));
         assert_eq!(likes(&kept)[0], ("a".to_owned(), LikeStatus::Disliked));
+    }
+
+    #[test]
+    fn a_page_that_goes_on_is_kept_from_where_it_was_read_to() {
+        let start = Instant::now();
+        let mut cache = PageCache::default();
+        let begins = Shown {
+            goes_on: Some("2".to_owned()),
+            ..page("Songs", vec![song("a", LikeStatus::Liked)])
+        };
+        cache.keep(SONGS, begins.clone(), start);
+        assert_eq!(cache.ending(&SONGS, "3"), None, "it does not end there");
+        assert_eq!(cache.ending(&LIKED, "2"), None, "another page");
+        assert_eq!(cache.get(&SONGS, start), Some(begins.clone()), "still kept");
+        assert_eq!(cache.ending(&SONGS, "2"), Some(begins));
+        assert_eq!(cache.get(&SONGS, start), None, "to be kept again");
     }
 
     /// A page that was left at its top.
