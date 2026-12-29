@@ -1059,6 +1059,9 @@ async fn cut_a_look_short(server: &Server, folder: &Scratch, shows: usize) {
         () = others_answered => {}
         () = tokio::time::sleep(Duration::from_secs(20)) => panic!("they wait for one another"),
     }
+    // A write that was begun goes on, and would make the folder anew after
+    // the test has removed it.
+    drop(provider.inner.writing.lock().await);
 }
 
 #[tokio::test]
