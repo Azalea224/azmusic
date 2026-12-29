@@ -273,3 +273,20 @@ Because they measured too little, or nothing:
   Japanese: the figures above are from titles and from a test window.
 - A queue of ten thousand songs costs about 25 MB. Where it goes was
   not measured.
+
+## The redesign of December 2026
+
+What the new interface cost, and what is left of it since menus are made
+when they are first opened and a song's row builds only what it shows.
+Anonymous memory from `just measure` on one desk, three builds side by
+side, each twice but for the last two rows; between two runs of one build
+it differs by half a megabyte.
+
+| | Before it | The redesign | Now |
+| --- | --- | --- | --- |
+| Home, a song playing | 56 MB | 62 MB | 57 MB |
+| After every page was opened (`--tour`) | 64 MB | 68 MB | 63 MB |
+| After twelve streamed songs (`--songs 12`) | 93 MB | 98 MB | 94 MB |
+| Home, a song playing, on the graphics card | 129 MB | 134 MB | 130 MB |
+
+The processor and the wake-ups were the same for all three.
