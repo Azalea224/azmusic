@@ -246,7 +246,7 @@ fn quick() -> Limits {
 }
 
 fn provider(folder: &Scratch) -> PodcastsProvider {
-    PodcastsProvider::with(folder.path().into(), quick(), Duration::from_millis(100))
+    PodcastsProvider::with(folder.path().into(), quick(), PATIENCE)
 }
 
 fn podcasts_in(results: &SearchResults) -> Vec<Podcast> {
@@ -723,7 +723,8 @@ async fn a_server_that_fails_leaves_the_episodes_there_are() {
 async fn a_slow_server_does_not_hold_up_a_page_there_is_something_for() {
     let (server, folder) = (Server::start().await, Scratch::new());
     server.put("/feed", Has::body(show("The Lamp", 1..=3)));
-    let provider = provider(&folder);
+    let patience = Duration::from_millis(100);
+    let provider = PodcastsProvider::with(folder.path().into(), quick(), patience);
     let id = provider.follow(&server.at("/feed")).await;
     let slow = Has::body(show("The Lamp", 1..=4)).after(Duration::from_millis(300));
     server.put("/feed", slow);
