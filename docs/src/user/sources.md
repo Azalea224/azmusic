@@ -21,8 +21,9 @@ YouTube Music is on to begin with and the others are off; Offline
 switches itself on the first time a song is saved or an offline playlist
 is made. A source that is
 switched off is not shown and is asked nothing: with YouTube Music off,
-azmusic makes no request to YouTube and does not look for yt-dlp. One
-source always stays on. What a source has to set up is under its line in
+azmusic makes no request to YouTube and does not look for yt-dlp. Only a
+song of it that is still in the queue, or in an offline playlist, is
+asked for when its turn comes. One source always stays on. What a source has to set up is under its line in
 the settings: press the line to see it.
 
 The button at the top of the sidebar names the source whose home, search
@@ -95,7 +96,9 @@ The folders are read when azmusic starts, when the list changes, and
 again when it is switched back on; the settings say how far that has got
 and how many songs were found. What was read is kept under
 `~/.cache/azmusic/local` (or `XDG_CACHE_HOME`), so a start after the first
-only looks at files that changed. Nothing about your files leaves the
+only looks at files that changed. Switched off, no folder is looked
+through, and a song that is still in the queue plays on from what was
+read before. Nothing about your files leaves the
 computer because of this source.
 
 ## Jellyfin

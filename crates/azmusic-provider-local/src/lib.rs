@@ -101,7 +101,7 @@ pub struct LocalFiles {
 struct Shared {
     id: ProviderId,
     cache: Option<PathBuf>,
-    folders: Mutex<Vec<PathBuf>>,
+    folders: Mutex<Given>,
     index: RwLock<Arc<Index>>,
     /// Every file that was read. Whoever holds this is the one scan there
     /// is.
@@ -110,6 +110,14 @@ struct Shared {
     /// number stops where it is.
     latest: AtomicU64,
     status: watch::Sender<ScanStatus>,
+}
+
+/// What the settings say.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct Given {
+    folders: Vec<PathBuf>,
+    /// Whether the source is switched on, and the folders looked through.
+    on: bool,
 }
 
 #[derive(Debug, Default)]
@@ -146,14 +154,30 @@ impl LocalFiles {
     /// Nothing happens when they are the ones it has already, so this can
     /// be called whenever the settings change.
     pub fn set_folders(&self, folders: Vec<PathBuf>) {
-        {
-            let mut current = lock(&self.shared.folders);
-            if *current == folders {
-                return;
-            }
-            *current = folders;
+        self.given(Given { folders, on: true });
+    }
+
+    /// Says which folders are named while the source is switched off. No
+    /// folder is looked through then, there is nothing to list, and a scan
+    /// that runs is ended.
+    ///
+    /// A song outlives that in the queue and in a playlist. Asked for one,
+    /// or for its album or artist, the provider answers from what it read
+    /// while it was on, of the folders named here and no others.
+    pub fn switch_off(&self, folders: Vec<PathBuf>) {
+        self.given(Given { folders, on: false });
+    }
+
+    /// Takes up what the settings say, if that is anything new.
+    fn given(&self, given: Given) {
+        let looks = given.on && !given.folders.is_empty();
+        let before = std::mem::replace(&mut *lock(&self.shared.folders), given.clone());
+        // With nothing to look through there may be something to end, but
+        // not at a start: nothing was given out yet.
+        let ends = || self.status().scanning || self.shared.index().track_count() > 0;
+        if before != given && (looks || ends()) {
+            self.start(true);
         }
-        self.start(true);
     }
 
     /// Looks through the folders again. Files that have not changed are not
@@ -201,8 +225,27 @@ impl LocalFiles {
         }
     }
 
+    /// The index to list from: there is nothing to list while the source
+    /// is off, whatever is known for the sake of a song.
     fn index(&self) -> Arc<Index> {
-        self.shared.index()
+        if lock(&self.shared.folders).on {
+            self.shared.index()
+        } else {
+            Arc::default()
+        }
+    }
+
+    /// The index to look one thing up in: while the source is off, what it
+    /// knew when it was on.
+    async fn index_of_known(&self) -> Arc<Index> {
+        let index = self.shared.index();
+        if index.track_count() > 0 || lock(&self.shared.folders).on {
+            return index;
+        }
+        let shared = Arc::clone(&self.shared);
+        tokio::task::spawn_blocking(move || shared.recall())
+            .await
+            .unwrap_or(index)
     }
 }
 
@@ -240,11 +283,18 @@ impl Shared {
         if !go_on() {
             return;
         }
-        let given = lock(&self.folders).clone();
-        if given.is_empty() {
-            // As while the source is switched off. What was read stays in
-            // the cache for when there is a folder again.
-            *known = Known::default();
+        let Given { folders: given, on } = lock(&self.folders).clone();
+        if given.is_empty() || !on {
+            // What was read stays in the cache for when there is a folder
+            // again, or a song is asked for with the source off.
+            let unsaved = known.records.take().filter(|records| {
+                let cache = self.cache.as_deref();
+                on || !cache.is_some_and(|cache| cache::save(cache, records))
+            });
+            *known = Known {
+                shown: false,
+                records: unsaved.filter(|_| !on),
+            };
             self.publish(std::iter::empty(), &[], &Folders::default(), None);
             self.tell(number, |status| {
                 *status = ScanStatus {
@@ -354,6 +404,40 @@ impl Shared {
         });
     }
 
+    /// Takes up what was read while the source was on, now that it is off
+    /// and one of its songs is asked for. No folder is looked through.
+    fn recall(&self) -> Arc<Index> {
+        let known = lock(&self.known);
+        loop {
+            let given = lock(&self.folders).clone();
+            let index = self.index();
+            // Another song was asked for first, or it is on again.
+            if given.on || index.track_count() > 0 {
+                return index;
+            }
+            let folders = Folders::find(&given.folders);
+            let art = self.cache.as_deref().map(Art::open);
+            let kept;
+            let records = match &known.records {
+                Some(records) => records,
+                None => {
+                    let cache = self.cache.as_deref();
+                    kept = cache.map(cache::load).unwrap_or_default();
+                    &kept
+                }
+            };
+            let held = records.values().filter(|record| folders.hold(&record.path));
+            let index = Index::build(&self.id, held, &[], &folders, art.as_ref());
+            let current = lock(&self.folders);
+            // Not where a folder was taken out meanwhile.
+            if *current == given {
+                let index = Arc::new(index);
+                *self.index.write().unwrap_or_else(PoisonError::into_inner) = Arc::clone(&index);
+                return index;
+            }
+        }
+    }
+
     /// Puts a new index in the place of the old one and says how many
     /// tracks it has.
     fn publish<'a>(
@@ -412,7 +496,7 @@ impl Provider for LocalFiles {
         // Only a file that was scanned is ever opened: the id is looked up,
         // never read as a path.
         let (path, duration, bitrate_kbps) = {
-            let index = self.index();
+            let index = self.index_of_known().await;
             let song = index.song(track).ok_or_else(|| not_found(track))?;
             (song.path.clone(), song.track.duration, song.bitrate_kbps)
         };
@@ -447,18 +531,21 @@ impl Provider for LocalFiles {
     }
 
     async fn track(&self, id: &TrackId) -> Result<Track> {
-        self.index()
+        self.index_of_known()
+            .await
             .song(id)
             .map(|song| song.track.clone())
             .ok_or_else(|| not_found(id))
     }
 
     async fn album(&self, id: &AlbumId) -> Result<(Album, Vec<Track>)> {
-        self.index().album(id).ok_or_else(|| not_found(id))
+        let index = self.index_of_known().await;
+        index.album(id).ok_or_else(|| not_found(id))
     }
 
     async fn artist(&self, id: &ArtistId) -> Result<(Artist, Page)> {
-        self.index().artist(id).ok_or_else(|| not_found(id))
+        let index = self.index_of_known().await;
+        index.artist(id).ok_or_else(|| not_found(id))
     }
 
     async fn playlist(&self, id: &PlaylistId) -> Result<(Playlist, Vec<Track>)> {

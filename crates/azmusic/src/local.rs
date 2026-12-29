@@ -40,17 +40,28 @@ pub(crate) fn cache_of(source: &str) -> Option<PathBuf> {
     Some(cache.join("azmusic").join(source))
 }
 
-/// The folders to play from as the settings stand: the ones named there
-/// while the source is switched on, and none while it is off, so that a
-/// source that is off reads nothing.
-fn folders(app: &App) -> Vec<PathBuf> {
+/// Tells the provider the folders the settings name, and whether the source
+/// is switched on: one that is off looks through none of them. Says how many
+/// it does look through.
+fn tell(app: &App, local: &LocalFiles) -> usize {
     let on = app
         .sources()
         .iter()
         .any(|source| source.on && source.id.as_str() == PROVIDER_ID);
-    if !on {
-        return Vec::new();
+    let folders = folders(app);
+    let named = folders.len();
+    // Both do nothing when that is what it was told before.
+    if on {
+        local.set_folders(folders);
+        named
+    } else {
+        local.switch_off(folders);
+        0
     }
+}
+
+/// The folders to play from as the settings stand.
+fn folders(app: &App) -> Vec<PathBuf> {
     app.settings()
         .sources
         .folders
@@ -98,16 +109,13 @@ pub(crate) async fn run(app: App, local: Arc<LocalFiles>) {
     let source = local.id().clone();
     let mut events = app.subscribe();
     let mut status = local.subscribe();
-    let mut named = folders(&app);
-    local.set_folders(named.clone());
+    let mut named = tell(&app, &local);
     let mut scanning = local.status().scanning;
     loop {
         tokio::select! {
             event = events.recv() => match event {
                 Ok(Event::SettingsChanged) | Err(RecvError::Lagged(_)) => {
-                    named = folders(&app);
-                    // Does nothing when they are the ones it has.
-                    local.set_folders(named.clone());
+                    named = tell(&app, &local);
                 }
                 Ok(_) => {}
                 Err(RecvError::Closed) => break,
@@ -119,7 +127,7 @@ pub(crate) async fn run(app: App, local: Arc<LocalFiles>) {
                 let now = status.borrow_and_update().clone();
                 let said = Command::SetSourceNote {
                     provider: source.clone(),
-                    note: note(&now, named.len()),
+                    note: note(&now, named),
                 };
                 if app.dispatch(said).await.is_err() {
                     break;
@@ -141,7 +149,97 @@ pub(crate) async fn run(app: App, local: Arc<LocalFiles>) {
 
 #[cfg(test)]
 mod tests {
+    use azmusic_audio::NullEngine;
+    use azmusic_model::{ProviderId, Track};
+    use azmusic_provider::LibrarySection;
+    use azmusic_provider::testkit::FakeProvider;
+
     use super::*;
+
+    /// A second of silence.
+    fn sound() -> Vec<u8> {
+        let mut file = b"RIFF\x64\x1f\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0".to_vec();
+        file.extend(b"\x40\x1f\0\0\x40\x1f\0\0\x01\0\x08\0data\x40\x1f\0\0");
+        file.resize(file.len() + 8000, 0x80);
+        file
+    }
+
+    async fn until(what: &str, mut is_so: impl AsyncFnMut() -> bool) {
+        let waited = tokio::time::timeout(Duration::from_secs(10), async {
+            while !is_so().await {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        });
+        assert!(waited.await.is_ok(), "waited in vain until {what}");
+    }
+
+    #[tokio::test]
+    async fn a_queued_song_plays_after_its_source_was_switched_off() {
+        let scratch = std::env::temp_dir().join(format!("azmusic-off-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&scratch);
+        let music = scratch.join("music");
+        std::fs::create_dir_all(&music).expect("creates");
+        for name in ["one.wav", "two.wav", "three.wav"] {
+            std::fs::write(music.join(name), sound()).expect("writes");
+        }
+        let local = Arc::new(LocalFiles::new(Some(scratch.join("cache"))));
+        let id = local.id().clone();
+        let engine = Arc::new(NullEngine::new());
+        let app = App::new(
+            [
+                Arc::new(FakeProvider::new()) as Arc<dyn Provider>,
+                local.clone(),
+            ],
+            engine.clone(),
+        );
+        let task = tokio::spawn(run(app.clone(), local.clone()));
+        tokio::task::yield_now().await;
+        let switch = async |provider: &ProviderId, on: bool| {
+            let provider = provider.clone();
+            let switched = Command::SetSourceEnabled { provider, on };
+            app.dispatch(switched).await.expect("switches");
+        };
+        app.dispatch(Command::SetSourceFolders {
+            provider: id.clone(),
+            folders: vec![music.display().to_string()],
+        })
+        .await
+        .expect("takes the folder");
+        switch(&id, true).await;
+        let songs = async || {
+            let listed = app.library(&id, LibrarySection::Tracks).await;
+            let listed = listed.unwrap_or_default().into_iter();
+            listed
+                .filter_map(|item| item.track().cloned())
+                .collect::<Vec<_>>()
+        };
+        until("the songs are found", async || songs().await.len() == 3).await;
+        let tracks = songs().await;
+        let play = Command::PlayTracks {
+            tracks: tracks.clone(),
+            start: 0,
+        };
+        app.dispatch(play).await.expect("plays");
+        let plays = |track: &Track| {
+            let file = format!("/{}.wav", track.title);
+            engine.loaded_url().is_some_and(|url| url.ends_with(&file))
+        };
+        until("the first plays", async || plays(&tracks[0])).await;
+
+        switch(&id, false).await;
+        until("nothing is listed", async || {
+            local.library(LibrarySection::Tracks).await == Ok(Vec::new())
+        })
+        .await;
+        // The one after the next, since the next may have been looked for
+        // while the source was on.
+        app.dispatch(Command::Next).await.expect("goes on");
+        app.dispatch(Command::Next).await.expect("goes on");
+        until("the third plays", async || plays(&tracks[2])).await;
+
+        task.abort();
+        let _ = std::fs::remove_dir_all(&scratch);
+    }
 
     #[test]
     fn a_look_through_the_folders_is_told_in_a_sentence() {

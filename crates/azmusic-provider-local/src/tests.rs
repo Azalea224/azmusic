@@ -588,8 +588,8 @@ async fn a_folder_that_was_closed_for_a_while_is_not_read_again() {
     assert_eq!((status.tracks, status.read), (2, 0));
 }
 
-/// Switching the source off takes its folders away, and on again gives
-/// them back.
+/// Folders may be taken out of the settings and put back: the music is
+/// gone and there again.
 #[tokio::test]
 async fn folders_that_are_taken_away_and_given_back_are_not_read_again() {
     let (music, cache) = (Scratch::new(), Scratch::new());
@@ -607,6 +607,77 @@ async fn folders_that_are_taken_away_and_given_back_are_not_read_again() {
     let status = wait(&local).await;
     assert_eq!((status.tracks, status.read), (6, 0));
     assert!(picture_of(&track_named(&local, "One").await).is_some());
+}
+
+/// A song in the queue, or in a playlist that outlives the run, is asked
+/// for whether or not its source is on.
+#[tokio::test]
+async fn a_song_still_plays_while_the_source_is_off() {
+    let (one, two, cache) = (Scratch::new(), Scratch::new(), Scratch::new());
+    small_library(&one);
+    two.file("other.wav", &wav(1));
+    let both = || vec![one.path().to_owned(), two.path().to_owned()];
+    let local = LocalFiles::new(Some(cache.path().to_owned()));
+    local.set_folders(both());
+    wait(&local).await;
+    let listed = tracks(&local).await;
+    let song = listed.iter().find(|track| track.album.is_some()).unwrap();
+    let other = track_named(&local, "other").await;
+    let url = stream(&local, song).await.url;
+
+    let off = async |local: &LocalFiles| {
+        let status = wait(local).await;
+        assert_eq!((status.scanning, status.tracks), (false, 0));
+        assert!(tracks(local).await.is_empty(), "it lists nothing");
+        assert_eq!(stream(local, song).await.url, url);
+        assert_eq!(&local.track(&song.id).await.unwrap(), song);
+        let album = song.album.as_ref().and_then(|album| album.id.clone());
+        let (album, songs) = local.album(&album.unwrap()).await.unwrap();
+        assert!(songs.contains(song), "{} has its song", album.title);
+        let artist = song.artists[0].id.clone().unwrap();
+        local.artist(&artist).await.expect("the artist opens");
+    };
+    local.switch_off(both());
+    off(&local).await;
+    // Nor is a folder looked through for any of that.
+    one.file("new.wav", &wav(1));
+    local.switch_off(both());
+    off(&local).await;
+    assert_eq!(local.status().looked_at, 0);
+
+    // The same in a run that never had it on.
+    let later = LocalFiles::new(Some(cache.path().to_owned()));
+    later.switch_off(both());
+    assert_eq!(later.status(), ScanStatus::default(), "nothing is started");
+    off(&later).await;
+
+    // A folder that is taken out goes with its songs, off or not.
+    assert!(later.track(&other.id).await.is_ok());
+    later.switch_off(vec![one.path().to_owned()]);
+    wait(&later).await;
+    let gone = later.playback(&other.id, &ResolveOptions::default()).await;
+    assert!(matches!(gone, Err(ProviderError::NotFound(_))), "{gone:?}");
+    off(&later).await;
+
+    // On again it has everything, what is new included.
+    later.set_folders(both());
+    assert_eq!(wait(&later).await.read, 1);
+    assert_eq!(tracks(&later).await.len(), listed.len() + 1);
+}
+
+/// With nowhere to keep it, what was read stays with the provider.
+#[tokio::test]
+async fn a_song_plays_while_the_source_is_off_without_a_cache() {
+    let music = Scratch::new();
+    small_library(&music);
+    let local = scanned(music.path()).await;
+    let song = tracks(&local).await.remove(0);
+    local.switch_off(vec![music.path().to_owned()]);
+    wait(&local).await;
+    assert!(tracks(&local).await.is_empty());
+    assert!(stream(&local, &song).await.url.starts_with("file://"));
+    local.set_folders(vec![music.path().to_owned()]);
+    assert_eq!(wait(&local).await.read, 0, "nothing is read again");
 }
 
 #[tokio::test]
