@@ -148,8 +148,10 @@ did not make itself, one of them with a pre-release part, has not been
 tried: run it in a scratch clone first
 ([The first release](#the-first-release)).
 
-`v0.6.0` followed on 27 December 2026, by hand once more and in the
-same three steps.
+`v0.6.0` followed on 27 December 2026 and `v0.7.0` on the 29th, by hand
+once more and in the same three steps. Before tagging, hold the changelog
+against `git log` since the last tag: 76 commits before `v0.7.0` had
+written nothing into it.
 
 ## Manual checks before publishing
 

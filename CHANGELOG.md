@@ -9,6 +9,22 @@ From the first tagged release this file is generated from commit messages by
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-29
+
+A new interface with much less to read, a safer way to play from your own
+servers, and a long round of fixes.
+
+### Security
+
+- The sign-in to a server of your own (Jellyfin, Emby, Subsonic, Lyrion)
+  goes to that server and nowhere else. A redirect in answer to a request
+  for a song could take it to another host, or from `https` to `http`, and
+  the proxy your system names was handed it for a server at home. azmusic
+  now fetches such songs itself and hands them to the player.
+- A plugin that is switched off learns and sends nothing more, also in the
+  middle of what it was doing, and the 64 MiB of memory a plugin may use
+  is the most it can have in all.
+
 ### Added
 
 - Each music source is found where you left it: the page that was open,
@@ -91,8 +107,34 @@ From the first tagged release this file is generated from commit messages by
   holds less in memory (20 MB less with 20,000 songs), and keeps what a
   long first look has read when azmusic is closed before its end.
 
+- The next song begins about 0.4 s sooner where it was not found ahead.
+- **From a server of your own some things no longer play**: a playlist
+  that is not M3U (a `.pls`, say), one the server compresses unasked, a
+  Shoutcast server that answers with `ICY`, and one with a certificate
+  your system does not trust. The same holds for a podcast at home and an
+  add-on on this computer.
+
 ### Fixed
 
+- A sign-in kept from before is taken up when azmusic was started before
+  the network was there.
+- A link that starts azmusic opens its page.
+- Signing out while the keyring is locked stays signed out, and of two
+  sign-ins the later one counts.
+- *Sign out* signs out of the account that is shown, also just after a
+  change of source, and the last search is not sent to the source just
+  chosen.
+- A pause while a song is still opening no longer leaves the player at
+  "loading".
+- The window no longer stands still for a moment as the last song ends.
+- Somebody with no playlist yet can make one from a song's menu.
+- A server of your own that lives at `/app`, `/rest`, `/web` or
+  `/material` is asked at the address where it was found, and one at home
+  is not asked through the proxy.
+- A song from a server of your own that broke off is picked up again.
+- Podcasts: an episode begun again after its end is listed under
+  *Continue listening*.
+- An add-on source is not started once more as azmusic quits.
 - Playback goes on by itself when the queue is changed while autoplay is
   finding more songs, and a queue you emptied stays empty.
 - *Play*, Space and the media keys start a queue that songs were only

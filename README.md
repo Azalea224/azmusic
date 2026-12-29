@@ -8,10 +8,10 @@ further services can be added as add-on sources.
 
 > **Status: early development.** Searching, playing, signing in and the
 > library work against live YouTube Music, and are in daily use by the
-> author. The first release was 0.5.0, for a base about half done, and
-> 0.6.0 followed a day later. Most of the other sources have met one
-> real server or none, and the Jellyfin and Emby sources none at all,
-> so expect rough edges. See the
+> author. The first release was 0.5.0, for a base about half done; 0.7.0
+> has a new interface. Most of the other sources have met one real
+> server or none, and the Jellyfin and Emby sources none at all, so
+> expect rough edges. See the
 > [roadmap](ROADMAP.md) for what lands when and what each has been tried
 > against.
 > If you want something that works today, the Electron app this project

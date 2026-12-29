@@ -528,7 +528,7 @@ Electron app's File and View menus, is put off until after 1.0: the
 system's title bar is used. The settings are a page of the main window,
 not a second window; since 29 December 2026 that page has six tabs.
 
-The interface was redesigned after 0.6.0 (28 and 29 December 2026): one
+The interface was redesigned for 0.7.0 (28 and 29 December 2026): one
 set of icons, a sidebar with a source picker, the settings in tabs, a
 player bar in three parts with a **…** menu, lyrics as one button, one
 song menu and one *Add to playlist…* window, one head for every page,
