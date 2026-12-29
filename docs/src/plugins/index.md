@@ -49,7 +49,7 @@ redesigned.
 | See what is playing, and be told when it changes | `player` |
 | Play, pause, skip, seek, change volume or speed | `player_control` |
 | Read the lyrics the music service has for the song that is loaded | `service_lyrics` |
-| Make HTTPS requests | The host listed under `network`, and only where that name leads to a public address, not to the user's own computer or network |
+| Make HTTPS requests | The host listed under `network`, and only where that name leads to a public address, not to the user's own computer or network (the stand-in addresses in 198.18.0.0/15 that some VPN programs answer lookups with count as public) |
 
 The places a plugin can show widgets:
 

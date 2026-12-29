@@ -151,6 +151,15 @@ pub(crate) fn check(request: Request, allowed: &[String]) -> Result<Checked, Err
 
 /// Whether an address is out on the internet: not this computer, not its
 /// own network, and not one of the ranges kept for special uses.
+///
+/// But for 198.18.0.0/15. It is kept for measuring network equipment, so
+/// no home uses it, and a VPN program that sorts connections by name
+/// (Clash, Mihomo, sing-box) answers every lookup with a stand-in out of
+/// it and takes what is sent there to the host that was asked for. Refused,
+/// no plugin reached anything behind one. What does answer there still has
+/// to have the certificate of the host the plugin named. The stand-ins such
+/// a program gives for IPv6 are unique local addresses, as a home's own may
+/// be, and stay refused: there is one of these beside them.
 fn is_public(address: IpAddr) -> bool {
     match address {
         IpAddr::V4(v4) => {
@@ -164,10 +173,9 @@ fn is_public(address: IpAddr) -> bool {
                 || v4.is_documentation()
                 // Carrier-grade NAT, 100.64.0.0/10.
                 || (a == 100 && (b & 0xc0) == 64)
-                // Protocol assignments and benchmarking, 192.0.0.0/24 and
-                // 198.18.0.0/15; and what is kept for the future, 240/4.
+                // Protocol assignments, 192.0.0.0/24, and what is kept for
+                // the future, 240/4.
                 || (a == 192 && b == 0 && v4.octets()[2] == 0)
-                || (a == 198 && (b & 0xfe) == 18)
                 || a >= 240)
         }
         IpAddr::V6(v6) => match v6.to_ipv4_mapped() {
@@ -187,7 +195,6 @@ fn is_public(address: IpAddr) -> bool {
     }
 }
 
-/// Looks names up as the system does, and keeps only public addresses.
 /// The names of the proxies the environment tells HTTPS requests to go
 /// through, lower-cased. An entry without a scheme is taken as reqwest
 /// takes it: as `http://`.
@@ -469,7 +476,8 @@ mod tests {
             "169.254.169.254",
             "100.64.0.1",
             "0.0.0.0",
-            "198.18.0.1",
+            "192.0.0.1",
+            "240.0.0.1",
             "255.255.255.255",
             "::1",
             "::",
@@ -486,6 +494,10 @@ mod tests {
             "93.184.216.34",
             "2606:4700:4700::1111",
             "::ffff:1.1.1.1",
+            // The stand-ins of a VPN program that goes by names.
+            "198.18.0.1",
+            "198.19.255.255",
+            "::ffff:198.18.0.1",
         ] {
             let address: IpAddr = public.parse().expect("an address");
             assert!(is_public(address), "{public} was refused");
