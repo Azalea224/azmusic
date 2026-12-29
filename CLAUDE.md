@@ -1460,10 +1460,11 @@ Things that cost time once and are not obvious from the code:
 - **Icons, sizes and controls have one home each.** `Icons.qml` holds
   the outlines, all from Tabler Icons (MIT, so `LICENSE-ICONS.md` is
   shipped with every package) under azmusic's own names; `Icon.qml` draws
-  one, with `QtQuick.Shapes`, which works with the software renderer too,
-  given a layer there: without one that renderer draws the icons of rows
-  just scrolled out over what is beside the list. An icon of another size
-  is given a `side`, never a `scale`, which would enlarge that picture.
+  one, with `QtQuick.Shapes`, and paints it on a `Canvas` for the
+  software renderer: that one draws the shapes of rows just scrolled out
+  over what is beside the list, and a layer in the wrong place or not at
+  all on a scaled screen. An icon of another size is given a `side`,
+  never a `scale`, which would enlarge that picture.
   An unknown name is a warning in the log and draws nothing. `Sizes.qml`
   has the heights of controls and the sizes of text and icons. An
   `IconButton` must have `says`. A setting is a `SettingSwitch`

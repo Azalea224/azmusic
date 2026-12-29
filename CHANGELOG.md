@@ -86,6 +86,7 @@ From the first tagged release this file is generated from commit messages by
 - Plugins are loaded with some 30% less work for the processor.
 - A long page is held in memory once in place of twice: 21 MB less with a
   library of 20,000 songs open.
+- A cover is asked for once, and read as large as it is drawn.
 - Local files starts with about half the work when nothing has changed,
   holds less in memory (20 MB less with 20,000 songs), and keeps what a
   long first look has read when azmusic is closed before its end.
@@ -96,6 +97,7 @@ From the first tagged release this file is generated from commit messages by
   finding more songs, and a queue you emptied stays empty.
 - *Play*, Space and the media keys start a queue that songs were only
   added to.
+- Holding the position bar while a song ends no longer moves the next one.
 - Going to the very end of a paused song no longer plays the next one
   aloud.
 - A song chosen just as another one failed can be paused and seeked in.
@@ -103,6 +105,15 @@ From the first tagged release this file is generated from commit messages by
   play next.
 - With *Repeat all*, removing the last song of the queue while it plays
   goes on to the first.
+- Icons are drawn on a scaled screen when the window is drawn without the
+  graphics card.
+- The settings and *Sign out* stay in reach in a low window, the mini
+  player keeps its buttons at every size, and the diagnostics fit a small
+  window.
+- A page opened over the settings, as by the artist's name in the player
+  bar, has a way back.
+- A short list opens at its top, and an "&" in a name is no longer taken
+  for a keyboard shortcut.
 - The System theme keeps text readable on a desktop whose windows and
   lists are light and dark in turn.
 - YouTube Music: a yt-dlp configuration meant for downloads (an archive
