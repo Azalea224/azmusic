@@ -63,7 +63,7 @@ jobs:
       # zsync gives zsyncmake, which writes the .zsync file other update
       # tools read. See packaging/appimage/build.sh.
       - name: Install libmpv and zsync
-        run: sudo apt-get update && sudo apt-get install --yes --no-install-recommends libmpv-dev zsync
+        run: .github/scripts/apt-install.sh libmpv-dev zsync
 
       - name: Install Qt
         uses: jurplel/install-qt-action@b344308e4483fc892e0d27b3cd1b173ebdd95f06 # v4.5.0
@@ -102,7 +102,7 @@ jobs:
           APPIMAGE_EXTRACT_AND_RUN: "1"
           AZMUSIC_NO_UPDATE: "1"
         run: |
-          sudo apt-get install --yes --no-install-recommends weston
+          .github/scripts/apt-install.sh weston
           XDG_RUNTIME_DIR=$(mktemp -d)
           export XDG_RUNTIME_DIR
           weston --backend=headless --socket=check --idle-time=0 &

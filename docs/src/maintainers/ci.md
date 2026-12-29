@@ -16,6 +16,13 @@ commit, and Dependabot keeps the pins current.
 | `docs.yml` | Pushes to `main` that touch `docs/` | Publishes this book to GitHub Pages |
 | `wiki-sync.yml` | Pushes to `main` that touch `wiki/` | Copies `wiki/` to the GitHub Wiki |
 
+Ubuntu's packages are installed by `.github/scripts/apt-install.sh`, which
+leaves a mirror that is too slow for the next one: now and then a machine
+is given one that takes twenty minutes over half a minute's work. It
+belongs to what is checked out. To build a tag from before it (`v0.7.1`
+and older) again, start the release workflow with that tag chosen under
+*Use workflow from* as well.
+
 ## Required check
 
 Branch protection needs one required status: **`ci-ok`**. It passes only
