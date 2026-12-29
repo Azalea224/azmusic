@@ -48,7 +48,7 @@ semver = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # Checksums of a downloaded update. Pure Rust.
-sha2 = "0.10"
+sha2 = "0.11"
 thiserror = "2"
 tokio = { version = "1", default-features = false }
 toml = "1"
