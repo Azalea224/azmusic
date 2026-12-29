@@ -76,6 +76,11 @@ for plugin in libqwayland-egl.so libqwayland-generic.so libqoffscreen.so; do
 done
 EXTRA_PLATFORM_PLUGINS=$(IFS=';'; echo "${extra_platforms[*]}")
 export EXTRA_PLATFORM_PLUGINS
+# The Wayland platform plugins load plugins of their own: how a window is
+# made, how OpenGL draws in it, and its frame. linuxdeploy's Qt plugin
+# packs those three folders only for this module, going by its name; the
+# module itself azmusic does not use, and it need not be there.
+export EXTRA_QT_MODULES=waylandcompositor
 
 # Where the Qt plugin looks for `import` statements to decide which QML
 # modules to bundle.
@@ -127,6 +132,18 @@ rm -f "$out/$name.zsync"
     --plugin qt \
     --output appimage
 )
+
+# Without these Qt says so in the log and goes on to X11: azmusic then runs
+# through XWayland, and where there is none it does not start.
+if [[ -n $(find "$work/AppDir/usr/plugins/platforms" -name 'libqwayland*') ]]; then
+  for plugin in wayland-shell-integration/libxdg-shell.so \
+    wayland-graphics-integration-client/libqt-plugin-wayland-egl.so; do
+    if [[ ! -f $work/AppDir/usr/plugins/$plugin ]]; then
+      echo "the AppImage has Qt's Wayland platform but not $plugin" >&2
+      exit 1
+    fi
+  done
+fi
 
 echo "built $LDAI_OUTPUT"
 if [[ -n ${LDAI_UPDATE_INFORMATION:-} ]]; then

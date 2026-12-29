@@ -87,7 +87,29 @@ jobs:
           APPIMAGE_EXTRACT_AND_RUN: "1"
           # A start-up check has no business asking GitHub about releases.
           AZMUSIC_NO_UPDATE: "1"
-        run: timeout 120 dist/*.AppImage
+        # The Qt installed above is hidden from it: the AppImage has to do
+        # with what is inside it, as it does everywhere else.
+        run: >-
+          env -u QT_PLUGIN_PATH -u QML2_IMPORT_PATH -u LD_LIBRARY_PATH -u QT_ROOT_DIR
+          timeout 120 dist/*.AppImage
+
+      # Offscreen says nothing of the parts of Qt a real window needs. An
+      # AppImage without them goes on to X11, so there must be none here.
+      # Weston is installed only now: nothing of it can get into the build.
+      - name: Check the AppImage opens a Wayland window
+        env:
+          AZMUSIC_QUIT_AFTER_START: "1"
+          APPIMAGE_EXTRACT_AND_RUN: "1"
+          AZMUSIC_NO_UPDATE: "1"
+        run: |
+          sudo apt-get install --yes --no-install-recommends weston
+          XDG_RUNTIME_DIR=$(mktemp -d)
+          export XDG_RUNTIME_DIR
+          weston --backend=headless --socket=check --idle-time=0 &
+          for _ in $(seq 50); do [ -S "$XDG_RUNTIME_DIR/check" ] && break; sleep 0.2; done
+          env -u QT_PLUGIN_PATH -u QML2_IMPORT_PATH -u LD_LIBRARY_PATH -u QT_ROOT_DIR \
+            -u DISPLAY WAYLAND_DISPLAY=check QT_QPA_PLATFORM=wayland \
+            timeout 120 dist/*.AppImage
 
       - name: Check the zsync file is there
         run: ls -l dist/*.AppImage.zsync
