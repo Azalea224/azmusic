@@ -199,7 +199,7 @@ Item {
                 onActivated: QueueModel.play(index)
                 onMenuRequested: byKey => {
                     const rating = QueueModel.rating(index);
-                    rowMenu.openFor(index, QueueModel.trackId(index), QueueModel.artistId(index), QueueModel.albumId(index), rating === "liked", rating === "disliked", byKey ? queued : null, title);
+                    page.rowMenu().openFor(index, QueueModel.trackId(index), QueueModel.artistId(index), QueueModel.albumId(index), rating === "liked", rating === "disliked", byKey ? queued : null, title);
                 }
                 onMoveRequested: by => QueueModel.moveRow(index, index + by)
                 onRemoveRequested: QueueModel.remove(index)
@@ -337,24 +337,24 @@ Item {
                 // away when the rows are no longer the ones it was opened
                 // over. Songs added after its row change nothing.
                 function onModelReset() {
-                    rowMenu.close();
+                    page.rowMenuMade?.close();
                 }
 
                 // The rows changed places under a drag: the gap the
                 // pointer is over has another number now.
                 function onRowsMoved() {
-                    rowMenu.close();
+                    page.rowMenuMade?.close();
                     Qt.callLater(list.aim);
                 }
 
                 function onRowsInserted(parent, first, last) {
-                    if (first <= rowMenu.row)
-                        rowMenu.close();
+                    if (page.rowMenuMade && first <= page.rowMenuMade.row)
+                        page.rowMenuMade.close();
                     Qt.callLater(list.aim);
                 }
 
                 function onRowsRemoved() {
-                    rowMenu.close();
+                    page.rowMenuMade?.close();
                     Qt.callLater(list.aim);
                 }
             }
@@ -372,20 +372,32 @@ Item {
         }
     }
 
-    TrackMenu {
-        id: rowMenu
+    // The menu of a song's row, made the first time one is asked for: it is
+    // over a megabyte, and there is one for each of the pages with songs.
+    property TrackMenu rowMenuMade: null
 
-        queued: true
-        currentRow: QueueModel.currentRow
-        rows: QueueModel.length
-        onPlayRequested: row => QueueModel.play(row)
-        onMoveRequested: (row, to) => QueueModel.moveRow(row, to)
-        onRemoveRequested: row => QueueModel.remove(row)
-        onRadioRequested: row => QueueModel.startRadio(row)
-        onPageRequested: (kind, id) => page.pageRequested(kind, id)
-        onSaveRequested: row => QueueModel.saveRow(row)
-        onNewPlaylistRequested: trackId => page.newPlaylistRequested(trackId)
-        onOfflineAddRequested: (row, trackId, playlistId) => QueueModel.addRowToOffline(row, trackId, playlistId)
-        onNewOfflinePlaylistRequested: (row, trackId) => page.offlinePlaylistRequested("queue", row, trackId, "")
+    Component {
+        id: rowMenuComponent
+
+        TrackMenu {
+            queued: true
+            currentRow: QueueModel.currentRow
+            rows: QueueModel.length
+            onPlayRequested: row => QueueModel.play(row)
+            onMoveRequested: (row, to) => QueueModel.moveRow(row, to)
+            onRemoveRequested: row => QueueModel.remove(row)
+            onRadioRequested: row => QueueModel.startRadio(row)
+            onPageRequested: (kind, id) => page.pageRequested(kind, id)
+            onSaveRequested: row => QueueModel.saveRow(row)
+            onNewPlaylistRequested: trackId => page.newPlaylistRequested(trackId)
+            onOfflineAddRequested: (row, trackId, playlistId) => QueueModel.addRowToOffline(row, trackId, playlistId)
+            onNewOfflinePlaylistRequested: (row, trackId) => page.offlinePlaylistRequested("queue", row, trackId, "")
+        }
+    }
+
+    function rowMenu() {
+        if (!page.rowMenuMade)
+            page.rowMenuMade = rowMenuComponent.createObject(page);
+        return page.rowMenuMade;
     }
 }

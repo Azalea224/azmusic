@@ -21,6 +21,7 @@ ThemedMenu {
     // Opens it, on the speed in use when it was asked for with the
     // keyboard.
     function openFor(byKey) {
+        menu.made = true;
         menu.byKey = byKey;
         menu.open();
         if (byKey)
@@ -29,8 +30,12 @@ ThemedMenu {
 
     width: Theme.baseSize * 10
 
+    // The entries are made the first time it is opened. Most sessions never
+    // do, and they are close to half a megabyte.
+    property bool made: false
+
     Repeater {
-        model: menu.presets
+        model: menu.made ? menu.presets : []
 
         delegate: ThemedMenuItem {
             id: entry

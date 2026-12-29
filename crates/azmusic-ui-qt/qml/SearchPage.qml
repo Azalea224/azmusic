@@ -216,11 +216,11 @@ Item {
                     results.currentIndex = -1;
                     // Its entries go by the row's number, and the rows
                     // are other rows now.
-                    rowMenu.close();
+                    page.rowMenuMade?.close();
                 }
 
                 function onRowsRemoved() {
-                    rowMenu.close();
+                    page.rowMenuMade?.close();
                 }
             }
             // Up from the first result is back to the field.
@@ -248,7 +248,7 @@ Item {
                 }
                 onMenuRequested: byKey => {
                     results.currentIndex = index;
-                    rowMenu.openFor(place, trackId, artistId, albumId, liked, disliked, byKey ? result : null, title);
+                    page.rowMenu().openFor(place, trackId, artistId, albumId, liked, disliked, byKey ? result : null, title);
                 }
 
                 // Clicked, it is where the user comes back to.
@@ -287,16 +287,28 @@ Item {
         model: SearchModel
     }
 
-    TrackMenu {
-        id: rowMenu
+    // The menu of a song's row, made the first time one is asked for: it is
+    // over a megabyte, and there is one for each of the pages with songs.
+    property TrackMenu rowMenuMade: null
 
-        onPlayNextRequested: row => SearchModel.playNext(row)
-        onEnqueueRequested: row => SearchModel.enqueue(row)
-        onRadioRequested: row => SearchModel.startRadio(row)
-        onPageRequested: (kind, id) => page.pageRequested(kind, id)
-        onNewPlaylistRequested: trackId => page.newPlaylistRequested(trackId)
-        onSaveRequested: row => SearchModel.saveRow(row)
-        onOfflineAddRequested: (row, trackId, playlistId) => SearchModel.addRowToOffline(row, trackId, playlistId)
-        onNewOfflinePlaylistRequested: (row, trackId) => page.offlinePlaylistRequested("search", row, trackId, "")
+    Component {
+        id: rowMenuComponent
+
+        TrackMenu {
+            onPlayNextRequested: row => SearchModel.playNext(row)
+            onEnqueueRequested: row => SearchModel.enqueue(row)
+            onRadioRequested: row => SearchModel.startRadio(row)
+            onPageRequested: (kind, id) => page.pageRequested(kind, id)
+            onNewPlaylistRequested: trackId => page.newPlaylistRequested(trackId)
+            onSaveRequested: row => SearchModel.saveRow(row)
+            onOfflineAddRequested: (row, trackId, playlistId) => SearchModel.addRowToOffline(row, trackId, playlistId)
+            onNewOfflinePlaylistRequested: (row, trackId) => page.offlinePlaylistRequested("search", row, trackId, "")
+        }
+    }
+
+    function rowMenu() {
+        if (!page.rowMenuMade)
+            page.rowMenuMade = rowMenuComponent.createObject(page);
+        return page.rowMenuMade;
     }
 }

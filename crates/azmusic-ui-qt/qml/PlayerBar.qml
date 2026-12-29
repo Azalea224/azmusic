@@ -493,31 +493,45 @@ Rectangle {
                     toggle: true
                     active: (bar.speedChanged && !bar.speedShown) || (!timer.empty && !bar.timerShown) || (!guests.empty && !bar.guestsShown)
                     says: qsTr("More")
-                    onClicked: menu.visible ? menu.close() : menu.openFor(more.visualFocus)
+                    onClicked: more.menuMade?.visible ? more.menuMade.close() : more.menu().openFor(more.visualFocus)
 
-                    PlayerMenu {
-                        id: menu
+                    // Made the first time it is opened, since it is half
+                    // a megabyte.
+                    property PlayerMenu menuMade: null
 
-                        // Above the button: the bar is at the bottom.
-                        x: more.width - menu.width
-                        y: -menu.height - Theme.spacing / 2
-                        speed: speedMenu.written(Player.speed)
-                        speedFixed: bar.speedFixed
-                        commentsOpen: bar.commentsOpen
-                        timerThere: bar.timers.length > 0
-                        timerNote: bar.timerNote
-                        guestsThere: guestPanel.there
-                        volumeThere: !bar.levelShown
-                        canRate: bar.canRate
-                        onSpeedRequested: speedMenu.openFor(menu.byKey)
-                        onCommentsRequested: bar.commentsToggled()
-                        onMiniRequested: bar.miniRequested()
-                        onTimerRequested: timerPanel.openFor(menu.byKey)
-                        onGuestsRequested: guestPanel.openFor(menu.byKey)
-                        onVolumeRequested: volumePanel.openFor(menu.byKey)
-                        onClosed: {
-                            if (menu.byKey && more.activeFocus)
-                                more.focusReason = Qt.TabFocusReason;
+                    function menu() {
+                        if (!more.menuMade)
+                            more.menuMade = menuComponent.createObject(more);
+                        return more.menuMade;
+                    }
+
+                    Component {
+                        id: menuComponent
+
+                        PlayerMenu {
+                            id: menu
+
+                            // Above the button: the bar is at the bottom.
+                            x: more.width - menu.width
+                            y: -menu.height - Theme.spacing / 2
+                            speed: speedMenu.written(Player.speed)
+                            speedFixed: bar.speedFixed
+                            commentsOpen: bar.commentsOpen
+                            timerThere: bar.timers.length > 0
+                            timerNote: bar.timerNote
+                            guestsThere: guestPanel.there
+                            volumeThere: !bar.levelShown
+                            canRate: bar.canRate
+                            onSpeedRequested: speedMenu.openFor(menu.byKey)
+                            onCommentsRequested: bar.commentsToggled()
+                            onMiniRequested: bar.miniRequested()
+                            onTimerRequested: timerPanel.openFor(menu.byKey)
+                            onGuestsRequested: guestPanel.openFor(menu.byKey)
+                            onVolumeRequested: volumePanel.openFor(menu.byKey)
+                            onClosed: {
+                                if (menu.byKey && more.activeFocus)
+                                    more.focusReason = Qt.TabFocusReason;
+                            }
                         }
                     }
 

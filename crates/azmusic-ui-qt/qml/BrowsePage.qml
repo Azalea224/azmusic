@@ -344,11 +344,11 @@ Item {
                 cardGrid.column = 0;
                 // Its entries go by the row's number, and the rows are
                 // other rows now.
-                rowMenu.close();
+                page.rowMenuMade?.close();
             }
 
             function onRowsRemoved() {
-                rowMenu.close();
+                page.rowMenuMade?.close();
             }
 
             // The server gives its playlists, so the ones a song can be
@@ -709,7 +709,7 @@ Item {
                         // The menu may lead to another page, and this is
                         // then where the user comes back to.
                         rows.currentIndex = index;
-                        rowMenu.openFor(place, trackId, artistId, albumId, liked, disliked, byKey ? listed : null, title);
+                        page.rowMenu().openFor(place, trackId, artistId, albumId, liked, disliked, byKey ? listed : null, title);
                     }
                 }
             }
@@ -753,17 +753,29 @@ Item {
         onSettingsRequested: tab => page.settingsRequested(tab)
     }
 
-    TrackMenu {
-        id: rowMenu
+    // The menu of a song's row, made the first time one is asked for: it is
+    // over a megabyte, and there is one for each of the pages with songs.
+    property TrackMenu rowMenuMade: null
 
-        playlistId: PageModel.kind === "playlist" && PageModel.editable ? PageModel.pageId : ""
-        onPlayNextRequested: row => PageModel.playNext(row)
-        onEnqueueRequested: row => PageModel.enqueue(row)
-        onRadioRequested: row => PageModel.startRadio(row)
-        onPageRequested: (kind, id) => PageModel.open(kind, id)
-        onNewPlaylistRequested: trackId => page.newPlaylistRequested(trackId)
-        onSaveRequested: row => PageModel.saveRow(row)
-        onOfflineAddRequested: (row, trackId, playlistId) => PageModel.addRowToOffline(row, trackId, playlistId)
-        onNewOfflinePlaylistRequested: (row, trackId) => page.offlinePlaylistRequested("page", row, trackId, "")
+    Component {
+        id: rowMenuComponent
+
+        TrackMenu {
+            playlistId: PageModel.kind === "playlist" && PageModel.editable ? PageModel.pageId : ""
+            onPlayNextRequested: row => PageModel.playNext(row)
+            onEnqueueRequested: row => PageModel.enqueue(row)
+            onRadioRequested: row => PageModel.startRadio(row)
+            onPageRequested: (kind, id) => PageModel.open(kind, id)
+            onNewPlaylistRequested: trackId => page.newPlaylistRequested(trackId)
+            onSaveRequested: row => PageModel.saveRow(row)
+            onOfflineAddRequested: (row, trackId, playlistId) => PageModel.addRowToOffline(row, trackId, playlistId)
+            onNewOfflinePlaylistRequested: (row, trackId) => page.offlinePlaylistRequested("page", row, trackId, "")
+        }
+    }
+
+    function rowMenu() {
+        if (!page.rowMenuMade)
+            page.rowMenuMade = rowMenuComponent.createObject(page);
+        return page.rowMenuMade;
     }
 }
