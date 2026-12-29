@@ -184,9 +184,8 @@ Environment notes:
   `target/plugin-test-guest/wasm32-wasip2` and run again.
 - **A write to the disk can take a second on GitHub's machines.** Three
   tests that gave one 100 or 500 ms failed there on the day of 0.7.0 and
-  never here (2026-12-29), and the Arch package runs the same tests. A
-  test waits for what it wants to see, never for a time in which it ought
-  to have happened. To try one on such a disk, give the test program an
+  never here (2026-12-29). A test waits for what it wants to see, never
+  for a time in which it ought to have happened. To try one on such a disk, give the test program an
   `LD_PRELOAD` library of a few lines whose `fsync` and `fdatasync` sleep
   for a second and a half first.
 - **A Unix socket's path is at most 107 bytes.** The Discord tests put
@@ -1656,8 +1655,9 @@ Things that cost time once and are not obvious from the code:
 - **Platforms:** Linux only, shipped as an AppImage and Arch `PKGBUILD`s
   (`packaging/arch/azmusic` for tags, `azmusic-git` for the latest commit;
   keep the two in step). They need `-ffat-lto-objects` to link under
-  makepkg's LTO flags. The AppImage is built on Ubuntu 24.04 and stays
-  there (glibc 2.39 is the floor; a newer runner would shut out the
+  makepkg's LTO flags, and have no `check()`: the owner wants one build,
+  and CI has run the tests on the commit. The AppImage is built on Ubuntu
+  24.04 and stays there (glibc 2.39 is the floor; a newer runner would shut out the
   systems it is built for), and the JACK, PipeWire and libusb client
   libraries are left to the host on purpose (decision record 8's
   amendment of 2026-12-24).

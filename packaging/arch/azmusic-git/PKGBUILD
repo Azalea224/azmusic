@@ -79,14 +79,6 @@ build() {
   packaging/build-plugins.sh "$PWD/target/plugins" lyrics-overlay sleep-timer
 }
 
-check() {
-  cd "$pkgname"
-  export RUSTUP_TOOLCHAIN=stable
-  export CARGO_TARGET_DIR=target
-  # The interface crates need a display; everything else is tested here.
-  cargo test --frozen --workspace --exclude azmusic --exclude azmusic-ui-qt
-}
-
 package() {
   cd "$pkgname"
   local id=io.github.azalea224.azmusic
